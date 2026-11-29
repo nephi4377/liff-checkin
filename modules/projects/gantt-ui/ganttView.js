@@ -213,9 +213,15 @@ export function renderGanttView(root, model, handlers = {}) {
           <div class="gantt-sidebar-head">
             <span>工種／天數</span><span>預排起迄</span><span>實排</span><span>狀態</span>
           </div>
+          <div class="gantt-sidebar-pad" aria-hidden="true"></div>
           ${sideRows}
         </div>
         <div class="gantt-main-col">
+          <div class="gantt-hscroll" data-testid="gantt-hscroll" hidden>
+            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="left" aria-label="時間軸向左捲">◀</button>
+            <input type="range" class="gantt-hscroll-range" data-gantt-hscroll="range" min="0" max="100" value="0" aria-label="時間軸水平捲動" />
+            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="right" aria-label="時間軸向右捲">▶</button>
+          </div>
           <div class="gantt-main" data-testid="gantt-main">
             <div class="gantt-timeline-header" style="width:${totalW}px">
               <div class="gantt-months">${monthsHtml}</div>
@@ -225,11 +231,6 @@ export function renderGanttView(root, model, handlers = {}) {
               ${barRows}
               ${todayLine}
             </div>
-          </div>
-          <div class="gantt-hscroll" data-testid="gantt-hscroll" hidden>
-            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="left" aria-label="時間軸向左捲">◀</button>
-            <input type="range" class="gantt-hscroll-range" data-gantt-hscroll="range" min="0" max="100" value="0" aria-label="時間軸水平捲動" />
-            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="right" aria-label="時間軸向右捲">▶</button>
           </div>
         </div>
       </div>
@@ -242,6 +243,7 @@ export function renderGanttView(root, model, handlers = {}) {
   bindRootActions(root, handlers);
   bindSideInputs(root, handlers);
   bindSideExpand(root);
+  bindExpandedRowHeightSync(root);
   bindHorizontalScroll(root);
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
@@ -336,8 +338,50 @@ function bindSideExpand(root) {
       row.classList.toggle('is-expanded', open);
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       btn.textContent = open ? '收合' : '編日期';
+      scheduleExpandedRowHeightSync(root);
     });
   });
+}
+
+function clearGanttRowInlineHeights(root) {
+  root.querySelectorAll('.gantt-row').forEach((row) => {
+    row.style.height = '';
+    row.style.minHeight = '';
+  });
+}
+
+export function syncExpandedRowHeights(root) {
+  const scope = root.querySelector?.('.gantt-root') || root;
+  clearGanttRowInlineHeights(scope);
+  const expanded = scope.querySelector('.gantt-side-row.is-expanded');
+  if (!expanded) return;
+  const id = expanded.getAttribute('data-row-id');
+  if (!id) return;
+  const ganttRow = scope.querySelector(`.gantt-row[data-row-id="${CSS.escape(id)}"]`);
+  if (!ganttRow) return;
+  const h = expanded.offsetHeight;
+  if (h <= 0) return;
+  ganttRow.style.height = `${h}px`;
+  ganttRow.style.minHeight = `${h}px`;
+}
+
+function scheduleExpandedRowHeightSync(root) {
+  const scope = root.querySelector?.('.gantt-root') || root;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => syncExpandedRowHeights(scope));
+  });
+}
+
+function bindExpandedRowHeightSync(root) {
+  const scope = root.querySelector('.gantt-root') || root;
+  const sidebar = scope.querySelector('.gantt-sidebar');
+  if (!sidebar || typeof ResizeObserver === 'undefined') return;
+  const ro = new ResizeObserver(() => {
+    if (scope.querySelector('.gantt-side-row.is-expanded')) {
+      syncExpandedRowHeights(scope);
+    }
+  });
+  ro.observe(sidebar);
 }
 
 function bindHorizontalScroll(root) {
@@ -354,10 +398,23 @@ function bindHorizontalScroll(root) {
     return Math.max(0, main.scrollWidth - main.clientWidth);
   }
 
+  function syncSidebarPad() {
+    const pad = root.querySelector('.gantt-sidebar-pad');
+    const head = root.querySelector('.gantt-sidebar-head');
+    const timeline = root.querySelector('.gantt-timeline-header');
+    if (!pad || !head) return;
+    const hscrollH = bar.hidden ? 0 : bar.offsetHeight;
+    const timelineH = timeline ? timeline.offsetHeight : 0;
+    const target = hscrollH + timelineH;
+    const headH = head.offsetHeight;
+    pad.style.height = `${Math.max(0, Math.round(target - headH))}px`;
+  }
+
   function refreshBar() {
     const max = maxScroll();
     const show = max > 4;
     bar.hidden = !show;
+    syncSidebarPad();
     if (!show) return;
     range.max = String(max);
     range.step = String(Math.max(1, Math.round(max / 100)));
