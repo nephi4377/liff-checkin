@@ -186,3 +186,215 @@ test.describe('手機視口版面與工具列可讀性', () => {
     await context.close();
   });
 });
+
+test.describe('手機水平捲與列內容完整', () => {
+  test('390×844 水平滑桿可見；拖滑桿或按 ▶ 會改 scrollLeft', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const hscroll = page.getByTestId('gantt-hscroll');
+    await expect(hscroll).toBeVisible();
+
+    const before = await page.evaluate(() => {
+      const main = document.querySelector('[data-testid="gantt-main"]');
+      return main ? main.scrollLeft : 0;
+    });
+
+    await page.locator('[data-gantt-hscroll="right"]').tap();
+    await page.waitForTimeout(200);
+
+    const afterBtn = await page.evaluate(() => {
+      const main = document.querySelector('[data-testid="gantt-main"]');
+      return main ? main.scrollLeft : 0;
+    });
+    expect(afterBtn).toBeGreaterThan(before);
+
+    const changedByRange = await page.evaluate(() => {
+      const main = document.querySelector('[data-testid="gantt-main"]');
+      const range = document.querySelector('[data-gantt-hscroll="range"]');
+      if (!main || !range) return { ok: false, reason: 'missing' };
+      const max = Number(range.max) || 0;
+      const target = Math.min(max, Math.max(0, Math.round(max * 0.25)));
+      const prev = main.scrollLeft;
+      range.value = String(target);
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      return {
+        ok: Math.abs(main.scrollLeft - target) <= 8 || Math.abs(main.scrollLeft - prev) > 1,
+        scrollLeft: main.scrollLeft,
+        target,
+      };
+    });
+    expect(changedByRange.ok).toBe(true);
+
+    await context.close();
+  });
+
+  test('390×844 工種列四項元素不超出列框', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const fits = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.gantt-side-row:not(.is-expanded)')];
+      return rows.every((row) => {
+        const box = row.getBoundingClientRect();
+        const selectors = ['.trade-name', '.days-meta', '.gantt-status-badge', '.gantt-side-expand'];
+        return selectors.every((sel) => {
+          const el = row.querySelector(sel);
+          if (!el || el.offsetParent === null) return sel === '.gantt-status-badge' || sel === '.gantt-side-expand';
+          const r = el.getBoundingClientRect();
+          const pad = 1;
+          return (
+            r.top >= box.top - pad &&
+            r.bottom <= box.bottom + pad &&
+            r.left >= box.left - pad &&
+            r.right <= box.right + pad
+          );
+        });
+      });
+    });
+    expect(fits).toBe(true);
+
+    await context.close();
+  });
+
+  test('手機手指水平滑時間軸會改 scrollLeft', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const main = page.locator('[data-testid="gantt-main"]');
+    const box = await main.boundingBox();
+    expect(box).toBeTruthy();
+    const startX = box.x + box.width * 0.65;
+    const endX = box.x + box.width * 0.25;
+    const y = box.y + 120;
+
+    await main.evaluate((el) => {
+      el.scrollLeft = Math.min(el.scrollWidth, 480);
+    });
+    const before = await main.evaluate((el) => el.scrollLeft);
+    expect(before).toBeGreaterThan(40);
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.round(startX), y: Math.round(y) }],
+    });
+    for (let i = 1; i <= 8; i++) {
+      const x = startX + ((endX - startX) * i) / 8;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(x), y: Math.round(y) }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(300);
+
+    const after = await main.evaluate((el) => el.scrollLeft);
+    expect(Math.abs(after - before)).toBeGreaterThan(8);
+
+    await context.close();
+  });
+
+  test('手機長按甘特條出現拖曳高亮；左右把手可進拖拉', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    const bar = page.getByTestId('gantt-bar').nth(2);
+    await expect(bar).toBeVisible({ timeout: 15000 });
+    const box = await bar.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+
+    await page.evaluate(
+      ({ x: cx, y: cy }) => {
+        const el = document.elementFromPoint(cx, cy)?.closest?.('.gantt-bar-planned');
+        if (!el) return;
+        el.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            clientX: cx,
+            clientY: cy,
+            pointerType: 'touch',
+            pointerId: 42,
+            buttons: 1,
+          })
+        );
+      },
+      { x, y }
+    );
+    await expect(bar).toHaveClass(/is-press-pending/, { timeout: 500 });
+    await page.waitForTimeout(560);
+    await expect(bar).toHaveClass(/is-dragging/);
+    await expect(page.getByTestId('gantt-drag-tip')).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('gantt-drag-tip')).toHaveCount(0);
+
+    const handle = bar.locator('.gantt-handle.right');
+    const handleBox = await handle.boundingBox();
+    await handle.evaluate(
+      (el, pos) => {
+        el.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            clientX: pos.x,
+            clientY: pos.y,
+            pointerType: 'touch',
+            pointerId: 43,
+            buttons: 1,
+          })
+        );
+      },
+      { x: handleBox.x + 6, y: handleBox.y + handleBox.height / 2 }
+    );
+    await page.waitForTimeout(320);
+    await expect(bar).toHaveClass(/is-dragging/);
+    await page.keyboard.press('Escape');
+
+    await context.close();
+  });
+
+  test('展開另一列時先前按鈕文字回到編日期', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const rows = page.locator('.gantt-side-row');
+    const first = rows.nth(0);
+    const second = rows.nth(1);
+    await first.locator('.gantt-side-expand').click();
+    await expect(first.locator('.gantt-side-expand')).toHaveText('收合');
+    await second.locator('.gantt-side-expand').click();
+    await expect(first.locator('.gantt-side-expand')).toHaveText('編日期');
+    await expect(second.locator('.gantt-side-expand')).toHaveText('收合');
+
+    await context.close();
+  });
+});

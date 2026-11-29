@@ -103,8 +103,10 @@ export function renderGanttView(root, model, handlers = {}) {
         <div class="gantt-side-primary">
           <div class="trade-name">${escapeHtml(row.trade || row.name || '（未命名）')}</div>
           <div class="days-meta">${info.calendarDays ?? '—'} 天／工作天 ${info.workDays ?? '—'}</div>
-          <span class="gantt-status-badge ${badgeClass}" data-status-badge>${escapeHtml(status)}</span>
-          <button type="button" class="gantt-side-expand" data-gantt-side-expand aria-expanded="false">編日期</button>
+          <div class="gantt-side-actions">
+            <span class="gantt-status-badge ${badgeClass}" data-status-badge>${escapeHtml(status)}</span>
+            <button type="button" class="gantt-side-expand" data-gantt-side-expand aria-expanded="false">編日期</button>
+          </div>
         </div>
         <div class="gantt-side-fields">
           <div class="gantt-side-dates-planned">
@@ -213,14 +215,21 @@ export function renderGanttView(root, model, handlers = {}) {
           </div>
           ${sideRows}
         </div>
-        <div class="gantt-main" data-testid="gantt-main">
-          <div class="gantt-timeline-header" style="width:${totalW}px">
-            <div class="gantt-months">${monthsHtml}</div>
-            <div class="gantt-days">${daysHtml}</div>
+        <div class="gantt-main-col">
+          <div class="gantt-main" data-testid="gantt-main">
+            <div class="gantt-timeline-header" style="width:${totalW}px">
+              <div class="gantt-months">${monthsHtml}</div>
+              <div class="gantt-days">${daysHtml}</div>
+            </div>
+            <div class="gantt-rows" style="width:${totalW}px;position:relative">
+              ${barRows}
+              ${todayLine}
+            </div>
           </div>
-          <div class="gantt-rows" style="width:${totalW}px;position:relative">
-            ${barRows}
-            ${todayLine}
+          <div class="gantt-hscroll" data-testid="gantt-hscroll" hidden>
+            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="left" aria-label="時間軸向左捲">◀</button>
+            <input type="range" class="gantt-hscroll-range" data-gantt-hscroll="range" min="0" max="100" value="0" aria-label="時間軸水平捲動" />
+            <button type="button" class="gantt-hscroll-btn" data-gantt-hscroll="right" aria-label="時間軸向右捲">▶</button>
           </div>
         </div>
       </div>
@@ -233,6 +242,7 @@ export function renderGanttView(root, model, handlers = {}) {
   bindRootActions(root, handlers);
   bindSideInputs(root, handlers);
   bindSideExpand(root);
+  bindHorizontalScroll(root);
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
@@ -316,7 +326,11 @@ function bindSideExpand(root) {
       root.querySelectorAll('.gantt-side-row.is-expanded').forEach((r) => {
         if (r !== row) {
           r.classList.remove('is-expanded');
-          r.querySelector('[data-gantt-side-expand]')?.setAttribute('aria-expanded', 'false');
+          const prevBtn = r.querySelector('[data-gantt-side-expand]');
+          if (prevBtn) {
+            prevBtn.setAttribute('aria-expanded', 'false');
+            prevBtn.textContent = '編日期';
+          }
         }
       });
       row.classList.toggle('is-expanded', open);
@@ -326,12 +340,77 @@ function bindSideExpand(root) {
   });
 }
 
+function bindHorizontalScroll(root) {
+  const main = root.querySelector('.gantt-main');
+  const bar = root.querySelector('[data-testid="gantt-hscroll"]');
+  const range = root.querySelector('[data-gantt-hscroll="range"]');
+  const btnLeft = root.querySelector('[data-gantt-hscroll="left"]');
+  const btnRight = root.querySelector('[data-gantt-hscroll="right"]');
+  if (!main || !bar || !range) return;
+
+  let syncing = false;
+
+  function maxScroll() {
+    return Math.max(0, main.scrollWidth - main.clientWidth);
+  }
+
+  function refreshBar() {
+    const max = maxScroll();
+    const show = max > 4;
+    bar.hidden = !show;
+    if (!show) return;
+    range.max = String(max);
+    range.step = String(Math.max(1, Math.round(max / 100)));
+    if (!syncing) {
+      range.value = String(Math.min(max, main.scrollLeft));
+    }
+  }
+
+  function setScrollFromRange() {
+    syncing = true;
+    main.scrollLeft = Number(range.value);
+    syncing = false;
+  }
+
+  main.addEventListener('scroll', () => {
+    if (syncing) return;
+    refreshBar();
+  });
+
+  range.addEventListener('input', setScrollFromRange);
+
+  const stepPx = () => Math.max(40, Math.round(main.clientWidth * 0.35));
+  btnLeft?.addEventListener('click', () => {
+    main.scrollLeft = Math.max(0, main.scrollLeft - stepPx());
+    refreshBar();
+  });
+  btnRight?.addEventListener('click', () => {
+    const max = maxScroll();
+    main.scrollLeft = Math.min(max, main.scrollLeft + stepPx());
+    refreshBar();
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => refreshBar());
+    ro.observe(main);
+    const rows = main.querySelector('.gantt-rows');
+    if (rows) ro.observe(rows);
+  }
+
+  requestAnimationFrame(() => refreshBar());
+}
+
 export function scrollMainToToday(root) {
   const main = root.querySelector('.gantt-main');
   const line = root.querySelector('.gantt-today-line');
   if (!main || !line) return;
   const left = line.offsetLeft - main.clientWidth / 3;
   main.scrollLeft = Math.max(0, left);
+  const range = root.querySelector('[data-gantt-hscroll="range"]');
+  const bar = root.querySelector('[data-testid="gantt-hscroll"]');
+  if (range && bar && !bar.hidden) {
+    range.value = String(main.scrollLeft);
+  }
 }
 
 function escapeHtml(s) {
