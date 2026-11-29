@@ -90,11 +90,6 @@ export function attachGanttInteractions(root, opts) {
     };
     bar.classList.remove('is-press-pending');
     bar.classList.add('is-dragging');
-    try {
-      bar.style.touchAction = 'none';
-    } catch (_) {
-      /* ignore */
-    }
     opts.onDragStart?.({ rowId, mode: resolvedMode, clientX, clientY });
     const t = ensureTip();
     t.textContent = '拖曳中…';
@@ -129,7 +124,6 @@ export function attachGanttInteractions(root, opts) {
       deltaDays: session.deltaDays || 0,
     };
     session.bar.classList.remove('is-dragging');
-    session.bar.style.touchAction = '';
     session = null;
     removeTip();
     opts.onDragEnd?.(info);
@@ -138,7 +132,6 @@ export function attachGanttInteractions(root, opts) {
   function cancelDrag() {
     if (!session) return;
     session.bar.classList.remove('is-dragging');
-    session.bar.style.touchAction = '';
     session = null;
     removeTip();
     opts.onDragCancel?.();

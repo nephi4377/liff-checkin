@@ -404,3 +404,116 @@ test.describe('手機水平捲與列內容完整', () => {
     await context.close();
   });
 });
+
+test.describe('第三輪手機觸控（CDP）', () => {
+  test('390×844 未捲頁時水平滑桿 y+height 在視窗內', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const check = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="gantt-hscroll"]');
+      if (!el || el.hidden) return { ok: false, reason: 'hscroll-missing' };
+      const r = el.getBoundingClientRect();
+      const vh = window.innerHeight;
+      return {
+        ok: r.top >= -1 && r.bottom <= vh + 1,
+        top: r.top,
+        bottom: r.bottom,
+        vh,
+      };
+    });
+    expect(check.ok, JSON.stringify(check)).toBe(true);
+
+    await context.close();
+  });
+
+  test('長按甘特條 600ms 右移 90px：主區不捲、有預覽、約 2 天', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    const bar = page.getByTestId('gantt-bar').nth(2);
+    await expect(bar).toBeVisible({ timeout: 15000 });
+    const box = await bar.boundingBox();
+    expect(box).toBeTruthy();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+
+    const main = page.locator('[data-testid="gantt-main"]');
+    const scrollBefore = await main.evaluate((el) => el.scrollLeft);
+    const leftBefore = await bar.evaluate((el) => {
+      const m = el.style.left?.match(/^([\d.]+)px$/);
+      return m ? Number(m[1]) : el.offsetLeft;
+    });
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.round(x), y: Math.round(y) }],
+    });
+    await page.waitForTimeout(600);
+    const steps = 6;
+    for (let i = 1; i <= steps; i++) {
+      const nx = x + (90 * i) / steps;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(nx), y: Math.round(y) }],
+      });
+      await page.waitForTimeout(30);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(500);
+
+    const scrollAfter = await main.evaluate((el) => el.scrollLeft);
+    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(3);
+
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 3000 });
+
+    const leftAfter = await bar.evaluate((el) => {
+      const m = el.style.left?.match(/^([\d.]+)px$/);
+      return m ? Number(m[1]) : el.offsetLeft;
+    });
+    const pxMoved = leftAfter - leftBefore;
+    expect(pxMoved).toBeGreaterThanOrEqual(70);
+    expect(pxMoved).toBeLessThanOrEqual(100);
+
+    await context.close();
+  });
+
+  test('展開第一列後第二列左欄與時間列 top 誤差 ≤2px', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const firstRow = page.locator('.gantt-side-row').first();
+    await firstRow.locator('.gantt-side-expand').click();
+    await page.waitForTimeout(250);
+
+    const align = await page.evaluate(() => {
+      const sides = [...document.querySelectorAll('.gantt-side-row')];
+      const gantts = [...document.querySelectorAll('.gantt-row')];
+      if (sides.length < 2 || gantts.length < 2) {
+        return { ok: false, reason: 'not-enough-rows' };
+      }
+      const sideTop = sides[1].getBoundingClientRect().top;
+      const ganttTop = gantts[1].getBoundingClientRect().top;
+      const diff = Math.abs(sideTop - ganttTop);
+      return { ok: diff <= 2, diff, sideTop, ganttTop };
+    });
+    expect(align.ok, JSON.stringify(align)).toBe(true);
+
+    await context.close();
+  });
+});
