@@ -211,6 +211,16 @@
         <dd>只換<strong>您自己</strong>聊天室下方的大圖選單，用來測客人畫面。例：<code>#測試選單 員工</code>換回員工；<code>#測試選單 四格</code>測未綁定；<code>#測試選單 六格</code>測會員。不會改別人、也不會設成官方預設。測完請換回員工。</dd>
       </dl>
 
+      <h3 class="text-base font-bold text-slate-800 mb-3 mt-6">問答</h3>
+      <dl class="cmd-block text-sm">
+        <dt>#AI 你的問題</dt>
+        <dd>只在<strong>內部群</strong>使用，不另查個人權限。私訊與外部群不會回。問進場、地址、停車這類現場資料時，回的卡片與 <code class="bg-slate-100 px-1 rounded">#案場資訊</code> 相同。其他問題會查公司知識，可能要等一下；沒那麼快答完會先說查詢中，答案在這個群下一則訊息時一起帶出。</dd>
+      </dl>
+      <dl class="cmd-block text-sm">
+        <dt>#TINA 你的問題</dt>
+        <dd>只在<strong>允許的群</strong>，或<strong>允許的人私訊</strong>。也可以在允許的群裡標註官方帳號。答得及就直接回；否則先說處理中，下次再傳訊時帶出。沒有被允許的聊天室不會接。</dd>
+      </dl>
+
       <h3 class="text-base font-bold text-slate-800 mb-3 mt-6">說明</h3>
       <dl class="cmd-block text-sm">
         <dt>#help</dt>
@@ -233,6 +243,10 @@
         <div>
           <p class="font-semibold text-slate-800">Q：空區塊沒寫入？</p>
           <p class="mt-1">若某案區塊完全沒文字、也沒有可併照片，系統會提示該案未記錄；請在 # 案號後至少打一點內容，或先傳照片再打案號。</p>
+        </div>
+        <div>
+          <p class="font-semibold text-slate-800">Q：打 #AI 或 #TINA 沒反應？</p>
+          <p class="mt-1"><code class="bg-slate-100 px-1 rounded">#AI</code> 只在內部群。私訊不會回。<code class="bg-slate-100 px-1 rounded">#TINA</code> 只在允許的群，或允許的人私訊；也可以標註官方帳號。答得慢時，下一則訊息才會把答案帶出來。</p>
         </div>
         <div>
           <p class="font-semibold text-slate-800">Q：打 #測試選單 說權限不夠、或沒反應？</p>
