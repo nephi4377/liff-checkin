@@ -638,10 +638,6 @@
     text-overflow: ellipsis;
   }
 
-  .gantt-side-row.is-expanded .gantt-side-actions {
-    display: none;
-  }
-
   .gantt-side-row.is-expanded .gantt-status-badge {
     display: none;
   }

@@ -183,6 +183,11 @@ test.describe('手機視口版面與工具列可讀性', () => {
     await firstRow.locator('.gantt-side-expand').click();
     await expect(firstRow).toHaveClass(/is-expanded/);
     await expect(firstRow.locator('input[data-field="plannedStart"]')).toBeVisible();
+    await expect(firstRow.locator('.gantt-side-expand')).toBeVisible();
+    await expect(firstRow.locator('.gantt-side-expand')).toHaveText('收合');
+    await firstRow.locator('.gantt-side-expand').click();
+    await expect(firstRow).not.toHaveClass(/is-expanded/);
+    await expect(firstRow.locator('.gantt-side-expand')).toHaveText('編日期');
     await context.close();
   });
 });
@@ -390,6 +395,7 @@ test.describe('手機水平捲與列內容完整', () => {
     const first = rows.nth(0);
     const second = rows.nth(1);
     await first.locator('.gantt-side-expand').click();
+    await expect(first.locator('.gantt-side-expand')).toBeVisible();
     await expect(first.locator('.gantt-side-expand')).toHaveText('收合');
     await second.locator('.gantt-side-expand').click();
     await expect(first.locator('.gantt-side-expand')).toHaveText('編日期');
