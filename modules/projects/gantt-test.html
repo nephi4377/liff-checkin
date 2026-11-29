@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工程排程甘特圖｜獨立測試版</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../assets/css/style.css">
+  <link rel="stylesheet" href="./gantt-ui/ganttStyles.css">
+  <style>
+    body { margin: 0; background: #f1f5f9; font-family: "Noto Sans TC", "PingFang TC", sans-serif; }
+    .page { max-width: 1200px; margin: 0 auto; padding: 1rem; }
+    .hero {
+      background: linear-gradient(135deg, #ecfdf5 0%, #f8fafc 55%, #fff7ed 100%);
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .hero h1 { margin: 0 0 0.35rem; font-size: 1.35rem; color: #0f766e; }
+    .hero p { margin: 0; color: #475569; font-size: 0.9rem; line-height: 1.45; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.85rem 0 0; align-items: center; }
+    .controls input, .controls button, .controls select {
+      font-size: 0.85rem; padding: 0.35rem 0.55rem; border-radius: 6px; border: 1px solid #cbd5e1;
+    }
+    .controls button { background: #0f766e; color: #fff; border-color: #0f766e; cursor: pointer; }
+    .controls button.secondary { background: #fff; color: #0f172a; }
+    #gantt-mount { min-height: 320px; }
+    .note { margin-top: 0.75rem; font-size: 0.8rem; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="hero">
+      <h1>工程排程甘特圖｜獨立測試版</h1>
+      <p>此頁<strong>預設用示範案件</strong>，不影響正式主控台卡片排程。正式站預設開關關閉；要在主控台試，請加 <code>?ganttTest=1</code> 後到「工程排程」切換。</p>
+      <div class="controls">
+        <button type="button" id="btn-demo" data-testid="btn-demo">載入示範案件</button>
+        <label>真實案號 <input id="real-id" placeholder="例如 752" style="width:6rem" /></label>
+        <button type="button" class="secondary" id="btn-real" data-testid="btn-real">嘗試載入真實排程</button>
+        <button type="button" class="secondary" id="btn-fail-load" data-testid="btn-fail-load">模擬讀取失敗</button>
+        <button type="button" class="secondary" id="btn-fail-save" data-testid="btn-fail-save">模擬存檔失敗</button>
+      </div>
+      <p class="note">真實載入需已登入主控台同一套身分；失敗時會顯示「讀取失敗，不是沒有排程」並鎖存檔。</p>
+    </div>
+    <div id="gantt-mount" data-testid="gantt-mount"></div>
+  </div>
+
+  <script type="module">
+    import { renderGanttSchedule, getActiveGanttController } from './gantt-ui/ganttBridge.js';
+    import { getDemoOverview, getDemoSchedule, getDemoHolidays } from './gantt-ui/demoData.js';
+    // 測試頁靠路徑判定開啟（isGanttTestPage），不寫 localStorage，避免污染正式主控台
+
+    const mount = document.getElementById('gantt-mount');
+    const params = new URLSearchParams(location.search);
+
+    function loadDemo() {
+      renderGanttSchedule(mount, {
+        demoMode: true,
+        overview: getDemoOverview(),
+        schedule: getDemoSchedule(),
+        holidays: getDemoHolidays(),
+        projectId: 'demo-gantt',
+      });
+    }
+
+    document.getElementById('btn-demo').onclick = loadDemo;
+    document.getElementById('btn-fail-load').onclick = () => {
+      renderGanttSchedule(mount, {
+        demoMode: true,
+        loadFailed: true,
+        overview: getDemoOverview(),
+        schedule: [],
+      });
+    };
+    document.getElementById('btn-fail-save').onclick = async () => {
+      const c = getActiveGanttController();
+      if (c) await c.simulateSaveFailure();
+      else {
+        loadDemo();
+        setTimeout(() => getActiveGanttController()?.simulateSaveFailure(), 50);
+      }
+    };
+
+    document.getElementById('btn-real').onclick = async () => {
+      const id = document.getElementById('real-id').value.trim() || params.get('id');
+      if (!id) {
+        alert('請輸入案號');
+        return;
+      }
+      // 真實載入走與主控台相同的 project API（若本機無身分會失敗 → 顯示讀取失敗）
+      try {
+        const { request } = await import('./js/projectApi.js');
+        const { state } = await import('./js/state.js');
+        state.projectId = id;
+        mount.innerHTML = '<p class="muted">讀取中…</p>';
+        const result = await request({
+          action: 'project',
+          payload: { id, userId: state.currentUserId || 'unknown' },
+        });
+        if (!result.success) {
+          renderGanttSchedule(mount, {
+            projectId: id,
+            loadFailed: true,
+            overview: {},
+            schedule: [],
+            saveFn: async () => ({ success: false, message: '讀取失敗時不可存' }),
+          });
+          return;
+        }
+        const data = result.data || {};
+        renderGanttSchedule(mount, {
+          projectId: id,
+          overview: data.overview || {},
+          schedule: data.schedule || [],
+          holidays: data.holidays || [],
+          demoMode: false,
+          saveFn: async (scheduleData) => {
+            const r = await request({
+              action: 'updateSchedule',
+              payload: { projectId: id, scheduleData },
+            });
+            return { success: !!r.success, message: r.message || r.error };
+          },
+          reloadFn: async () => {
+            document.getElementById('btn-real').click();
+          },
+        });
+      } catch (err) {
+        renderGanttSchedule(mount, {
+          projectId: id,
+          loadFailed: true,
+          overview: {},
+          schedule: [],
+        });
+      }
+    };
+
+    // 預設示範
+    if (params.get('demo') !== '0') loadDemo();
+    if (params.get('id') && params.get('demo') === '0') {
+      document.getElementById('real-id').value = params.get('id');
+      document.getElementById('btn-real').click();
+    }
+  </script>
+</body>
+</html>

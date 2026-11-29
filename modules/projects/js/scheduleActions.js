@@ -12,14 +12,83 @@ import { logToPage, showGlobalNotification } from '/shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
 
+/** 開關關閉時零成本短路，不載入甘特模組 */
+function isGanttTestFlagOnQuick() {
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        if (params.get('ganttTest') === '1' || params.get('ganttTest') === 'true') return true;
+        if (params.get('ganttTest') === '0' || params.get('ganttTest') === 'false') return false;
+        return window.localStorage.getItem('gantt_test_enabled') === '1';
+    } catch (_) {
+        return false;
+    }
+}
+
+/**
+ * [甘特測試] 僅在測試開關開啟時介入；預設關閉＝完全走下方原卡片流程。
+ */
+async function maybeRenderGanttTest(overview, schedule) {
+    if (!isGanttTestFlagOnQuick()) return false;
+    try {
+        const bridge = await import('../gantt-ui/ganttBridge.js');
+        if (!bridge.isGanttTestEnabled()) {
+            bridge.unmountViewSwitcher?.();
+            return false;
+        }
+        const container = document.getElementById('schedule-container');
+        if (!container) return false;
+        bridge.mountViewSwitcher(container, {
+            onModeChange: () => renderSchedulePage(overview, schedule),
+        });
+        if (bridge.getScheduleViewMode() !== 'gantt') return false;
+
+        container.innerHTML = '';
+        container.style.display = '';
+        bridge.renderGanttSchedule(container, {
+            overview,
+            schedule,
+            holidays: state.holidays || [],
+            projectId: state.projectId,
+            loadFailed: !!state.scheduleLoadFailed,
+            demoMode: false,
+            templateRows: state.templateTasks || [],
+            saveFn: async (scheduleData) => {
+                const result = await apiRequest({
+                    action: 'updateSchedule',
+                    payload: { projectId: state.projectId, scheduleData },
+                });
+                if (result.success && window.refreshProjectData) {
+                    window.refreshProjectData(false);
+                }
+                return { success: !!result.success, message: result.message || result.error };
+            },
+            reloadFn: async () => {
+                if (window.refreshProjectData) await window.refreshProjectData(false);
+            },
+            templateFn: async (templateType) => {
+                // 沿用既有範本流程（開工日選擇）
+                showStartDatePicker(templateType, document.getElementById('gantt-test-toolbar'));
+            },
+        });
+        return true;
+    } catch (err) {
+        logToPage(`甘特測試載入失敗，改回卡片：${err.message}`, 'error');
+        return false;
+    }
+}
+
 /**
  * [重構] 渲染整個排程頁面 (取代 ui.js 中的 displaySchedule)
  * @param {object} overview - 專案總覽資訊
  * @param {Array<object>} schedule - 專案排程資料
  */
-export function renderSchedulePage(overview, schedule) {
+export async function renderSchedulePage(overview, schedule) {
     const container = document.getElementById('schedule-container');
     if (!container) return;
+
+    // 測試開關開且切到甘特 → 不跑卡片；否則維持原卡片（預設）
+    if (await maybeRenderGanttTest(overview, schedule)) return;
+
     container.innerHTML = '';
 
     if (!overview || !Array.isArray(schedule)) {
