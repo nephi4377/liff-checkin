@@ -95,26 +95,33 @@ export function renderGanttView(root, model, handlers = {}) {
   const sideRows = model.rows
     .map((row) => {
       const info = rowDurationInfo(row, model.holidays);
+      const status = row.status || '未完成';
+      const badgeClass =
+        status === '施工中' ? 'is-doing' : status === '已完成' ? 'is-done' : '';
       return `
       <div class="gantt-side-row" data-row-id="${row.id}">
-        <div>
+        <div class="gantt-side-primary">
           <div class="trade-name">${escapeHtml(row.trade || row.name || '（未命名）')}</div>
           <div class="days-meta">${info.calendarDays ?? '—'} 天／工作天 ${info.workDays ?? '—'}</div>
+          <span class="gantt-status-badge ${badgeClass}" data-status-badge>${escapeHtml(status)}</span>
+          <button type="button" class="gantt-side-expand" data-gantt-side-expand aria-expanded="false">編日期</button>
         </div>
-        <div>
-          <input type="date" data-field="plannedStart" value="${row.plannedStart || ''}" aria-label="預排開始" />
-          <input type="date" data-field="plannedEnd" value="${row.plannedEnd || ''}" aria-label="預排結束" />
-        </div>
-        <div>
-          <input type="date" data-field="actualStart" value="${row.actualStart || ''}" aria-label="實排開始" />
-          <input type="date" data-field="actualEnd" value="${row.actualEnd || ''}" aria-label="實排結束" />
-        </div>
-        <div>
-          <select data-field="status" aria-label="狀態">
-            ${['未完成', '施工中', '已完成']
-              .map((s) => `<option value="${s}" ${row.status === s ? 'selected' : ''}>${s}</option>`)
-              .join('')}
-          </select>
+        <div class="gantt-side-fields">
+          <div class="gantt-side-dates-planned">
+            <input type="date" data-field="plannedStart" value="${row.plannedStart || ''}" aria-label="預排開始" />
+            <input type="date" data-field="plannedEnd" value="${row.plannedEnd || ''}" aria-label="預排結束" />
+          </div>
+          <div class="gantt-side-dates-actual">
+            <input type="date" data-field="actualStart" value="${row.actualStart || ''}" aria-label="實排開始" />
+            <input type="date" data-field="actualEnd" value="${row.actualEnd || ''}" aria-label="實排結束" />
+          </div>
+          <div class="gantt-side-status-field">
+            <select data-field="status" aria-label="狀態">
+              ${['未完成', '施工中', '已完成']
+                .map((s) => `<option value="${s}" ${row.status === s ? 'selected' : ''}>${s}</option>`)
+                .join('')}
+            </select>
+          </div>
         </div>
       </div>`;
     })
@@ -225,6 +232,7 @@ export function renderGanttView(root, model, handlers = {}) {
 
   bindRootActions(root, handlers);
   bindSideInputs(root, handlers);
+  bindSideExpand(root);
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
@@ -283,8 +291,37 @@ function bindSideInputs(root, handlers) {
     const id = rowEl.getAttribute('data-row-id');
     rowEl.querySelectorAll('[data-field]').forEach((input) => {
       input.addEventListener('change', () => {
-        handlers.onFieldChange?.(id, input.getAttribute('data-field'), input.value);
+        const field = input.getAttribute('data-field');
+        handlers.onFieldChange?.(id, field, input.value);
+        if (field === 'status') {
+          const badge = rowEl.querySelector('[data-status-badge]');
+          if (badge) {
+            badge.textContent = input.value;
+            badge.classList.toggle('is-doing', input.value === '施工中');
+            badge.classList.toggle('is-done', input.value === '已完成');
+          }
+        }
       });
+    });
+  });
+}
+
+function bindSideExpand(root) {
+  root.querySelectorAll('[data-gantt-side-expand]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const row = btn.closest('.gantt-side-row');
+      if (!row) return;
+      const open = !row.classList.contains('is-expanded');
+      root.querySelectorAll('.gantt-side-row.is-expanded').forEach((r) => {
+        if (r !== row) {
+          r.classList.remove('is-expanded');
+          r.querySelector('[data-gantt-side-expand]')?.setAttribute('aria-expanded', 'false');
+        }
+      });
+      row.classList.toggle('is-expanded', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btn.textContent = open ? '收合' : '編日期';
     });
   });
 }

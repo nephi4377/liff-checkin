@@ -114,3 +114,75 @@ test.describe('套範本保護與手機長按', () => {
     await context.close();
   });
 });
+
+test.describe('手機視口版面與工具列可讀性', () => {
+  test('390×844 工具列按鈕有字且字色可辨；左欄不與時間軸交疊', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const toolbar = page.locator('.gantt-toolbar');
+    const buttons = toolbar.locator('button:not([disabled])');
+    const count = await buttons.count();
+    expect(count).toBeGreaterThan(3);
+
+    for (let i = 0; i < count; i++) {
+      const btn = buttons.nth(i);
+      const text = (await btn.innerText()).trim();
+      expect(text.length).toBeGreaterThan(0);
+      const colors = await btn.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { color: s.color, backgroundColor: s.backgroundColor };
+      });
+      const same =
+        colors.color === colors.backgroundColor ||
+        (colors.color === 'rgb(255, 255, 255)' && colors.backgroundColor === 'rgba(0, 0, 0, 0)');
+      expect(same).toBe(false);
+    }
+
+    const layout = await page.evaluate(() => {
+      const side = document.querySelector('.gantt-sidebar');
+      const main = document.querySelector('[data-testid="gantt-main"]');
+      if (!side || !main) return null;
+      const sr = side.getBoundingClientRect();
+      const mr = main.getBoundingClientRect();
+      const gap = mr.left - sr.right;
+      const overlap =
+        Math.min(sr.right, mr.right) - Math.max(sr.left, mr.left);
+      return {
+        sideWidth: sr.width,
+        gap,
+        overlap,
+        gridCols: getComputedStyle(document.querySelector('.gantt-body')).gridTemplateColumns,
+      };
+    });
+    expect(layout).toBeTruthy();
+    expect(layout.sideWidth).toBeLessThanOrEqual(130);
+    expect(layout.overlap).toBeLessThanOrEqual(1);
+    expect(layout.gap).toBeGreaterThanOrEqual(-1);
+
+    await context.close();
+  });
+
+  test('手機左欄預設精簡；展開才見日期欄', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const firstRow = page.locator('.gantt-side-row').first();
+    await expect(firstRow.locator('.gantt-side-fields')).toBeHidden();
+    await expect(firstRow.locator('.gantt-side-expand')).toBeVisible();
+    await firstRow.locator('.gantt-side-expand').click();
+    await expect(firstRow).toHaveClass(/is-expanded/);
+    await expect(firstRow.locator('input[data-field="plannedStart"]')).toBeVisible();
+    await context.close();
+  });
+});

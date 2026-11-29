@@ -23,8 +23,18 @@
     .controls input, .controls button, .controls select {
       font-size: 0.85rem; padding: 0.35rem 0.55rem; border-radius: 6px; border: 1px solid #cbd5e1;
     }
-    .controls button { background: #0f766e; color: #fff; border-color: #0f766e; cursor: pointer; }
-    .controls button.secondary { background: #fff; color: #0f172a; }
+    .controls button {
+      background: #0f766e; color: #fff; border-color: #0f766e; cursor: pointer; font-weight: 600;
+    }
+  .controls button.secondary { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+    .controls button.secondary:hover { background: #f1f5f9; }
+    #gantt-mount .gantt-toolbar button,
+    #gantt-mount .gantt-toolbar select,
+    #gantt-mount .gantt-preview-panel button {
+      color: #0f172a;
+      background: #fff;
+      border: 1px solid #cbd5e1;
+    }
     #gantt-mount { min-height: 320px; }
     .note { margin-top: 0.75rem; font-size: 0.8rem; color: #64748b; }
   </style>
