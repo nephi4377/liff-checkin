@@ -437,9 +437,10 @@
       btn._bound = true;
       btn.onclick = function () {
         pendingSignAdjId = btn.getAttribute('data-adj-sign');
+        // 先顯示簽名板再量尺寸；隱藏時 getBoundingClientRect 為 0，畫布會變成空白
+        $('signModal').classList.remove('hidden');
         setupCanvas();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        $('signModal').classList.remove('hidden');
       };
     }
 

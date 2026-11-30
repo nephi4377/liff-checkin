@@ -47,6 +47,17 @@ test('簽名送出後強制重抓並清快取', () => {
   assert.match(signChunk, /loadData\(true\)/);
 });
 
+test('開簽名板先顯示再量畫布尺寸', () => {
+  const bindStart = html.indexOf('function bindAdjSignButton');
+  const bindEnd = html.indexOf('function showAdjSignLocally');
+  assert.ok(bindStart > 0 && bindEnd > bindStart);
+  const chunk = html.slice(bindStart, bindEnd);
+  const showAt = chunk.indexOf("signModal').classList.remove('hidden')");
+  const setupAt = chunk.indexOf('setupCanvas()');
+  assert.ok(showAt >= 0 && setupAt >= 0);
+  assert.ok(showAt < setupAt, 'must reveal signModal before setupCanvas');
+});
+
 test('SPEC 已改為客人頁顯示追加減', () => {
   assert.match(feSpec, /追加減.*顯示|顯示追加減/);
   assert.doesNotMatch(feSpec, /SHOW_CUSTOMER_ADJUSTMENTS = false/);
