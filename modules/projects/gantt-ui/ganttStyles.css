@@ -59,7 +59,8 @@
 }
 
 .gantt-root {
-  --gantt-row-h: 56px;
+  /* 第五輪：桌面預設列高須容下工種名＋天數＋日期／狀態，再由 JS 精準同步右側 */
+  --gantt-row-h: 72px;
   --gantt-sidebar-w: min(280px, 40vw);
   --gantt-day-w: 40px;
   --gantt-planned: #94a3b8;
@@ -208,6 +209,7 @@
   gap: 0.2rem;
   align-items: start;
   min-height: var(--gantt-row-h);
+  height: auto;
   padding: 0.4rem 0.55rem;
   border-bottom: 1px solid #f0eeeb;
   font-size: 0.75rem;
@@ -462,6 +464,8 @@
 .gantt-row {
   position: relative;
   height: var(--gantt-row-h);
+  min-height: var(--gantt-row-h);
+  box-sizing: border-box;
   border-bottom: 1px solid #f0eeeb;
 }
 
@@ -489,7 +493,7 @@
 .gantt-bar-planned,
 .gantt-bar-actual {
   position: absolute;
-  top: 12px;
+  top: 16px;
   height: 22px;
   border-radius: 8px;
   box-sizing: border-box;
@@ -541,7 +545,7 @@
 }
 
 .gantt-bar-actual {
-  top: 36px;
+  top: 42px;
   height: 10px;
   background: var(--gantt-actual);
   opacity: 0.85;

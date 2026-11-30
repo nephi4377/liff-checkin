@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { formatShortRange, renderGanttView } from '../ganttView.js';
+import { formatShortRange, renderGanttView, syncVerticalAlignment } from '../ganttView.js';
 import { getDemoSchedule, getDemoOverview, getDemoHolidays } from '../demoData.js';
 import { fromLegacySchedule, buildHolidaySet, computeTimelineRange } from '../../gantt-engine/src/index.js';
 
@@ -43,5 +43,25 @@ describe('renderGanttView 第四輪', () => {
     expect(root.querySelector('[data-testid="gantt-cascade-toggle"]')).toBeTruthy();
     expect(root.querySelector('[data-testid="gantt-date-range"]')?.textContent).toMatch(/\d+\/\d+/);
     expect(root.querySelector('.gantt-bar-label')).toBeTruthy();
+  });
+
+  it('syncVerticalAlignment 會寫入右側列高並回傳列數', () => {
+    const rows = fromLegacySchedule(getDemoSchedule());
+    const holidays = buildHolidaySet(getDemoHolidays());
+    renderGanttView(
+      root,
+      {
+        rows,
+        range: computeTimelineRange(rows, { padDays: 7 }),
+        holidays,
+        zoom: 'day',
+        cascadeMode: 'none',
+      },
+      {}
+    );
+    const result = syncVerticalAlignment(root);
+    expect(result.rowCount).toBe(rows.length);
+    const gantt = root.querySelector('.gantt-row');
+    expect(gantt?.style.height || gantt?.style.minHeight).toBeTruthy();
   });
 });
