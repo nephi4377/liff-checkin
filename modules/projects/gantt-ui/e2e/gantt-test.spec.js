@@ -469,7 +469,7 @@ test.describe('第三輪手機觸控（CDP）保留', () => {
     await context.close();
   });
 
-  test('固定列高時第二列左欄與時間列 top 誤差 ≤2px', async ({ browser }) => {
+  test('固定列高時每列左欄與時間列 top／height 誤差 ≤1px', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -477,6 +477,7 @@ test.describe('第三輪手機觸控（CDP）保留', () => {
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(200);
 
     const align = await page.evaluate(() => {
       const sides = [...document.querySelectorAll('.gantt-side-row')];
@@ -484,10 +485,23 @@ test.describe('第三輪手機觸控（CDP）保留', () => {
       if (sides.length < 2 || gantts.length < 2) {
         return { ok: false, reason: 'not-enough-rows' };
       }
-      const sideTop = sides[1].getBoundingClientRect().top;
-      const ganttTop = gantts[1].getBoundingClientRect().top;
-      const diff = Math.abs(sideTop - ganttTop);
-      return { ok: diff <= 2, diff, sideTop, ganttTop };
+      let maxTopDiff = 0;
+      let maxHeightDiff = 0;
+      const rows = sides.map((s, i) => {
+        const sr = s.getBoundingClientRect();
+        const gr = gantts[i].getBoundingClientRect();
+        const topDiff = Math.abs(sr.top - gr.top);
+        const heightDiff = Math.abs(sr.height - gr.height);
+        maxTopDiff = Math.max(maxTopDiff, topDiff);
+        maxHeightDiff = Math.max(maxHeightDiff, heightDiff);
+        return { i, topDiff, heightDiff };
+      });
+      return {
+        ok: maxTopDiff <= 1 && maxHeightDiff <= 1,
+        maxTopDiff,
+        maxHeightDiff,
+        rows,
+      };
     });
     expect(align.ok, JSON.stringify(align)).toBe(true);
 
@@ -621,5 +635,107 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await page.getByRole('button', { name: '連動後續' }).click();
     await expect(page.getByRole('button', { name: '連動後續' })).toHaveClass(/is-active/);
     await expect(page.getByRole('button', { name: '自由拖曳（可重疊）' })).not.toHaveClass(/is-active/);
+  });
+});
+
+/**
+ * 第五輪：左右列垂直精準對齊（桌面＋手機，含換行撐高）
+ * 判定：每列 getBoundingClientRect top／height 誤差 ≤1px
+ */
+async function measureRowAlignment(page) {
+  return page.evaluate(() => {
+    const sides = [...document.querySelectorAll('.gantt-side-row')];
+    const gantts = [...document.querySelectorAll('.gantt-row')];
+    const pad = document.querySelector('.gantt-sidebar-pad');
+    const timeline = document.querySelector('.gantt-timeline-header');
+    if (!sides.length || sides.length !== gantts.length) {
+      return { ok: false, reason: 'row-count-mismatch', sideCount: sides.length, ganttCount: gantts.length };
+    }
+    let maxTopDiff = 0;
+    let maxHeightDiff = 0;
+    const rows = sides.map((s, i) => {
+      const sr = s.getBoundingClientRect();
+      const gr = gantts[i].getBoundingClientRect();
+      const topDiff = Math.abs(sr.top - gr.top);
+      const heightDiff = Math.abs(sr.height - gr.height);
+      maxTopDiff = Math.max(maxTopDiff, topDiff);
+      maxHeightDiff = Math.max(maxHeightDiff, heightDiff);
+      return { i, topDiff, heightDiff, sideH: sr.height, ganttH: gr.height };
+    });
+    const headerDiff =
+      pad && timeline
+        ? Math.abs(pad.getBoundingClientRect().bottom - timeline.getBoundingClientRect().bottom)
+        : 0;
+    maxTopDiff = Math.max(maxTopDiff, headerDiff);
+    return {
+      ok: maxTopDiff <= 1 && maxHeightDiff <= 1,
+      maxTopDiff,
+      maxHeightDiff,
+      headerDiff,
+      rows,
+    };
+  });
+}
+
+test.describe('第五輪：左右列垂直對齊 ≤1px', () => {
+  test('桌面 1280×800：表頭＋每列 top／height ≤1px；換行撐高後仍對齊', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const base = await measureRowAlignment(page);
+    expect(base.ok, JSON.stringify(base)).toBe(true);
+
+    // 模擬展開／換行：撐高第一列，ResizeObserver 應再同步
+    await page.evaluate(() => {
+      const first = document.querySelector('.gantt-side-row .gantt-side-primary');
+      if (!first) return;
+      const extra = document.createElement('div');
+      extra.style.cssText = 'font-size:12px;line-height:1.35;margin-top:4px;color:#78716c';
+      extra.textContent = '（測試展開換行）額外說明讓這一列變高，右側色條列須跟著對齊';
+      first.appendChild(extra);
+    });
+    await page.waitForTimeout(250);
+
+    const after = await measureRowAlignment(page);
+    expect(after.ok, JSON.stringify(after)).toBe(true);
+    expect(after.rows[0].sideH).toBeGreaterThan(base.rows[0].sideH);
+
+    await context.close();
+  });
+
+  test('手機 390×844：每列 top／height ≤1px；換行撐高後仍對齊', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const base = await measureRowAlignment(page);
+    expect(base.ok, JSON.stringify(base)).toBe(true);
+
+    await page.evaluate(() => {
+      const first = document.querySelector('.gantt-side-row .gantt-side-primary');
+      if (!first) return;
+      const extra = document.createElement('div');
+      extra.style.cssText = 'font-size:11px;line-height:1.3;margin-top:4px;color:#78716c';
+      extra.textContent = '（測試展開）手機列變高仍須左右對齊';
+      first.appendChild(extra);
+    });
+    await page.waitForTimeout(250);
+
+    const after = await measureRowAlignment(page);
+    expect(after.ok, JSON.stringify(after)).toBe(true);
+    expect(after.rows[0].sideH).toBeGreaterThan(base.rows[0].sideH);
+
+    await context.close();
   });
 });

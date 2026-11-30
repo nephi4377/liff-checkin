@@ -248,6 +248,9 @@ export function renderGanttView(root, model, handlers = {}) {
   bindRootActions(root, handlers);
   bindStatusCycle(root, handlers);
   bindHorizontalScroll(root);
+  bindVerticalScrollSync(root);
+  bindRowAlignmentSync(root);
+  scheduleVerticalAlignmentSync(root);
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
@@ -335,6 +338,131 @@ function bindStatusCycle(root, handlers) {
   });
 }
 
+/**
+ * 左右列垂直對齊（第五輪）：左欄工種列 → 右側色條列高度；墊片對齊表頭；誤差目標 ≤1px。
+ * @param {HTMLElement} root
+ * @returns {{ ok: boolean, maxTopDiff: number, maxHeightDiff: number, rowCount: number }}
+ */
+export function syncVerticalAlignment(root) {
+  const scope = root?.querySelector?.('.gantt-root') || root;
+  if (!scope) {
+    return { ok: false, maxTopDiff: Infinity, maxHeightDiff: Infinity, rowCount: 0 };
+  }
+
+  const bar = scope.querySelector('[data-testid="gantt-hscroll"]');
+  const pad = scope.querySelector('.gantt-sidebar-pad');
+  const head = scope.querySelector('.gantt-sidebar-head');
+  const timeline = scope.querySelector('.gantt-timeline-header');
+  const sides = [...scope.querySelectorAll('.gantt-side-row')];
+  const gantts = [...scope.querySelectorAll('.gantt-row')];
+
+  // 1) 粗對齊：滑桿＋時間表頭 vs 左表頭＋墊片
+  if (pad && head) {
+    const hscrollH = bar && !bar.hidden ? bar.offsetHeight : 0;
+    const timelineH = timeline ? timeline.offsetHeight : 0;
+    const target = hscrollH + timelineH;
+    pad.style.height = `${Math.max(0, Math.round(target - head.offsetHeight))}px`;
+  }
+
+  // 2) 每列高度：右側跟左側實際高度（含換行／狀態膠囊撐高；保留次像素）
+  sides.forEach((side, i) => {
+    const gantt = gantts[i];
+    if (!gantt) return;
+    const h = Math.max(1, side.getBoundingClientRect().height || side.offsetHeight || 0);
+    gantt.style.height = `${h}px`;
+    gantt.style.minHeight = `${h}px`;
+  });
+
+  // 3) 微調墊片：讓第一列 top 對齊（消掉次像素／捲軸差）
+  if (pad && sides[0] && gantts[0]) {
+    const st = sides[0].getBoundingClientRect().top;
+    const gt = gantts[0].getBoundingClientRect().top;
+    const delta = gt - st;
+    if (Math.abs(delta) > 0.05) {
+      pad.style.height = `${Math.max(0, pad.offsetHeight + delta)}px`;
+    }
+  }
+
+  let maxTopDiff = 0;
+  let maxHeightDiff = 0;
+  const n = Math.min(sides.length, gantts.length);
+  for (let i = 0; i < n; i++) {
+    const sr = sides[i].getBoundingClientRect();
+    const gr = gantts[i].getBoundingClientRect();
+    maxTopDiff = Math.max(maxTopDiff, Math.abs(sr.top - gr.top));
+    maxHeightDiff = Math.max(maxHeightDiff, Math.abs(sr.height - gr.height));
+  }
+
+  // 表頭底緣（左：墊片底；右：時間表頭底）也納入
+  if (pad && timeline) {
+    const headerDiff = Math.abs(pad.getBoundingClientRect().bottom - timeline.getBoundingClientRect().bottom);
+    maxTopDiff = Math.max(maxTopDiff, headerDiff);
+  }
+
+  return {
+    ok: n > 0 && maxTopDiff <= 1 && maxHeightDiff <= 1,
+    maxTopDiff,
+    maxHeightDiff,
+    rowCount: n,
+  };
+}
+
+export function scheduleVerticalAlignmentSync(root) {
+  const scope = root?.querySelector?.('.gantt-root') || root;
+  if (!scope) return;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      syncVerticalAlignment(scope);
+    });
+  });
+}
+
+function bindRowAlignmentSync(root) {
+  const scope = root.querySelector('.gantt-root') || root;
+  const sidebar = scope.querySelector('.gantt-sidebar');
+  if (!sidebar || typeof ResizeObserver === 'undefined') return;
+  let scheduled = false;
+  let syncing = false;
+  const ro = new ResizeObserver(() => {
+    if (syncing || scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      syncing = true;
+      syncVerticalAlignment(scope);
+      syncing = false;
+    });
+  });
+  // 只盯工種列本體，避免改墊片高度時自我觸發迴圈
+  sidebar.querySelectorAll('.gantt-side-row').forEach((row) => ro.observe(row));
+  const head = scope.querySelector('.gantt-sidebar-head');
+  const hscroll = scope.querySelector('[data-testid="gantt-hscroll"]');
+  const timeline = scope.querySelector('.gantt-timeline-header');
+  if (head) ro.observe(head);
+  if (hscroll) ro.observe(hscroll);
+  if (timeline) ro.observe(timeline);
+}
+
+function bindVerticalScrollSync(root) {
+  const scope = root.querySelector('.gantt-root') || root;
+  const sidebar = scope.querySelector('.gantt-sidebar');
+  const main = scope.querySelector('.gantt-main');
+  if (!sidebar || !main) return;
+  let lock = false;
+  main.addEventListener('scroll', () => {
+    if (lock) return;
+    lock = true;
+    if (sidebar.scrollTop !== main.scrollTop) sidebar.scrollTop = main.scrollTop;
+    lock = false;
+  });
+  sidebar.addEventListener('scroll', () => {
+    if (lock) return;
+    lock = true;
+    if (main.scrollTop !== sidebar.scrollTop) main.scrollTop = sidebar.scrollTop;
+    lock = false;
+  });
+}
+
 function bindHorizontalScroll(root) {
   const main = root.querySelector('.gantt-main');
   const bar = root.querySelector('[data-testid="gantt-hscroll"]');
@@ -349,23 +477,11 @@ function bindHorizontalScroll(root) {
     return Math.max(0, main.scrollWidth - main.clientWidth);
   }
 
-  function syncSidebarPad() {
-    const pad = root.querySelector('.gantt-sidebar-pad');
-    const head = root.querySelector('.gantt-sidebar-head');
-    const timeline = root.querySelector('.gantt-timeline-header');
-    if (!pad || !head) return;
-    const hscrollH = bar.hidden ? 0 : bar.offsetHeight;
-    const timelineH = timeline ? timeline.offsetHeight : 0;
-    const target = hscrollH + timelineH;
-    const headH = head.offsetHeight;
-    pad.style.height = `${Math.max(0, Math.round(target - headH))}px`;
-  }
-
   function refreshBar() {
     const max = maxScroll();
     const show = max > 4;
     bar.hidden = !show;
-    syncSidebarPad();
+    syncVerticalAlignment(root);
     if (!show) return;
     range.max = String(max);
     range.step = String(Math.max(1, Math.round(max / 100)));
@@ -382,7 +498,14 @@ function bindHorizontalScroll(root) {
 
   main.addEventListener('scroll', () => {
     if (syncing) return;
-    refreshBar();
+    // 水平捲時只更新滑桿，垂直對齊交給 bindVerticalScrollSync
+    const max = maxScroll();
+    const show = max > 4;
+    bar.hidden = !show;
+    if (show && !syncing) {
+      range.max = String(max);
+      range.value = String(Math.min(max, main.scrollLeft));
+    }
   });
 
   range.addEventListener('input', setScrollFromRange);
