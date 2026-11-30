@@ -24,9 +24,6 @@ export default {
         const projectIdInput = ref('');
         const PROJECT_CONSOLE_LIFF_ID = '2007974938-7yKM9EqL';
 
-        /** 線上報價編輯：前端只開測案 999（與後端 project_allowed 一致） */
-        const QUOTE_EDITOR_ROLLOUT_PROJECT = '999';
-
         const openProjectConsole = () => {
             const projectId = projectIdInput.value.trim();
             if (!projectId || !/^\d+$/.test(projectId)) {
@@ -43,10 +40,7 @@ export default {
         const openQuoteEditor = () => {
             const projectId = projectIdInput.value.trim();
             if (!projectId || !/^\d+$/.test(projectId)) {
-                alert('請先在上方輸入案號（例：999）！');
-                return;
-            }
-            if (projectId !== QUOTE_EDITOR_ROLLOUT_PROJECT) {
+                alert('請先在上方輸入案號！');
                 return;
             }
             if (!props.userProfile?.userId) {
@@ -56,11 +50,33 @@ export default {
             window.location.hash = `#/quote-editor?project_no=${encodeURIComponent(projectId)}`;
         };
 
+        /** Batch 2A：任意數字案號＋權限≥2 即可開報價編輯（後端未設開關＝全案開放） */
         const quoteEditorCardVisible = computed(() => {
             const p = Number(props.currentUser?.permission || 0);
             if (p < 2) return false;
             const id = projectIdInput.value.trim();
-            return id === QUOTE_EDITOR_ROLLOUT_PROJECT;
+            return !!id && /^\d+$/.test(id);
+        });
+
+        /** 線上合約（簽約單）：Hub 入口；任意數字案號＋權限 ≥2（Batch2B 開放全案） */
+        const openEsignContract = () => {
+            const projectId = projectIdInput.value.trim();
+            if (!projectId || !/^\d+$/.test(projectId)) {
+                alert('請先在上方輸入案號！');
+                return;
+            }
+            if (!props.userProfile?.userId) {
+                alert('無法取得您的使用者資訊，請重新載入頁面。');
+                return;
+            }
+            window.location.hash = `#/esign-contract?project_no=${encodeURIComponent(projectId)}&tab=esignc`;
+        };
+
+        const esignContractCardVisible = computed(() => {
+            const p = Number(props.currentUser?.permission || 0);
+            if (p < 2) return false;
+            const id = projectIdInput.value.trim();
+            return !!id && /^\d+$/.test(id);
         });
 
         // [v426.0 SPA化] 統一所有內部連結為 hash 路由
@@ -80,6 +96,9 @@ export default {
         const accountingHubUrl = computed(() => '#/accounting');
         const shopOrdersUrl = computed(() => '#/shop/orders');
         const materialSelectionUrl = computed(() => '#/material-selection');
+        /** 派工單／派工清單：hash 路由 → 獨立頁 ?role=paigong（專用 LIFF；權限 ≥ 2 顯示，對齊寫入門檻） */
+        const employeeTodoUrl = computed(() => '#/employee-todo');
+        const canShowDispatchEntry = computed(() => Number(props.currentUser?.permission || 0) >= 2);
 
         /** 副本文字冒險：外部靜態站（非 iframe）；完整 URL 供開啟／複製 */
         const storyAdventurePublicUrl = 'https://info.tanxin.space/tools/story-adventure/';
@@ -454,11 +473,16 @@ export default {
         const scheduleLoadFailed = computed(() => !!props.scheduleError);
         const showScheduleRetry = computed(() => scheduleLoadFailed.value && !props.scheduleLoading);
 
+        /** 員工主檔已到（空陣列可能是尚未載入，不可當成「沒有排班制員工」） */
+        const shiftEmployeeRosterReady = computed(() => (props.allEmployees || []).length > 0);
+
         return {
             projectIdInput,
             openProjectConsole,
             openQuoteEditor,
             quoteEditorCardVisible,
+            openEsignContract,
+            esignContractCardVisible,
             addSiteUrl,
             approvalDashboardUrl,
             leaveRequestUrl,
@@ -471,6 +495,8 @@ export default {
             employeeEditorUrl,
             reportUrl,
             materialSelectionUrl,
+            employeeTodoUrl,
+            canShowDispatchEntry,
             layoutPlannerUrl,
             floorplanStraightenerUrl,
             budgetWebUrl,
@@ -499,6 +525,7 @@ export default {
             hasAnyScheduleData,
             scheduleLoadFailed,
             showScheduleRetry,
+            shiftEmployeeRosterReady,
         };
     },
     template: `
@@ -563,6 +590,7 @@ export default {
                             </div>
                         </div>
                     </div>
+                    <div v-else-if="!shiftEmployeeRosterReady || scheduleLoadFailed" class="text-xs text-gray-500 py-1">員工名單暫時還沒讀到，請稍後再試。</div>
                     <div v-else class="text-xs text-gray-500 py-1">目前沒有排班制員工資料。</div>
                     <div v-if="day.standardAnomalies.length > 0" class="mt-2 pt-2 border-t border-dashed border-gray-100">
                         <div class="text-[10px] text-gray-500 font-semibold mb-1">標準制員工 · 異動</div>
@@ -676,6 +704,16 @@ export default {
                     </div>
                 </a>
 
+                <!-- 3a. 派工單／派工清單（獨立頁＋專用 LIFF；權限 ≥ 2，對齊 employee-todo 寫入） -->
+                <a v-if="canShowDispatchEntry" :href="employeeTodoUrl" data-testid="hub-dispatch-entry"
+                    class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-orange-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center text-xl">📌</div>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-base font-bold text-gray-800 leading-tight">派工單／派工清單</h2>
+                        <p class="text-xs text-gray-500 mt-1 leading-snug">開啟派工清單（派工視圖）；獨立網址與 LINE 登入不變。</p>
+                    </div>
+                </a>
+
                 <!-- 3b. 選材（專案／設計線；非會計） -->
                 <a v-if="currentUser && currentUser.permission >= 2" :href="materialSelectionUrl"
                     class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-sky-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
@@ -722,7 +760,16 @@ export default {
                         <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">📋</div>
                         <div class="min-w-0 flex-1">
                             <h2 class="text-base font-bold text-gray-800 leading-tight">報價編輯</h2>
-                            <p class="text-xs text-gray-500 mt-1 leading-snug">依案號編輯線上報價單（Hub 同分頁；目前開放測試案 999）。</p>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">依上方案號編輯線上報價單（Hub 同分頁；全案號開放）。</p>
+                        </div>
+                    </a>
+                    <a v-if="esignContractCardVisible" href="#" data-testid="hub-esign-contract-entry"
+                        @click.prevent="openEsignContract"
+                        class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-amber-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                        <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-xl">✍️</div>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-base font-bold text-gray-800 leading-tight">線上合約</h2>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">依上方案號開簽約單（狀態、付款表、複製連結、重發）；會計分頁仍可用。</p>
                         </div>
                     </a>
                 </div>
