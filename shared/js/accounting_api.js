@@ -2082,7 +2082,8 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || '',
         payment_schedule: payload.payment_schedule,
         case_fields: payload.case_fields || {},
-        customer_line_user_id: payload.customer_line_user_id || ''
+        customer_line_user_id: payload.customer_line_user_id || '',
+        reset_sent: payload.reset_sent || ''
       }));
     },
     /** 線上報價 QUOTE-EDITOR-3 — project-console */

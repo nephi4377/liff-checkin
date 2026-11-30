@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.11.30.1';
+import Dashboard from './Dashboard.js?v=26.11.30.2';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -339,6 +339,13 @@ const App = {
             // 【您的要求】新增報價單工具整合路由
             '#/budget-web': { name: 'iframe', src: 'tools/BudgetWeb_Standalone.html', title: '報價單解析器' },
             '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-hub-auth-1', title: '線上報價編輯' },
+            /** Batch2B：Hub 簽約單入口 → 既有會計「線上合約」分頁（帶案號＋tab） */
+            '#/esign-contract': {
+                name: 'iframe',
+                src: 'modules/accounting/index.html',
+                title: '線上合約',
+                params: '&route=designer-customer-finance.html'
+            },
             '#/budget-audit': { name: 'iframe', src: 'tools/BudgetAuditor_Standalone_V2.html', title: '案場驗收表' },
             '#/accounting-ingest': { name: 'iframe', src: 'modules/accounting/index.html', title: '收支登錄', params: '&route=accounting_ingest.html' },
             '#/accounting': { name: 'iframe', src: 'modules/accounting/index.html', title: '會計系統' },

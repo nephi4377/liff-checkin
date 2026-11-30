@@ -63,6 +63,27 @@ export default {
             return id === QUOTE_EDITOR_ROLLOUT_PROJECT;
         });
 
+        /** 線上合約（簽約單）：Hub 入口；任意數字案號＋權限 ≥2（Batch2B 開放全案） */
+        const openEsignContract = () => {
+            const projectId = projectIdInput.value.trim();
+            if (!projectId || !/^\d+$/.test(projectId)) {
+                alert('請先在上方輸入案號！');
+                return;
+            }
+            if (!props.userProfile?.userId) {
+                alert('無法取得您的使用者資訊，請重新載入頁面。');
+                return;
+            }
+            window.location.hash = `#/esign-contract?project_no=${encodeURIComponent(projectId)}&tab=esignc`;
+        };
+
+        const esignContractCardVisible = computed(() => {
+            const p = Number(props.currentUser?.permission || 0);
+            if (p < 2) return false;
+            const id = projectIdInput.value.trim();
+            return !!id && /^\d+$/.test(id);
+        });
+
         // [v426.0 SPA化] 統一所有內部連結為 hash 路由
         const addSiteUrl = computed(() => `#/new-site`);
         const approvalDashboardUrl = computed(() => `#/approval-dashboard`);
@@ -465,6 +486,8 @@ export default {
             openProjectConsole,
             openQuoteEditor,
             quoteEditorCardVisible,
+            openEsignContract,
+            esignContractCardVisible,
             addSiteUrl,
             approvalDashboardUrl,
             leaveRequestUrl,
@@ -743,6 +766,15 @@ export default {
                         <div class="min-w-0 flex-1">
                             <h2 class="text-base font-bold text-gray-800 leading-tight">報價編輯</h2>
                             <p class="text-xs text-gray-500 mt-1 leading-snug">依案號編輯線上報價單（Hub 同分頁；目前開放測試案 999）。</p>
+                        </div>
+                    </a>
+                    <a v-if="esignContractCardVisible" href="#" data-testid="hub-esign-contract-entry"
+                        @click.prevent="openEsignContract"
+                        class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-amber-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                        <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-xl">✍️</div>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-base font-bold text-gray-800 leading-tight">線上合約</h2>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">依上方案號開簽約單（狀態、付款表、複製連結、重發）；會計分頁仍可用。</p>
                         </div>
                     </a>
                 </div>
