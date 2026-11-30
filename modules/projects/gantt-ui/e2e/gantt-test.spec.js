@@ -670,9 +670,10 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
     const paintPred = page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select');
     await paintPred.selectOption(woodId);
 
-    const cleanId = await page.locator('.gantt-side-row').nth(6).getAttribute('data-row-id');
+    // 清潔在系統櫃之後（index 7；階段4示範排程多了系統櫃）
+    const cleanId = await page.locator('.gantt-side-row').nth(7).getAttribute('data-row-id');
     const paintId = await page.locator('.gantt-side-row').nth(5).getAttribute('data-row-id');
-    await page.locator('.gantt-side-row').nth(6).getByTestId('gantt-pred-select').selectOption(paintId);
+    await page.locator('.gantt-side-row').nth(7).getByTestId('gantt-pred-select').selectOption(paintId);
 
     const paintRangeBefore = await page
       .locator('.gantt-side-row')
@@ -759,6 +760,23 @@ async function measureRowAlignment(page) {
     };
   });
 }
+
+test.describe('階段4：叫料／進場前提醒', () => {
+  test('示範頁顯示提醒清單；複製草稿只改狀態文案', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-reminder-panel')).toBeVisible();
+    await expect(page.getByTestId('gantt-reminder-item').first()).toBeVisible();
+    await expect(page.getByTestId('gantt-reminder-panel')).toContainText('木作叫料');
+    await expect(page.getByTestId('gantt-reminder-panel')).toContainText('系統櫃');
+    await expect(page.getByTestId('gantt-reminder-panel')).toContainText('盧師傅組裝');
+    await expect(page.getByTestId('gantt-reminder-panel')).toContainText('不自動發 LINE');
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByTestId('gantt-reminder-copy').first().click();
+    await expect(page.getByTestId('gantt-status')).toContainText(/複製|剪貼簿|失敗/);
+  });
+});
 
 test.describe('階段3：撞期／假日／依師傅檢視', () => {
   test('示範頁：木作列紅框並寫出撞哪案；週末＋假日；避開假日預設關', async ({ page }) => {

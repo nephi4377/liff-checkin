@@ -53,11 +53,11 @@
        以便後續的模組腳本 (main.js) 可以透過 window.API_BASE_URL 存取。 -->
   <script>
     var API_BASE_URL = 'https://script.google.com/macros/s/AKfycbwbEVAfoO9eRzcUSfESIwih1Poub657h_9jz5UcqTXbxsDQOZ3mjLm1nHZfn_WM2K8/exec';
-    var FRONTEND_VERSION = 'v26.12.01.5'; // 甘特階段3：撞期紅框／避開假日選項／CI e2e
+    var FRONTEND_VERSION = 'v26.12.01.6'; // 甘特階段4：叫料／進場前提醒（唯讀＋複製草稿）
   </script>
   <!-- [v2026.02.28 核心修正] 更新版本號以強制瀏覽器下載最新的 JavaScript 檔案。
        這可以解決因瀏覽器快取舊版 api.js，導致輪詢任務狀態時發送錯誤 POST 請求的問題。 -->
-  <script type="module" src="./js/main.js?v=26.12.01.5"></script>
+  <script type="module" src="./js/main.js?v=26.12.01.6"></script>
 </head>
 
 <body>

@@ -2,6 +2,7 @@
  * 甘特測試版控制器：串 engine + view + interaction；存檔／讀取防呆。
  * 階段 2：FS 前置依賴連動＋多步 Undo/Redo。
  * 階段 3：跨案撞期提示、假日底色名稱、依師傅看全部（只讀）。
+ * 階段 4：叫料／進場前提醒（唯讀清單＋複製草稿；不發 LINE、不寫入）。
  */
 
 import {
@@ -28,6 +29,9 @@ import {
   assigneeGroupHeaders,
   applyAvoidHolidaysToRow,
   applyAvoidHolidaysToPreview,
+  buildMaterialReminders,
+  formatReminderDraft,
+  formatReminderListDraft,
 } from '../gantt-engine/src/index.js';
 import { renderGanttView, renderPreviewPanel, scrollMainToToday } from './ganttView.js';
 import { attachGanttInteractions } from './ganttInteraction.js';
@@ -212,7 +216,66 @@ export function createGanttController(mountEl, options = {}) {
       projectEndWarning: warn.exceeded
         ? `警告：最晚預排 ${warn.latestEnd} 已超過預計完工日 ${warn.projectEnd}（只提醒，不自動改）`
         : null,
+      materialReminders:
+        state.viewMode === 'project' && !state.loadFailed
+          ? buildMaterialReminders(state.rows, state.holidays)
+          : [],
     };
+  }
+
+  function projectLabel() {
+    return (
+      state.overview['案場名稱'] ||
+      state.overview.siteName ||
+      (state.projectId ? `案 ${state.projectId}` : '本案')
+    );
+  }
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || '');
+    if (!value) return false;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch (_) {
+      /* fall through */
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function copyReminderDraft(reminderId) {
+    const items = buildMaterialReminders(state.rows, state.holidays);
+    const opts = { projectName: projectLabel() };
+    let text = '';
+    if (!reminderId || reminderId === '__all__') {
+      text = formatReminderListDraft(items, opts);
+    } else {
+      const hit = items.find((x) => x.id === reminderId);
+      text = hit ? formatReminderDraft(hit, opts) : formatReminderListDraft(items, opts);
+    }
+    const ok = await copyTextToClipboard(text);
+    state.cycleMessage = '';
+    state.statusText = ok
+      ? '已複製提醒草稿（不會自動發 LINE）'
+      : '複製失敗，請手動選取文字';
+    state.statusKind = ok ? 'ok' : 'error';
+    // Codex P2：複製唯讀草稿不可沖掉拖拉 pendingPreview（套用／取消）
+    paint({ restorePreview: true });
   }
 
   function restorePendingPreviewIfAny() {
@@ -471,6 +534,11 @@ export function createGanttController(mountEl, options = {}) {
     }
     if (action === 'scroll-today') {
       scrollMainToToday(mountEl);
+      return;
+    }
+    if (action === 'copy-reminder-draft') {
+      // 只複製文字；不寫入、不發 LINE；依師傅檢視也可複製
+      await copyReminderDraft(value);
       return;
     }
     if (action === 'view-mode') {
@@ -881,6 +949,13 @@ export function createGanttController(mountEl, options = {}) {
     canUndo: () => snapshots.canUndo(),
     canRedo: () => snapshots.canRedo(),
     isDepCascadeEnabled: () => state.depCascadeEnabled,
+    getMaterialRemindersForTest: () => buildMaterialReminders(state.rows, state.holidays),
+    async copyReminderDraftForTest(id) {
+      await copyReminderDraft(id);
+    },
+    async setViewModeForTest(mode) {
+      await handleAction('view-mode', mode === 'assignee' ? 'assignee' : 'project');
+    },
     async simulateSaveFailure() {
       state.statusText = '儲存中…';
       paint();
