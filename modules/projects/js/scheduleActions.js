@@ -11,6 +11,11 @@
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
+import {
+    humanizeSaveFailure,
+    isBrowserOffline,
+    normalizeTaskDateRange,
+} from './consoleLoadHelpers.js';
 
 /** 緊急關閉時零成本短路，不載入甘特模組 */
 function isGanttConsoleEntryOnQuick() {
@@ -389,8 +394,14 @@ function renderTaskCard(task, index) {
             const endDateInput = card.querySelector('input[data-field="預計完成日"]');
             if (selectedDates.length >= 1) {
                 // [核心修正] 使用 flatpickr 內建的格式化工具，確保輸出與設定一致
-                startDateInput.value = flatpickr.formatDate(selectedDates[0], "Y-m-d");
-                endDateInput.value = flatpickr.formatDate(selectedDates[selectedDates.length - 1], "Y-m-d");
+                const startStr = flatpickr.formatDate(selectedDates[0], "Y-m-d");
+                const endStr = flatpickr.formatDate(selectedDates[selectedDates.length - 1], "Y-m-d");
+                const normalized = normalizeTaskDateRange(startStr, endStr);
+                startDateInput.value = normalized.start;
+                endDateInput.value = normalized.end;
+                if (normalized.adjusted) {
+                    showGlobalNotification(normalized.message, 4000, 'info');
+                }
                 updateTaskPhaseByDate(card, selectedDates[0]);
             }
             enableSaveButton();
@@ -424,9 +435,20 @@ export function enableSaveButton() {
 
 /** 處理儲存排程 */
 export function handleSaveSchedule() {
+    if (isBrowserOffline()) {
+        showGlobalNotification(humanizeSaveFailure('', { offline: true }), 8000, 'error');
+        const offlineBtn = document.getElementById('save-schedule-btn');
+        if (offlineBtn) {
+            offlineBtn.classList.remove('hidden');
+            offlineBtn.disabled = false;
+            offlineBtn.textContent = '重試儲存';
+        }
+        return;
+    }
 
     const projectId = state.projectId; // [核心修正] 統一從全域 state 讀取 projectId
     const cards = Array.from(document.querySelectorAll('.task-card')); // [核心修正] 先取得所有卡片元素
+    let dateAdjustedCount = 0;
     const scheduleData = cards.map(card => {
         if (card.style.display === 'none') return null; // 忽略已刪除的卡片
         const task = {};
@@ -436,12 +458,31 @@ export function handleSaveSchedule() {
                 task[input.dataset.field] = input.value;
             }
         });
+        // 日期防呆：結束日不得早於開始日（同步 hidden 欄位）
+        const dateNorm = normalizeTaskDateRange(task['預計開始日'], task['預計完成日']);
+        if (dateNorm.adjusted) {
+            task['預計開始日'] = dateNorm.start;
+            task['預計完成日'] = dateNorm.end;
+            const startInput = card.querySelector('input[data-field="預計開始日"]');
+            const endInput = card.querySelector('input[data-field="預計完成日"]');
+            if (startInput) startInput.value = dateNorm.start;
+            if (endInput) endInput.value = dateNorm.end;
+            dateAdjustedCount += 1;
+        }
         // [核心修正] 為每一筆任務資料填上案號
         task['案號'] = projectId;
         const phaseTag = card.querySelector('.phase-tag');
         if (phaseTag) task['階段'] = phaseTag.textContent;
         return task;
     }).filter(Boolean);
+
+    if (dateAdjustedCount > 0) {
+        showGlobalNotification(
+            `有 ${dateAdjustedCount} 筆任務結束日早於開始日，已自動改成與開始日同一天。`,
+            5000,
+            'info'
+        );
+    }
 
     // [核心修正] 在儲存前，重新判斷所有「未分類」任務的階段
     // 1. 先建立一份所有任務的參考副本
@@ -511,12 +552,25 @@ export function handleSaveSchedule() {
                 if (btn) btn.classList.add('hidden'); // 儲存成功後隱藏按鈕
                 if (window.refreshProjectData) window.refreshProjectData(false); // [v292.0][v540.0 修正] 呼叫全域刷新函式，不顯示通知
             } else {
-                showGlobalNotification(`儲存失敗：${result.message || '未知錯誤'}`, 8000, 'error');
+                const offline = isBrowserOffline();
+                showGlobalNotification(
+                    humanizeSaveFailure(result.message || result.error || '未知錯誤', { offline }),
+                    8000,
+                    'error'
+                );
+                if (btn) btn.textContent = '重試儲存';
             }
         })
-        .catch(error => showGlobalNotification(`請求失敗：${error.message}`, 8000, 'error'))
+        .catch(error => {
+            const offline = isBrowserOffline();
+            showGlobalNotification(humanizeSaveFailure(error.message, { offline }), 8000, 'error');
+            if (btn) btn.textContent = '重試儲存';
+        })
         .finally(() => {
-            if (btn) { btn.disabled = false; btn.textContent = '儲存排程變更'; } // 無論成功失敗都恢復按鈕
+            if (btn) {
+                btn.disabled = false;
+                if (btn.textContent !== '重試儲存') btn.textContent = '儲存排程變更';
+            }
         });
 }
 
