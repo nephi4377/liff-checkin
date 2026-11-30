@@ -12,9 +12,11 @@ import { logToPage, showGlobalNotification } from '/shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
 import {
+    detectScheduleLoadFailure,
     humanizeSaveFailure,
     isBrowserOffline,
     normalizeTaskDateRange,
+    shouldOfferScheduleTemplates,
 } from './consoleLoadHelpers.js';
 
 /** 緊急關閉時零成本短路，不載入甘特模組 */
@@ -89,6 +91,8 @@ async function maybeRenderGanttNew(overview, schedule) {
                         payload: { id: projectId, userId: state.currentUserId },
                     });
                     if (!fresh.success || !fresh.data) return null;
+                    // 他案排程讀失敗：靜默略過，勿把空列當「沒排程」
+                    if (detectScheduleLoadFailure(fresh.data).failed) return null;
                     return {
                         schedule: Array.isArray(fresh.data.schedule) ? fresh.data.schedule : [],
                         overview: fresh.data.overview || {},
@@ -112,10 +116,18 @@ async function maybeRenderGanttNew(overview, schedule) {
                             error: fresh.message || fresh.error || '後端未回傳案件資料',
                         };
                     } else {
-                        refetch = {
-                            ok: true,
-                            schedule: Array.isArray(fresh.data.schedule) ? fresh.data.schedule : [],
-                        };
+                        const schFail = detectScheduleLoadFailure(fresh.data);
+                        if (schFail.failed) {
+                            refetch = {
+                                ok: false,
+                                error: schFail.message || '讀取排程失敗，請稍後再試',
+                            };
+                        } else {
+                            refetch = {
+                                ok: true,
+                                schedule: Array.isArray(fresh.data.schedule) ? fresh.data.schedule : [],
+                            };
+                        }
                     }
                 } catch (err) {
                     refetch = { ok: false, error: err.message || String(err) };
@@ -191,8 +203,47 @@ export async function renderSchedulePage(overview, schedule) {
         return;
     }
 
+    // 排程讀失敗：絕不可出現匯入範本；白話說明＋再試一次
+    if (
+        state.scheduleLoadFailed &&
+        schedule.length === 0 &&
+        state.projectId &&
+        state.projectId !== '0'
+    ) {
+        const msg =
+            state.scheduleLoadErrorMessage ||
+            '讀取排程失敗，請稍後再試。此時不能套用範本、也不能存空排程。';
+        container.innerHTML = `
+          <div class="card schedule-load-error mb-4" data-testid="schedule-load-error" style="padding:1rem 1.1rem;border:1px solid #c62828;background:#ffebee;color:#b71c1c">
+            <p style="margin:0 0 0.5rem;font-weight:600;font-size:1rem">讀取排程失敗，不是沒有排程</p>
+            <p class="muted" style="margin:0 0 0.85rem;font-size:0.9rem;line-height:1.45;color:#6d4c41;white-space:pre-wrap">${escapeHtml_(msg)}</p>
+            <button type="button" id="schedule-load-retry" class="btn btn-primary" style="width:100%;min-height:44px">再試一次</button>
+          </div>`;
+        const retryBtn = container.querySelector('#schedule-load-retry');
+        if (retryBtn) {
+            retryBtn.addEventListener('click', () => {
+                retryBtn.disabled = true;
+                retryBtn.textContent = '重試中…';
+                Promise.resolve()
+                    .then(() => (window.refreshProjectData ? window.refreshProjectData(false) : null))
+                    .finally(() => {
+                        if (document.body.contains(retryBtn)) {
+                            retryBtn.disabled = false;
+                            retryBtn.textContent = '再試一次';
+                        }
+                    });
+            });
+        }
+        return;
+    }
+
     // 尚無任務：於「工程排程」提供範本入口（不再放在頂列／案場卡）
-    if (schedule.length === 0 && state.projectId && state.projectId !== '0') {
+    if (
+        schedule.length === 0 &&
+        state.projectId &&
+        state.projectId !== '0' &&
+        shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed })
+    ) {
         container.innerHTML = `
           <div class="card schedule-empty-state mb-4" style="padding:1rem 1.1rem">
             <p class="muted" style="margin:0 0 0.85rem;font-size:0.9rem;line-height:1.45">
@@ -427,14 +478,34 @@ function renderTaskCard(task, index) {
     return card;
 }
 
-/** 啟用儲存按鈕 */
+/** 標記未存編輯並顯示儲存鈕；讀失敗仍記 dirty（只擋真正存檔，避免重試誤蓋） */
 export function enableSaveButton() {
+    state.scheduleHasUnsavedEdits = true;
     const btn = document.getElementById('save-schedule-btn');
-    if (btn) btn.classList.remove('hidden');
+    if (btn) {
+        btn.classList.remove('hidden');
+        btn.disabled = false;
+        btn.textContent = state.scheduleLoadFailed ? '請先再試一次再存' : '儲存排程變更';
+    }
+    if (state.scheduleLoadFailed) {
+        showGlobalNotification('讀取排程失敗時不能存檔，以免蓋掉舊資料。請先按「再試一次」。', 6000, 'error');
+    }
+}
+
+function escapeHtml_(s) {
+    return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 }
 
 /** 處理儲存排程 */
 export function handleSaveSchedule() {
+    if (state.scheduleLoadFailed) {
+        showGlobalNotification('讀取排程失敗時不能存檔，以免蓋掉舊資料。請先按「再試一次」。', 8000, 'error');
+        return;
+    }
     if (isBrowserOffline()) {
         showGlobalNotification(humanizeSaveFailure('', { offline: true }), 8000, 'error');
         const offlineBtn = document.getElementById('save-schedule-btn');
@@ -549,6 +620,7 @@ export function handleSaveSchedule() {
         .then(result => {
             if (result.success) {
                 showGlobalNotification(result.message || '排程已成功儲存！正在刷新畫面...', 3000, 'success');
+                state.scheduleHasUnsavedEdits = false;
                 if (btn) btn.classList.add('hidden'); // 儲存成功後隱藏按鈕
                 if (window.refreshProjectData) window.refreshProjectData(false); // [v292.0][v540.0 修正] 呼叫全域刷新函式，不顯示通知
             } else {
@@ -575,6 +647,13 @@ export function handleSaveSchedule() {
 }
 
 export function showStartDatePicker(templateType, anchorElement) {
+    if (
+        state.scheduleLoadFailed ||
+        !shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed })
+    ) {
+        showGlobalNotification('讀取排程失敗時不能套用範本，以免蓋掉舊排程。請先按「再試一次」。', 6000, 'error');
+        return;
+    }
     // [核心修正] 不再建立隱藏的 div，而是直接使用傳入的按鈕元素作為定位錨點。
     // 如果沒有提供錨點，則預設使用 header 作為備用。
     const anchor = anchorElement || document.querySelector('header');
@@ -601,6 +680,14 @@ export function showStartDatePicker(templateType, anchorElement) {
 
 /** 處理匯入範本 */
 export function handleImportTemplate(templateType, startDate) {
+    if (
+        state.scheduleLoadFailed ||
+        !shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed })
+    ) {
+        showGlobalNotification('讀取排程失敗時不能套用範本，以免蓋掉舊排程。請先按「再試一次」。', 6000, 'error');
+        logToPage('❌ 排程讀取失敗，已阻擋範本匯入。');
+        return;
+    }
     // [架構重構 v10.0] 雙重防護：在發送請求前的最後一刻，再次檢查排程是否存在。
     // 這是防止因快取延遲而導致重複操作的最終防線。
     if (state.currentScheduleData && state.currentScheduleData.length > 0) {

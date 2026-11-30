@@ -8,6 +8,7 @@
 */ // [v602.0 重構] 引入統一設定檔
 import { CONFIG } from '/shared/js/config.js';
 import { state } from './state.js';
+import { interpretHubFailure } from './consoleLoadHelpers.js';
 
 // [v520.0 修正] 修正導入路徑，直接從根目錄的 api.js 引入，避免循環依賴。
 // [v555.0 重構] 移除對外部 api.js 的依賴，將 postTask 邏輯內化，解決 API_BASE_URL 為 undefined 的問題。
@@ -92,7 +93,13 @@ export async function request({ action, payload = {} }) {
             if (result.error) {
                 throw new Error(result.error);
             }
-            // 後端 doGet 失敗回 { success:false, message }，不可當成成功
+            // 後端 doGet／Hub 失敗回 { success:false, code?, message } 或巢狀 {ok:false}
+            const hubFail = interpretHubFailure(result);
+            if (hubFail) {
+                const err = new Error(hubFail.message || '後端回傳失敗');
+                if (hubFail.code) err.code = hubFail.code;
+                throw err;
+            }
             if (result.success === false) {
                 throw new Error(result.message || result.error || '後端回傳失敗');
             }

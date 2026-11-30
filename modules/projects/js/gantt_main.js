@@ -10,6 +10,10 @@ import { request as apiRequest } from './projectApi.js';
 import { logToPage, showGlobalNotification, saveCache, loadCache } from '../../shared/js/utils.js';
 import * as GanttScheduleLogic from './gantt_schedule_logic.js';
 import { state } from './state.js'; // 檔案位於同一層
+import {
+    detectScheduleLoadFailure,
+    shouldOfferScheduleTemplates,
+} from './consoleLoadHelpers.js';
 
 /**
  * 處理從後端 API 成功獲取資料後的核心回呼函式。
@@ -31,7 +35,17 @@ function handleDataResponse(data) {
     state.currentScheduleData = data.schedule || [];
     state.currentUserName = data.userName || `使用者 (${state.currentUserId.slice(-6)})`;
     state.currentUserName = data.userName || `使用者 (${state.currentUserId.slice(-6)})`; // 確保 userName 也被更新
-    state.templateTasks = data.templates || [];
+
+    const scheduleFail = detectScheduleLoadFailure(data);
+    if (scheduleFail.failed) {
+        state.scheduleLoadFailed = true;
+        state.scheduleLoadErrorMessage = scheduleFail.message;
+        state.templateTasks = [];
+    } else {
+        state.scheduleLoadFailed = false;
+        state.scheduleLoadErrorMessage = '';
+        state.templateTasks = data.templates || [];
+    }
 
     // 更新頁面標題
     const projectTitleEl = document.getElementById('project-title');
@@ -39,9 +53,13 @@ function handleDataResponse(data) {
         projectTitleEl.textContent = '甘特圖排程: ' + (state.overview.siteName || state.overview['案場名稱']);
     }
 
-    // 業務邏輯：如果這是一個沒有任何排程的既有專案，則顯示「套用範本」的按鈕
+    // 業務邏輯：真的尚無排程才顯示「套用範本」；讀失敗絕不顯示
     const actionsContainer = document.getElementById('actions-container');
-    if (state.currentScheduleData.length === 0 && state.projectId !== '0') {
+    const canOfferTemplate =
+        state.currentScheduleData.length === 0 &&
+        state.projectId !== '0' &&
+        shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed });
+    if (canOfferTemplate) {
         if (actionsContainer) {
             actionsContainer.style.display = 'flex';
             // [優化] 使用事件代理，避免重複綁定
@@ -54,13 +72,23 @@ function handleDataResponse(data) {
             }
         }
     } else if (actionsContainer) {
-        // 如果已有排程，則確保按鈕是隱藏的。
+        // 如果已有排程或讀失敗，則確保按鈕是隱藏的。
         actionsContainer.style.display = 'none';
     }
 
-    // 儲存快取
-    saveCache(state.cacheKey, { overview: state.overview, schedule: state.currentScheduleData, userName: state.currentUserName, templateTasks: state.templateTasks });
-    logToPage(`✅ 資料已儲存至快取 (${state.cacheKey})。`);
+    if (scheduleFail.failed) {
+        showGlobalNotification(
+            scheduleFail.message || '讀取排程失敗，請稍後再試',
+            8000,
+            'error'
+        );
+        logToPage(`⚠️ 排程讀取失敗，已隱藏範本入口：${scheduleFail.message}`, 'error');
+        // 失敗不寫「成功空白」進快取
+    } else {
+        // 儲存快取
+        saveCache(state.cacheKey, { overview: state.overview, schedule: state.currentScheduleData, userName: state.currentUserName, templateTasks: state.templateTasks });
+        logToPage(`✅ 資料已儲存至快取 (${state.cacheKey})。`);
+    }
 
     // 渲染甘特圖
     GanttScheduleLogic.renderGanttSchedulePage(state.overview, state.currentScheduleData);

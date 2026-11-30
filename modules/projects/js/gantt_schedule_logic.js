@@ -11,6 +11,7 @@ import { logToPage } from '../../shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v563.0 修正] 統一使用新的 projectApi 模組
 import { showGlobalNotification } from '../../shared/js/utils.js';
+import { shouldOfferScheduleTemplates } from './consoleLoadHelpers.js';
 
 /**
  * 渲染整個甘特圖排程頁面。
@@ -22,6 +23,17 @@ export function renderGanttSchedulePage(overview, schedule) {
   if (!ganttWrapper) return;
 
   ganttWrapper.innerHTML = ''; // 清空舊內容
+
+  if (state.scheduleLoadFailed) {
+    const msg = state.scheduleLoadErrorMessage || '讀取排程失敗，請稍後再試';
+    ganttWrapper.innerHTML = `
+            <div class="text-center p-8 bg-red-50 rounded-lg border border-red-200" data-testid="gantt-legacy-load-error">
+                <h3 class="text-lg font-semibold text-red-700">讀取排程失敗，不是沒有排程</h3>
+                <p class="text-red-600 mt-2" style="white-space:pre-wrap">${String(msg).replace(/</g, '&lt;')}</p>
+                <p class="text-gray-500 mt-2">此時不能套用範本、也不能存空排程。請稍後再試。</p>
+            </div>`;
+    return;
+  }
 
   if (!schedule || schedule.length === 0 || !overview || !overview['專案起始日'] || !overview['預計完工日']) {
     ganttWrapper.innerHTML = `
@@ -249,8 +261,9 @@ function updateTaskData(taskId, changes) {
     // 此函式在新的表格化甘特圖中暫時不需要，因為我們移除了拖曳互動
 }
 
-/** 啟用儲存按鈕 */
+/** 啟用儲存按鈕（獨立甘特頁）；同樣先記 dirty */
 export function enableSaveButton() {
+    state.scheduleHasUnsavedEdits = true;
     const btn = document.getElementById('save-schedule-btn');
     if (btn) btn.classList.remove('hidden');
 }
@@ -347,6 +360,13 @@ export function handleAddTask() {
  * @param {HTMLElement} anchorElement - 觸發此函式的按鈕元素。
  */
 export function showStartDatePicker(templateType, anchorElement) {
+    if (
+        state.scheduleLoadFailed ||
+        !shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed })
+    ) {
+        showGlobalNotification('讀取排程失敗時不能套用範本，以免蓋掉舊排程。', 6000, 'error');
+        return;
+    }
     const anchor = anchorElement || document.querySelector('header');
 
     const fp = flatpickr(anchor, {
@@ -373,6 +393,14 @@ export function showStartDatePicker(templateType, anchorElement) {
  * @param {string} startDate - 開工日期。
  */
 export function handleImportTemplate(templateType, startDate) {
+  if (
+    state.scheduleLoadFailed ||
+    !shouldOfferScheduleTemplates({ loadFailed: !!state.scheduleLoadFailed })
+  ) {
+    showGlobalNotification('讀取排程失敗時不能套用範本，以免蓋掉舊排程。', 6000, 'error');
+    logToPage('❌ 排程讀取失敗，已阻擋範本匯入。');
+    return;
+  }
   if (state.currentScheduleData && state.currentScheduleData.length > 0) {
     showGlobalNotification('操作已取消：此專案似乎已有排程資料。', 5000, 'error');
     logToPage('❌ 偵測到重複的範本匯入操作，已自動中止。');
