@@ -82,15 +82,47 @@
     }
     .mat-photo-ph.hidden { display: none; }
     .mat-sync { font-size: 13px; color: #555; font-weight: 500; margin-left: 8px; }
+    /* 選材大圖燈箱：清單縮圖版面不變，只加強放大／觸控／關閉 */
     .lightbox {
-      position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 9999;
-      display: flex; align-items: center; justify-content: center; padding: 16px;
+      position: fixed; inset: 0; z-index: 9999; padding: 0; flex-direction: column;
+      display: flex; align-items: stretch; justify-content: stretch;
+      background: rgba(10,15,20,.96); color: #fff;
     }
-    .lightbox img { max-width: 100%; max-height: 90vh; border-radius: 8px; }
-    .lightbox-close {
-      position: absolute; top: 12px; right: 12px; background: #fff; border: none;
-      border-radius: 8px; padding: 10px 14px; font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer;
+    .lightbox-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; box-sizing: border-box;
+      padding: max(12px, env(safe-area-inset-top)) 16px 12px;
     }
+    .lightbox .lightbox-close {
+      position: static; background: #fff; color: #111; border: none;
+      border-radius: 8px; padding: 10px 14px; font-size: 14px; font-weight: 600;
+      min-width: 44px; min-height: 44px; cursor: pointer;
+    }
+    .lightbox-stage {
+      flex: 1; min-height: 0; width: 100%; position: relative; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+      touch-action: none; user-select: none;
+    }
+    .lightbox-stage img {
+      display: block; max-width: 100%; max-height: 100%; object-fit: contain;
+      border-radius: 0; transform-origin: center; will-change: transform; pointer-events: none;
+    }
+    .lightbox-status {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      pointer-events: none; padding: 24px; text-align: center;
+    }
+    .lightbox-status.hidden { display: none; }
+    .lightbox-controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+      padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+    }
+    .lightbox-controls button {
+      border: 0; border-radius: 8px; padding: 10px 14px; min-width: 44px; min-height: 44px;
+      font-size: 14px; color: #fff; background: #303943; cursor: pointer;
+    }
+    .lightbox-controls button:disabled { opacity: .35; cursor: default; }
+    .lightbox-help { width: 100%; margin: 0; font-size: 12px; color: #cbd5e1; text-align: center; }
+    .lightbox button:focus-visible { outline: 3px solid #06c755; outline-offset: -3px; }
     .bind-field { display: block; font-size: 15px; font-weight: 600; margin: 14px 0 6px; }
     .bind-field input {
       display: block; width: 100%; box-sizing: border-box; margin-top: 6px;
@@ -665,15 +697,138 @@
       return String(raw || '').split(/[、,;｜|]/).map(function (s) { return s.trim(); }).filter(Boolean);
     }
 
-    function openMatLightbox(url) {
+    function openMatLightbox(urls, initialIndex, trigger) {
+      if (document.querySelector('.lightbox')) return;
+      if (!Array.isArray(urls)) urls = [urls];
+      urls = urls.filter(Boolean);
+      if (!urls.length) return;
+      var index = Math.max(0, Math.min(urls.length - 1, initialIndex || 0));
+      var previousFocus = trigger || document.activeElement;
+      var previousOverflow = document.body.style.overflow;
       var box = document.createElement('div');
       box.className = 'lightbox';
       box.setAttribute('role', 'dialog');
-      box.innerHTML = '<button type="button" class="lightbox-close">關閉</button><img src="' + url + '" alt="選材照片大圖" />';
-      function close() { if (box.parentNode) box.parentNode.removeChild(box); }
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', '選材照片大圖');
+      box.innerHTML =
+        '<div class="lightbox-toolbar"><span class="lightbox-counter" aria-live="polite"></span><button type="button" class="lightbox-close">關閉</button></div>' +
+        '<div class="lightbox-stage"><img alt="選材照片大圖" draggable="false"><div class="lightbox-status" role="status">照片載入中…</div></div>' +
+        '<div class="lightbox-controls"><button type="button" data-action="prev" aria-label="上一張照片">←</button>' +
+        '<button type="button" data-action="out" aria-label="縮小照片">−</button><button type="button" data-action="reset">原始大小</button>' +
+        '<button type="button" data-action="in" aria-label="放大照片">＋</button><button type="button" data-action="next" aria-label="下一張照片">→</button>' +
+        '<p class="lightbox-help">雙指縮放・放大後拖曳・左右滑動換照片</p></div>';
+      var stage = box.querySelector('.lightbox-stage');
+      var img = stage.querySelector('img');
+      var status = box.querySelector('.lightbox-status');
+      var scale = 1, x = 0, y = 0, pointers = {}, gesture = null;
+      function button(action) { return box.querySelector('[data-action="' + action + '"]'); }
+      function points() { return Object.keys(pointers).map(function (key) { return pointers[key]; }); }
+      function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+      function midpoint(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+      function paint() {
+        scale = Math.max(1, Math.min(5, scale));
+        var maxX = Math.max(0, (img.offsetWidth * scale - stage.clientWidth) / 2);
+        var maxY = Math.max(0, (img.offsetHeight * scale - stage.clientHeight) / 2);
+        x = Math.max(-maxX, Math.min(maxX, x));
+        y = Math.max(-maxY, Math.min(maxY, y));
+        img.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+        button('out').disabled = scale <= 1;
+        button('in').disabled = scale >= 5;
+      }
+      function reset() { scale = 1; x = 0; y = 0; paint(); }
+      function showPhoto() {
+        gesture = null; pointers = {}; reset();
+        status.textContent = '照片載入中…';
+        status.classList.remove('hidden');
+        img.style.visibility = 'hidden';
+        box.querySelector('.lightbox-counter').textContent = (index + 1) + ' / ' + urls.length;
+        button('prev').disabled = index === 0;
+        button('next').disabled = index === urls.length - 1;
+        img.src = urls[index];
+      }
+      function changePhoto(delta) {
+        var next = Math.max(0, Math.min(urls.length - 1, index + delta));
+        if (next !== index) { index = next; showPhoto(); }
+      }
+      function close() {
+        window.removeEventListener('keydown', onKey);
+        window.removeEventListener('resize', paint);
+        document.body.style.overflow = previousOverflow;
+        box.remove();
+        if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); changePhoto(-1); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); changePhoto(1); }
+        else if (e.key === 'Tab') {
+          var focusable = Array.prototype.filter.call(box.querySelectorAll('button'), function (b) { return !b.disabled; });
+          var first = focusable[0], last = focusable[focusable.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
+      }
+      function startGesture() {
+        var ps = points();
+        if (ps.length >= 2) {
+          gesture = { kind: 'pinch', distance: distance(ps[0], ps[1]), mid: midpoint(ps[0], ps[1]), scale: scale, x: x, y: y };
+        } else if (ps.length === 1) {
+          gesture = { kind: scale > 1 ? 'pan' : 'swipe', start: ps[0], x: x, y: y };
+        } else gesture = null;
+      }
+      stage.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        stage.setPointerCapture(e.pointerId);
+        startGesture();
+      });
+      stage.addEventListener('pointermove', function (e) {
+        if (!pointers[e.pointerId] || !gesture) return;
+        pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        var ps = points();
+        if (gesture.kind === 'pinch' && ps.length >= 2) {
+          var mid = midpoint(ps[0], ps[1]);
+          scale = gesture.scale * distance(ps[0], ps[1]) / Math.max(1, gesture.distance);
+          x = gesture.x + mid.x - gesture.mid.x;
+          y = gesture.y + mid.y - gesture.mid.y;
+          paint();
+        } else if (gesture.kind === 'pan') {
+          x = gesture.x + e.clientX - gesture.start.x;
+          y = gesture.y + e.clientY - gesture.start.y;
+          paint();
+        }
+      });
+      function endPointer(e) {
+        if (!pointers[e.pointerId]) return;
+        var swipe = gesture && gesture.kind === 'swipe' && points().length === 1 && e.type === 'pointerup';
+        var dx = swipe ? e.clientX - gesture.start.x : 0;
+        var dy = swipe ? e.clientY - gesture.start.y : 0;
+        delete pointers[e.pointerId];
+        if (swipe && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) changePhoto(dx < 0 ? 1 : -1);
+        startGesture();
+      }
+      stage.addEventListener('pointerup', endPointer);
+      stage.addEventListener('pointercancel', endPointer);
+      stage.addEventListener('lostpointercapture', endPointer);
+      stage.addEventListener('dblclick', function () { scale = scale > 1 ? 1 : 2; x = 0; y = 0; paint(); });
+      img.onload = function () { status.classList.add('hidden'); img.style.visibility = ''; paint(); };
+      img.onerror = function () {
+        status.textContent = '照片暫時打不開，請關閉後重試或切換其他照片。';
+        status.classList.remove('hidden');
+      };
       box.querySelector('.lightbox-close').onclick = close;
-      box.addEventListener('click', function (e) { if (e.target === box) close(); });
+      button('prev').onclick = function () { changePhoto(-1); };
+      button('next').onclick = function () { changePhoto(1); };
+      button('out').onclick = function () { scale -= .5; paint(); };
+      button('in').onclick = function () { scale += .5; paint(); };
+      button('reset').onclick = reset;
+      window.addEventListener('keydown', onKey);
+      window.addEventListener('resize', paint);
+      document.body.style.overflow = 'hidden';
       document.body.appendChild(box);
+      showPhoto();
+      box.querySelector('.lightbox-close').focus();
     }
 
     /* ── 選材唯讀載入 ── */
@@ -736,7 +891,15 @@
             '</div>';
         }).join('');
         $('matList').querySelectorAll('img[data-full]').forEach(function (img) {
-          img.addEventListener('click', function () { openMatLightbox(img.getAttribute('data-full') || img.src); });
+          img.addEventListener('click', function () {
+            var item = img.closest('.mat-item');
+            var siblings = Array.prototype.slice.call((item || document).querySelectorAll('img[data-full]'));
+            openMatLightbox(
+              siblings.map(function (photo) { return photo.getAttribute('data-full') || photo.src; }),
+              siblings.indexOf(img),
+              img
+            );
+          });
           img.addEventListener('load', function () {
             var ph = img.parentNode && img.parentNode.querySelector('.mat-photo-ph');
             if (ph) ph.classList.add('hidden');
