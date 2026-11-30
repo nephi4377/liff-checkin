@@ -127,4 +127,57 @@ describe('scheduleGuard 存檔前重抓', () => {
     });
     expect(r.ok).toBe(true);
   });
+
+  it('重抓缺結果視為失敗（不可盲蓋）', () => {
+    const r = guardSaveAfterRefetch({
+      loadFailed: false,
+      baselineCount: 1,
+      baselineFingerprint: fingerprintSchedule(sample),
+      outgoing: sample,
+      refetch: null,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.code).toBe('refetch-failed');
+  });
+});
+
+describe('scheduleGuard 邊界', () => {
+  it('空／非陣列排程指紋穩定', () => {
+    expect(fingerprintSchedule(null)).toBe('0|');
+    expect(fingerprintSchedule(undefined)).toBe('0|');
+    expect(fingerprintSchedule([])).toBe('0|');
+  });
+
+  it('基準為 0 時允許存空陣列（新建尚無排程）', () => {
+    const r = guardSavePayload({
+      loadFailed: false,
+      baselineCount: 0,
+      outgoing: [],
+    });
+    expect(r.ok).toBe(true);
+  });
+
+  it('英文別名欄位也可納入指紋', () => {
+    const a = fingerprintSchedule([
+      {
+        projectId: '752',
+        trade: '木作',
+        name: '主體',
+        plannedStart: '2026-03-01',
+        plannedEnd: '2026-03-10',
+        status: '施工中',
+      },
+    ]);
+    const b = fingerprintSchedule([
+      {
+        案號: '752',
+        工種: '木作',
+        任務項目: '主體',
+        預計開始日: '2026-03-01',
+        預計完成日: '2026-03-10',
+        狀態: '施工中',
+      },
+    ]);
+    expect(a).toBe(b);
+  });
 });

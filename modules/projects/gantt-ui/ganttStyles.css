@@ -22,6 +22,9 @@
   padding: 0.35rem 0.7rem;
   cursor: pointer;
   font-weight: 600;
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: manipulation;
 }
 
 .gantt-test-toolbar .gantt-mode-btn:hover {

@@ -449,8 +449,11 @@ button[disabled]{opacity:.6;cursor:not-allowed}
     justify-content: center;
     flex: 0 0 auto;
     font-size: 0.8rem;
+    min-height: 44px;
+    min-width: 44px;
     padding: 0.45rem 0.65rem;
     white-space: nowrap;
+    touch-action: manipulation;
   }
   /* 單欄：主內容與案場包在 app-main-row，預設只看日誌等中欄；案場改由「專案基本資料」分頁 */
   .app-layout {
@@ -502,7 +505,26 @@ button[disabled]{opacity:.6;cursor:not-allowed}
     padding: 60px 1rem 1rem 1rem; z-index: 1000; box-shadow: 0 0 20px rgba(0,0,0,0.2);
     order: 1; /* 排在主內容之後，避免擋在案場資訊與日誌中間 */
   }
-  .add-task-controls { display: none; } /* 手機版隱藏桌面版的新增區塊 */
+  /* 手機／平板：保留儲存／新增（勿 display:none；Tailwind .flex 會覆蓋舊規則） */
+  .add-task-controls {
+    display: flex !important;
+    flex-wrap: wrap;
+    justify-content: stretch;
+    align-items: stretch;
+    gap: 0.5rem;
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(4px);
+    padding-top: 0.75rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  }
+  .add-task-controls .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
   .left-sidebar.open {
     transform: translateX(0);
   }
@@ -510,6 +532,22 @@ button[disabled]{opacity:.6;cursor:not-allowed}
 
 /* 窄手機：僅在「專案基本資料」分頁時右欄可見，字級與內距優化 */
 @media (max-width: 640px) {
+  .container {
+    padding: 0.75rem;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+  #main-content,
+  #schedule-container,
+  .schedule-list-wrapper,
+  .task-card {
+    max-width: 100%;
+    min-width: 0;
+  }
+  #schedule-container .card.p-6,
+  .schedule-list-wrapper.card.p-6 {
+    padding: 0.85rem !important;
+  }
   .app-main-row.app-main-row--mobile-project-basic .right-sidebar.card {
     padding: 0.75rem 0.85rem;
     margin-bottom: 0;
@@ -524,9 +562,13 @@ button[disabled]{opacity:.6;cursor:not-allowed}
     line-height: 1.4;
   }
   .project-info-compact .btn,
-  .project-info-compact .btn-info {
-    font-size: 0.85rem;
-    padding: 0.45rem 0.6rem;
+  .project-info-compact .btn-info,
+  .project-info-compact .btn-copy-site-info {
+    font-size: 0.9rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.55rem 0.85rem;
+    touch-action: manipulation;
   }
   .project-info-panel-title {
     font-size: 1.05rem;
@@ -552,8 +594,69 @@ button[disabled]{opacity:.6;cursor:not-allowed}
     margin-bottom: 0.75rem;
   }
   .console-header-copy-btn {
-    font-size: 0.72rem;
-    padding: 0.38rem 0.5rem;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0.45rem 0.65rem;
+    touch-action: manipulation;
+  }
+  /* 主控台核心按鈕／表單：觸控目標 ≥44px；16px 字級避免 iOS 自動放大 */
+  #main-content .btn,
+  #main-content button.btn,
+  .log-card-footer .btn,
+  .button-group .btn {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  #main-content .form-input,
+  #main-content .form-select,
+  #main-content .form-textarea,
+  .task-card .form-input,
+  .task-card .form-select,
+  .task-card .form-textarea {
+    min-height: 44px;
+    font-size: 16px;
+    touch-action: manipulation;
+  }
+  .task-card .status-cell .form-select {
+    min-height: 44px;
+    width: 100%;
+  }
+  .delete-task-btn {
+    top: 0.25rem;
+    right: 0.25rem;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: manipulation;
+  }
+  .add-task-controls {
+    flex-direction: column;
+  }
+  .add-task-controls .btn {
+    width: 100%;
+  }
+  .today-marker::after {
+    left: 50%;
+    max-width: 3.5rem;
+    white-space: nowrap;
+  }
+  .button-group {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+  .button-group .btn {
+    width: 100%;
+    flex: 1 1 auto;
   }
 }
 

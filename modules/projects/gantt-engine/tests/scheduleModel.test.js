@@ -2,10 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   fromLegacyTask,
   toLegacyTask,
+  toLegacyTaskWithMeta,
   fromLegacySchedule,
   toLegacySchedule,
   clampRowDates,
   rowDurationInfo,
+  cloneRows,
+  rowMatchKey,
   resetIdSeq,
 } from '../src/scheduleModel.js';
 
@@ -76,5 +79,62 @@ describe('scheduleModel 雙向相容', () => {
     expect(info.calendarDays).toBe(33);
     expect(info.workDays).toBeGreaterThan(0);
     expect(info.workDays).toBeLessThan(33);
+  });
+
+  it('ISO 日期字串只取 YYYY-MM-DD 前綴', () => {
+    const row = fromLegacyTask({
+      工種: '泥作',
+      任務項目: '打底',
+      預計開始日: '2026-03-01T00:00:00.000Z',
+      預計完成日: '2026-03-05T12:00:00+08:00',
+    });
+    expect(row.plannedStart).toBe('2026-03-01');
+    expect(row.plannedEnd).toBe('2026-03-05');
+  });
+
+  it('前置任務可解析逗號／陣列／JSON', () => {
+    expect(
+      fromLegacyTask({ 任務項目: 'A', 前置任務: 'r1, r2' }).predecessorIds
+    ).toEqual(['r1', 'r2']);
+    expect(
+      fromLegacyTask({ 任務項目: 'B', predecessorIds: ['x', 'y', 'x'] }).predecessorIds
+    ).toEqual(['x', 'y']);
+    expect(
+      fromLegacyTask({ 任務項目: 'C', 前置任務: '["p1","p2"]' }).predecessorIds
+    ).toEqual(['p1', 'p2']);
+  });
+
+  it('toLegacyTaskWithMeta 預設不帶依賴；includeDeps 才帶', () => {
+    const row = fromLegacyTask({
+      id: 'gantt-row-9',
+      工種: '木作',
+      任務項目: '主體',
+      預計開始日: '2026-03-01',
+      預計完成日: '2026-03-02',
+      predecessorIds: ['a', 'b'],
+    });
+    expect(toLegacyTask(row).前置任務).toBeUndefined();
+    expect(toLegacyTask(row).id).toBeUndefined();
+    const withMeta = toLegacyTaskWithMeta(row, { includeDeps: true });
+    expect(withMeta.id).toBe('gantt-row-9');
+    expect(withMeta['前置任務']).toBe('a,b');
+    expect(withMeta.predecessorIds).toEqual(['a', 'b']);
+  });
+
+  it('cloneRows 深拷貝 predecessorIds；rowMatchKey 含出現序', () => {
+    const rows = fromLegacySchedule([
+      { 階段: '木作工程', 工種: '木作', 任務項目: '主體', 預計開始日: '2026-01-01', 預計完成日: '2026-01-02' },
+    ]);
+    rows[0].predecessorIds = ['p1'];
+    const cloned = cloneRows(rows);
+    cloned[0].predecessorIds.push('p2');
+    expect(rows[0].predecessorIds).toEqual(['p1']);
+    expect(rowMatchKey(rows[0], 0)).toContain('木作');
+    expect(rowMatchKey(rows[0], 0)).not.toBe(rowMatchKey(rows[0], 1));
+  });
+
+  it('非陣列輸入回空陣列', () => {
+    expect(fromLegacySchedule(null)).toEqual([]);
+    expect(toLegacySchedule(undefined)).toEqual([]);
   });
 });
