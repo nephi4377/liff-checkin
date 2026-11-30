@@ -25,7 +25,9 @@
 | 路徑 | 讀者／寫者 | 規則（P0 片段） | 備註 |
 |------|------------|-----------------|------|
 | `quickRenovationQuote/settingsV2` | `tools/quick-renovation-quote/*`（已 `ensureAuth`） | read+write `auth != null` | 含 `adminPin`；未登入 curl 應拒 |
-| `notifications/{UID}` | 寫：GAS `pushToFirebase`（無 auth）；讀：添心助手 taupdata（**尚無 Auth**） | read `auth != null`；write `true` | 發布前 taupdata 須先補匿名登入；Hub SPA 走 GAS 不直連 |
+| `notifications/{UID}` | 寫：GAS `pushToFirebase`（無 auth）；讀：添心助手 taupdata | read `auth != null`；write `true` | 發布前 taupdata 須已匿名登入；Hub SPA 走 GAS 不直連 |
+| `settings/icloud_config` | 添心助手 taupdata 讀／寫 iCloud 網址 | read+write `auth != null` | 拿掉根公開讀後**必須**有此節點，否則助手設定同步斷線 |
+| `userStatus/{UID}` | 添心助手寫心跳；GAS 已不讀 | read+write `auth != null` | 同上；無此節點則心跳寫入失敗 |
 | （其他） | 施工回報等見 `reportV3`（Storage 為主） | 預設拒絕（若拿掉根公開讀） | 部署規則前必從 Console **匯出完整 rules** 比對（runbook） |
 
 ## 規則收緊後仍可能失敗的讀者
@@ -37,4 +39,4 @@
 | GAS 讀 `quotations` 未帶 auth 且 **read** 收緊 | `SiteReportAcceptance` 等後端讀取失敗 | 同上；或後端改帶 token／Admin SDK |
 | 外部直接 `curl` 公開 `.json` | 刻意封閉 | 預期行為 |
 
-*文件版本：RTDB-READ-RULES-1 + P0 · 2026-11-17*
+*文件版本：RTDB-READ-RULES-1 + P0 · 2026-11-30（+ icloud_config／userStatus）*

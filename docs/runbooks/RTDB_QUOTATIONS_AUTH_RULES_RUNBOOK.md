@@ -7,8 +7,9 @@
 - `quotations/{案號}`：**未登入不可讀**（含單價、案場名稱）。
 - `notifications/{UID}`：**未登入不可讀**（員工 LINE userId／即時訊息）。
 - `quickRenovationQuote/**`（含 `settingsV2`／`adminPin`）：**未登入不可讀寫**。
+- `settings/icloud_config`、`userStatus/{UID}`：**未登入不可讀寫**（添心助手相容；Publish 拿掉根公開讀後必備）。
 - 寫入：不得比現行更寬；`quotations` 預設片段與讀取同為 `auth != null`（**見 §1.5**：後端未帶 auth 時勿盲目收緊寫入）。`notifications` 寫入暫維持公開（GAS `pushToFirebase` 未帶 token）。
-- 前端：BudgetWeb、BudgetAuditor V2、客戶進度頁、QuickRenovationQuote 等先支援**匿名登入**再讀寫。
+- 前端：BudgetWeb、BudgetAuditor V2、客戶進度頁、QuickRenovationQuote、添心助手 等先支援**匿名登入**再讀寫。
 
 ## 1. Firebase Console 前置（豪哥）
 
@@ -39,7 +40,7 @@ Cloud Agent **無法**讀取 Script Properties；以下只能由豪哥在 **Goog
 
 **讀取收緊與 `SiteReportAcceptance.js`：** 依 `TOS/TOS_AUDIT_ROUND12`，後端 `fetchQuotationContextFromFirebase_(projectNo)` 讀 `quotations/{案號}`（含 `items`、`total_summary` 等）。**讀取改為 `auth != null` 後，若 GAS 未帶與 `FIREBASE_RTDB_AUTH` 相同機制之 auth，驗收加總／毛利對照可能失敗。** 本 repo 無 Backend 源碼，無法確認實作是否已讀取該屬性；發布 read 規則前請在 GAS 試跑相關 action 或看執行記錄是否 `permission_denied`。
 
-## 2. 合併規則片段（P0：三節點，僅 Console）
+## 2. 合併規則片段（P0：五類節點，僅 Console）
 
 Repo 片段：**`firebase/rtdb-rules.p0-sensitive.fragment.json`**（內含 `_NOTICE`／`_AUTH_NOTES`；合併時**不要**把這兩個鍵貼進 Console）。
 
@@ -61,10 +62,24 @@ Repo 片段：**`firebase/rtdb-rules.p0-sensitive.fragment.json`**（內含 `_NO
 "quickRenovationQuote": {
   ".read": "auth != null",
   ".write": "auth != null"
+},
+"settings": {
+  "icloud_config": {
+    ".read": "auth != null",
+    ".write": "auth != null"
+  }
+},
+"userStatus": {
+  "$uid": {
+    ".read": "auth != null",
+    ".write": "auth != null"
+  }
 }
 ```
 
 > **BudgetAuditor 總覽**：`db.ref('quotations').once('value')` 需要**父層** `.read`；只放 `$projectNo` 子層時，已登入列整包仍會 DENIED。
+>
+> **添心助手相容**：拿掉根公開讀後，若未寫入 `settings/icloud_config` 與 `userStatus/$uid`，助手的 iCloud 同步與心跳會被鎖斷。這兩節只需 `auth != null`（與匿名登入即可）。
 
 ### 2.1 上層規則檢查（子層收緊是否會生效）
 
@@ -73,24 +88,25 @@ Firebase 規則：**父節點若已有 `.read: true` 或 `.write: true`，子節
 在 `rules-before-YYYYMMDD.json` 中檢查：
 
 1. 根 `"rules"` 或任何**父層**是否對整棵樹設 `.read: true`／`.write: true`。
-2. 是否存在 `"quotations": { ".read": true, ... }`（或 `notifications`／`quickRenovationQuote`）且子路徑未覆寫。
+2. 是否存在 `"quotations": { ".read": true, ... }`（或 `notifications`／`quickRenovationQuote`／`settings`／`userStatus`）且子路徑未覆寫。
 3. 若發現上層公開讀寫：須**先拿掉根／父層公開讀**，再設上列子節點；否則發布後仍可能公開。
 
 操作：
 
 1. 開啟步驟 1 匯出的完整 rules。
-2. 完成 §2.1 檢查後，替換／寫入 `"quotations"`、`"notifications"`、`"quickRenovationQuote"`（quotations write 依 §1.5）。
+2. 完成 §2.1 檢查後，替換／寫入 `"quotations"`、`"notifications"`、`"quickRenovationQuote"`、`"settings"`（至少 `icloud_config`）、`"userStatus"`（quotations write 依 §1.5）。
 3. 其他 top-level 節點（若有上傳佇列等）**逐字保留**；若根曾 `.read: true`，改為預設拒絕（僅允許上列節點依規則讀寫）。
 4. 在 Console **Publish**（不要用 CLI 部署片段檔）。
 5. 本地 Emulator：`npm run test:rtdb-rules`、`npm run test:rtdb-rules-legacy`（使用 `firebase/emulator.firebase.json`，與正式 deploy 無關）。
 
-### 2.2 發布前相容（`notifications` 讀取端）
+### 2.2 發布前相容（添心助手／`notifications` 讀取端）
 
 | 客戶端 | 現況 | 發布前必做 |
 |--------|------|------------|
-| 添心助手 `taupdata` `client/src/firebaseService.js` | 只 `initializeApp`，**無** Firebase Auth | 先加 `signInAnonymously`（或同等），再 Publish `notifications` 讀取收緊 |
+| 添心助手 `taupdata`（`notifications`／`settings/icloud_config`／`userStatus`） | 須 `signInAnonymously` 後再讀寫 | **先合併並發助手含匿名登入版本**，再 Publish 規則 |
 | Hub SPA | 通知走 GAS，不直連此節點 | 無 |
 | GAS `pushToFirebase` | POST 無 `?auth=` | 寫入暫 `.write: true`；日後補 `FIREBASE_RTDB_AUTH` 再收緊寫入 |
+| GAS `userStatus` | 已不讀（見 Backend FirebaseBridge 註記） | 無 |
 
 ## 3. 部署順序（重要）
 
@@ -127,6 +143,10 @@ curl -sS -o /dev/null -w "%{http_code}\n" \
   "https://brave-calling-391208-default-rtdb.asia-southeast1.firebasedatabase.app/notifications.json?shallow=true"
 curl -sS -o /dev/null -w "%{http_code}\n" \
   "https://brave-calling-391208-default-rtdb.asia-southeast1.firebasedatabase.app/quickRenovationQuote/settingsV2.json"
+curl -sS -o /dev/null -w "%{http_code}\n" \
+  "https://brave-calling-391208-default-rtdb.asia-southeast1.firebasedatabase.app/settings/icloud_config.json"
+curl -sS -o /dev/null -w "%{http_code}\n" \
+  "https://brave-calling-391208-default-rtdb.asia-southeast1.firebasedatabase.app/userStatus.json?shallow=true"
 ```
 
 ## 4. 與 PR #212 / #213 合併順序
@@ -160,4 +180,4 @@ npm run test:rtdb-rules-legacy
 npm run test:layout-planner:ci
 ```
 
-*Runbook 版本：2026-11-17（P0：quotations + notifications + quickRenovationQuote）*
+*Runbook 版本：2026-11-30（P0：+ settings/icloud_config + userStatus，助手相容）*

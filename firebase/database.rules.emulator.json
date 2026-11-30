@@ -16,6 +16,18 @@
       ".read": "auth != null",
       ".write": "auth != null"
     },
+    "settings": {
+      "icloud_config": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "userStatus": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
     "_emulator_unrelated_public": {
       ".read": true,
       ".write": false
