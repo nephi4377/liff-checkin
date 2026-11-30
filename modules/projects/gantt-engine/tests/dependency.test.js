@@ -4,6 +4,7 @@ import {
   setPredecessor,
   buildDependencyCascadePreview,
   applyDependencyCascadePreview,
+  applyPredecessorWithCascade,
   transitiveSuccessors,
   listDependencyEdges,
   cascadeAfterDateEdit,
@@ -118,6 +119,59 @@ describe('dependency FS＋循環', () => {
       { fromId: 'b', toId: 'c' },
     ]);
     expect(transitiveSuccessors(rows, 'a').map((r) => r.id)).toEqual(['b', 'c']);
+  });
+
+  it('設前置且連動開：本列 FS 校正後連動後續（單批）', () => {
+    // C 依賴 B；再把 B 設成依賴 A（A 結束較晚）→ B 被推，C 也要跟著
+    let rows = [
+      fromLegacyTask({
+        id: 'a',
+        工種: '木作',
+        任務項目: '木作',
+        預計開始日: '2026-11-23',
+        預計完成日: '2026-11-30',
+      }),
+      fromLegacyTask({
+        id: 'b',
+        工種: '油漆',
+        任務項目: '油漆',
+        預計開始日: '2026-11-24',
+        預計完成日: '2026-11-25',
+      }),
+      fromLegacyTask({
+        id: 'c',
+        工種: '清潔',
+        任務項目: '清潔',
+        預計開始日: '2026-11-26',
+        預計完成日: '2026-11-27',
+      }),
+    ];
+    rows = setPredecessor(rows, 'c', 'b').rows;
+    const beforeC = rows.find((r) => r.id === 'c');
+    const result = applyPredecessorWithCascade(rows, 'b', 'a', {
+      holidays,
+      enabled: true,
+    });
+    expect(result.ok).toBe(true);
+    const b = result.rows.find((r) => r.id === 'b');
+    const c = result.rows.find((r) => r.id === 'c');
+    expect(b.predecessorIds).toEqual(['a']);
+    // B 應被推到 A 完成日之後（11/30 → 下一工作天 12/01）
+    expect(b.plannedStart).toBe('2026-12-01');
+    // C 必須跟著連動，不能停在原日期，且不早於 B 結束
+    expect(c.plannedStart).not.toBe(beforeC.plannedStart);
+    expect(c.plannedStart > b.plannedEnd || c.plannedStart === '2026-12-03').toBe(true);
+  });
+
+  it('設前置但連動關：只改依賴邊、不推日期', () => {
+    const rows = trio();
+    const result = applyPredecessorWithCascade(rows, 'b', 'a', {
+      holidays,
+      enabled: false,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.rows.find((r) => r.id === 'b').predecessorIds).toEqual(['a']);
+    expect(result.rows.find((r) => r.id === 'b').plannedStart).toBe('2026-11-30');
   });
 });
 

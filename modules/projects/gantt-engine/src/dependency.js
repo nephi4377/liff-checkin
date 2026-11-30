@@ -277,6 +277,48 @@ export function enforceFsAgainstPredecessors(row, allRows, holidays = null) {
   };
 }
 
+/**
+ * 設定前置＋（可選）FS 校正＋連動後續。整批結果可當 Undo 單一步。
+ * @param {import('./scheduleModel.js').GanttRow[]} rows
+ * @param {string} rowId
+ * @param {string} predecessorId
+ * @param {{ holidays?: Set<string>|null, enabled?: boolean }} [opts]
+ * @returns {{ ok: true, rows: import('./scheduleModel.js').GanttRow[] } | { ok: false, message: string, rows: import('./scheduleModel.js').GanttRow[] }}
+ */
+export function applyPredecessorWithCascade(rows, rowId, predecessorId, opts = {}) {
+  const setResult = setPredecessor(rows, rowId, predecessorId || '');
+  if (!setResult.ok) return setResult;
+
+  const enabled = opts.enabled !== false;
+  const holidays = opts.holidays || null;
+  const pred = predecessorId ? String(predecessorId).trim() : '';
+
+  if (!enabled || !pred) {
+    return { ok: true, rows: setResult.rows };
+  }
+
+  // beforeRows：已寫入前置、日期尚未因 FS 推擠
+  const beforeRows = setResult.rows;
+  const row = beforeRows.find((r) => r.id === rowId);
+  if (!row) return { ok: true, rows: beforeRows };
+
+  const enforced = enforceFsAgainstPredecessors(row, beforeRows, holidays);
+  let next = beforeRows.map((r) => (r.id === rowId ? enforced : r));
+
+  // 若本列日期因設前置而變，像拖曳／改日一樣傳播到後續
+  if (
+    enforced.plannedStart !== row.plannedStart ||
+    enforced.plannedEnd !== row.plannedEnd
+  ) {
+    next = cascadeAfterDateEdit(rowId, beforeRows, next, {
+      enabled: true,
+      holidays,
+    });
+  }
+
+  return { ok: true, rows: next };
+}
+
 function enforceFinishToStart(allRows, row, holidays) {
   return enforceFsAgainstPredecessors(row, allRows, holidays);
 }

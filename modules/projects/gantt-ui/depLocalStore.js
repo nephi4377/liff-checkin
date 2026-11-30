@@ -5,6 +5,11 @@
  * 因此依賴邊改存 localStorage：`gantt_deps_v1_<案號>`。
  * 列對應用「階段＋工種＋任務名＋同名序」指紋，不含日期（日期會因連動改變）。
  *
+ * ID 規則（P1）：
+ * - 重載後**保留** fromLegacy 產生的唯一 live ID，不覆寫成上次存的 ID。
+ * - 另建「saved-ID → live-ID」對照（依指紋匹配），只用來改寫 predecessorIds。
+ * - 避免列序改變時 saved／fresh 命名空間混用導致撞 ID／自依賴。
+ *
  * 清楚註記：這是暫時前端相容方案；後端正式加欄後可改寫入試算表並移除此層。
  */
 
@@ -37,7 +42,7 @@ function occurrenceIndexByRow(rows) {
 }
 
 /**
- * 從本機層把 id／前置邊套回剛載入的列。
+ * 從本機層把前置邊套回剛載入的列（保留 live ID）。
  * @param {string} projectId
  * @param {import('../gantt-engine/src/scheduleModel.js').GanttRow[]} rows
  * @param {{ storage?: Storage }} [opts]
@@ -63,33 +68,44 @@ export function applyLocalDeps(projectId, rows, opts = {}) {
   }
 
   const occ = occurrenceIndexByRow(list);
-  const idRemap = new Map(); // oldSavedId → liveId（若指紋對得上）
+  /** @type {Map<string, string>} savedId → liveId（僅指紋對得上的列） */
+  const savedToLive = new Map();
+  /** @type {Map<string, string[]>} liveId → saved predecessorIds（尚未 remap） */
+  const pendingPreds = new Map();
 
-  const next = list.map((r) => {
+  for (const r of list) {
     const matchKey = rowMatchKey(r, occ.get(r.id) || 0);
     const saved = byMatch.get(matchKey);
-    if (!saved) return r;
-    const liveId = saved.id || r.id;
-    if (saved.id && saved.id !== r.id) idRemap.set(saved.id, liveId);
-    idRemap.set(r.id, liveId);
+    if (!saved) continue;
+    // 保留 r.id（live）；只記錄 saved → live
+    if (saved.id) savedToLive.set(String(saved.id), r.id);
+    pendingPreds.set(
+      r.id,
+      Array.isArray(saved.predecessorIds) ? [...saved.predecessorIds] : []
+    );
+  }
+
+  const liveIds = new Set(list.map((r) => r.id));
+
+  return list.map((r) => {
+    if (!pendingPreds.has(r.id)) {
+      return { ...r, predecessorIds: Array.isArray(r.predecessorIds) ? [...r.predecessorIds] : [] };
+    }
+    const remapped = pendingPreds
+      .get(r.id)
+      .map((pid) => savedToLive.get(String(pid)) || null)
+      .filter((pid) => pid && liveIds.has(pid) && pid !== r.id);
     return {
       ...r,
-      id: liveId,
-      predecessorIds: Array.isArray(saved.predecessorIds) ? [...saved.predecessorIds] : [],
+      // id 維持 live，不覆寫
+      predecessorIds: [...new Set(remapped)],
     };
   });
-
-  // 把 predecessorIds 裡的舊 id 對到 live id
-  return next.map((r) => ({
-    ...r,
-    predecessorIds: (r.predecessorIds || [])
-      .map((pid) => idRemap.get(pid) || pid)
-      .filter((pid) => next.some((x) => x.id === pid)),
-  }));
 }
 
 /**
  * 把目前列的依賴寫回本機層（不碰 updateSchedule payload）。
+ * 存的是當下 live ID；下次重載會再對回新的 live ID。
  * @param {string} projectId
  * @param {import('../gantt-engine/src/scheduleModel.js').GanttRow[]} rows
  * @param {{ storage?: Storage }} [opts]
@@ -116,7 +132,7 @@ export function saveLocalDeps(projectId, rows, opts = {}) {
         version: 1,
         projectId: String(projectId),
         updatedAt: new Date().toISOString(),
-        note: '前端本機相容層：後端專案進度表尚無前置任務欄；updateSchedule 不寫入依賴',
+        note: '前端本機相容層：後端專案進度表尚無前置任務欄；updateSchedule 不寫入依賴；重載保留 live ID，saved→live 只改寫前置邊',
         entries,
       })
     );

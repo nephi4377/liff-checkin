@@ -15,8 +15,7 @@ import {
   addCalendarDays,
   buildDependencyCascadePreview,
   applyDependencyCascadePreview,
-  setPredecessor,
-  enforceFsAgainstPredecessors,
+  applyPredecessorWithCascade,
   setPlannedDates,
   mergeMissingTrades,
   canApplyFullTemplate,
@@ -260,7 +259,11 @@ export function createGanttController(mountEl, options = {}) {
   bindKeyboard();
 
   function applySetPredecessorSync(rowId, predId) {
-    const result = setPredecessor(state.rows, rowId, predId || '');
+    // 先算結果再入歷史，失敗不佔 Undo；成功則「設前置＋整批連動」算單一步
+    const result = applyPredecessorWithCascade(state.rows, rowId, predId || '', {
+      enabled: state.depCascadeEnabled,
+      holidays: state.holidays,
+    });
     if (!result.ok) {
       state.cycleMessage = result.message;
       state.statusKind = 'error';
@@ -268,15 +271,7 @@ export function createGanttController(mountEl, options = {}) {
       return false;
     }
     commitHistory('before-set-predecessor');
-    let next = result.rows;
-    if (state.depCascadeEnabled && predId) {
-      const row = next.find((r) => r.id === rowId);
-      if (row) {
-        const enforced = enforceFsAgainstPredecessors(row, next, state.holidays);
-        next = next.map((r) => (r.id === rowId ? enforced : r));
-      }
-    }
-    state.rows = next;
+    state.rows = result.rows;
     state.dirty = true;
     state.cycleMessage = '';
     state.statusText = predId ? '已設定前置任務（尚未存檔）' : '已清除前置任務（尚未存檔）';
