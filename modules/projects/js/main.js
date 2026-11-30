@@ -24,7 +24,7 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.12.01.8';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.9';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
 import {
   displaySkeletonLoader,
@@ -37,7 +37,7 @@ import {
   _buildLogCard,
   renderCommunicationHistory,
   lazyLoadImages,
-} from './ui.js?v=26.12.01.8';
+} from './ui.js?v=26.12.01.9';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
@@ -48,7 +48,7 @@ import {
   chooseLoadErrorMode,
   createInFlightMap,
   isBrowserOffline,
-} from './consoleLoadHelpers.js?v=26.12.01.8';
+} from './consoleLoadHelpers.js?v=26.12.01.9';
 
 /** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
 const projectGetInFlight = createInFlightMap();
@@ -57,21 +57,34 @@ function projectGetKey(projectId, userId) {
   return `${projectId || ''}::${userId || ''}`;
 }
 
-async function fetchProjectOnce(projectId, userId) {
-  return projectGetInFlight.run(projectGetKey(projectId, userId), () =>
-    apiRequest({
-      action: 'project',
-      payload: { id: projectId, userId },
-    })
+/**
+ * @param {string} projectId
+ * @param {string} userId
+ * @param {{ bypass?: boolean }} [opts] bypass=true：不 join 進行中請求（寫入後刷新）
+ */
+async function fetchProjectOnce(projectId, userId, opts) {
+  const key = projectGetKey(projectId, userId);
+  if (opts && opts.bypass) {
+    projectGetInFlight.invalidate(key);
+  }
+  return projectGetInFlight.run(
+    key,
+    () =>
+      apiRequest({
+        action: 'project',
+        payload: { id: projectId, userId },
+      }),
+    opts && opts.bypass ? { bypass: true } : undefined
   );
 }
 
+/**
+ * 軟提示「再試一次」：只打網路，不重播 cache／skeleton，保留當前畫面與未存編輯。
+ */
 function makeLoadRetryHandler(projectId, userId) {
   return async () => {
     clearSoftLoadBanner();
-    const pageLoadId = `retry_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    window.currentPageLoadId = pageLoadId;
-    await loadDataAndRender(projectId, userId, pageLoadId);
+    await refreshProjectData(false, { bypassInFlight: true, preserveOnFail: true });
   };
 }
 
@@ -533,44 +546,73 @@ async function refreshCommunicationHistory(projectId, userId, API_BASE_URL) {
   }
 }
 
+/** 排程「儲存」鈕可見＝畫面上可能有未存編輯 */
+function hasUnsavedScheduleEdits() {
+  const btn = document.getElementById('save-schedule-btn');
+  return !!(btn && !btn.classList.contains('hidden'));
+}
+
 /**
  * 將已取得的專案 payload 套到 state／畫面（不再額外請求）。
  * @param {object} freshData
- * @param {{ showNotification?: boolean }} [opts]
+ * @param {{ showNotification?: boolean, skipScheduleIfDirty?: boolean }} [opts]
+ * @returns {{ appliedSchedule: boolean }}
  */
 function applyFreshProjectData(freshData, opts = {}) {
+  const skipSchedule = !!(opts.skipScheduleIfDirty && hasUnsavedScheduleEdits());
+
   state.overview = normalizeOverview(freshData.overview);
-  state.currentScheduleData = freshData.schedule || [];
+  if (!skipSchedule) {
+    state.currentScheduleData = freshData.schedule || [];
+    rememberScheduleBaseline(state.currentScheduleData);
+  }
   state.currentLogsData = freshData.dailyLogs || [];
   state.communicationHistory = freshData.communicationHistory || {};
   state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
   state.scheduleLoadFailed = false;
-  rememberScheduleBaseline(state.currentScheduleData);
   clearSoftLoadBanner();
 
-  displayProjectInfo(state.overview, state.currentScheduleData);
-  ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
-
-  if (opts.showNotification) {
-    showGlobalNotification('偵測到專案資料更新，畫面已自動刷新。', 3000, 'info');
+  displayProjectInfo(state.overview, skipSchedule ? state.currentScheduleData : (freshData.schedule || []));
+  if (!skipSchedule) {
+    ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
   }
-  logToPage('✅ 專案資料已無縫更新。');
+
+  if (skipSchedule) {
+    showGlobalNotification('已連上伺服器；你有未存的排程修改，畫面先保留，請存檔或自行重整。', 6000, 'info');
+    logToPage('⚠️ 網路資料已到，但保留未存排程編輯，未覆寫畫面。');
+  } else if (opts.showNotification) {
+    showGlobalNotification('偵測到專案資料更新，畫面已自動刷新。', 3000, 'info');
+    logToPage('✅ 專案資料已無縫更新。');
+  } else {
+    logToPage('✅ 專案資料已無縫更新。');
+  }
+  return { appliedSchedule: !skipSchedule };
 }
 
 /**
  * [v292.0 新增] 輕量級的資料刷新與局部渲染函式。
+ * 預設 bypass in-flight：存檔後刷新不會吃到存檔前那次 GET。
  * @param {boolean} [showNotification=false] - 是否在刷新後顯示通知。
+ * @param {{ bypassInFlight?: boolean, preserveOnFail?: boolean, protectUnsaved?: boolean }} [opts]
  */
-async function refreshProjectData(showNotification = false) {
+async function refreshProjectData(showNotification = false, opts = {}) {
+  const bypassInFlight = opts.bypassInFlight !== false; // 預設 true
+  const preserveOnFail = opts.preserveOnFail !== false; // 預設 true：失敗不重繪、不毀編輯
+  const protectUnsaved = opts.protectUnsaved !== false;
   try {
     logToPage('🔄 輕量更新：正在請求最新的專案資料...');
-    const result = await fetchProjectOnce(state.projectId, state.currentUserId);
+    const result = await fetchProjectOnce(state.projectId, state.currentUserId, {
+      bypass: bypassInFlight,
+    });
 
     if (!result.success) throw new Error(result.error || result.message || '讀取失敗');
     const freshData = result.data;
     if (!freshData) throw new Error('後端未回傳專案資料');
 
-    applyFreshProjectData(freshData, { showNotification });
+    applyFreshProjectData(freshData, {
+      showNotification,
+      skipScheduleIfDirty: protectUnsaved,
+    });
   } catch (err) {
     // 甘特測試：讀取失敗 ≠ 尚無排程；鎖存檔／套範本（保留畫面上既有內容）
     state.scheduleLoadFailed = true;
@@ -580,10 +622,13 @@ async function refreshProjectData(showNotification = false) {
       offline,
       onRetry: makeLoadRetryHandler(state.projectId, state.currentUserId),
     });
-    try {
-      ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
-    } catch (_) {
-      /* ignore */
+    // preserveOnFail：不重跑 renderSchedulePage，避免清掉 DOM 上未存編輯
+    if (!preserveOnFail) {
+      try {
+        ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
+      } catch (_) {
+        /* ignore */
+      }
     }
   }
 }

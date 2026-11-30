@@ -110,14 +110,22 @@ export function normalizeScheduleDateRanges(tasks, opts = {}) {
 
 /**
  * 同 key 進行中的 Promise 共用，避免重複請求。
- * @returns {{ run: (key: string, fn: () => Promise<any>) => Promise<any>, has: (key: string) => boolean, clear: () => void }}
+ * invalidate(key) 後，舊 Promise 仍可結束但不佔用 slot；下一次 run 必開新請求。
+ * run(key, fn, { bypass: true }) 一律開新請求（寫入後刷新用）。
+ * @returns {{
+ *   run: (key: string, fn: () => Promise<any>, opts?: { bypass?: boolean }) => Promise<any>,
+ *   has: (key: string) => boolean,
+ *   invalidate: (key: string) => void,
+ *   clear: () => void
+ * }}
  */
 export function createInFlightMap() {
   const map = new Map();
   return {
-    run(key, fn) {
+    run(key, fn, opts) {
       const k = String(key || '');
-      if (map.has(k)) return map.get(k);
+      const bypass = !!(opts && opts.bypass);
+      if (!bypass && map.has(k)) return map.get(k);
       const p = Promise.resolve()
         .then(fn)
         .finally(() => {
@@ -128,6 +136,9 @@ export function createInFlightMap() {
     },
     has(key) {
       return map.has(String(key || ''));
+    },
+    invalidate(key) {
+      map.delete(String(key || ''));
     },
     clear() {
       map.clear();

@@ -93,4 +93,46 @@ describe('consoleLoadHelpers 載入模式與去重', () => {
     expect(await p3).toBe('again');
     expect(runs).toBe(2);
   });
+
+  it('bypass 不 join 進行中請求（寫入後刷新）', async () => {
+    const map = createInFlightMap();
+    let runs = 0;
+    const slow = map.run('a', async () => {
+      runs += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return 'stale';
+    });
+    const fresh = map.run(
+      'a',
+      async () => {
+        runs += 1;
+        return 'fresh';
+      },
+      { bypass: true }
+    );
+    expect(fresh).not.toBe(slow);
+    expect(await fresh).toBe('fresh');
+    expect(await slow).toBe('stale');
+    expect(runs).toBe(2);
+  });
+
+  it('invalidate 後下一次 run 必開新請求', async () => {
+    const map = createInFlightMap();
+    let runs = 0;
+    const first = map.run('a', async () => {
+      runs += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return 1;
+    });
+    map.invalidate('a');
+    expect(map.has('a')).toBe(false);
+    const second = map.run('a', async () => {
+      runs += 1;
+      return 2;
+    });
+    expect(second).not.toBe(first);
+    expect(await second).toBe(2);
+    expect(await first).toBe(1);
+    expect(runs).toBe(2);
+  });
 });
