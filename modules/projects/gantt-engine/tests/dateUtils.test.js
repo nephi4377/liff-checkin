@@ -3,10 +3,12 @@ import {
   isValidDateStr,
   parseDate,
   formatDate,
+  compareDates,
   calendarDaysInclusive,
   addCalendarDays,
   dayOfWeek,
   eachDateInclusive,
+  todayStr,
 } from '../src/dateUtils.js';
 
 describe('dateUtils', () => {
@@ -49,5 +51,26 @@ describe('dateUtils', () => {
   it('parse/format roundtrip', () => {
     const d = parseDate('2026-06-15');
     expect(formatDate(d)).toBe('2026-06-15');
+  });
+
+  it('compareDates 可比較字串與 Date', () => {
+    expect(compareDates('2026-03-01', '2026-03-05')).toBeLessThan(0);
+    expect(compareDates('2026-03-05', '2026-03-05')).toBe(0);
+    expect(compareDates('2026-03-10', '2026-03-01')).toBeGreaterThan(0);
+    expect(Number.isNaN(compareDates('bad', '2026-03-01'))).toBe(true);
+    const d = parseDate('2026-04-01');
+    expect(compareDates(d, '2026-04-02')).toBeLessThan(0);
+  });
+
+  it('todayStr 取本地午夜 YYYY-MM-DD', () => {
+    expect(todayStr(new Date(2026, 2, 15, 23, 59, 59))).toBe('2026-03-15');
+    expect(todayStr(new Date(2026, 0, 1, 0, 0, 0))).toBe('2026-01-01');
+  });
+
+  it('非法日期／空字串不通過', () => {
+    expect(parseDate('')).toBe(null);
+    expect(parseDate('2026-13-01')).toBe(null);
+    expect(addCalendarDays('nope', 1)).toBe(null);
+    expect(eachDateInclusive('2026-03-05', '2026-03-01')).toEqual([]);
   });
 });

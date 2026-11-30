@@ -61,6 +61,22 @@ describe('consoleLoadHelpers 日期防呆', () => {
     expect(tasks[0]['預計完成日']).toBe('2026-03-10');
     expect(tasks[1]['預計完成日']).toBe('2026-03-05');
   });
+
+  it('ISO 帶 T 的日期只比日期部分', () => {
+    const r = normalizeTaskDateRange('2026-12-10T08:00:00Z', '2026-12-01T00:00:00Z');
+    expect(r.adjusted).toBe(true);
+    expect(r.start).toBe('2026-12-10');
+    expect(r.end).toBe('2026-12-10');
+  });
+
+  it('可指定英文字段鍵做批次防呆', () => {
+    const { tasks, adjustedCount } = normalizeScheduleDateRanges(
+      [{ plannedStart: '2026-04-10', plannedEnd: '2026-04-01' }],
+      { startKey: 'plannedStart', endKey: 'plannedEnd' }
+    );
+    expect(adjustedCount).toBe(1);
+    expect(tasks[0].plannedEnd).toBe('2026-04-10');
+  });
 });
 
 describe('consoleLoadHelpers 載入模式與去重', () => {
