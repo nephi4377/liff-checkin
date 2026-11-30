@@ -99,6 +99,25 @@ describe('renderGanttView 第四輪', () => {
     expect(root.querySelector('[data-testid="gantt-view-assignee"]')).toBeTruthy();
   });
 
+  it('本案空排程仍顯示依師傅切換', () => {
+    renderGanttView(
+      root,
+      {
+        rows: [],
+        range: { start: '2026-11-01', end: '2026-11-30' },
+        holidays: buildHolidaySet([]),
+        zoom: 'day',
+        empty: true,
+        emptyKind: 'project',
+        viewMode: 'project',
+        canTemplate: true,
+      },
+      {}
+    );
+    expect(root.querySelector('[data-testid="gantt-empty"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="gantt-view-assignee"]')).toBeTruthy();
+  });
+
   it('依師傅模式顯示只讀徽章且無拖拉把手', () => {
     const rows = fromLegacySchedule(getDemoSchedule()).map((r) => ({
       ...r,

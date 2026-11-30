@@ -76,10 +76,18 @@ export function renderGanttView(root, model, handlers = {}) {
       return;
     }
     root.innerHTML = `
-      <div class="gantt-empty" data-testid="gantt-empty">
-        <p>這一案還沒有排程</p>
-        <button type="button" data-gantt-action="template-new" ${model.canTemplate ? '' : 'disabled'}>套用新屋案範本</button>
-        <button type="button" data-gantt-action="template-old" ${model.canTemplate ? '' : 'disabled'}>套用舊屋案範本</button>
+      <div class="gantt-root" data-testid="gantt-root" data-view-mode="project">
+        <div class="gantt-toolbar">
+          <div class="gantt-mode-toggle" role="group" aria-label="檢視方式" data-testid="gantt-view-toggle">
+            <button type="button" class="gantt-mode-seg is-active" data-gantt-action="view-mode" data-value="project" data-testid="gantt-view-project" aria-pressed="true">本案件</button>
+            <button type="button" class="gantt-mode-seg" data-gantt-action="view-mode" data-value="assignee" data-testid="gantt-view-assignee" aria-pressed="false">依師傅看全部案件</button>
+          </div>
+        </div>
+        <div class="gantt-empty" data-testid="gantt-empty">
+          <p>這一案還沒有排程</p>
+          <button type="button" data-gantt-action="template-new" ${model.canTemplate ? '' : 'disabled'}>套用新屋案範本</button>
+          <button type="button" data-gantt-action="template-old" ${model.canTemplate ? '' : 'disabled'}>套用舊屋案範本</button>
+        </div>
       </div>`;
     bindRootActions(root, handlers);
     return;

@@ -210,7 +210,30 @@ export function createGanttController(mountEl, options = {}) {
     };
   }
 
-  function paint() {
+  function restorePendingPreviewIfAny() {
+    if (!pendingPreview || state.viewMode !== 'project') return;
+    const host = mountEl.querySelector('.gantt-preview-host');
+    if (!host) return;
+    renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
+      cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+    });
+  }
+
+  /**
+   * 背景跨案載入完成時用：拖拉中延後重畫；有預覽則重畫後還原預覽面板。
+   */
+  function paintAfterBackgroundLoad() {
+    if (dragBefore) {
+      // 拖拉進行中：只更新衝突／依師傅資料，畫面等拖完再畫
+      refreshConflicts();
+      rebuildAssigneeRows();
+      return;
+    }
+    paint({ restorePreview: true });
+  }
+
+  function paint(opts = {}) {
+    const restorePreview = !!opts.restorePreview;
     if (interaction) {
       interaction.destroy();
       interaction = null;
@@ -274,6 +297,7 @@ export function createGanttController(mountEl, options = {}) {
             },
           });
         }
+        if (restorePreview) restorePendingPreviewIfAny();
         scrollMainToToday(root);
       },
     });
@@ -285,7 +309,7 @@ export function createGanttController(mountEl, options = {}) {
       state.crossLoadState = 'ready';
       refreshConflicts();
       rebuildAssigneeRows();
-      paint();
+      paintAfterBackgroundLoad();
       return;
     }
     if (Array.isArray(options.crossProjectSchedules) && options.crossProjectSchedules.length) {
@@ -293,7 +317,7 @@ export function createGanttController(mountEl, options = {}) {
       state.crossLoadState = 'ready';
       refreshConflicts();
       rebuildAssigneeRows();
-      paint();
+      paintAfterBackgroundLoad();
       return;
     }
     if (typeof options.fetchProjectScheduleFn !== 'function') {
@@ -318,7 +342,7 @@ export function createGanttController(mountEl, options = {}) {
       state.crossLoadState = 'ready';
       refreshConflicts();
       rebuildAssigneeRows();
-      paint();
+      paintAfterBackgroundLoad();
     } catch (_) {
       if (token !== crossLoadToken) return;
       state.crossLoadState = 'skipped';
@@ -521,6 +545,7 @@ export function createGanttController(mountEl, options = {}) {
         state.statusText = '已復原';
         state.statusKind = '';
         persistDeps();
+        refreshConflicts();
         paint();
       }
       return;
@@ -534,6 +559,7 @@ export function createGanttController(mountEl, options = {}) {
         state.statusText = '已重做';
         state.statusKind = '';
         persistDeps();
+        refreshConflicts();
         paint();
       }
       return;
@@ -778,6 +804,43 @@ export function createGanttController(mountEl, options = {}) {
     },
     async setViewModeForTest(mode) {
       await handleAction('view-mode', mode);
+    },
+    /** 測試：改欄位（走正式 handleFieldChange） */
+    applyFieldChangeForTest(rowId, field, value) {
+      handleFieldChange(rowId, field, value);
+    },
+    async undoForTest() {
+      await handleAction('undo');
+    },
+    async redoForTest() {
+      await handleAction('redo');
+    },
+    /**
+     * 測試：模擬「跨案背景載入完成」重畫路徑（拖拉中應延後；有預覽應還原）。
+     * @param {{ simulateDrag?: boolean }} [opts]
+     */
+    simulateBackgroundCrossLoadPaintForTest(opts = {}) {
+      if (opts.simulateDrag) {
+        dragBefore = state.rows[0] || { id: 'drag-stub' };
+      }
+      // 假裝已有放開後預覽
+      if (opts.withFakePreview) {
+        pendingPreview = {
+          changes: [
+            {
+              kind: 'dragged',
+              id: state.rows[0]?.id || 'x',
+              before: { plannedStart: '2026-11-01', plannedEnd: '2026-11-02' },
+              after: { plannedStart: '2026-11-03', plannedEnd: '2026-11-04' },
+            },
+          ],
+        };
+      }
+      paintAfterBackgroundLoad();
+      if (opts.simulateDrag) {
+        // 清理 stub，避免後續誤觸
+        dragBefore = null;
+      }
     },
     getHistorySize: () => snapshots.size(),
     canUndo: () => snapshots.canUndo(),
