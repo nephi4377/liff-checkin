@@ -137,7 +137,7 @@
 | **案場列表** | 案號、客戶名、店別… | **`tanxin_ref_v1:projects`**（相容 `spa_hub_projects`） | `window.__tanxinRef.projects`；父層 `spaAllProjects` | **3 天**；**24h SWR** | HUB、`AccountingContext`、記帳案號快選 |
 | **官方顧客名冊** | `official_customer_search` 整包 | **`tanxin_ref_v1:customers`**（全公司共用，**不分 userId**） | `window.__tanxinRef.customers` | **24 小時** | `AccountingListCache.searchMasterList`、客戶財務綁定 |
 | **當月班表** | HUB 排程 | `spa_hub_schedule_{YYYY}_{MM}` | — | **7 天**；**僅成功才寫入**；失敗不把空班表當成大家都上班 | HUB 主控台（會計較少直接用） |
-| **會計 bootstrap** | 廠商、收款帳戶、列舉… | `sessionStorage` `tanxin_accounting_bootstrap_v4:{userId}` | 模組內 `_mem` | **3 天** | `AccountingCache`；**依 operator userId 分 key**；CRUD 成功優先 patch |
+| **會計 bootstrap** | 廠商與列舉；收款帳戶已不進這包 | `sessionStorage`＋`localStorage`，key `tanxin_accounting_bootstrap_v6:{userId}` | 模組內 `_mem` | **3 天**；已有廠商就不再背景更新 | `AccountingCache`。細節與已知問題見 [`18_會計與主檔快取策略.md`](18_會計與主檔快取策略.md) |
 
 **讀寫責任（參考主檔）**
 
@@ -158,7 +158,7 @@
 |------|--------|------------|
 | `OperatorContext` | 操作者 `userId`／權限／`hubLiffId` | **授權**；`sessionStorage`、到分頁關閉 |
 | `HubRefCache` | 員工／案場／顧客**參考名冊** | 全站共用、長 TTL；**非授權** |
-| `AccountingCache` | 會計 bootstrap（廠商、帳戶…） | 依 **userId** 分 key；含會計專用主檔 |
+| `AccountingCache` | 會計 bootstrap（廠商與列舉；收款帳戶不進包） | 依 **userId** 分 key；含會計專用主檔 |
 | `AccountingListCache` | 交易列表、LINE 聯絡人、portal 案號 | 列表依 userId；`official_customer` 已併入 `HubRefCache` |
 
 詳見 [`18_會計與主檔快取策略.md`](18_會計與主檔快取策略.md) §4、§9（HubRefCache）。
