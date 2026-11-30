@@ -6,7 +6,11 @@ import {
   clientPayloadForbiddenToken,
   formatClientProgressText,
 } from '../../gantt-engine/src/index.js';
-import { prepareClientExport, buildPrintHtml } from '../clientExportActions.js';
+import {
+  prepareClientExport,
+  buildPrintHtml,
+  printClientProgress,
+} from '../clientExportActions.js';
 
 describe('階段5 UI：客人版匯出', () => {
   let mount;
@@ -118,6 +122,52 @@ describe('階段5 UI：客人版匯出', () => {
     expect(html).not.toContain('秘密備註');
     expect(html).not.toMatch(/>\s*50\s*</);
     expect(html).not.toContain('"cost"');
+  });
+
+  it('列印保留 window handle：不傳 noopener、清 opener 後再寫入／print（Codex P2）', () => {
+    const { payload } = prepareClientExport(
+      [
+        {
+          id: '1',
+          trade: '油漆',
+          name: '面漆',
+          plannedStart: '2026-12-01',
+          plannedEnd: '2026-12-02',
+          status: '未完成',
+          phase: '表面',
+        },
+      ],
+      { projectId: '1', projectName: '案A' }
+    );
+
+    const fakeWin = {
+      opener: { marker: 'parent' },
+      document: {
+        open: vi.fn(),
+        write: vi.fn(),
+        close: vi.fn(),
+      },
+      focus: vi.fn(),
+      print: vi.fn(),
+    };
+    const openFn = vi.fn(() => fakeWin);
+
+    const res = printClientProgress(payload, { openFn });
+    expect(res).toEqual({ ok: true });
+    expect(openFn).toHaveBeenCalledTimes(1);
+    expect(openFn.mock.calls[0][0]).toBe('');
+    expect(openFn.mock.calls[0][1]).toBe('_blank');
+    // 第三參數不可含 noopener（會讓瀏覽器回傳 null）
+    expect(openFn.mock.calls[0][2]).toBeUndefined();
+    expect(fakeWin.opener).toBeNull();
+    expect(fakeWin.document.write).toHaveBeenCalled();
+    const written = fakeWin.document.write.mock.calls[0][0];
+    expect(written).toContain('施工進度表（客人版）');
+    expect(written).toContain('油漆');
+    expect(fakeWin.print).toHaveBeenCalled();
+
+    const blocked = printClientProgress(payload, { openFn: () => null });
+    expect(blocked).toEqual({ ok: false, reason: 'popup-blocked' });
   });
 
   it('buildClientProgressExport 對示範資料不含禁止鍵', () => {

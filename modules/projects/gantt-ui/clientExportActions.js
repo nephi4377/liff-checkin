@@ -34,8 +34,15 @@ export function printClientProgress(payload, opts = {}) {
   if (!openFn) return { ok: false, reason: 'no-window' };
 
   const html = buildPrintHtml(payload);
-  const w = openFn('', '_blank', 'noopener,noreferrer');
+  // 不可把 noopener 放進 window.open features：多數瀏覽器會因此回傳 null，
+  // 即使分頁已開，也無法寫入內容／呼叫 print（Codex P2）。
+  const w = openFn('', '_blank');
   if (!w) return { ok: false, reason: 'popup-blocked' };
+  try {
+    w.opener = null;
+  } catch (_) {
+    /* 少數環境只讀 opener，略過 */
+  }
   w.document.open();
   w.document.write(html);
   w.document.close();
