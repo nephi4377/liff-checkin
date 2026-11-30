@@ -9,7 +9,8 @@ import {
   todayStr,
   dayWidthForZoom,
   rowDurationInfo,
-  isNonWorkingDay,
+  holidayName,
+  holidayShortName,
 } from '../gantt-engine/src/index.js';
 
 const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
@@ -31,6 +32,11 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   canTemplate?: boolean,
  *   canUndo?: boolean,
  *   canRedo?: boolean,
+ *   canEditDates?: boolean,
+ *   viewMode?: 'project'|'assignee',
+ *   avoidHolidays?: boolean,
+ *   conflictByRowId?: Map<string, { hasConflict?: boolean, tooltip?: string }>|Record<string, { hasConflict?: boolean, tooltip?: string }>,
+ *   assigneeGroupHeaders?: Map<string, string>|Record<string, string>,
  *   dependencyEdges?: { fromId: string, toId: string }[],
  *   projectEndWarning?: string|null,
  * }} model
@@ -52,11 +58,37 @@ export function renderGanttView(root, model, handlers = {}) {
   }
 
   if (model.empty) {
+    if (model.emptyKind === 'assignee' || model.viewMode === 'assignee') {
+      root.innerHTML = `
+        <div class="gantt-root is-assignee-view" data-testid="gantt-root" data-view-mode="assignee">
+          <div class="gantt-toolbar">
+            <div class="gantt-mode-toggle" role="group" aria-label="檢視方式" data-testid="gantt-view-toggle">
+              <button type="button" class="gantt-mode-seg" data-gantt-action="view-mode" data-value="project" data-testid="gantt-view-project">本案件</button>
+              <button type="button" class="gantt-mode-seg is-active" data-gantt-action="view-mode" data-value="assignee" data-testid="gantt-view-assignee" aria-pressed="true">依師傅看全部案件</button>
+            </div>
+            <span class="gantt-readonly-badge" data-testid="gantt-readonly-badge">只讀：此模式不可改日期</span>
+          </div>
+          <div class="gantt-empty" data-testid="gantt-empty-assignee">
+            <p>目前看不到有填師傅／工班的跨案排程</p>
+            <button type="button" data-gantt-action="view-mode" data-value="project">回本案件</button>
+          </div>
+        </div>`;
+      bindRootActions(root, handlers);
+      return;
+    }
     root.innerHTML = `
-      <div class="gantt-empty" data-testid="gantt-empty">
-        <p>這一案還沒有排程</p>
-        <button type="button" data-gantt-action="template-new" ${model.canTemplate ? '' : 'disabled'}>套用新屋案範本</button>
-        <button type="button" data-gantt-action="template-old" ${model.canTemplate ? '' : 'disabled'}>套用舊屋案範本</button>
+      <div class="gantt-root" data-testid="gantt-root" data-view-mode="project">
+        <div class="gantt-toolbar">
+          <div class="gantt-mode-toggle" role="group" aria-label="檢視方式" data-testid="gantt-view-toggle">
+            <button type="button" class="gantt-mode-seg is-active" data-gantt-action="view-mode" data-value="project" data-testid="gantt-view-project" aria-pressed="true">本案件</button>
+            <button type="button" class="gantt-mode-seg" data-gantt-action="view-mode" data-value="assignee" data-testid="gantt-view-assignee" aria-pressed="false">依師傅看全部案件</button>
+          </div>
+        </div>
+        <div class="gantt-empty" data-testid="gantt-empty">
+          <p>這一案還沒有排程</p>
+          <button type="button" data-gantt-action="template-new" ${model.canTemplate ? '' : 'disabled'}>套用新屋案範本</button>
+          <button type="button" data-gantt-action="template-old" ${model.canTemplate ? '' : 'disabled'}>套用舊屋案範本</button>
+        </div>
       </div>`;
     bindRootActions(root, handlers);
     return;
@@ -65,8 +97,15 @@ export function renderGanttView(root, model, handlers = {}) {
   const dates = eachDateInclusive(model.range.start, model.range.end);
   const today = todayStr();
   const todayIdx = dates.indexOf(today);
-  const depOn = model.depCascadeEnabled !== false && (model.cascadeMode || 'cascade') !== 'none';
+  const viewMode = model.viewMode === 'assignee' ? 'assignee' : 'project';
+  const canEditDates = model.canEditDates !== false && viewMode === 'project';
+  const depOn =
+    canEditDates &&
+    model.depCascadeEnabled !== false &&
+    (model.cascadeMode || 'cascade') !== 'none';
   const cascadeMode = depOn ? 'cascade' : 'none';
+  const conflictMap = toLookup(model.conflictByRowId);
+  const groupHeaders = toLookup(model.assigneeGroupHeaders);
 
   let monthsHtml = '';
   let daysHtml = '';
@@ -82,18 +121,28 @@ export function renderGanttView(root, model, handlers = {}) {
       monthCount = 0;
     }
     monthCount += 1;
-    const weekend = dayOfWeek(d) === 0 || dayOfWeek(d) === 6;
-    const holiday = isNonWorkingDay(d, model.holidays) && dayOfWeek(d) !== 0;
+    const dow = dayOfWeek(d);
+    const isSunday = dow === 0;
+    const isSaturday = dow === 6;
+    const isWeekend = isSunday || isSaturday;
+    const isHoliday = !!(model.holidays && model.holidays.has(d));
     const isToday = d === today;
+    const holFull = isHoliday ? holidayName(d) || '國定假日' : '';
+    const holShort = isHoliday ? holidayShortName(d) || holFull : '';
     const cls = [
-      weekend ? 'is-weekend' : '',
-      model.holidays.has(d) ? 'is-holiday' : '',
-      holiday && !weekend ? 'is-holiday' : '',
+      isWeekend ? 'is-weekend' : '',
+      isSunday ? 'is-sunday' : '',
+      isSaturday ? 'is-saturday' : '',
+      isHoliday ? 'is-holiday' : '',
       isToday ? 'is-today' : '',
     ]
       .filter(Boolean)
       .join(' ');
-    daysHtml += `<div class="gantt-day ${cls}" style="width:${dayW}px">${Number(d.slice(8))}</div>`;
+    const title = [isSaturday ? '週六' : '', isSunday ? '週日' : '', holFull].filter(Boolean).join('／');
+    daysHtml += `<div class="gantt-day ${cls}" style="width:${dayW}px" title="${escapeHtml(title)}" data-date="${d}" ${isHoliday ? 'data-testid="gantt-holiday-day"' : isWeekend ? 'data-testid="gantt-weekend-day"' : ''}>
+      <span class="gantt-day-num">${Number(d.slice(8))}</span>
+      ${isHoliday ? `<span class="gantt-day-hol" data-testid="gantt-holiday-name">${escapeHtml(holShort)}</span>` : ''}
+    </div>`;
     if (i === dates.length - 1 && monthCount) {
       monthsHtml += `<div class="gantt-month" style="width:${monthCount * dayW}px">${formatMonthLabel(curMonth)}</div>`;
     }
@@ -108,30 +157,48 @@ export function renderGanttView(root, model, handlers = {}) {
       const status = row.status || '未完成';
       const badgeClass = statusBadgeClass(status);
       const dateRange = formatShortRange(row.plannedStart, row.plannedEnd);
+      const conflict = conflictMap.get(row.id);
+      const hasConflict = !!(conflict && conflict.hasConflict);
+      const conflictTip = hasConflict ? conflict.tooltip || '' : '';
+      const groupTitle = groupHeaders.get(row.id) || '';
+      const projectMeta =
+        viewMode === 'assignee'
+          ? `<div class="gantt-project-meta" data-testid="gantt-project-meta">案 ${escapeHtml(row.projectId || '')}${row.projectName ? `｜${escapeHtml(row.projectName)}` : ''}</div>`
+          : '';
       const predId = Array.isArray(row.predecessorIds) && row.predecessorIds[0] ? row.predecessorIds[0] : '';
       const predOptions = model.rows
-        .filter((r) => r.id !== row.id)
+        .filter((r) => r.id !== row.id && viewMode === 'project')
         .map((r) => {
           const label = r.trade || r.name || r.id;
           const sel = r.id === predId ? 'selected' : '';
           return `<option value="${escapeHtml(r.id)}" ${sel}>${escapeHtml(label)}</option>`;
         })
         .join('');
-      return `
-      <div class="gantt-side-row" data-row-id="${row.id}" data-status="${escapeHtml(status)}">
-        <div class="gantt-side-primary">
-          <div class="trade-name">${escapeHtml(row.trade || row.name || '（未命名）')}</div>
-          <div class="days-meta">${info.calendarDays ?? '—'} 天／工作天 ${info.workDays ?? '—'}</div>
-          <div class="gantt-side-meta-row">
-            <span class="gantt-date-range" data-testid="gantt-date-range" title="預排 ${escapeHtml(row.plannedStart || '')}～${escapeHtml(row.plannedEnd || '')}">${escapeHtml(dateRange)}</span>
-            <button type="button" class="gantt-status-badge ${badgeClass}" data-status-badge data-gantt-status-cycle data-testid="gantt-status-badge" title="點一下切換狀態" aria-label="狀態：${escapeHtml(status)}，點一下切換">${escapeHtml(status)}</button>
-          </div>
-          <label class="gantt-pred-label">前置
-            <select class="gantt-pred-select" data-testid="gantt-pred-select" data-gantt-pred-for="${escapeHtml(row.id)}" aria-label="前置任務">
+      const predBlock =
+        viewMode === 'project'
+          ? `<label class="gantt-pred-label">前置
+            <select class="gantt-pred-select" data-testid="gantt-pred-select" data-gantt-pred-for="${escapeHtml(row.id)}" aria-label="前置任務" ${canEditDates ? '' : 'disabled'}>
               <option value="">（無）</option>
               ${predOptions}
             </select>
-          </label>
+          </label>`
+          : `<div class="gantt-assignee-tag" data-testid="gantt-assignee-tag">${escapeHtml(row.assignee || '')}</div>`;
+      const statusBtn = canEditDates
+        ? `<button type="button" class="gantt-status-badge ${badgeClass}" data-status-badge data-gantt-status-cycle data-testid="gantt-status-badge" title="點一下切換狀態" aria-label="狀態：${escapeHtml(status)}，點一下切換">${escapeHtml(status)}</button>`
+        : `<span class="gantt-status-badge ${badgeClass}" data-status-badge data-testid="gantt-status-badge" title="只讀">${escapeHtml(status)}</span>`;
+      return `
+      <div class="gantt-side-row ${hasConflict ? 'is-conflict' : ''}" data-row-id="${row.id}" data-status="${escapeHtml(status)}" data-testid="${hasConflict ? 'gantt-conflict-row' : 'gantt-side-row'}" ${hasConflict ? `title="${escapeHtml(conflictTip)}" data-conflict-tip="${escapeHtml(conflictTip)}"` : ''}>
+        <div class="gantt-side-primary">
+          ${groupTitle ? `<div class="gantt-assignee-group" data-testid="gantt-assignee-group">${escapeHtml(groupTitle)}</div>` : ''}
+          <div class="trade-name">${escapeHtml(row.trade || row.name || '（未命名）')}${hasConflict ? '<span class="gantt-conflict-dot" aria-hidden="true">⚠</span>' : ''}</div>
+          ${projectMeta}
+          <div class="days-meta">${info.calendarDays ?? '—'} 天／工作天 ${info.workDays ?? '—'}</div>
+          <div class="gantt-side-meta-row">
+            <span class="gantt-date-range" data-testid="gantt-date-range" title="預排 ${escapeHtml(row.plannedStart || '')}～${escapeHtml(row.plannedEnd || '')}">${escapeHtml(dateRange)}</span>
+            ${statusBtn}
+          </div>
+          ${predBlock}
+          ${hasConflict ? `<div class="gantt-conflict-tip" data-testid="gantt-conflict-tip">${escapeHtml(conflictTip)}</div>` : ''}
         </div>
       </div>`;
     })
@@ -139,11 +206,15 @@ export function renderGanttView(root, model, handlers = {}) {
 
   const barRows = model.rows
     .map((row) => {
+      const conflict = conflictMap.get(row.id);
+      const hasConflict = !!(conflict && conflict.hasConflict);
+      const conflictTip = hasConflict ? conflict.tooltip || '' : '';
       const bg = dates
         .map((d) => {
-          const weekend = dayOfWeek(d) === 0 || dayOfWeek(d) === 6;
-          const hol = model.holidays.has(d);
-          return `<span class="${weekend ? 'is-weekend' : ''} ${hol ? 'is-holiday' : ''}"></span>`;
+          const dow = dayOfWeek(d);
+          const isWeekend = dow === 0 || dow === 6;
+          const hol = !!(model.holidays && model.holidays.has(d));
+          return `<span class="${isWeekend ? 'is-weekend' : ''} ${dow === 0 ? 'is-sunday' : ''} ${hol ? 'is-holiday' : ''}"></span>`;
         })
         .join('');
 
@@ -155,6 +226,19 @@ export function renderGanttView(root, model, handlers = {}) {
           : 0;
       const shortName = shortTradeLabel(row.trade || row.name || '');
       const barLabel = days > 0 ? (days >= 3 ? `${days}天` : shortName || `${days}天`) : '';
+      const handles = canEditDates
+        ? `<span class="gantt-handle left" data-handle="left"></span>
+            <span class="gantt-handle right" data-handle="right"></span>`
+        : '';
+      const barExtraClass = [
+        hasConflict ? 'is-conflict' : '',
+        canEditDates ? '' : 'is-readonly',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const barTitle = hasConflict
+        ? conflictTip
+        : `${row.name || row.trade || ''} ${row.plannedStart || ''}～${row.plannedEnd || ''}`;
 
       let planned = '';
       if (row.plannedStart && row.plannedEnd && dateIndex.has(row.plannedStart)) {
@@ -163,22 +247,21 @@ export function renderGanttView(root, model, handlers = {}) {
         const left = i0 * dayW;
         const width = Math.max(dayW, len * dayW - 2);
         planned = `
-          <div class="gantt-bar-planned ${barTone}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}"
+          <div class="gantt-bar-planned ${barTone} ${barExtraClass}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}" ${hasConflict ? 'data-conflict="1"' : ''}
                style="left:${left}px;width:${width}px"
-               title="${escapeHtml(row.name)} ${row.plannedStart}～${row.plannedEnd}">
+               title="${escapeHtml(barTitle)}">
             <span class="gantt-bar-label">${escapeHtml(barLabel)}</span>
-            <span class="gantt-handle left" data-handle="left"></span>
-            <span class="gantt-handle right" data-handle="right"></span>
+            ${handles}
           </div>`;
       } else if (row.plannedStart && row.plannedEnd) {
         const i0 = Math.max(0, dates.findIndex((d) => d >= row.plannedStart));
         const len = days || 1;
         planned = `
-          <div class="gantt-bar-planned ${barTone}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}"
-               style="left:${i0 * dayW}px;width:${Math.max(dayW, len * dayW - 2)}px">
+          <div class="gantt-bar-planned ${barTone} ${barExtraClass}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}" ${hasConflict ? 'data-conflict="1"' : ''}
+               style="left:${i0 * dayW}px;width:${Math.max(dayW, len * dayW - 2)}px"
+               title="${escapeHtml(barTitle)}">
             <span class="gantt-bar-label">${escapeHtml(barLabel)}</span>
-            <span class="gantt-handle left" data-handle="left"></span>
-            <span class="gantt-handle right" data-handle="right"></span>
+            ${handles}
           </div>`;
       }
 
@@ -192,7 +275,7 @@ export function renderGanttView(root, model, handlers = {}) {
         actual = `<div class="gantt-bar-actual" style="left:${i0 * dayW}px;width:${dayW}px;opacity:0.5" title="實排進行中"></div>`;
       }
 
-      return `<div class="gantt-row" data-row-id="${row.id}">
+      return `<div class="gantt-row ${hasConflict ? 'is-conflict' : ''}" data-row-id="${row.id}" ${hasConflict ? `title="${escapeHtml(conflictTip)}"` : ''}>
         <div class="gantt-row-bg">${bg}</div>
         ${planned}${actual}
       </div>`;
@@ -213,10 +296,15 @@ export function renderGanttView(root, model, handlers = {}) {
 
   const freePressed = cascadeMode === 'none' ? 'true' : 'false';
   const cascadePressed = cascadeMode !== 'none' ? 'true' : 'false';
-  const depSvg = buildDependencySvg(model.rows, model.dependencyEdges || [], dateIndex, dayW);
+  const avoidOn = !!model.avoidHolidays;
+  const depSvg =
+    viewMode === 'project'
+      ? buildDependencySvg(model.rows, model.dependencyEdges || [], dateIndex, dayW)
+      : `<svg class="gantt-dep-svg" data-testid="gantt-dep-svg" aria-hidden="true"></svg>`;
+  const sidebarHead = viewMode === 'assignee' ? '師傅／案件／日期' : '工種／日期／前置';
 
   root.innerHTML = `
-    <div class="gantt-root" data-testid="gantt-root">
+    <div class="gantt-root ${viewMode === 'assignee' ? 'is-assignee-view' : ''}" data-testid="gantt-root" data-view-mode="${viewMode}">
       <div class="gantt-toolbar">
         <div class="gantt-toolbar-group" role="group" aria-label="縮放">
           <button type="button" data-gantt-action="zoom-day">日</button>
@@ -224,7 +312,17 @@ export function renderGanttView(root, model, handlers = {}) {
           <button type="button" data-gantt-action="zoom-month">月</button>
           <button type="button" data-gantt-action="scroll-today">今天</button>
         </div>
-        <div class="gantt-mode-toggle" role="group" aria-label="連動後續任務" data-testid="gantt-cascade-toggle">
+        <div class="gantt-mode-toggle" role="group" aria-label="檢視方式" data-testid="gantt-view-toggle">
+          <button type="button" class="gantt-mode-seg ${viewMode === 'project' ? 'is-active' : ''}"
+                  data-gantt-action="view-mode" data-value="project" data-testid="gantt-view-project"
+                  aria-pressed="${viewMode === 'project' ? 'true' : 'false'}">本案件</button>
+          <button type="button" class="gantt-mode-seg ${viewMode === 'assignee' ? 'is-active' : ''}"
+                  data-gantt-action="view-mode" data-value="assignee" data-testid="gantt-view-assignee"
+                  aria-pressed="${viewMode === 'assignee' ? 'true' : 'false'}">依師傅看全部案件</button>
+        </div>
+        ${
+          viewMode === 'project'
+            ? `<div class="gantt-mode-toggle" role="group" aria-label="連動後續任務" data-testid="gantt-cascade-toggle">
           <button type="button" class="gantt-mode-seg ${cascadeMode !== 'none' ? 'is-active' : ''}"
                   data-gantt-action="cascade-mode" data-value="cascade" data-testid="gantt-dep-cascade-on"
                   aria-pressed="${cascadePressed}">連動後續任務</button>
@@ -232,19 +330,29 @@ export function renderGanttView(root, model, handlers = {}) {
                   data-gantt-action="cascade-mode" data-value="none" data-testid="gantt-dep-cascade-off"
                   aria-pressed="${freePressed}">不連動</button>
         </div>
+        <div class="gantt-mode-toggle" role="group" aria-label="避開假日（不強制）" data-testid="gantt-avoid-holidays-toggle">
+          <button type="button" class="gantt-mode-seg ${avoidOn ? 'is-active' : ''}"
+                  data-gantt-action="avoid-holidays" data-value="on" data-testid="gantt-avoid-holidays-on"
+                  aria-pressed="${avoidOn ? 'true' : 'false'}" title="套用時把落在假日／週日的日期往後推；不強制">避開假日</button>
+          <button type="button" class="gantt-mode-seg ${!avoidOn ? 'is-active' : ''}"
+                  data-gantt-action="avoid-holidays" data-value="off" data-testid="gantt-avoid-holidays-off"
+                  aria-pressed="${!avoidOn ? 'true' : 'false'}">不避開</button>
+        </div>
         <div class="gantt-toolbar-group" role="group" aria-label="復原重做">
           <button type="button" data-gantt-action="undo" data-testid="gantt-undo" ${model.canUndo ? '' : 'disabled'} title="Ctrl/Cmd+Z">復原</button>
           <button type="button" data-gantt-action="redo" data-testid="gantt-redo" ${model.canRedo ? '' : 'disabled'} title="Ctrl/Cmd+Shift+Z 或 Ctrl+Y">重做</button>
         </div>
         <button type="button" data-gantt-action="add-missing" ${model.canTemplate ? '' : 'disabled'}>加入缺少的工種</button>
-        <button type="button" data-gantt-action="save" data-testid="gantt-save" ${model.canSave ? '' : 'disabled'}>儲存</button>
+        <button type="button" data-gantt-action="save" data-testid="gantt-save" ${model.canSave ? '' : 'disabled'}>儲存</button>`
+            : `<span class="gantt-readonly-badge" data-testid="gantt-readonly-badge">只讀：此模式不可改日期</span>`
+        }
         ${warn}
         <span class="gantt-status-msg ${model.statusKind === 'error' ? 'is-error' : ''} ${model.statusKind === 'ok' ? 'is-ok' : ''}" data-testid="gantt-status">${escapeHtml(model.statusText || '')}</span>
       </div>
       <div class="gantt-body">
         <div class="gantt-sidebar">
           <div class="gantt-sidebar-head">
-            <span>工種／日期／前置</span>
+            <span>${sidebarHead}</span>
           </div>
           <div class="gantt-sidebar-pad" aria-hidden="true"></div>
           ${sideRows}
@@ -272,8 +380,10 @@ export function renderGanttView(root, model, handlers = {}) {
     </div>`;
 
   bindRootActions(root, handlers);
-  bindStatusCycle(root, handlers);
-  bindPredecessorSelects(root, handlers);
+  if (canEditDates) {
+    bindStatusCycle(root, handlers);
+    bindPredecessorSelects(root, handlers);
+  }
   bindHorizontalScroll(root);
   bindVerticalScrollSync(root);
   bindRowAlignmentSync(root);
@@ -286,11 +396,17 @@ export function renderGanttView(root, model, handlers = {}) {
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
 
+function toLookup(src) {
+  if (!src) return new Map();
+  if (src instanceof Map) return src;
+  return new Map(Object.entries(src));
+}
+
 /**
  * @param {HTMLElement} host
  * @param {object|null} preview
  * @param {object} handlers
- * @param {{ cascadeMode?: string }} [opts]
+ * @param {{ cascadeMode?: string, avoidHolidays?: boolean }} [opts]
  */
 export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
   if (!host) return;
@@ -299,6 +415,7 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
     return;
   }
   const freeMode = (opts.cascadeMode || 'none') === 'none';
+  const avoid = !!opts.avoidHolidays;
   const changes = (preview.changes || [])
     .map((c) => {
       const label = c.kind === 'dragged' ? '本次拖拉' : '連動後續';
@@ -317,6 +434,7 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
       </div>
       <ul>${changes || '<li>（無變更）</li>'}</ul>
       ${freeMode ? '<p class="gantt-preview-hint">不連動：只改這一條；有設前置連線仍會顯示，但不會自動順延。</p>' : '<p class="gantt-preview-hint">連動後續任務：有設前置的後續會一併順延（算一步復原）。</p>'}
+      ${avoid ? '<p class="gantt-preview-hint" data-testid="gantt-avoid-hint">已開避開假日（不強制）：落在假日／週日的起迄會往後推。</p>' : ''}
       <div class="gantt-preview-actions">
         <button type="button" data-gantt-action="preview-apply">套用</button>
         <button type="button" data-gantt-action="preview-cancel">取消</button>

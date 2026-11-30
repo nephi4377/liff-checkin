@@ -13,6 +13,9 @@ export * from './dependency.js';
 export * from './timeline.js';
 export * from './snapshot.js';
 export * from './templateMerge.js';
+export * from './assigneeConflict.js';
+export * from './assigneeView.js';
+export * from './avoidHolidays.js';
 
 /** 後端尚缺、前端先相容的欄位清單（總報告用） */
 export const BACKEND_MISSING_FIELDS = [
@@ -36,5 +39,9 @@ export const BACKEND_MISSING_FIELDS = [
   {
     field: '上一版備份（server-side schedule revision）',
     reason: '前端記憶體快照僅限當次頁面；重整後需後端版本才可回復',
+  },
+  {
+    field: '跨案師傅撞期專用 API',
+    reason: '階段 3 以既有 page=project 只讀通道逐案補抓；讀不到靜默略過',
   },
 ];

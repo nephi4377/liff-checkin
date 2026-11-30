@@ -72,6 +72,26 @@ async function maybeRenderGanttNew(overview, schedule) {
             demoMode: false,
             baselineCount: state.scheduleBaselineCount || 0,
             templateRows: state.templateTasks || [],
+            // 跨案撞期／依師傅檢視：只讀既有 project API；失敗靜默
+            listOtherProjectIdsFn: async (currentId) => {
+                const { listCachedOtherProjectIds } = await import('../gantt-ui/crossProjectLoader.js');
+                return listCachedOtherProjectIds(currentId || state.projectId);
+            },
+            fetchProjectScheduleFn: async (projectId) => {
+                try {
+                    const fresh = await apiRequest({
+                        action: 'project',
+                        payload: { id: projectId, userId: state.currentUserId },
+                    });
+                    if (!fresh.success || !fresh.data) return null;
+                    return {
+                        schedule: Array.isArray(fresh.data.schedule) ? fresh.data.schedule : [],
+                        overview: fresh.data.overview || {},
+                    };
+                } catch (_) {
+                    return null;
+                }
+            },
             saveFn: async (scheduleData) => {
                 const { guardSaveAfterRefetch } = await import('../gantt-ui/scheduleGuard.js');
                 // Codex P2：必須重抓伺服器排程再比指紋，不可用本機快取

@@ -59,4 +59,63 @@ describe('ganttController 防呆', () => {
     expect(mount.querySelectorAll('[data-testid="gantt-bar"]').length).toBeGreaterThan(0);
     expect(mount.querySelector('[data-testid="gantt-root"]')).toBeTruthy();
   });
+
+  it('空排程仍可切依師傅看全部案件', () => {
+    createGanttController(mount, {
+      loadFailed: false,
+      overview: getDemoOverview(),
+      schedule: [],
+      demoMode: true,
+    });
+    expect(mount.querySelector('[data-testid="gantt-empty"]')).toBeTruthy();
+    expect(mount.querySelector('[data-testid="gantt-view-assignee"]')).toBeTruthy();
+  });
+
+  it('Undo／Redo 後重算撞期標示', async () => {
+    const c = createGanttController(mount, {
+      demoMode: true,
+      overview: getDemoOverview(),
+      schedule: getDemoSchedule(),
+      holidays: getDemoHolidays(),
+    });
+    const wood = c.getRows().find((r) => r.trade === '木作工程');
+    expect(wood).toBeTruthy();
+    expect(c.getConflictInfo(wood.id)?.hasConflict).toBe(true);
+
+    // 把木作挪到不與他案撞的區間
+    c.applyFieldChangeForTest(wood.id, 'plannedStart', '2026-12-20');
+    c.applyFieldChangeForTest(wood.id, 'plannedEnd', '2026-12-22');
+    const woodAfter = c.getRows().find((r) => r.id === wood.id);
+    expect(c.getConflictInfo(woodAfter.id)?.hasConflict).toBe(false);
+
+    await c.undoForTest();
+    await c.undoForTest();
+    const woodUndo = c.getRows().find((r) => r.id === wood.id);
+    expect(woodUndo.plannedStart).toBe('2026-11-23');
+    expect(c.getConflictInfo(woodUndo.id)?.hasConflict).toBe(true);
+
+    await c.redoForTest();
+    await c.redoForTest();
+    const woodRedo = c.getRows().find((r) => r.id === wood.id);
+    expect(c.getConflictInfo(woodRedo.id)?.hasConflict).toBe(false);
+  });
+
+  it('背景跨案載入重畫：拖拉中延後；有預覽則還原', () => {
+    const c = createGanttController(mount, {
+      demoMode: true,
+      overview: getDemoOverview(),
+      schedule: getDemoSchedule(),
+      holidays: getDemoHolidays(),
+    });
+    expect(mount.querySelector('[data-testid="gantt-preview"]')).toBeNull();
+
+    c.simulateBackgroundCrossLoadPaintForTest({ withFakePreview: true });
+    expect(mount.querySelector('[data-testid="gantt-preview"]')).toBeTruthy();
+    expect(mount.textContent).toContain('放開後預覽');
+
+    // 拖拉中：不應清掉既有畫面結構到無法還原（此路徑不呼叫完整 paint）
+    const beforeHtml = mount.innerHTML;
+    c.simulateBackgroundCrossLoadPaintForTest({ simulateDrag: true });
+    expect(mount.innerHTML).toBe(beforeHtml);
+  });
 });
