@@ -1,9 +1,9 @@
 /**
- * QUOTE-EDITOR-3 本機殼：員工預覽／假資料（僅 127.0.0.1＋測案 999）
+ * QUOTE-EDITOR-3 本機殼：員工預覽／假資料（僅 127.0.0.1；案號任意數字）
  * 正式站永不啟用；不影響簽約／算薪／打卡等其他模組。
  */
 (function (root) {
-  var TEST_PROJECT = '999';
+  var TEST_PROJECT = '999'; // 相容舊測例常數名；假資料不再限此案
 
   function qs(name) {
     try {
@@ -36,11 +36,11 @@
     return isLocalHost() && isStaffPreviewQuery();
   }
 
-  /** 本機假資料：僅測案 999；?fixture=1 強制，或 ?dev=1 可作 API 失敗後備 */
+  /** 本機假資料：任意數字案號；?fixture=1 強制，或 ?dev=1 可作 API 失敗後備 */
   function canUseLocalFixture(projectNo) {
     if (!isLocalHost()) return false;
     var pno = String(projectNo || projectNoFromUrl() || '').trim();
-    if (pno !== TEST_PROJECT) return false;
+    if (!pno || !/^\d+$/.test(pno)) return false;
     return qs('fixture') === '1' || qs('dev') === '1';
   }
 
@@ -69,8 +69,13 @@
     };
   }
 
+  function useEmptyZonesFixture() {
+    return qs('empty_zones') === '1';
+  }
+
   function fixtureStaffPayload(projectNo) {
     var pno = String(projectNo || TEST_PROJECT).trim() || TEST_PROJECT;
+    var zones = useEmptyZonesFixture() ? [] : null;
     var quote = {
       quote_id: 'qe-local-' + pno,
       project_no: pno,
@@ -78,7 +83,7 @@
       status: 'draft',
       quote_date: '2026-11-10',
       fees_received: { measure: 3000, startup: 10000, planning: 0 },
-      zones: [{
+      zones: zones || [{
         zone_id: 'z-local-1',
         name: '客廳',
         lines: [{
@@ -137,8 +142,8 @@
         totals: totals,
         versions: [],
         editable: true,
-        feature_enabled: false,
-        project_allowed: pno === TEST_PROJECT,
+        feature_enabled: true,
+        project_allowed: true,
         contract_handoff: { total_with_tax: totals.with_tax },
         local_fixture: true
       },
@@ -174,7 +179,7 @@
       selected_tab: '',
       items: [],
       need_tab: true,
-      feature_enabled: false,
+      feature_enabled: true,
       project_allowed: true,
       local_fixture: true
     };
