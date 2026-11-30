@@ -30,7 +30,7 @@ assert(/ocrPhotos/.test(payOcrWindow), 'payment OCR payload uses ocrPhotos');
 assert(/buildOcrPhotosPayload_\(selected\)/.test(payOcrWindow), 'builds OCR payload from selected');
 assert(!/photos:\s*photosPayload\(\)/.test(payOcrWindow), 'OCR call does not use photosPayload()');
 
-assert(/accounting_api\.js\?v=113/.test(pay), 'api cache bust v=113');
+assert(/accounting_api\.js\?v=114/.test(pay), 'api cache bust v=114');
 assert(/AI 辨識逾時（約 3 分鐘）/.test(api), 'OCR abort human message');
 assert(/timeoutMs === undefined \? 180000/.test(api), 'paymentRequestOcrAnalyze defaults to 180s');
 
