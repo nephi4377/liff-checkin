@@ -37,12 +37,18 @@ test.describe('甘特獨立測試頁', () => {
   });
 });
 
-test.describe('主控台開關預設關閉', () => {
-  test('無 ganttTest 參數時不出現測試工具列', async ({ page }) => {
-    await page.goto('/modules/projects/managementconsole.html?id=752');
+test.describe('主控台甘特（新版）入口', () => {
+  test('緊急關閉 ganttNew=0 時不出現切換列與甘特根節點', async ({ page }) => {
+    await page.goto('/modules/projects/managementconsole.html?id=752&ganttNew=0');
     await page.waitForTimeout(1500);
     await expect(page.getByTestId('gantt-test-toolbar')).toHaveCount(0);
     await expect(page.locator('#schedule-container .gantt-root')).toHaveCount(0);
+  });
+
+  test('示範測試頁仍可獨立開啟', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-bar').first()).toBeVisible();
   });
 });
 

@@ -1,14 +1,13 @@
 /**
- * 甘特圖測試開關（預設關閉）。
- * 開啟方式（任一）：
- * - URL：?ganttTest=1
- * - localStorage：gantt_test_enabled=1
- * - 獨立測試頁本身視為開啟
+ * 甘特圖（新版）入口開關。
  *
- * 關閉時主控台行為與改前完全相同（無切換鈕、不載入甘特）。
+ * 正式主控台：預設開啟「卡片／甘特（新版）」切換（預設仍停在卡片）。
+ * 緊急關閉：URL ?ganttNew=0 或 ?ganttTest=0，或 localStorage gantt_new_enabled=0。
+ * 獨立測試頁：路徑本身視為開啟；demo 連結仍用 ?ganttTest=1&demo=1。
  */
 
-export const FLAG_STORAGE_KEY = 'gantt_test_enabled';
+export const FLAG_STORAGE_KEY = 'gantt_test_enabled'; // 舊鍵；仍可當備援強制開
+export const NEW_FLAG_STORAGE_KEY = 'gantt_new_enabled'; // '1' 開／'0' 關
 export const VIEW_MODE_KEY = 'gantt_schedule_view_mode'; // 'cards' | 'gantt'
 
 export function isGanttTestPage() {
@@ -17,28 +16,61 @@ export function isGanttTestPage() {
   return /gantt-test\.html?$/i.test(path) || /\/gantt-test\/?$/i.test(path);
 }
 
-export function isGanttTestEnabled() {
-  if (typeof window === 'undefined') return false;
+/**
+ * 正式主控台是否顯示「甘特圖（新版）」切換入口。
+ * 預設 true；可用 URL／localStorage 緊急關閉。
+ */
+export function isGanttConsoleEntryEnabled() {
+  if (typeof window === 'undefined') return true;
   if (isGanttTestPage()) return true;
   try {
     const params = new URLSearchParams(window.location.search || '');
-    if (params.get('ganttTest') === '1' || params.get('ganttTest') === 'true') return true;
-    if (params.get('ganttTest') === '0' || params.get('ganttTest') === 'false') return false;
+    if (
+      params.get('ganttNew') === '0' ||
+      params.get('ganttNew') === 'false' ||
+      params.get('ganttTest') === '0' ||
+      params.get('ganttTest') === 'false'
+    ) {
+      return false;
+    }
+    if (
+      params.get('ganttNew') === '1' ||
+      params.get('ganttNew') === 'true' ||
+      params.get('ganttTest') === '1' ||
+      params.get('ganttTest') === 'true'
+    ) {
+      return true;
+    }
   } catch (_) {
     /* ignore */
   }
   try {
-    return window.localStorage.getItem(FLAG_STORAGE_KEY) === '1';
+    const v = window.localStorage.getItem(NEW_FLAG_STORAGE_KEY);
+    if (v === '0') return false;
+    if (v === '1') return true;
+    // 舊測試鍵仍可強制開啟（相容第五輪前習慣）
+    if (window.localStorage.getItem(FLAG_STORAGE_KEY) === '1') return true;
   } catch (_) {
-    return false;
+    /* ignore */
   }
+  return true; // 階段 1：正式主控台預設有入口
+}
+
+/** @deprecated 請改用 isGanttConsoleEntryEnabled；保留別名避免舊呼叫炸掉 */
+export function isGanttTestEnabled() {
+  return isGanttConsoleEntryEnabled();
 }
 
 /** @param {boolean} on */
 export function setGanttTestEnabled(on) {
   try {
-    if (on) window.localStorage.setItem(FLAG_STORAGE_KEY, '1');
-    else window.localStorage.removeItem(FLAG_STORAGE_KEY);
+    if (on) {
+      window.localStorage.setItem(NEW_FLAG_STORAGE_KEY, '1');
+      window.localStorage.setItem(FLAG_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.setItem(NEW_FLAG_STORAGE_KEY, '0');
+      window.localStorage.removeItem(FLAG_STORAGE_KEY);
+    }
   } catch (_) {
     /* ignore */
   }
@@ -53,7 +85,7 @@ export function getScheduleViewMode() {
   } catch (_) {
     /* ignore */
   }
-  return 'cards'; // 測試期預設仍是卡片
+  return 'cards'; // 正式期預設仍是卡片
 }
 
 /** @param {'cards'|'gantt'} mode */
@@ -66,7 +98,7 @@ export function setScheduleViewMode(mode) {
 }
 
 /**
- * 測試連結格式（給豪哥試用）。
+ * 獨立測試頁連結。
  * 有案號時預設開真實排程（demo=0）；無案號才開示範。
  * @param {{ origin?: string, projectId?: string, demo?: boolean }} [opts]
  */

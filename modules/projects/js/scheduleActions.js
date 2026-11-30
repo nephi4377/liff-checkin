@@ -12,26 +12,45 @@ import { logToPage, showGlobalNotification } from '/shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
 
-/** 開關關閉時零成本短路，不載入甘特模組 */
-function isGanttTestFlagOnQuick() {
+/** 緊急關閉時零成本短路，不載入甘特模組 */
+function isGanttConsoleEntryOnQuick() {
     try {
         const params = new URLSearchParams(window.location.search || '');
-        if (params.get('ganttTest') === '1' || params.get('ganttTest') === 'true') return true;
-        if (params.get('ganttTest') === '0' || params.get('ganttTest') === 'false') return false;
-        return window.localStorage.getItem('gantt_test_enabled') === '1';
+        if (
+            params.get('ganttNew') === '0' ||
+            params.get('ganttNew') === 'false' ||
+            params.get('ganttTest') === '0' ||
+            params.get('ganttTest') === 'false'
+        ) {
+            return false;
+        }
+        if (
+            params.get('ganttNew') === '1' ||
+            params.get('ganttNew') === 'true' ||
+            params.get('ganttTest') === '1' ||
+            params.get('ganttTest') === 'true'
+        ) {
+            return true;
+        }
+        const v = window.localStorage.getItem('gantt_new_enabled');
+        if (v === '0') return false;
+        if (v === '1') return true;
+        if (window.localStorage.getItem('gantt_test_enabled') === '1') return true;
+        return true; // 階段 1：正式主控台預設有「甘特圖（新版）」入口
     } catch (_) {
-        return false;
+        return true;
     }
 }
 
 /**
- * [甘特測試] 僅在測試開關開啟時介入；預設關閉＝完全走下方原卡片流程。
+ * [甘特新版] 入口開啟時掛切換列；切到甘特才渲染新版畫面，否則維持原卡片。
  */
-async function maybeRenderGanttTest(overview, schedule) {
-    if (!isGanttTestFlagOnQuick()) return false;
+async function maybeRenderGanttNew(overview, schedule) {
+    if (!isGanttConsoleEntryOnQuick()) return false;
     try {
         const bridge = await import('../gantt-ui/ganttBridge.js');
-        if (!bridge.isGanttTestEnabled()) {
+        const { fingerprintSchedule, guardSavePayload } = await import('../gantt-ui/scheduleGuard.js');
+        if (!bridge.isGanttConsoleEntryEnabled()) {
             bridge.unmountViewSwitcher?.();
             return false;
         }
@@ -51,14 +70,37 @@ async function maybeRenderGanttTest(overview, schedule) {
             projectId: state.projectId,
             loadFailed: !!state.scheduleLoadFailed,
             demoMode: false,
+            baselineCount: state.scheduleBaselineCount || 0,
             templateRows: state.templateTasks || [],
             saveFn: async (scheduleData) => {
+                const guard = guardSavePayload({
+                    loadFailed: !!state.scheduleLoadFailed,
+                    baselineCount: state.scheduleBaselineCount || 0,
+                    baselineFingerprint: state.scheduleBaselineFingerprint || '',
+                    currentServerFingerprint: fingerprintSchedule(state.currentScheduleData),
+                    outgoing: scheduleData,
+                });
+                if (!guard.ok) {
+                    return { success: false, message: guard.message };
+                }
                 const result = await apiRequest({
                     action: 'updateSchedule',
-                    payload: { projectId: state.projectId, scheduleData },
+                    payload: {
+                        projectId: state.projectId,
+                        scheduleData,
+                        // 後端可先忽略；日後版本鎖可接
+                        clientScheduleFingerprint: state.scheduleBaselineFingerprint || '',
+                    },
                 });
-                if (result.success && window.refreshProjectData) {
-                    window.refreshProjectData(false);
+                if (result.success) {
+                    state.scheduleBaselineFingerprint = fingerprintSchedule(scheduleData);
+                    state.scheduleBaselineCount = Array.isArray(scheduleData) ? scheduleData.length : 0;
+                    state.currentScheduleData = Array.isArray(scheduleData)
+                        ? scheduleData
+                        : state.currentScheduleData;
+                    if (window.refreshProjectData) {
+                        window.refreshProjectData(false);
+                    }
                 }
                 return { success: !!result.success, message: result.message || result.error };
             },
@@ -72,7 +114,7 @@ async function maybeRenderGanttTest(overview, schedule) {
         });
         return true;
     } catch (err) {
-        logToPage(`甘特測試載入失敗，改回卡片：${err.message}`, 'error');
+        logToPage(`甘特新版載入失敗，改回卡片：${err.message}`, 'error');
         return false;
     }
 }
@@ -86,8 +128,13 @@ export async function renderSchedulePage(overview, schedule) {
     const container = document.getElementById('schedule-container');
     if (!container) return;
 
-    // 測試開關開且切到甘特 → 不跑卡片；否則維持原卡片（預設）
-    if (await maybeRenderGanttTest(overview, schedule)) return;
+    // 切到甘特（新版）→ 不跑卡片；否則維持原卡片（預設）
+    if (await maybeRenderGanttNew(overview, schedule)) return;
+
+    // 緊急關閉或停留卡片：拿掉切換列以外的甘特殘影（入口開時切換列由 bridge 維護）
+    if (!isGanttConsoleEntryOnQuick()) {
+        document.getElementById('gantt-test-toolbar')?.remove();
+    }
 
     container.innerHTML = '';
 

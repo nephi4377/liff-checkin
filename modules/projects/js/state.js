@@ -15,10 +15,13 @@ export const state = {
     currentEditingLogId: null,
     currentLogsData: [],
     currentScheduleData: [],
-    /** 國定假日 YYYY-MM-DD[]（甘特測試用；卡片版不依賴） */
+    /** 國定假日 YYYY-MM-DD[]（甘特新版用；卡片版不依賴） */
     holidays: [],
-    /** 排程讀取是否失敗（與「尚無排程」區分；甘特測試用） */
+    /** 排程讀取是否失敗（與「尚無排程」區分；甘特新版用） */
     scheduleLoadFailed: false,
+    /** 成功載入當下的排程指紋／筆數（甘特存檔防覆蓋） */
+    scheduleBaselineFingerprint: '',
+    scheduleBaselineCount: 0,
     templateTasks: [],
     currentUserName: '未知使用者',
     currentPage: 1,

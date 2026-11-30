@@ -1,0 +1,56 @@
+# 工程排程甘特（engine 單元 + UI 單元／e2e）；僅 PR／手動，不部署
+name: Gantt tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gantt-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: |
+            modules/projects/gantt-engine/package-lock.json
+            modules/projects/gantt-ui/package-lock.json
+
+      - name: Install gantt-engine
+        working-directory: modules/projects/gantt-engine
+        run: npm ci
+
+      - name: Vitest gantt-engine
+        working-directory: modules/projects/gantt-engine
+        run: npm test
+
+      - name: Install gantt-ui
+        working-directory: modules/projects/gantt-ui
+        run: npm ci
+
+      - name: Vitest gantt-ui
+        working-directory: modules/projects/gantt-ui
+        run: npm test
+
+      - name: Install Playwright Chromium
+        working-directory: modules/projects/gantt-ui
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright e2e
+        working-directory: modules/projects/gantt-ui
+        run: npm run test:e2e
+        env:
+          CI: true
