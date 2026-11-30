@@ -82,4 +82,30 @@ describe('階段4 UI：叫料／進場前提醒', () => {
     );
     expect(mount.querySelector('[data-testid="gantt-reminder-panel"]')).toBeNull();
   });
+
+  it('複製草稿重畫時保留 pendingPreview（Codex P2）', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const c = createGanttController(mount, {
+      demoMode: true,
+      overview: getDemoOverview(),
+      schedule: getDemoSchedule(),
+      holidays: getDemoHolidays(),
+    });
+
+    c.simulateBackgroundCrossLoadPaintForTest({ withFakePreview: true });
+    expect(mount.querySelector('[data-testid="gantt-preview"]')).toBeTruthy();
+
+    const items = c.getMaterialRemindersForTest();
+    await c.copyReminderDraftForTest(items[0].id);
+
+    expect(writeText).toHaveBeenCalled();
+    expect(mount.querySelector('[data-testid="gantt-preview"]')).toBeTruthy();
+    expect(mount.textContent).toContain('放開後預覽');
+    expect(mount.querySelector('[data-testid="gantt-status"]')?.textContent).toMatch(/已複製/);
+  });
 });

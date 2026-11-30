@@ -274,7 +274,8 @@ export function createGanttController(mountEl, options = {}) {
       ? '已複製提醒草稿（不會自動發 LINE）'
       : '複製失敗，請手動選取文字';
     state.statusKind = ok ? 'ok' : 'error';
-    paint();
+    // Codex P2：複製唯讀草稿不可沖掉拖拉 pendingPreview（套用／取消）
+    paint({ restorePreview: true });
   }
 
   function restorePendingPreviewIfAny() {
