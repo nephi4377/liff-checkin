@@ -34,6 +34,7 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   canRedo?: boolean,
  *   canEditDates?: boolean,
  *   viewMode?: 'project'|'assignee',
+ *   avoidHolidays?: boolean,
  *   conflictByRowId?: Map<string, { hasConflict?: boolean, tooltip?: string }>|Record<string, { hasConflict?: boolean, tooltip?: string }>,
  *   assigneeGroupHeaders?: Map<string, string>|Record<string, string>,
  *   dependencyEdges?: { fromId: string, toId: string }[],
@@ -120,20 +121,25 @@ export function renderGanttView(root, model, handlers = {}) {
       monthCount = 0;
     }
     monthCount += 1;
-    const isSunday = dayOfWeek(d) === 0;
+    const dow = dayOfWeek(d);
+    const isSunday = dow === 0;
+    const isSaturday = dow === 6;
+    const isWeekend = isSunday || isSaturday;
     const isHoliday = !!(model.holidays && model.holidays.has(d));
     const isToday = d === today;
     const holFull = isHoliday ? holidayName(d) || '國定假日' : '';
     const holShort = isHoliday ? holidayShortName(d) || holFull : '';
     const cls = [
-      isSunday ? 'is-sunday is-weekend' : '',
+      isWeekend ? 'is-weekend' : '',
+      isSunday ? 'is-sunday' : '',
+      isSaturday ? 'is-saturday' : '',
       isHoliday ? 'is-holiday' : '',
       isToday ? 'is-today' : '',
     ]
       .filter(Boolean)
       .join(' ');
-    const title = [isSunday ? '週日' : '', holFull].filter(Boolean).join('／');
-    daysHtml += `<div class="gantt-day ${cls}" style="width:${dayW}px" title="${escapeHtml(title)}" data-date="${d}" ${isHoliday ? 'data-testid="gantt-holiday-day"' : isSunday ? 'data-testid="gantt-sunday-day"' : ''}>
+    const title = [isSaturday ? '週六' : '', isSunday ? '週日' : '', holFull].filter(Boolean).join('／');
+    daysHtml += `<div class="gantt-day ${cls}" style="width:${dayW}px" title="${escapeHtml(title)}" data-date="${d}" ${isHoliday ? 'data-testid="gantt-holiday-day"' : isWeekend ? 'data-testid="gantt-weekend-day"' : ''}>
       <span class="gantt-day-num">${Number(d.slice(8))}</span>
       ${isHoliday ? `<span class="gantt-day-hol" data-testid="gantt-holiday-name">${escapeHtml(holShort)}</span>` : ''}
     </div>`;
@@ -205,9 +211,10 @@ export function renderGanttView(root, model, handlers = {}) {
       const conflictTip = hasConflict ? conflict.tooltip || '' : '';
       const bg = dates
         .map((d) => {
-          const isSunday = dayOfWeek(d) === 0;
+          const dow = dayOfWeek(d);
+          const isWeekend = dow === 0 || dow === 6;
           const hol = !!(model.holidays && model.holidays.has(d));
-          return `<span class="${isSunday ? 'is-sunday is-weekend' : ''} ${hol ? 'is-holiday' : ''}"></span>`;
+          return `<span class="${isWeekend ? 'is-weekend' : ''} ${dow === 0 ? 'is-sunday' : ''} ${hol ? 'is-holiday' : ''}"></span>`;
         })
         .join('');
 
@@ -289,6 +296,7 @@ export function renderGanttView(root, model, handlers = {}) {
 
   const freePressed = cascadeMode === 'none' ? 'true' : 'false';
   const cascadePressed = cascadeMode !== 'none' ? 'true' : 'false';
+  const avoidOn = !!model.avoidHolidays;
   const depSvg =
     viewMode === 'project'
       ? buildDependencySvg(model.rows, model.dependencyEdges || [], dateIndex, dayW)
@@ -321,6 +329,14 @@ export function renderGanttView(root, model, handlers = {}) {
           <button type="button" class="gantt-mode-seg ${cascadeMode === 'none' ? 'is-active' : ''}"
                   data-gantt-action="cascade-mode" data-value="none" data-testid="gantt-dep-cascade-off"
                   aria-pressed="${freePressed}">不連動</button>
+        </div>
+        <div class="gantt-mode-toggle" role="group" aria-label="避開假日（不強制）" data-testid="gantt-avoid-holidays-toggle">
+          <button type="button" class="gantt-mode-seg ${avoidOn ? 'is-active' : ''}"
+                  data-gantt-action="avoid-holidays" data-value="on" data-testid="gantt-avoid-holidays-on"
+                  aria-pressed="${avoidOn ? 'true' : 'false'}" title="套用時把落在假日／週日的日期往後推；不強制">避開假日</button>
+          <button type="button" class="gantt-mode-seg ${!avoidOn ? 'is-active' : ''}"
+                  data-gantt-action="avoid-holidays" data-value="off" data-testid="gantt-avoid-holidays-off"
+                  aria-pressed="${!avoidOn ? 'true' : 'false'}">不避開</button>
         </div>
         <div class="gantt-toolbar-group" role="group" aria-label="復原重做">
           <button type="button" data-gantt-action="undo" data-testid="gantt-undo" ${model.canUndo ? '' : 'disabled'} title="Ctrl/Cmd+Z">復原</button>
@@ -390,7 +406,7 @@ function toLookup(src) {
  * @param {HTMLElement} host
  * @param {object|null} preview
  * @param {object} handlers
- * @param {{ cascadeMode?: string }} [opts]
+ * @param {{ cascadeMode?: string, avoidHolidays?: boolean }} [opts]
  */
 export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
   if (!host) return;
@@ -399,6 +415,7 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
     return;
   }
   const freeMode = (opts.cascadeMode || 'none') === 'none';
+  const avoid = !!opts.avoidHolidays;
   const changes = (preview.changes || [])
     .map((c) => {
       const label = c.kind === 'dragged' ? '本次拖拉' : '連動後續';
@@ -417,6 +434,7 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
       </div>
       <ul>${changes || '<li>（無變更）</li>'}</ul>
       ${freeMode ? '<p class="gantt-preview-hint">不連動：只改這一條；有設前置連線仍會顯示，但不會自動順延。</p>' : '<p class="gantt-preview-hint">連動後續任務：有設前置的後續會一併順延（算一步復原）。</p>'}
+      ${avoid ? '<p class="gantt-preview-hint" data-testid="gantt-avoid-hint">已開避開假日（不強制）：落在假日／週日的起迄會往後推。</p>' : ''}
       <div class="gantt-preview-actions">
         <button type="button" data-gantt-action="preview-apply">套用</button>
         <button type="button" data-gantt-action="preview-cancel">取消</button>

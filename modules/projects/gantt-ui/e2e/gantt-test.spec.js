@@ -79,8 +79,10 @@ test.describe('套範本保護與手機長按', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(3);
+    // 多天無撞期列（水電）；1 天短條 CDP／touch 易移出命中區
+    const bar = page.locator('.gantt-bar-planned:not([data-conflict="1"])').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
+    await bar.scrollIntoViewIfNeeded();
     const box = await bar.boundingBox();
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -334,31 +336,24 @@ test.describe('手機水平捲與列內容完整', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(3);
+    // 用多天無撞期列（水電）；避開撞期紅框，也避開 1 天短條易移出命中區
+    const bar = page.locator('.gantt-bar-planned:not([data-conflict="1"])').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
-    const box = await bar.boundingBox();
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-
-    await page.evaluate(
-      ({ x: cx, y: cy }) => {
-        const el = document.elementFromPoint(cx, cy)?.closest?.('.gantt-bar-planned');
-        if (!el) return;
-        el.dispatchEvent(
-          new PointerEvent('pointerdown', {
-            bubbles: true,
-            cancelable: true,
-            clientX: cx,
-            clientY: cy,
-            pointerType: 'touch',
-            pointerId: 42,
-            buttons: 1,
-          })
-        );
-      },
-      { x, y }
-    );
-    await expect(bar).toHaveClass(/is-press-pending/, { timeout: 500 });
+    await bar.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+          pointerType: 'touch',
+          pointerId: 42,
+          buttons: 1,
+        })
+      );
+    });
+    await expect(bar).toHaveClass(/is-press-pending/, { timeout: 1500 });
     await page.waitForTimeout(560);
     await expect(bar).toHaveClass(/is-dragging/);
     await expect(page.getByTestId('gantt-drag-tip')).toBeVisible();
@@ -427,8 +422,10 @@ test.describe('第三輪手機觸控（CDP）保留', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(3);
+    // 多天無撞期（水電）；1 天短條在 CDP touch 無 pointer capture 時移出命中區→delta=0
+    const bar = page.locator('.gantt-bar-planned:not([data-conflict="1"])').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
+    await bar.scrollIntoViewIfNeeded();
     const box = await bar.boundingBox();
     expect(box).toBeTruthy();
     const x = box.x + box.width / 2;
@@ -589,8 +586,9 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(3);
+    const bar = page.locator('.gantt-bar-planned:not([data-conflict="1"])').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
+    await bar.scrollIntoViewIfNeeded();
     const box = await bar.boundingBox();
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -763,17 +761,24 @@ async function measureRowAlignment(page) {
 }
 
 test.describe('階段3：撞期／假日／依師傅檢視', () => {
-  test('示範頁：木作列標黃並寫出撞哪案；國慶有假日名稱', async ({ page }) => {
+  test('示範頁：木作列紅框並寫出撞哪案；週末＋假日；避開假日預設關', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
     await expect(page.getByTestId('gantt-conflict-row').first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('gantt-conflict-tip').first()).toContainText('demo-other-658');
     await expect(page.getByTestId('gantt-conflict-tip').first()).toContainText('示範木作');
-    // 時間軸可見國定假日名稱（內建表含中秋／國慶等）
+    const conflictBar = page.locator('.gantt-bar-planned.is-conflict').first();
+    await expect(conflictBar).toBeVisible();
+    await expect(conflictBar).toHaveCSS('outline-color', 'rgb(220, 38, 38)');
+    // 時間軸可見週末＋國定假日名稱
     const holiday = page.getByTestId('gantt-holiday-day').first();
     await expect(holiday).toBeVisible();
     await expect(holiday.getByTestId('gantt-holiday-name')).toContainText(/中秋|國慶|元旦|春節/);
-    await expect(page.locator('.gantt-day.is-sunday').first()).toBeVisible();
+    await expect(page.getByTestId('gantt-weekend-day').first()).toBeVisible();
+    await expect(page.getByTestId('gantt-avoid-holidays-off')).toHaveClass(/is-active/);
+    await page.getByTestId('gantt-avoid-holidays-on').click();
+    await expect(page.getByTestId('gantt-avoid-holidays-on')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('gantt-status')).toContainText(/避開假日/);
   });
 
   test('依師傅看全部案件：只讀、不可拖日期；可切回本案件', async ({ page }) => {

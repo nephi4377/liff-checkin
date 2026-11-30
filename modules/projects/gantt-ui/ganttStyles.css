@@ -65,10 +65,11 @@
   --gantt-day-w: 40px;
   --gantt-planned: #94a3b8;
   --gantt-actual: #0f766e;
-  --gantt-weekend: rgba(148, 163, 184, 0.14);
+  --gantt-weekend: rgba(148, 163, 184, 0.16);
   --gantt-sunday: rgba(148, 163, 184, 0.16);
   --gantt-holiday: rgba(248, 113, 113, 0.2);
-  --gantt-conflict: rgba(250, 204, 21, 0.35);
+  --gantt-conflict: transparent;
+  --gantt-conflict-border: #dc2626;
   --gantt-today: #ef4444;
   --gantt-surface: #fffefb;
   --gantt-surface-2: #f7f5f2;
@@ -506,8 +507,9 @@
 }
 
 .gantt-day.is-weekend,
-.gantt-day.is-sunday {
-  background: var(--gantt-sunday);
+.gantt-day.is-sunday,
+.gantt-day.is-saturday {
+  background: var(--gantt-weekend);
   color: #a8a29e;
 }
 
@@ -552,21 +554,21 @@
 
 .gantt-row-bg span.is-weekend,
 .gantt-row-bg span.is-sunday {
-  background: var(--gantt-sunday);
+  background: var(--gantt-weekend);
 }
 
 .gantt-row-bg span.is-holiday {
   background: var(--gantt-holiday);
 }
 
-.gantt-side-row.is-conflict,
-.gantt-row.is-conflict {
-  background: var(--gantt-conflict);
+.gantt-side-row.is-conflict {
+  box-shadow: inset 3px 0 0 var(--gantt-conflict-border);
 }
 
 .gantt-bar-planned.is-conflict {
-  outline: 2px solid #ca8a04;
+  outline: 2px solid var(--gantt-conflict-border);
   outline-offset: 1px;
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.25);
 }
 
 .gantt-bar-planned.is-readonly {
@@ -575,14 +577,14 @@
 
 .gantt-conflict-dot {
   margin-left: 0.25rem;
-  color: #a16207;
+  color: var(--gantt-conflict-border);
   font-size: 0.85em;
 }
 
 .gantt-conflict-tip {
   margin-top: 0.25rem;
   font-size: 0.72rem;
-  color: #854d0e;
+  color: #991b1b;
   line-height: 1.35;
 }
 

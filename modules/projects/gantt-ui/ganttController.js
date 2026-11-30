@@ -26,6 +26,8 @@ import {
   detectAssigneeConflicts,
   buildAssigneeViewRows,
   assigneeGroupHeaders,
+  applyAvoidHolidaysToRow,
+  applyAvoidHolidaysToPreview,
 } from '../gantt-engine/src/index.js';
 import { renderGanttView, renderPreviewPanel, scrollMainToToday } from './ganttView.js';
 import { attachGanttInteractions } from './ganttInteraction.js';
@@ -74,6 +76,8 @@ export function createGanttController(mountEl, options = {}) {
     zoom: 'day',
     /** 連動後續任務（FS 依賴）；預設開 */
     depCascadeEnabled: true,
+    /** 避開假日（不強制）；預設關——拖／連動後可把落在假日／週日的起迄往後推 */
+    avoidHolidays: false,
     /** project = 本案編輯；assignee = 依師傅看全部（只讀） */
     viewMode: 'project',
     statusText: options.demoMode ? '示範模式（不會寫入正式後端）' : '',
@@ -190,6 +194,7 @@ export function createGanttController(mountEl, options = {}) {
       zoom: state.zoom,
       viewMode: state.viewMode,
       depCascadeEnabled: state.depCascadeEnabled,
+      avoidHolidays: state.avoidHolidays,
       cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
       statusText: state.cycleMessage || state.statusText,
       statusKind: state.cycleMessage ? 'error' : state.statusKind,
@@ -216,6 +221,7 @@ export function createGanttController(mountEl, options = {}) {
     if (!host) return;
     renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
       cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+      avoidHolidays: state.avoidHolidays,
     });
   }
 
@@ -280,13 +286,18 @@ export function createGanttController(mountEl, options = {}) {
                 paint();
                 return;
               }
-              pendingPreview = buildDependencyCascadePreview(dragBefore, after, state.rows, {
+              let preview = buildDependencyCascadePreview(dragBefore, after, state.rows, {
                 enabled: state.depCascadeEnabled,
                 holidays: state.holidays,
               });
+              preview = applyAvoidHolidaysToPreview(preview, state.holidays, {
+                enabled: state.avoidHolidays,
+              });
+              pendingPreview = preview;
               const host = mountEl.querySelector('.gantt-preview-host');
               renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
                 cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+                avoidHolidays: state.avoidHolidays,
               });
               dragBefore = null;
             },
@@ -305,19 +316,25 @@ export function createGanttController(mountEl, options = {}) {
 
   async function ensureCrossProjectsLoaded() {
     if (state.demoMode) {
-      if (!state.crossProjects.length) state.crossProjects = getDemoCrossProjectSchedules();
-      state.crossLoadState = 'ready';
-      refreshConflicts();
-      rebuildAssigneeRows();
-      paintAfterBackgroundLoad();
+      // ingest 前若已填示範跨案，衝突已算過並 paint 過 → 避免再 paint 干擾長按 e2e
+      if (!state.crossProjects.length) {
+        state.crossProjects = getDemoCrossProjectSchedules();
+        state.crossLoadState = 'ready';
+        refreshConflicts();
+        rebuildAssigneeRows();
+        paintAfterBackgroundLoad();
+      } else {
+        state.crossLoadState = 'ready';
+      }
       return;
     }
     if (Array.isArray(options.crossProjectSchedules) && options.crossProjectSchedules.length) {
+      const already = state.crossLoadState === 'ready' && state.crossProjects === options.crossProjectSchedules;
       state.crossProjects = options.crossProjectSchedules;
       state.crossLoadState = 'ready';
       refreshConflicts();
       rebuildAssigneeRows();
-      paintAfterBackgroundLoad();
+      if (!already) paintAfterBackgroundLoad();
       return;
     }
     if (typeof options.fetchProjectScheduleFn !== 'function') {
@@ -491,6 +508,15 @@ export function createGanttController(mountEl, options = {}) {
       paint();
       return;
     }
+    if (action === 'avoid-holidays') {
+      state.avoidHolidays = value === 'on' || value === 'true' || value === true;
+      state.cycleMessage = '';
+      state.statusText = state.avoidHolidays
+        ? '已開「避開假日」（不強制：只在套用時往後推）'
+        : '已關「避開假日」';
+      paint();
+      return;
+    }
     if (action === 'preview-nudge') {
       nudgePendingPreview(Number(value) || 0);
       return;
@@ -602,13 +628,18 @@ export function createGanttController(mountEl, options = {}) {
       plannedEnd: addCalendarDays(dragged.after.plannedEnd, deltaDays),
     };
     if (!after.plannedStart || !after.plannedEnd) return;
-    pendingPreview = buildDependencyCascadePreview(before, after, state.rows, {
+    let preview = buildDependencyCascadePreview(before, after, state.rows, {
       enabled: state.depCascadeEnabled,
       holidays: state.holidays,
     });
+    preview = applyAvoidHolidaysToPreview(preview, state.holidays, {
+      enabled: state.avoidHolidays,
+    });
+    pendingPreview = preview;
     const host = mountEl.querySelector('.gantt-preview-host');
     renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
       cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+      avoidHolidays: state.avoidHolidays,
     });
     const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${dragged.id}"]`);
     if (bar) {
@@ -644,12 +675,16 @@ export function createGanttController(mountEl, options = {}) {
     if (field === 'plannedStart' || field === 'plannedEnd') {
       const start = field === 'plannedStart' ? value : row.plannedStart;
       const end = field === 'plannedEnd' ? value : row.plannedEnd;
-      const next = setPlannedDates(row, start, end);
+      let next = setPlannedDates(row, start, end);
+      next = applyAvoidHolidaysToRow(next, state.holidays, { enabled: state.avoidHolidays });
       let rows = state.rows.map((r) => (r.id === rowId ? next : r));
       if (state.depCascadeEnabled) {
-        const preview = buildDependencyCascadePreview(row, next, beforeRows, {
+        let preview = buildDependencyCascadePreview(row, next, beforeRows, {
           enabled: true,
           holidays: state.holidays,
+        });
+        preview = applyAvoidHolidaysToPreview(preview, state.holidays, {
+          enabled: state.avoidHolidays,
         });
         rows = applyDependencyCascadePreview(rows, preview);
       }

@@ -65,7 +65,7 @@ describe('renderGanttView 第四輪', () => {
     expect(gantt?.style.height || gantt?.style.minHeight).toBeTruthy();
   });
 
-  it('國定假日顯示名稱；週日有 is-sunday；撞期列標黃', () => {
+  it('國定假日顯示名稱；週末底色；撞期列紅框；避開假日開關', () => {
     const rows = fromLegacySchedule(getDemoSchedule());
     const holidays = buildHolidaySet(['2026-10-10', '2026-01-01']);
     const conflictByRowId = new Map([
@@ -93,10 +93,12 @@ describe('renderGanttView 第四輪', () => {
     );
     expect(root.querySelector('[data-testid="gantt-holiday-name"]')?.textContent).toMatch(/國慶/);
     expect(root.querySelector('.gantt-day.is-holiday')).toBeTruthy();
-    expect(root.querySelector('.gantt-day.is-sunday')).toBeTruthy();
+    expect(root.querySelector('.gantt-day.is-weekend')).toBeTruthy();
     expect(root.querySelector('[data-testid="gantt-conflict-row"]')).toBeTruthy();
+    expect(root.querySelector('.gantt-bar-planned.is-conflict')).toBeTruthy();
     expect(root.querySelector('[data-testid="gantt-conflict-tip"]')?.textContent).toContain('案 658');
     expect(root.querySelector('[data-testid="gantt-view-assignee"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="gantt-avoid-holidays-toggle"]')).toBeTruthy();
   });
 
   it('本案空排程仍顯示依師傅切換', () => {
