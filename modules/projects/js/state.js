@@ -15,6 +15,10 @@ export const state = {
     currentEditingLogId: null,
     currentLogsData: [],
     currentScheduleData: [],
+    /** 國定假日 YYYY-MM-DD[]（甘特測試用；卡片版不依賴） */
+    holidays: [],
+    /** 排程讀取是否失敗（與「尚無排程」區分；甘特測試用） */
+    scheduleLoadFailed: false,
     templateTasks: [],
     currentUserName: '未知使用者',
     currentPage: 1,

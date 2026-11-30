@@ -182,6 +182,9 @@ function handleDataResponse(data) {
   state.currentScheduleData = data.schedule || [];
   state.currentLogsData = data.dailyLogs || [];
   state.communicationHistory = data.communicationHistory || {};
+  // 甘特測試用（卡片版不讀）；讀成功時清掉失敗旗標
+  state.holidays = Array.isArray(data.holidays) ? data.holidays : [];
+  state.scheduleLoadFailed = false;
 
   state.templateTasks = data.templates || [];
 
@@ -481,6 +484,8 @@ async function refreshProjectData(showNotification = false) {
     state.currentScheduleData = freshData.schedule || [];
     state.currentLogsData = freshData.dailyLogs || [];
     state.communicationHistory = freshData.communicationHistory || {};
+    state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
+    state.scheduleLoadFailed = false;
 
     // [v304.0 核心修正] 移除對已不存在的 runWhenReady 函式的呼叫。
     // 在資料刷新後，直接呼叫渲染函式來更新畫面。
@@ -492,7 +497,14 @@ async function refreshProjectData(showNotification = false) {
     }
     logToPage('✅ 專案資料已無縫更新。');
   } catch (err) {
+    // 甘特測試：讀取失敗 ≠ 尚無排程；鎖存檔／套範本（保留畫面上既有內容）
+    state.scheduleLoadFailed = true;
     logToPage(`❌ 輕量更新失敗: ${err.message}`, 'error');
+    try {
+      ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
+    } catch (_) {
+      /* ignore */
+    }
   }
 }
 
@@ -947,10 +959,12 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
         if (retry.success && retry.data) {
           result = retry;
         } else {
+          state.scheduleLoadFailed = true;
           displayError({ message: (retry && (retry.message || retry.error)) || failMsg });
           return;
         }
       } else {
+        state.scheduleLoadFailed = true;
         displayError({ message: failMsg });
         return;
       }
@@ -962,6 +976,7 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
     if (!freshData) {
       const errorMsg = `後端未回傳有效的專案資料 (ID: ${projectId})，可能該專案不存在或已被刪除。`;
       logToPage(`❌ ${errorMsg}`, 'error');
+      state.scheduleLoadFailed = true;
       displayError({ message: errorMsg });
       return;
     }

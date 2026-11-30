@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.10.26.2';
+import Dashboard from './Dashboard.js?v=26.11.30.2';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -181,6 +181,8 @@ const App = {
         const canViewStaffStatusBoard = computed(() => Number(currentUser.value?.permission || 0) >= 3);
         /** 公司知識庫（#/kb）：權限 ≥ 2 顯示入口；實際授權由知識庫 API 以 LIFF token＋員工資料驗證（廠商報價另需 ≥ 3，由 API 過濾） */
         const canUseKnowledgeBase = computed(() => Number(currentUser.value?.permission || 0) >= 2);
+        /** 派工單／派工清單（#/employee-todo → 獨立頁）：顯示門檻對齊 employee-todo 寫入（權限 ≥ 2）；獨立網址與專用 LIFF 不變 */
+        const canUseDispatchEntry = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         const isHelpActive = computed(() => {
             const hash = window.location.hash || '#';
             const path = hash.split('?')[0];
@@ -312,6 +314,7 @@ const App = {
             // [v413.0 SPA化] 擴充路由表，將更多獨立頁面以 iframe 方式整合進來
             '#/new-site': { name: 'iframe', src: 'modules/projects/NewSiteForm.html?v=26.10.26.6', title: '新增／修改案場資料' }, // Hub F4：先吃 HubRefCache
             '#/faq': { name: 'iframe', src: 'modules/info/SQAQ2.html', title: '客戶常見問答' },
+            '#/fb-human-desk': { name: 'iframe', src: 'modules/info/fb-human-desk.html?v=26.11.12.2', title: 'Messenger 真人客服' },
             '#/daily-report': { name: 'iframe', src: 'modules/projects/daily_report.html?v=26.10.30.5', title: '團隊工作總覽' }, // Hub F8：快取排除離職＋權限字串正規化
             '#/onboarding-flow': { name: 'iframe', src: 'modules/info/onboardingflow.html', title: '客戶接洽流程' }, // [v518.0 修正]
             '#/attendance-report': { name: 'iframe', src: 'modules/attendance/attendance_report.html?v=26.10.30.3', title: '出勤儀表板' }, // 員工名單一律 get_employees 確認
@@ -324,11 +327,26 @@ const App = {
             '#/project-console': { name: 'iframe', src: 'modules/projects/managementconsole.html', title: '專案工作區' }, // [v543.0 修正] 改為正確的模組路徑
             '#/report': { name: 'iframe', src: 'modules/projects/reportV3.html', title: '施工回報' }, // [v605.3] 修正相容性後重新啟用 V3 版本
             '#/material-selection': { name: 'iframe', src: 'modules/projects/designer-material-selection.html', title: '選材管理' },
+            // 派工單／派工清單：導向既有獨立頁（專用 LIFF），勿 iframe 以免破壞 Endpoint／登入
+            '#/employee-todo': {
+                name: 'standalone-redirect',
+                src: 'modules/projects/employee-todo/?role=paigong',
+                title: '派工單／派工清單'
+            },
             // 【您的要求】新增互動式室內設計規劃工具與平面圖校正工具的路由
             '#/layout-planner': { name: 'iframe', src: 'modules/InteriorDesigned/LP_LayoutPlanner.html', title: '互動式室內設計規劃工具' },
             '#/floorplan-straightener': { name: 'iframe', src: 'modules/InteriorDesigned/floorplan-straightener.html', title: '平面圖校正工具' },
             // 【您的要求】新增報價單工具整合路由
             '#/budget-web': { name: 'iframe', src: 'tools/BudgetWeb_Standalone.html', title: '報價單解析器' },
+            // Batch 2A（#367）：報價編輯全案號 cache-bust
+            '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-all-projects-2a', title: '線上報價編輯' },
+            /** Batch2B（#368）：Hub 簽約單入口 → 既有會計「線上合約」分頁（帶案號＋tab） */
+            '#/esign-contract': {
+                name: 'iframe',
+                src: 'modules/accounting/index.html',
+                title: '線上合約',
+                params: '&route=designer-customer-finance.html'
+            },
             '#/budget-audit': { name: 'iframe', src: 'tools/BudgetAuditor_Standalone_V2.html', title: '案場驗收表' },
             '#/accounting-ingest': { name: 'iframe', src: 'modules/accounting/index.html', title: '收支登錄', params: '&route=accounting_ingest.html' },
             '#/accounting': { name: 'iframe', src: 'modules/accounting/index.html', title: '會計系統' },
@@ -341,7 +359,8 @@ const App = {
             '#/accounting/vendor-docs': { name: 'iframe', src: 'modules/accounting/index.html?v=26.11.04.3', title: '單據與存檔', params: '&route=quick_review.html&tab=archive' },
             '#/accounting/quick-review': { name: 'iframe', src: 'modules/accounting/index.html?v=26.11.04.3', title: '單據與存檔', params: '&route=quick_review.html' },
             '#/accounting/customer-finance': { name: 'iframe', src: 'modules/accounting/index.html', title: '追加減與收款', params: '&route=designer-customer-finance.html' },
-            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-admin.html', title: '官網商店訂單' },
+            // 新檔名 orders-line.html：縮圖改 data URL proxy（LINE 擋跨網域 img）
+            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html', title: '官網商店訂單' },
             '#/help': { name: 'iframe', src: 'modules/help/index.html', title: '使用教學' },
             '#/help/accounting-ingest': { name: 'iframe', src: 'modules/help/accounting-ingest.html', title: '收支登錄說明' },
             '#/help/payroll': { name: 'iframe', src: 'modules/help/payroll.html', title: '薪資說明' },
@@ -369,9 +388,15 @@ const App = {
             const route = routes[path] || routes['#'];
             const hashParams = queryString ? `&${queryString}` : '';
             const routeParams = route.params || '';
+            // 商店訂單：每次進入都換新檔路徑＋時間戳，逼 LINE WebView 重抓 HTML
+            let src = route.src;
+            if (path === '#/shop/orders') {
+                src = 'modules/shop/orders-line.html?v=26.11.13.5&_cb=' + Date.now();
+            }
 
             currentView.value = {
                 ...route,
+                src: src || route.src,
                 params: hashParams + routeParams
             };
             if (path === '#/attendance-report' && Number(currentUser.value?.permission || 0) > 0
@@ -382,6 +407,21 @@ const App = {
             if (path === '#/kb' && Number(currentUser.value?.permission || 0) > 0
                 && Number(currentUser.value?.permission || 0) < 2) {
                 window.location.replace('#/dashboard');
+                return;
+            }
+            if (path === '#/fb-human-desk' && Number(currentUser.value?.permission || 0) > 0
+                && Number(currentUser.value?.permission || 0) < 2) {
+                window.location.replace('#/dashboard');
+                return;
+            }
+            if (path === '#/employee-todo') {
+                const perm = Number(currentUser.value?.permission || 0);
+                if (perm > 0 && perm < 2) {
+                    window.location.replace('#/dashboard');
+                    return;
+                }
+                // 獨立頁＋專用 LIFF：整頁導向，不經 IframeView（不改 employee-todo 網址／LIFF）
+                window.location.assign(route.src || 'modules/projects/employee-todo/?role=paigong');
                 return;
             }
             console.log(`[Router] Navigated to: ${hash}`, route);
@@ -606,6 +646,11 @@ const App = {
             const auth = {};
             if (idToken) auth.liff_id_token = idToken;
             if (uid) auth.user_id = uid;
+            // LIFF token 過期時只剩 user_id：附 hub_gate_ticket（accounting-gas HubUserIdGate）；取不到照常送出
+            const hubGate = window.HubGateTicket;
+            if (uid && hubGate && typeof hubGate.attach === 'function') {
+                await hubGate.attach(auth, { liffToken: idToken, action: 'vendor_payment_list' });
+            }
             const tasks = [];
             if (perm >= 3) {
                 tasks.push(
@@ -1000,6 +1045,15 @@ const App = {
             try {
                 if (isLocalTest) {
                     userProfile.value = { userId: 'Ud58333430513b7527106fa71d2e30151', displayName: '俊豪 (本地測試)' };
+                    operatorProfile.value = {
+                        userId: 'Ud58333430513b7527106fa71d2e30151',
+                        userName: '俊豪 (本地測試)',
+                        permission: 3,
+                        group: '設計',
+                        shiftStart: '08:30',
+                        shiftEnd: '17:30'
+                    };
+                    syncHubOperatorSession();
                 } else {
                     await liff.init({ liffId: CONFIG.HUB_LIFF_ID }); // 使用專屬於主控台的 LIFF ID
                     if (!liff.isLoggedIn()) {
@@ -1208,6 +1262,7 @@ const App = {
             hasAdminRights,
             canViewStaffStatusBoard,
             canUseKnowledgeBase,
+            canUseDispatchEntry,
             handleNotificationAction,
             clearAllNotifications,
             currentUser,

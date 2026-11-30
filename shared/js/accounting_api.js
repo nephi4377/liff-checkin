@@ -220,8 +220,84 @@ var AccountingApi = (function () {
     if (timeoutMs === undefined && body && body.action === 'ledger_review_bundle') {
       ms = 90000;
     }
-    return postToUrl_(GAS_API, body, ms, '會計');
+    var payload = await withHubGateTicket_(body);
+    return postToUrl_(GAS_API, payload, ms, '會計');
   }
+
+  /** 同目錄 hub_gate_ticket.js（頁面沒先載時動態補載，不必每頁加 script） */
+  var HUB_GATE_LIB_FILE = 'hub_gate_ticket.js?v=1';
+  var hubGateLibSrc_ = (function () {
+    try {
+      if (typeof document === 'undefined') return '';
+      var cur = document.currentScript && document.currentScript.src;
+      if (!cur) {
+        var el = document.querySelector('script[src*="accounting_api.js"]');
+        cur = el && el.src;
+      }
+      return cur ? new URL(HUB_GATE_LIB_FILE, cur).href : '';
+    } catch (eSrc) {
+      return '';
+    }
+  })();
+  var hubGateLibPromise_ = null;
+  var hubGateLibWarned_ = false;
+
+  function currentHubGateLib_() {
+    var lib = (typeof window !== 'undefined' && window.HubGateTicket) ||
+      (typeof HubGateTicket !== 'undefined' ? HubGateTicket : null);
+    return lib && typeof lib.attach === 'function' ? lib : null;
+  }
+
+  function loadHubGateLib_() {
+    var ready = currentHubGateLib_();
+    if (ready) return Promise.resolve(ready);
+    if (hubGateLibPromise_) return hubGateLibPromise_;
+    hubGateLibPromise_ = new Promise(function (resolve) {
+      if (!hubGateLibSrc_ || typeof document === 'undefined' || !document.createElement) {
+        resolve(null);
+        return;
+      }
+      var s = document.createElement('script');
+      s.src = hubGateLibSrc_;
+      s.async = true;
+      s.onload = function () { resolve(currentHubGateLib_()); };
+      s.onerror = function () { resolve(null); };
+      (document.head || document.documentElement).appendChild(s);
+    }).then(function (lib) {
+      if (!lib) hubGateLibPromise_ = null;
+      return lib;
+    });
+    return hubGateLibPromise_;
+  }
+
+  /**
+   * 主控台身分只帶 user_id／operatorUserId 時附 hub_gate_ticket（accounting-gas HubUserIdGate）。
+   * 取不到票照常送出（audit 期間不可擋使用者）；不改呼叫端傳入的 body。
+   */
+  async function withHubGateTicket_(body) {
+    if (!body || typeof body !== 'object') return body;
+    var auth = body.auth && typeof body.auth === 'object' ? body.auth : null;
+    var uid = (auth && auth.user_id) || body.user_id || body.operatorUserId;
+    if (!uid) return body;
+    try {
+      var lib = await loadHubGateLib_();
+      if (!lib) {
+        if (!hubGateLibWarned_) {
+          hubGateLibWarned_ = true;
+          console.warn('[HubGateTicket][WARN] hub_gate_ticket.js 未載入，會計請求不附 hub_gate_ticket（audit 期間照常送出）');
+        }
+        return body;
+      }
+      var copy = Object.assign({}, body);
+      if (auth) copy.auth = Object.assign({}, auth);
+      return await lib.attach(copy);
+    } catch (eGate) {
+      console.warn('[HubGateTicket][WARN] 附票失敗，照常送出：', (eGate && eGate.message) || eGate);
+      return body;
+    }
+  }
+
+  if (hubGateLibSrc_) loadHubGateLib_();
 
   function buildHubAuthFromOperator_(hubOp) {
     if (!hubOp || !hubOp.userId) return null;
@@ -1049,6 +1125,7 @@ var AccountingApi = (function () {
       if (patch && patch.ai_override_reason != null && String(patch.ai_override_reason).trim()) {
         body.ai_override_reason = String(patch.ai_override_reason).trim();
       }
+      if (patch && patch.force_duplicate) body.force_duplicate = true;
       return post(body, 120000);
     },
     vendorPaymentReject: function (sessionOrToken, paymentRequestId, reason, extra) {
@@ -1159,7 +1236,7 @@ var AccountingApi = (function () {
       });
     },
     paymentRequestSubmit: function (sessionOrToken, payload) {
-      return post({
+      var body = {
         action: 'payment_request_submit',
         auth: resolveAuth(sessionOrToken),
         submit_mode: payload.submit_mode || 'review',
@@ -1179,7 +1256,9 @@ var AccountingApi = (function () {
         photos: payload.photos || [],
         from_line: payload.from_line,
         quick_review_id: payload.quick_review_id || ''
-      }, 180000);
+      };
+      if (payload && payload.force_duplicate) body.force_duplicate = true;
+      return post(body, 180000);
     },
     vendorPaymentUpdate: function (sessionOrToken, paymentRequestId, patch) {
       patch = patch || {};
@@ -1503,6 +1582,28 @@ var AccountingApi = (function () {
         } catch (eAuth) {}
       }
       return post(body, 120000);
+    },
+    /** 匯款標記頁：只新增廠商別名或綁定這支 LINE */
+    vendorAliasAdd: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return post({
+        action: 'vendor_alias_add',
+        auth: resolveAuth(sessionOrToken),
+        vendor_id: payload.vendor_id || '',
+        alias: payload.alias || '',
+        display_name: payload.display_name || '',
+        line_id: payload.line_id || '',
+        line_channel: payload.line_channel || '',
+        payment_request_id: payload.payment_request_id || payload.request_id || ''
+      }, 120000);
+    },
+    /** 只重送一筆已匯款通知（10 分鐘冷卻） */
+    vendorRemitNotifyResend: function (sessionOrToken, requestId) {
+      return post({
+        action: 'vendor_remit_notify_resend',
+        auth: resolveAuth(sessionOrToken),
+        request_id: requestId || ''
+      }, 120000);
     },
     /** 已匯款補通知：只重送匯款 LINE，不改入帳 */
     vendorPaymentResendNotify: function (sessionOrToken, paymentRequestIds) {
@@ -1918,7 +2019,7 @@ var AccountingApi = (function () {
         material_id: payload.material_id,
         project_no: payload.project_no,
         photos: payload.photos || []
-      }));
+      }), 120000);
     },
     materialDesignerList: function (sessionOrToken, projectNo) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, { action: 'margin_material_designer_list', project_no: projectNo }));
@@ -1981,7 +2082,8 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || '',
         payment_schedule: payload.payment_schedule,
         case_fields: payload.case_fields || {},
-        customer_line_user_id: payload.customer_line_user_id || ''
+        customer_line_user_id: payload.customer_line_user_id || '',
+        reset_sent: payload.reset_sent || ''
       }));
     },
     /** 線上報價 QUOTE-EDITOR-3 — project-console */
@@ -2019,6 +2121,8 @@ var AccountingApi = (function () {
         catalog_key: payload.catalog_key || '',
         custom: !!payload.custom,
         item: payload.item,
+        customer_note: payload.customer_note,
+        internal_note: payload.internal_note,
         note: payload.note,
         unit: payload.unit,
         tab: payload.tab,
@@ -2027,6 +2131,7 @@ var AccountingApi = (function () {
         amount: payload.amount,
         parent_line_id: payload.parent_line_id || '',
         price_override_reason: payload.price_override_reason || '',
+        draft_revision: payload.draft_revision,
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2037,12 +2142,36 @@ var AccountingApi = (function () {
         project_no: payload.project_no,
         line_id: payload.line_id,
         item: payload.item,
+        customer_note: payload.customer_note,
+        internal_note: payload.internal_note,
         note: payload.note,
         unit: payload.unit,
         tab: payload.tab,
         qty: payload.qty,
         unit_price: payload.unit_price,
         price_override_reason: payload.price_override_reason || '',
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorDeleteLine: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_delete_line',
+        project_no: payload.project_no,
+        line_id: payload.line_id,
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorReorderLines: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_reorder_lines',
+        project_no: payload.project_no,
+        zone_id: payload.zone_id,
+        line_ids: payload.line_ids || [],
+        draft_revision: payload.draft_revision,
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2076,6 +2205,16 @@ var AccountingApi = (function () {
         action: 'quote_editor_send',
         project_no: projectNo,
         version_note: opts.version_note || '',
+        draft_revision: opts.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorApprove: function (sessionOrToken, projectNo, opts) {
+      opts = opts || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_approve',
+        project_no: projectNo,
+        quote_id: opts.quote_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },

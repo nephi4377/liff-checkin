@@ -110,6 +110,9 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /btnEsigncCopy/);
   assert.match(designer, /btnEsigncSave/);
   assert.match(designer, /btnEsigncSend/);
+  assert.match(designer, /btnEsigncResend/);
+  assert.match(designer, /esignContractStaffSend/);
+  assert.match(designer, /reset_sent/);
   assert.match(designer, /esigncPayRows/);
   assert.match(designer, /還原預設 30\/30\/30\/10/);
   assert.match(designer, /btnEsigncPreview/);
@@ -117,8 +120,11 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /staff_preview=1/);
   assert.match(designer, /staff=1"/);
   assert.doesNotMatch(designer, /staff=1&staff_preview=1|staff_preview=1&staff=1/);
+  assert.match(designer, /bootTab === 'esignc'|tab'\) === 'esignc'|tab\) === 'esignc'/);
   const api = readFileSync(accountingApiPath, 'utf8');
   assert.match(api, /esignContractStatus/);
   assert.match(api, /esignContractStaffSave/);
   assert.match(api, /esign_contract_staff_save/);
+  assert.match(api, /esignContractStaffSend/);
+  assert.match(api, /reset_sent/);
 });

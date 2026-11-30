@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=5" />
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=20261016-customer-menu"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261130-esign-resend"></script>
   <script src="../projects/js/quote-editor-sanitize.js"></script>
   <script src="../../shared/js/accounting_boot.js?v=9"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
@@ -433,7 +433,7 @@
           var staff = res.staff || {};
           var q = staff.quote || {};
           var t = staff.totals || {};
-          var flag = staff.feature_enabled ? '正式開放中' : (staff.project_allowed ? '測試案可用（正式開關仍關）' : '正式開關關閉且非測試案');
+          var flag = staff.feature_enabled ? '全案開放中' : (staff.project_allowed ? '白名單案可用（開關已明示關閉）' : '開關已關閉且非白名單案');
           setQuoteStatus('版本 v' + (q.version || 1) + '｜狀態 ' + (q.status || 'draft') + '｜含稅 ' + (t.with_tax != null ? t.with_tax : '—') + '｜' + flag);
         } catch (e) {
           setQuoteStatus((e && e.message) || '狀態讀取失敗');
@@ -556,7 +556,7 @@
             setStatusText((res && res.message) || '狀態讀取失敗');
             return;
           }
-          var flag = res.feature_enabled ? '正式開放中' : (res.project_allowed ? '測試案可用（正式開關仍關）' : '正式開關關閉且非測試案');
+          var flag = res.feature_enabled ? '全案開放中' : (res.project_allowed ? '白名單案可用（開關已明示關閉）' : '開關已關閉且非白名單案');
           setStatusText('狀態：' + (res.status_label || res.status || '—') + '｜' + flag);
           if (res.client_link) {
             var linkEl = $('esignLinkText');
@@ -654,12 +654,13 @@
         '<p style="margin:12px 0">' +
         '<button type="button" class="btn btn-primary" id="btnEsigncSave">儲存付款表／欄位</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncSend">標記已寄出</button> ' +
+        '<button type="button" class="btn btn-secondary" id="btnEsigncResend">重發連結（重算審閱期）</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncCopy">複製客戶連結</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncRefresh">重新整理</button> ' +
         '<a class="btn btn-secondary" id="btnEsigncPreview" href="../projects/esign-contract.html?project_no=' + encodeURIComponent(pno) + '&staff_preview=1" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">預覽客戶畫面</a> ' +
         '<a class="btn btn-secondary" id="btnEsigncSignB" href="../projects/esign-contract.html?project_no=' + encodeURIComponent(pno) + '&staff=1" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">簽乙方</a>' +
         '</p>' +
-        '<p class="form-hint">正式開關預設關；測試案需白名單。「預覽」唯讀；「簽乙方」才可送公司簽名。甲方簽名後不可再改付款表。金額／個資合併前須豪哥點頭。</p>';
+        '<p class="form-hint">全案號可用。「標記已寄出」只記第一次；「重發」會重算審閱等待並清掉客人已打開／提前勾選（已簽名或鎖定不可重發）。「預覽」唯讀；「簽乙方」才可送公司簽名。</p>';
 
       var payState = defaultPay.map(function (r) { return Object.assign({}, r); });
 
@@ -721,7 +722,7 @@
             renderPayRows();
             return;
           }
-          var flag = res.feature_enabled ? '正式開放中' : (res.project_allowed ? '測試案可用（正式開關仍關）' : '正式開關關閉且非測試案');
+          var flag = res.feature_enabled ? '全案開放中' : (res.project_allowed ? '白名單案可用（開關已明示關閉）' : '開關已關閉且非白名單案');
           var rec = res.record || {};
           setStatusText('狀態：' + (res.status_label || res.status || '—') + '｜' + flag +
             (rec.payment_schedule_custom ? '｜付款表已自訂' : '｜付款表預設'));
@@ -781,6 +782,29 @@
           showMsg((eSave && eSave.message) || '儲存失敗');
         }
       }
+      async function resendLink() {
+        try {
+          if (localMockMode) { showMsg('本機模擬無法重發'); return; }
+          if (!window.confirm('重發會重算審閱等待，並清掉客人已打開／自願提前紀錄。確定？')) return;
+          var payload = {
+            payment_schedule: readPayFromDom(),
+            case_fields: {},
+            reset_sent: '1'
+          };
+          var tot = $('esigncTotalOverride') && $('esigncTotalOverride').value;
+          if (tot && String(tot).trim()) payload.case_fields.total_amount = String(tot).trim();
+          var res = await AccountingApi.esignContractStaffSend(session, pno, payload);
+          if (!res || !res.success) { showMsg((res && res.message) || '重發失敗'); return; }
+          if (res.client_link) {
+            var linkEl = $('esigncLinkText');
+            if (linkEl) linkEl.textContent = res.client_link;
+          }
+          showOk(res.message || '已重發（請再複製連結用官 LINE 傳給客人）');
+          await refreshStatus();
+        } catch (eResend) {
+          showMsg((eResend && eResend.message) || '重發失敗');
+        }
+      }
       if ($('btnEsigncAddPay')) $('btnEsigncAddPay').onclick = function () {
         payState.push({ stage: payState.length + 1, name: '', ratio: 0, node: '' });
         renderPayRows();
@@ -791,6 +815,7 @@
       };
       if ($('btnEsigncSave')) $('btnEsigncSave').onclick = function () { save(false); };
       if ($('btnEsigncSend')) $('btnEsigncSend').onclick = function () { save(true); };
+      if ($('btnEsigncResend')) $('btnEsigncResend').onclick = resendLink;
       if ($('btnEsigncCopy')) $('btnEsigncCopy').onclick = copyLink;
       if ($('btnEsigncRefresh')) $('btnEsigncRefresh').onclick = refreshStatus;
       refreshStatus();
@@ -1087,7 +1112,11 @@
           var q = new URLSearchParams(location.search);
           await Promise.all([loadTodos(), loadOverview()]);
           if (q.get('project_no')) {
-            if (q.get('tab') === 'mat') activeTab = 'mat';
+            var bootTab = String(q.get('tab') || '').trim();
+            if (bootTab === 'mat' || bootTab === 'esignc' || bootTab === 'esign' || bootTab === 'quote' ||
+                bootTab === 'adj' || bootTab === 'rec' || bootTab === 'bind' || bootTab === 'audit') {
+              activeTab = bootTab;
+            }
             openDetail(q.get('project_no'));
           }
         }

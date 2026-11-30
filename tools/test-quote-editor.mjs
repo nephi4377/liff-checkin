@@ -96,10 +96,9 @@ test('designer console has 線上報價 tab and cost-guard print', () => {
 
 test('editor and view pages wire sanitize and no customer unit price', () => {
   assert.match(editorHtml, /quote-editor-sanitize\.js/);
-  assert.match(editorHtml, /成本與廠商價不會出現/);
-  assert.match(editorHtml, /tradeSelect/);
-  assert.match(editorHtml, /btnAddCustom/);
-  assert.match(editorHtml, /自填/);
+  assert.match(editorHtml, /quote-editor-grid\.js/);
+  assert.match(editorHtml, /成本不會出現在客人頁/);
+  assert.match(editorHtml, /（自填）/);
   assert.match(viewHtml, /QuoteEditorSanitize/);
   assert.match(mainJs, /payloadContainsForbiddenToken/);
   assert.match(mainJs, /groupLinesByTrade/);
@@ -116,18 +115,23 @@ test('accounting_api exposes quote_editor actions including update and custom', 
   assert.match(accountingApi, /quote_editor_add_line/);
   assert.match(accountingApi, /quote_editor_update_line/);
   assert.match(accountingApi, /quoteEditorUpdateLine/);
+  assert.match(accountingApi, /quote_editor_delete_line/);
+  assert.match(accountingApi, /quote_editor_reorder_lines/);
+  assert.match(accountingApi, /quoteEditorDeleteLine/);
+  assert.match(accountingApi, /quoteEditorReorderLines/);
   assert.match(accountingApi, /parent_line_id/);
   assert.match(accountingApi, /custom: !!payload\.custom/);
   assert.match(accountingApi, /quote_editor_customer_view/);
   assert.match(accountingApi, /quote_editor_print/);
 });
 
-test('editor hangs catalog addons under cabinet via 掛附加', () => {
-  assert.match(mainJs, /btn-addon-hang/);
-  assert.match(mainJs, /likely_addon|data-likely-addon/);
-  assert.match(mainJs, /掛附加/);
+test('editor sheet hangs addons under a cabinet', () => {
+  const gridSrc = readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8');
+  const uiSrc = readFileSync(join(root, 'modules/projects/js/quote-editor-grid-ui.js'), 'utf8');
+  assert.match(gridSrc, /addAddonRow/);
+  assert.match(gridSrc, /looksLikeAddon/);
+  assert.match(uiSrc, /＋加購/);
   assert.match(mainJs, /resolveAddonParentId/);
-  assert.match(editorHtml, /掛附加|抽屜／拉籃/);
 });
 
 test('editor page has fees, versions, trade, custom fill controls', () => {
@@ -139,10 +143,11 @@ test('editor page has fees, versions, trade, custom fill controls', () => {
   assert.match(mainJs, /quoteEditorSetFees/);
   assert.match(mainJs, /quoteEditorSend/);
   assert.match(mainJs, /quoteEditorUpdateLine/);
-  assert.match(mainJs, /btn-addon-custom/);
-  assert.match(mainJs, /特殊五金自填/);
-  assert.match(mainJs, /tradeSelect/);
+  assert.match(mainJs, /quoteEditorDeleteLine/);
+  assert.match(mainJs, /quoteEditorReorderLines/);
+  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8'), /特殊五金自填/);
   assert.match(mainJs, /line_subtotal/);
+  assert.doesNotMatch(editorHtml, /QUOTE_EDITOR_ENABLED/);
 });
 
 test('sanitize rounds money to integer yuan', () => {
@@ -201,6 +206,14 @@ test('backend QuoteEditor.js has howard fields when sibling mounted', () => {
   assert.match(src, /return \['999'\]/);
 });
 
+test('editor/view load OperatorContext before AccountingApi (hub iframe auth)', () => {
+  assert.match(editorHtml, /operator_context\.js/);
+  assert.match(viewHtml, /operator_context\.js/);
+  var editorIdx = editorHtml.indexOf('operator_context.js');
+  var apiIdx = editorHtml.indexOf('accounting_api.js');
+  assert.ok(editorIdx >= 0 && apiIdx > editorIdx, 'operator_context before accounting_api in editor');
+});
+
 test('editor/view load AccountingApi via absolute path; never classic-load ES config.js', () => {
   assert.match(editorHtml, /\/shared\/js\/accounting_api\.js/);
   assert.match(viewHtml, /\/shared\/js\/accounting_api\.js/);
@@ -213,20 +226,47 @@ test('editor/view load AccountingApi via absolute path; never classic-load ES co
   assert.match(viewHtml, /isLocalStaffPreview|buildLocalCustomerSession/);
 });
 
-test('local fixture is gated to project 999 only', () => {
-  assert.match(localJs, /TEST_PROJECT = '999'/);
+test('main shows unified sheet before zone and auto-adds 未分區 on save', () => {
+  assert.match(mainJs, /PENDING_ZONE_ID/);
+  assert.match(mainJs, /未分區/);
+  assert.match(mainJs, /quoteEditorAddZone/);
+  assert.match(mainJs, /mountUnified/);
+  assert.match(mainJs, /ensureZoneForRow/);
+  assert.match(mainJs, /標準計價表載入失敗/);
+  assert.doesNotMatch(mainJs, /catch \(e\) \{ \/\* ignore \*\/ \}/);
+});
+
+test('local fixture supports empty_zones query for manual QA', () => {
+  assert.match(localJs, /empty_zones/);
+  assert.match(localJs, /useEmptyZonesFixture/);
+});
+
+test('local fixture simulates full rollout for any numeric project_no', () => {
   assert.equal(QuoteEditorLocal.TEST_PROJECT, '999');
-  const staff = QuoteEditorLocal.fixtureStaffPayload('999');
-  assert.equal(staff.success, true);
-  assert.equal(staff.staff.quote.project_no, '999');
-  assert.equal(staff.staff.feature_enabled, false);
-  assert.equal(staff.staff.project_allowed, true);
-  const customer = QuoteEditorLocal.fixtureCustomerPayload('999');
+  const staff999 = QuoteEditorLocal.fixtureStaffPayload('999');
+  assert.equal(staff999.success, true);
+  assert.equal(staff999.staff.quote.project_no, '999');
+  assert.equal(staff999.staff.feature_enabled, true);
+  assert.equal(staff999.staff.project_allowed, true);
+  const staff715 = QuoteEditorLocal.fixtureStaffPayload('715');
+  assert.equal(staff715.staff.quote.project_no, '715');
+  assert.equal(staff715.staff.feature_enabled, true);
+  assert.equal(staff715.staff.project_allowed, true);
+  const customer = QuoteEditorLocal.fixtureCustomerPayload('715');
   assert.equal(customer.success, true);
   assert.equal('unit_price' in (customer.quote.zones[0].lines[0] || {}), false);
   assert.equal(sanitize.payloadContainsForbiddenToken(customer.quote), '');
-  // 非 999：假資料 helper 仍可組 payload，但 canUseLocalFixture 在瀏覽器才依 URL 擋；此處鎖常數
-  assert.equal(QuoteEditorLocal.fixtureStaffPayload('888').staff.project_allowed, false);
+});
+
+test('sendQuote runs preflight before send', () => {
+  assert.match(mainJs, /quoteEditorPreflight/);
+  assert.match(mainJs, /尚有需處理項目，無法送出/);
+  const sendIdx = mainJs.indexOf('async function sendQuote');
+  assert.ok(sendIdx >= 0);
+  const sendChunk = mainJs.slice(sendIdx, sendIdx + 1800);
+  const preIdx = sendChunk.indexOf('quoteEditorPreflight');
+  const sendCallIdx = sendChunk.indexOf('quoteEditorSend');
+  assert.ok(preIdx >= 0 && sendCallIdx > preIdx, 'preflight before send inside sendQuote');
 });
 
 function quoteOpenAnchor(html) {

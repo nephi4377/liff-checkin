@@ -14,6 +14,7 @@
       woo_id: 10001,
       status: 'awaiting_quote',
       status_label: '待報價（未成立）',
+      woo_status: 'pending',
       stage: 'awaiting_quote',
       established: false,
       quoted: false,
@@ -25,6 +26,29 @@
       created_at: new Date(Date.now() - 6 * 3600 * 1000).toISOString(),
       line_user_id: 'U_MOCK_CUSTOMER',
       items_summary: 'K&B 旋轉鏡架組（摩卡色）×1',
+      items: [{
+        name: 'K&B 旋轉鏡架組（摩卡色）',
+        quantity: 1,
+        price: 3500,
+        total: 3500,
+        sku: 'KB-MIRROR-MOCHA',
+        image_url: 'https://tanxin.space/wp-content/uploads/2026/10/kb-d3030-300x300.jpg'
+      }],
+      customer_name: '王小明',
+      customer_phone: '0912-345-678',
+      customer_email: 'ming@example.com',
+      billing_address: '王小明、台南市東區長榮路一段 100 號',
+      shipping_name: '王小明',
+      shipping_phone: '0912-345-678',
+      shipping_company: '',
+      shipping_address: '王小明、台南市東區長榮路一段 100 號 3 樓、701',
+      shipping_address_1: '長榮路一段 100 號 3 樓',
+      shipping_address_2: '',
+      shipping_city: '東區',
+      shipping_state: '台南市',
+      shipping_postcode: '701',
+      shipping_country: 'TW',
+      customer_note: '假日可收件',
       paid_at: null,
       marked_paid_by: null
     },
@@ -33,6 +57,7 @@
       woo_id: 10003,
       status: 'awaiting_transfer',
       status_label: '待匯款（未成立）',
+      woo_status: 'on-hold',
       stage: 'awaiting_transfer',
       established: false,
       quoted: true,
@@ -44,6 +69,29 @@
       created_at: new Date(Date.now() - 20 * 3600 * 1000).toISOString(),
       line_user_id: 'U_MOCK_CUSTOMER',
       items_summary: '展示櫃層板組 ×1',
+      items: [{
+        name: '展示櫃層板組',
+        quantity: 1,
+        price: 5200,
+        total: 5200,
+        sku: 'SHELF-01',
+        image_url: 'https://tanxin.space/wp-content/uploads/2026/10/hy-set-467-300x300.jpg'
+      }],
+      customer_name: '林雅婷',
+      customer_phone: '0988-111-222',
+      customer_email: 'ya@example.com',
+      billing_address: '林雅婷、高雄市左營區博愛二路 50 號',
+      shipping_name: '林雅婷',
+      shipping_phone: '0988-111-222',
+      shipping_company: '添心工作室',
+      shipping_address: '林雅婷、添心工作室、高雄市左營區博愛二路 50 號、813',
+      shipping_address_1: '博愛二路 50 號',
+      shipping_address_2: '',
+      shipping_city: '左營區',
+      shipping_state: '高雄市',
+      shipping_postcode: '813',
+      shipping_country: 'TW',
+      customer_note: '',
       paid_at: null,
       marked_paid_by: null
     },
@@ -52,6 +100,7 @@
       woo_id: 10002,
       status: 'paid',
       status_label: '已成立（已付款）',
+      woo_status: 'processing',
       stage: 'established',
       established: true,
       quoted: true,
@@ -63,6 +112,29 @@
       created_at: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
       line_user_id: 'U_MOCK_CUSTOMER',
       items_summary: '示範家具 ×1',
+      items: [{
+        name: '示範家具',
+        quantity: 1,
+        price: 12000,
+        total: 12000,
+        sku: 'DEMO-FURN',
+        image_url: 'https://tanxin.space/wp-content/uploads/2026/10/kb-d3030-300x300.jpg'
+      }],
+      customer_name: '陳大文',
+      customer_phone: '0922-000-111',
+      customer_email: 'chen@example.com',
+      billing_address: '陳大文、台北市大安區復興南路一段 1 號',
+      shipping_name: '陳大文',
+      shipping_phone: '0922-000-111',
+      shipping_company: '',
+      shipping_address: '陳大文、台北市大安區復興南路一段 1 號、106',
+      shipping_address_1: '復興南路一段 1 號',
+      shipping_address_2: '',
+      shipping_city: '大安區',
+      shipping_state: '台北市',
+      shipping_postcode: '106',
+      shipping_country: 'TW',
+      customer_note: '請先電話聯絡',
       paid_at: new Date(Date.now() - 1 * 86400 * 1000).toISOString(),
       marked_paid_by: 'staff_mock'
     }
@@ -146,7 +218,8 @@
       if (useMock()) return mockOk({ orders: MOCK_ORDERS.slice() });
       return postAction({
         action: 'shop_orders_list',
-        liff_id_token: (auth && auth.liff_id_token) || ''
+        liff_id_token: (auth && auth.liff_id_token) || '',
+        user_id: (auth && auth.user_id) || ''
       });
     },
 
@@ -175,7 +248,8 @@
       return postAction({
         action: 'shop_orders_get',
         order_number: orderNumber,
-        liff_id_token: (auth && auth.liff_id_token) || ''
+        liff_id_token: (auth && auth.liff_id_token) || '',
+        user_id: (auth && auth.user_id) || ''
       });
     },
 
@@ -307,6 +381,108 @@
         action: 'shop_orders_notify_pay',
         order_number: orderNumber,
         liff_id_token: (auth && auth.liff_id_token) || ''
+      });
+    },
+
+    /**
+     * 縮圖 → data URL（GAS UrlFetch；LINE WebView 不直接載跨網域 img）
+     * mock：前端自抓 photon（CORS *）轉 blob／data URL
+     */
+    resolveThumbs: function (auth, urls) {
+      var list = (urls || []).filter(function (u) {
+        return !!u && /^https?:\/\//i.test(String(u));
+      });
+      var uniq = [];
+      var seen = {};
+      list.forEach(function (u) {
+        var key = String(u);
+        if (seen[key]) return;
+        seen[key] = true;
+        uniq.push(key);
+      });
+      if (!uniq.length) return Promise.resolve({ success: true, data: { thumbs: {} } });
+
+      function photonUrl(url) {
+        url = String(url || '').trim();
+        var m = url.match(/^https?:\/\/i\d+\.wp\.com\/([^/?#]+)(\/wp-content\/uploads\/[^?#]+)/i);
+        if (m) {
+          return 'https://i0.wp.com/' + m[1] + m[2] + '?w=112&h=112&crop=1&ssl=1';
+        }
+        var m2 = url.match(/^https?:\/\/([^/]+)(\/wp-content\/uploads\/[^?#]+)/i);
+        if (m2) {
+          return 'https://i0.wp.com/' + m2[1] + m2[2] + '?w=112&h=112&crop=1&ssl=1';
+        }
+        return url;
+      }
+
+      function blobToDataUrl(blob) {
+        return new Promise(function (resolve, reject) {
+          var fr = new FileReader();
+          fr.onload = function () {
+            resolve(String(fr.result || ''));
+          };
+          fr.onerror = reject;
+          fr.readAsDataURL(blob);
+        });
+      }
+
+      function clientFetchOne(url) {
+        var target = photonUrl(url);
+        return fetch(target, { mode: 'cors', credentials: 'omit' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('thumb http ' + r.status);
+            return r.blob();
+          })
+          .then(blobToDataUrl)
+          .then(function (dataUrl) {
+            return dataUrl && dataUrl.indexOf('data:image/') === 0 ? dataUrl : '';
+          })
+          .catch(function () {
+            return '';
+          });
+      }
+
+      if (useMock()) {
+        return Promise.all(
+          uniq.map(function (u) {
+            return clientFetchOne(u).then(function (d) {
+              return [u, d];
+            });
+          })
+        ).then(function (pairs) {
+          var thumbs = {};
+          pairs.forEach(function (p) {
+            if (p[1]) thumbs[p[0]] = p[1];
+          });
+          return { success: true, mock: true, data: { thumbs: thumbs } };
+        });
+      }
+
+      return postAction({
+        action: 'shop_orders_thumbs',
+        urls: uniq.slice(0, 24),
+        liff_id_token: (auth && auth.liff_id_token) || '',
+        user_id: (auth && auth.user_id) || ''
+      }).then(function (res) {
+        if (res && res.success && res.data && res.data.thumbs) return res;
+        // GAS 失敗時仍試 photon（桌機／非 LINE）
+        return Promise.all(
+          uniq.map(function (u) {
+            return clientFetchOne(u).then(function (d) {
+              return [u, d];
+            });
+          })
+        ).then(function (pairs) {
+          var thumbs = {};
+          pairs.forEach(function (p) {
+            if (p[1]) thumbs[p[0]] = p[1];
+          });
+          return {
+            success: true,
+            data: { thumbs: thumbs },
+            message: (res && res.message) || 'thumb fallback client'
+          };
+        });
       });
     }
   };
