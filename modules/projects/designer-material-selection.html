@@ -1367,17 +1367,17 @@
       } catch (voidErr) {
         voided = false;
       }
-      if (voided) {
-        showMsg('照片沒傳成功，已取消這筆選材：' + (reason || '請檢查網路後再試') + '。請再存一次。');
-      } else {
-        showMsg('照片沒傳成功，且取消失敗。請到列表把沒有照片的那筆按「作廢」後再新建。' +
+      var abortMsg = voided
+        ? ('照片沒傳成功，已取消這筆選材：' + (reason || '請檢查網路後再試') + '。請再存一次。')
+        : ('照片沒傳成功，且取消失敗。請到列表把沒有照片的那筆按「作廢」後再新建。' +
           (reason ? '（' + reason + '）' : ''));
-      }
       $('formView').classList.add('hidden');
       $('listView').classList.remove('hidden');
       invalidateMaterialListCache_($('projectSelect').value);
-      loadList();
+      // 先等列表載完（loadList 成功會清訊息），再顯示取消說明，避免被洗掉
+      try { await loadList(); } catch (listErr) { /* 列表失敗仍要顯示取消說明 */ }
       loadAudit();
+      showMsg(abortMsg);
     }
 
     $('btnSave').onclick = async function () {

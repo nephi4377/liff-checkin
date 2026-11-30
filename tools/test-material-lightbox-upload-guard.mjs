@@ -37,6 +37,18 @@ test('設計師新增：上傳失敗再試＋作廢，不可殘留空白列', ()
   assert.match(designer, /if \(createdMid\) \{\s*await abortCreatedMaterial_/);
 });
 
+test('abortCreatedMaterial_：先 await loadList 再 showMsg，取消說明不被列表洗掉', () => {
+  const start = designer.indexOf('async function abortCreatedMaterial_');
+  const end = designer.indexOf("$('btnSave').onclick", start);
+  assert.ok(start >= 0 && end > start, '找不到 abortCreatedMaterial_');
+  const body = designer.slice(start, end);
+  assert.match(body, /await loadList\(\)/);
+  assert.match(body, /showMsg\(abortMsg\)/);
+  const listIdx = body.indexOf('await loadList()');
+  const msgIdx = body.lastIndexOf('showMsg(abortMsg)');
+  assert.ok(msgIdx > listIdx, 'showMsg(abortMsg) 必須在 await loadList() 之後');
+});
+
 test('選材上傳逾時約 120 秒', () => {
   assert.match(
     api,
