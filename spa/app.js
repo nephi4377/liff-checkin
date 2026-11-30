@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.10.26.2';
+import Dashboard from './Dashboard.js?v=26.11.30.2';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -181,6 +181,8 @@ const App = {
         const canViewStaffStatusBoard = computed(() => Number(currentUser.value?.permission || 0) >= 3);
         /** 公司知識庫（#/kb）：權限 ≥ 2 顯示入口；實際授權由知識庫 API 以 LIFF token＋員工資料驗證（廠商報價另需 ≥ 3，由 API 過濾） */
         const canUseKnowledgeBase = computed(() => Number(currentUser.value?.permission || 0) >= 2);
+        /** 派工單／派工清單（#/employee-todo → 獨立頁）：顯示門檻對齊 employee-todo 寫入（權限 ≥ 2）；獨立網址與專用 LIFF 不變 */
+        const canUseDispatchEntry = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         const isHelpActive = computed(() => {
             const hash = window.location.hash || '#';
             const path = hash.split('?')[0];
@@ -325,12 +327,26 @@ const App = {
             '#/project-console': { name: 'iframe', src: 'modules/projects/managementconsole.html', title: '專案工作區' }, // [v543.0 修正] 改為正確的模組路徑
             '#/report': { name: 'iframe', src: 'modules/projects/reportV3.html', title: '施工回報' }, // [v605.3] 修正相容性後重新啟用 V3 版本
             '#/material-selection': { name: 'iframe', src: 'modules/projects/designer-material-selection.html', title: '選材管理' },
+            // 派工單／派工清單：導向既有獨立頁（專用 LIFF），勿 iframe 以免破壞 Endpoint／登入
+            '#/employee-todo': {
+                name: 'standalone-redirect',
+                src: 'modules/projects/employee-todo/?role=paigong',
+                title: '派工單／派工清單'
+            },
             // 【您的要求】新增互動式室內設計規劃工具與平面圖校正工具的路由
             '#/layout-planner': { name: 'iframe', src: 'modules/InteriorDesigned/LP_LayoutPlanner.html', title: '互動式室內設計規劃工具' },
             '#/floorplan-straightener': { name: 'iframe', src: 'modules/InteriorDesigned/floorplan-straightener.html', title: '平面圖校正工具' },
             // 【您的要求】新增報價單工具整合路由
             '#/budget-web': { name: 'iframe', src: 'tools/BudgetWeb_Standalone.html', title: '報價單解析器' },
-            '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-hub-auth-1', title: '線上報價編輯' },
+            // Batch 2A（#367）：報價編輯全案號 cache-bust
+            '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-all-projects-2a', title: '線上報價編輯' },
+            /** Batch2B（#368）：Hub 簽約單入口 → 既有會計「線上合約」分頁（帶案號＋tab） */
+            '#/esign-contract': {
+                name: 'iframe',
+                src: 'modules/accounting/index.html',
+                title: '線上合約',
+                params: '&route=designer-customer-finance.html'
+            },
             '#/budget-audit': { name: 'iframe', src: 'tools/BudgetAuditor_Standalone_V2.html', title: '案場驗收表' },
             '#/accounting-ingest': { name: 'iframe', src: 'modules/accounting/index.html', title: '收支登錄', params: '&route=accounting_ingest.html' },
             '#/accounting': { name: 'iframe', src: 'modules/accounting/index.html', title: '會計系統' },
@@ -396,6 +412,16 @@ const App = {
             if (path === '#/fb-human-desk' && Number(currentUser.value?.permission || 0) > 0
                 && Number(currentUser.value?.permission || 0) < 2) {
                 window.location.replace('#/dashboard');
+                return;
+            }
+            if (path === '#/employee-todo') {
+                const perm = Number(currentUser.value?.permission || 0);
+                if (perm > 0 && perm < 2) {
+                    window.location.replace('#/dashboard');
+                    return;
+                }
+                // 獨立頁＋專用 LIFF：整頁導向，不經 IframeView（不改 employee-todo 網址／LIFF）
+                window.location.assign(route.src || 'modules/projects/employee-todo/?role=paigong');
                 return;
             }
             console.log(`[Router] Navigated to: ${hash}`, route);
@@ -620,6 +646,11 @@ const App = {
             const auth = {};
             if (idToken) auth.liff_id_token = idToken;
             if (uid) auth.user_id = uid;
+            // LIFF token 過期時只剩 user_id：附 hub_gate_ticket（accounting-gas HubUserIdGate）；取不到照常送出
+            const hubGate = window.HubGateTicket;
+            if (uid && hubGate && typeof hubGate.attach === 'function') {
+                await hubGate.attach(auth, { liffToken: idToken, action: 'vendor_payment_list' });
+            }
             const tasks = [];
             if (perm >= 3) {
                 tasks.push(
@@ -1231,6 +1262,7 @@ const App = {
             hasAdminRights,
             canViewStaffStatusBoard,
             canUseKnowledgeBase,
+            canUseDispatchEntry,
             handleNotificationAction,
             clearAllNotifications,
             currentUser,
