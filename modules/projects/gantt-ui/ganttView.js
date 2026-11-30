@@ -39,6 +39,7 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   assigneeGroupHeaders?: Map<string, string>|Record<string, string>,
  *   dependencyEdges?: { fromId: string, toId: string }[],
  *   projectEndWarning?: string|null,
+ *   materialReminders?: object[],
  * }} model
  * @param {object} handlers
  */
@@ -376,6 +377,7 @@ export function renderGanttView(root, model, handlers = {}) {
           </div>
         </div>
       </div>
+      ${renderMaterialReminderPanel(model.materialReminders || [], viewMode)}
       <div class="gantt-preview-host" data-testid="gantt-preview-host"></div>
     </div>`;
 
@@ -394,6 +396,50 @@ export function renderGanttView(root, model, handlers = {}) {
   });
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
+}
+
+/**
+ * 叫料／進場前提醒：唯讀清單＋複製草稿（不發 LINE、不寫入）。
+ * @param {object[]} items
+ * @param {'project'|'assignee'} viewMode
+ */
+function renderMaterialReminderPanel(items, viewMode) {
+  if (viewMode !== 'project') return '';
+  const rows = Array.isArray(items) ? items : [];
+  const body = rows.length
+    ? `<ul class="gantt-reminder-list" data-testid="gantt-reminder-list">
+        ${rows
+          .map((it) => {
+            const shift = it.shiftedForNonWorkingDay
+              ? `<span class="gantt-reminder-shift" title="理想日 ${escapeHtml(it.idealDate)} 適逢假日／週日，已往前調">（已避開假日／週日）</span>`
+              : '';
+            return `<li class="gantt-reminder-item" data-testid="gantt-reminder-item" data-reminder-id="${escapeHtml(it.id)}">
+              <div class="gantt-reminder-main">
+                <strong>${escapeHtml(it.remindDate)}</strong>
+                <span class="gantt-reminder-kind">${escapeHtml(it.kindLabel)}</span>
+                <span class="gantt-reminder-role">提醒${escapeHtml(it.roleLabel)}</span>
+                <span class="gantt-reminder-entry">進場 ${escapeHtml(formatMd(it.entryDate))}</span>
+                ${shift}
+              </div>
+              <div class="gantt-reminder-meta">${escapeHtml(it.trade || '')}${it.taskName ? `／${escapeHtml(it.taskName)}` : ''}${it.assignee ? `｜${escapeHtml(it.assignee)}` : ''}</div>
+              <button type="button" class="gantt-reminder-copy" data-gantt-action="copy-reminder-draft" data-value="${escapeHtml(it.id)}" data-testid="gantt-reminder-copy">複製草稿</button>
+            </li>`;
+          })
+          .join('')}
+      </ul>`
+    : `<p class="gantt-reminder-empty" data-testid="gantt-reminder-empty">目前沒有木作叫料／系統櫃／盧師傅組裝的進場日可算提醒。</p>`;
+
+  return `
+    <section class="gantt-reminder-panel" data-testid="gantt-reminder-panel" aria-label="叫料與進場前提醒">
+      <div class="gantt-reminder-head">
+        <div>
+          <strong>叫料／進場前提醒</strong>
+          <p class="gantt-reminder-hint">依進場日自動計算：設計師前 5 天、工務前 2–3 天（基準 3 天）。適逢週日／國定假日會往前調到工作日（週六算上班）。只讀、不自動發 LINE、不寫入。</p>
+        </div>
+        <button type="button" data-gantt-action="copy-reminder-draft" data-value="__all__" data-testid="gantt-reminder-copy-all" ${rows.length ? '' : 'disabled'}>複製全部草稿</button>
+      </div>
+      ${body}
+    </section>`;
 }
 
 function toLookup(src) {
@@ -760,9 +806,13 @@ export function scrollMainToToday(root) {
 /** @param {string|null|undefined} start @param {string|null|undefined} end */
 export function formatShortRange(start, end) {
   if (!start || !end) return '—';
-  const a = `${Number(start.slice(5, 7))}/${Number(start.slice(8))}`;
-  const b = `${Number(end.slice(5, 7))}/${Number(end.slice(8))}`;
-  return `${a}–${b}`;
+  return `${formatMd(start)}–${formatMd(end)}`;
+}
+
+/** @param {string|null|undefined} dateStr */
+function formatMd(dateStr) {
+  if (!dateStr || dateStr.length < 10) return '—';
+  return `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8))}`;
 }
 
 function formatMonthLabel(ym) {

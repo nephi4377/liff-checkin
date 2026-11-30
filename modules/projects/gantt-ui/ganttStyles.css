@@ -751,6 +751,103 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
 }
 
+.gantt-reminder-panel {
+  border-top: 1px solid var(--gantt-line);
+  padding: 0.85rem 1rem 1rem;
+  background: linear-gradient(180deg, #f7faf9 0%, #f3f1ed 100%);
+  font-size: 0.85rem;
+}
+
+.gantt-reminder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.55rem;
+}
+
+.gantt-reminder-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  color: var(--gantt-muted);
+  max-width: 52rem;
+  line-height: 1.45;
+}
+
+.gantt-reminder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.gantt-reminder-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--gantt-line);
+  border-radius: 10px;
+  background: var(--gantt-surface);
+}
+
+.gantt-reminder-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.55rem;
+}
+
+.gantt-reminder-kind,
+.gantt-reminder-role {
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.gantt-reminder-entry,
+.gantt-reminder-meta,
+.gantt-reminder-shift {
+  color: var(--gantt-muted);
+  font-size: 0.78rem;
+}
+
+.gantt-reminder-meta {
+  grid-column: 1 / -1;
+}
+
+.gantt-reminder-copy,
+.gantt-reminder-head button {
+  border: 1px solid #d6d3d1;
+  background: #fffefb;
+  color: #1c1917;
+  border-radius: 8px;
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+
+.gantt-reminder-copy:hover,
+.gantt-reminder-head button:hover {
+  background: #f5f2ed;
+  border-color: #a8a29e;
+}
+
+.gantt-reminder-copy:disabled,
+.gantt-reminder-head button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gantt-reminder-empty {
+  margin: 0;
+  color: var(--gantt-muted);
+  font-size: 0.8rem;
+}
+
 .gantt-preview-host {
   position: relative;
   z-index: 30;

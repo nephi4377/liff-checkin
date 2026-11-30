@@ -16,6 +16,7 @@ export * from './templateMerge.js';
 export * from './assigneeConflict.js';
 export * from './assigneeView.js';
 export * from './avoidHolidays.js';
+export * from './materialReminders.js';
 
 /** 後端尚缺、前端先相容的欄位清單（總報告用） */
 export const BACKEND_MISSING_FIELDS = [
