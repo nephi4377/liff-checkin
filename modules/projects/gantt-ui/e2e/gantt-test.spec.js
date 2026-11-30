@@ -57,9 +57,12 @@ test.describe('套範本保護與手機長按', () => {
     });
     await page.getByRole('button', { name: '加入缺少的工種' }).click();
     await expect(page.locator('.gantt-side-row')).toHaveCount(before + 1);
-    // 木作主體日期應仍為示範的 11/23
-    const woodDates = page.locator('.gantt-side-row').filter({ hasText: '木作工程' }).locator('input[data-field="plannedStart"]');
-    await expect(woodDates.first()).toHaveValue('2026-11-23');
+    // 木作主體日期應仍為示範簡寫 11/23–12/12
+    const woodDates = page
+      .locator('.gantt-side-row')
+      .filter({ hasText: '木作工程' })
+      .getByTestId('gantt-date-range');
+    await expect(woodDates.first()).toHaveText('11/23–12/12');
   });
 
   test('觸控短滑不進拖拉；長按後可拖', async ({ browser }) => {
@@ -161,14 +164,14 @@ test.describe('手機視口版面與工具列可讀性', () => {
       };
     });
     expect(layout).toBeTruthy();
-    expect(layout.sideWidth).toBeLessThanOrEqual(130);
+    expect(layout.sideWidth).toBeLessThanOrEqual(140);
     expect(layout.overlap).toBeLessThanOrEqual(1);
     expect(layout.gap).toBeGreaterThanOrEqual(-1);
 
     await context.close();
   });
 
-  test('手機左欄預設精簡；展開才見日期欄', async ({ browser }) => {
+  test('手機左欄日期唯讀；狀態膠囊可點循環；無編日期展開', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -177,17 +180,17 @@ test.describe('手機視口版面與工具列可讀性', () => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
 
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
+    await expect(page.locator('.gantt-side-expand')).toHaveCount(0);
+    await expect(page.getByText('編日期')).toHaveCount(0);
+
     const firstRow = page.locator('.gantt-side-row').first();
-    await expect(firstRow.locator('.gantt-side-fields')).toBeHidden();
-    await expect(firstRow.locator('.gantt-side-expand')).toBeVisible();
-    await firstRow.locator('.gantt-side-expand').click();
-    await expect(firstRow).toHaveClass(/is-expanded/);
-    await expect(firstRow.locator('input[data-field="plannedStart"]')).toBeVisible();
-    await expect(firstRow.locator('.gantt-side-expand')).toBeVisible();
-    await expect(firstRow.locator('.gantt-side-expand')).toHaveText('收合');
-    await firstRow.locator('.gantt-side-expand').click();
-    await expect(firstRow).not.toHaveClass(/is-expanded/);
-    await expect(firstRow.locator('.gantt-side-expand')).toHaveText('編日期');
+    await expect(firstRow.getByTestId('gantt-date-range')).toBeVisible();
+    const badge = firstRow.getByTestId('gantt-status-badge');
+    await expect(badge).toBeVisible();
+    const before = (await badge.innerText()).trim();
+    await badge.click();
+    await expect(badge).not.toHaveText(before);
     await context.close();
   });
 });
@@ -250,15 +253,15 @@ test.describe('手機水平捲與列內容完整', () => {
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
 
     const fits = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('.gantt-side-row:not(.is-expanded)')];
+      const rows = [...document.querySelectorAll('.gantt-side-row')];
       return rows.every((row) => {
         const box = row.getBoundingClientRect();
-        const selectors = ['.trade-name', '.days-meta', '.gantt-status-badge', '.gantt-side-expand'];
+        const selectors = ['.trade-name', '.days-meta', '[data-testid="gantt-date-range"]', '[data-testid="gantt-status-badge"]'];
         return selectors.every((sel) => {
           const el = row.querySelector(sel);
-          if (!el || el.offsetParent === null) return sel === '.gantt-status-badge' || sel === '.gantt-side-expand';
+          if (!el || el.offsetParent === null) return false;
           const r = el.getBoundingClientRect();
-          const pad = 1;
+          const pad = 2;
           return (
             r.top >= box.top - pad &&
             r.bottom <= box.bottom + pad &&
@@ -381,31 +384,9 @@ test.describe('手機水平捲與列內容完整', () => {
 
     await context.close();
   });
-
-  test('展開另一列時先前按鈕文字回到編日期', async ({ browser }) => {
-    const context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      isMobile: true,
-    });
-    const page = await context.newPage();
-    await page.goto('/modules/projects/gantt-test.html?demo=1');
-    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
-
-    const rows = page.locator('.gantt-side-row');
-    const first = rows.nth(0);
-    const second = rows.nth(1);
-    await first.locator('.gantt-side-expand').click();
-    await expect(first.locator('.gantt-side-expand')).toBeVisible();
-    await expect(first.locator('.gantt-side-expand')).toHaveText('收合');
-    await second.locator('.gantt-side-expand').click();
-    await expect(first.locator('.gantt-side-expand')).toHaveText('編日期');
-    await expect(second.locator('.gantt-side-expand')).toHaveText('收合');
-
-    await context.close();
-  });
 });
 
-test.describe('第三輪手機觸控（CDP）', () => {
+test.describe('第三輪手機觸控（CDP）保留', () => {
   test('390×844 未捲頁時水平滑桿 y+height 在視窗內', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -488,7 +469,7 @@ test.describe('第三輪手機觸控（CDP）', () => {
     await context.close();
   });
 
-  test('展開第一列後第二列左欄與時間列 top 誤差 ≤2px', async ({ browser }) => {
+  test('固定列高時第二列左欄與時間列 top 誤差 ≤2px', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -496,10 +477,6 @@ test.describe('第三輪手機觸控（CDP）', () => {
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
-
-    const firstRow = page.locator('.gantt-side-row').first();
-    await firstRow.locator('.gantt-side-expand').click();
-    await page.waitForTimeout(250);
 
     const align = await page.evaluate(() => {
       const sides = [...document.querySelectorAll('.gantt-side-row')];
@@ -515,5 +492,134 @@ test.describe('第三輪手機觸控（CDP）', () => {
     expect(align.ok, JSON.stringify(align)).toBe(true);
 
     await context.close();
+  });
+});
+
+test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
+  test('390×844：無 date 輸入、首屏 hscroll、0 console/pageerror', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-hscroll')).toBeVisible();
+
+    const hscrollInView = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="gantt-hscroll"]');
+      if (!el || el.hidden) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= -1 && r.bottom <= window.innerHeight + 1;
+    });
+    expect(hscrollInView).toBe(true);
+
+    expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+    expect(pageErrors, pageErrors.join('\n')).toEqual([]);
+
+    await context.close();
+  });
+
+  test('自由拖曳可重疊：拖丈量到木作區間可套用且無錯誤', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    // 預設應為自由拖曳
+    const freeBtn = page.getByRole('button', { name: '自由拖曳（可重疊）' });
+    await expect(freeBtn).toHaveClass(/is-active/);
+
+    // 丈量列（第 2 條 bar，index 1）往左拖到木作區間附近
+    const bar = page.getByTestId('gantt-bar').nth(1);
+    const box = await bar.boundingBox();
+    expect(box).toBeTruthy();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 3000 });
+    await expect(page.getByTestId('gantt-preview')).toContainText('自由拖曳');
+    await expect(page.locator('.overlap-item')).toHaveCount(0);
+    await expect(page.locator('input[type="date"]')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-nudge-minus')).toBeVisible();
+    await expect(page.getByTestId('gantt-nudge-plus')).toBeVisible();
+
+    await page.getByRole('button', { name: '套用' }).click();
+    await expect(page.getByTestId('gantt-preview')).toHaveCount(0);
+    const status = page.getByTestId('gantt-status');
+    await expect(status).not.toContainText('錯誤');
+    await expect(status).not.toContainText('失敗');
+  });
+
+  test('長按拖曳無 pointercancel；scrollLeft 不被捲走', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    const bar = page.getByTestId('gantt-bar').nth(2);
+    await expect(bar).toBeVisible({ timeout: 15000 });
+    const box = await bar.boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+
+    const main = page.locator('[data-testid="gantt-main"]');
+    const scrollBefore = await main.evaluate((el) => el.scrollLeft);
+
+    let sawPointerCancel = false;
+    await page.evaluate(() => {
+      window.__ganttCancelCount = 0;
+      document.addEventListener(
+        'pointercancel',
+        () => {
+          window.__ganttCancelCount += 1;
+        },
+        true
+      );
+    });
+
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.round(x), y: Math.round(y) }],
+    });
+    await page.waitForTimeout(600);
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(x + 18 * i), y: Math.round(y) }],
+      });
+      await page.waitForTimeout(25);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(400);
+
+    sawPointerCancel = await page.evaluate(() => window.__ganttCancelCount > 0);
+    const scrollAfter = await main.evaluate((el) => el.scrollLeft);
+    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(3);
+    expect(sawPointerCancel).toBe(false);
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 3000 });
+
+    await context.close();
+  });
+
+  test('切換連動後續後工具列狀態正確', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-cascade-toggle')).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: '連動後續' }).click();
+    await expect(page.getByRole('button', { name: '連動後續' })).toHaveClass(/is-active/);
+    await expect(page.getByRole('button', { name: '自由拖曳（可重疊）' })).not.toHaveClass(/is-active/);
   });
 });
