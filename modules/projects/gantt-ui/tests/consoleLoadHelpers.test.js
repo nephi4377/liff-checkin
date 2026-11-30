@@ -3,6 +3,7 @@ import {
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
+  hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   humanizeSaveFailure,
   interpretHubFailure,
@@ -209,5 +210,18 @@ describe('consoleLoadHelpers 排程／Hub 失敗銜接（#410）', () => {
       data: { ok: false, code: 'X', message: '巢狀失敗' },
     });
     expect(nested).toEqual({ code: 'X', message: '巢狀失敗' });
+  });
+
+  it('失敗擋存時仍以 dirty 旗標視為未存編輯（Codex P2）', () => {
+    // 儲存鈕被藏起時，若只看可見會誤判乾淨 → 重試會蓋掉編輯
+    expect(
+      hasUnsavedScheduleEditsState({ dirtyFlag: true, saveBtnVisible: false })
+    ).toBe(true);
+    expect(
+      hasUnsavedScheduleEditsState({ dirtyFlag: false, saveBtnVisible: true })
+    ).toBe(true);
+    expect(
+      hasUnsavedScheduleEditsState({ dirtyFlag: false, saveBtnVisible: false })
+    ).toBe(false);
   });
 });

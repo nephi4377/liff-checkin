@@ -24,7 +24,7 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.12.01.11';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.12';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
 import {
   displaySkeletonLoader,
@@ -37,7 +37,7 @@ import {
   _buildLogCard,
   renderCommunicationHistory,
   lazyLoadImages,
-} from './ui.js?v=26.12.01.11';
+} from './ui.js?v=26.12.01.12';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
@@ -48,9 +48,10 @@ import {
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
+  hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   isBrowserOffline,
-} from './consoleLoadHelpers.js?v=26.12.01.11';
+} from './consoleLoadHelpers.js?v=26.12.01.12';
 
 /** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
 const projectGetInFlight = createInFlightMap();
@@ -262,6 +263,7 @@ function handleDataResponse(data) {
   } else {
     state.scheduleLoadFailed = false;
     state.scheduleLoadErrorMessage = '';
+    state.scheduleHasUnsavedEdits = false;
     state.currentScheduleData = data.schedule || [];
     rememberScheduleBaseline(state.currentScheduleData);
     state.templateTasks = data.templates || [];
@@ -563,10 +565,13 @@ async function refreshCommunicationHistory(projectId, userId, API_BASE_URL) {
   }
 }
 
-/** 排程「儲存」鈕可見＝畫面上可能有未存編輯 */
+/** 未存排程編輯：dirty 旗標優先（失敗擋存時鈕可能藏起）；鈕可見當備援 */
 function hasUnsavedScheduleEdits() {
   const btn = document.getElementById('save-schedule-btn');
-  return !!(btn && !btn.classList.contains('hidden'));
+  return hasUnsavedScheduleEditsState({
+    dirtyFlag: !!state.scheduleHasUnsavedEdits,
+    saveBtnVisible: !!(btn && !btn.classList.contains('hidden')),
+  });
 }
 
 /**
@@ -617,6 +622,7 @@ function applyFreshProjectData(freshData, opts = {}) {
     state.currentScheduleData = freshData.schedule || [];
     rememberScheduleBaseline(state.currentScheduleData);
     state.templateTasks = freshData.templates || [];
+    state.scheduleHasUnsavedEdits = false;
   }
   state.scheduleLoadFailed = false;
   state.scheduleLoadErrorMessage = '';

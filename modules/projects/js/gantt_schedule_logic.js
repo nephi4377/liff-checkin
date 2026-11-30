@@ -261,8 +261,9 @@ function updateTaskData(taskId, changes) {
     // 此函式在新的表格化甘特圖中暫時不需要，因為我們移除了拖曳互動
 }
 
-/** 啟用儲存按鈕 */
+/** 啟用儲存按鈕（獨立甘特頁）；同樣先記 dirty */
 export function enableSaveButton() {
+    state.scheduleHasUnsavedEdits = true;
     const btn = document.getElementById('save-schedule-btn');
     if (btn) btn.classList.remove('hidden');
 }

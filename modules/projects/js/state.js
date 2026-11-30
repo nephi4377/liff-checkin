@@ -21,6 +21,11 @@ export const state = {
     scheduleLoadFailed: false,
     /** 後端 scheduleLoadError／Hub 失敗的白話說明（給橫幅／空狀態） */
     scheduleLoadErrorMessage: '',
+    /**
+     * 卡片排程是否有未存編輯。
+     * 讀失敗擋存時仍要記 dirty，否則重試會誤判乾淨而蓋掉編輯。
+     */
+    scheduleHasUnsavedEdits: false,
     /** 成功載入當下的排程指紋／筆數（甘特存檔防覆蓋） */
     scheduleBaselineFingerprint: '',
     scheduleBaselineCount: 0,

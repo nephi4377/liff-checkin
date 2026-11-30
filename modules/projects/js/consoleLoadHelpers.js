@@ -228,3 +228,15 @@ export function interpretHubFailure(envelope) {
 export function shouldOfferScheduleTemplates(opts = {}) {
   return !opts.loadFailed;
 }
+
+/**
+ * 是否有未存排程編輯（給刷新保護用）。
+ * 失敗擋存時仍可能把儲存鈕藏起／禁用，故不可只看按鈕可見；dirty 旗標優先。
+ * @param {{ dirtyFlag?: boolean, saveBtnVisible?: boolean }} opts
+ * @returns {boolean}
+ */
+export function hasUnsavedScheduleEditsState(opts = {}) {
+  if (opts && opts.dirtyFlag) return true;
+  if (opts && opts.saveBtnVisible) return true;
+  return false;
+}

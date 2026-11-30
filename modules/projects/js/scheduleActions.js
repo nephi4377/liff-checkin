@@ -478,14 +478,18 @@ function renderTaskCard(task, index) {
     return card;
 }
 
-/** 啟用儲存按鈕 */
+/** 標記未存編輯並顯示儲存鈕；讀失敗仍記 dirty（只擋真正存檔，避免重試誤蓋） */
 export function enableSaveButton() {
+    state.scheduleHasUnsavedEdits = true;
+    const btn = document.getElementById('save-schedule-btn');
+    if (btn) {
+        btn.classList.remove('hidden');
+        btn.disabled = false;
+        btn.textContent = state.scheduleLoadFailed ? '請先再試一次再存' : '儲存排程變更';
+    }
     if (state.scheduleLoadFailed) {
         showGlobalNotification('讀取排程失敗時不能存檔，以免蓋掉舊資料。請先按「再試一次」。', 6000, 'error');
-        return;
     }
-    const btn = document.getElementById('save-schedule-btn');
-    if (btn) btn.classList.remove('hidden');
 }
 
 function escapeHtml_(s) {
@@ -616,6 +620,7 @@ export function handleSaveSchedule() {
         .then(result => {
             if (result.success) {
                 showGlobalNotification(result.message || '排程已成功儲存！正在刷新畫面...', 3000, 'success');
+                state.scheduleHasUnsavedEdits = false;
                 if (btn) btn.classList.add('hidden'); // 儲存成功後隱藏按鈕
                 if (window.refreshProjectData) window.refreshProjectData(false); // [v292.0][v540.0 修正] 呼叫全域刷新函式，不顯示通知
             } else {
