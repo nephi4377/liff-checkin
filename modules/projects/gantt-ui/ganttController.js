@@ -53,7 +53,7 @@ export function createGanttController(mountEl, options = {}) {
     loadFailed: !!options.loadFailed,
     demoMode: !!options.demoMode,
     zoom: 'day',
-    cascadeMode: 'cascade',
+    cascadeMode: 'none', // 預設自由拖曳（可重疊）；可切「連動後續」
     statusText: options.demoMode ? '示範模式（不會寫入正式後端）' : '',
     statusKind: '',
     canEdit: options.canEdit !== false,
@@ -152,9 +152,10 @@ export function createGanttController(mountEl, options = {}) {
               cascadeMode: state.cascadeMode,
               holidays: state.holidays,
             });
-            // 暫存 after 到 preview.changes dragged
             const host = mountEl.querySelector('.gantt-preview-host');
-            renderPreviewPanel(host, pendingPreview, { onAction: handleAction });
+            renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
+              cascadeMode: state.cascadeMode,
+            });
             dragBefore = null;
           },
           onDragCancel: () => {
@@ -210,7 +211,12 @@ export function createGanttController(mountEl, options = {}) {
       return;
     }
     if (action === 'cascade-mode') {
-      state.cascadeMode = value || 'cascade';
+      state.cascadeMode = value === 'cascade' || value === 'same-trade' ? value : 'none';
+      paint();
+      return;
+    }
+    if (action === 'preview-nudge') {
+      nudgePendingPreview(Number(value) || 0);
       return;
     }
     if (action === 'retry') {
@@ -285,6 +291,48 @@ export function createGanttController(mountEl, options = {}) {
     }
   }
 
+  function nudgePendingPreview(deltaDays) {
+    if (!pendingPreview || !deltaDays) return;
+    const dragged = pendingPreview.changes.find((c) => c.kind === 'dragged');
+    if (!dragged) return;
+    const row = state.rows.find((r) => r.id === dragged.id);
+    if (!row) return;
+    const before = {
+      ...row,
+      plannedStart: dragged.before.plannedStart,
+      plannedEnd: dragged.before.plannedEnd,
+    };
+    const after = {
+      ...row,
+      plannedStart: addCalendarDays(dragged.after.plannedStart, deltaDays),
+      plannedEnd: addCalendarDays(dragged.after.plannedEnd, deltaDays),
+    };
+    if (!after.plannedStart || !after.plannedEnd) return;
+    pendingPreview = buildCascadePreview(before, after, state.rows, {
+      cascadeMode: state.cascadeMode,
+      holidays: state.holidays,
+    });
+    const host = mountEl.querySelector('.gantt-preview-host');
+    renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
+      cascadeMode: state.cascadeMode,
+    });
+    const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${dragged.id}"]`);
+    if (bar) {
+      const dayW = dayWidthForZoom(state.zoom);
+      const startIdx = dateIndex(after.plannedStart);
+      const len =
+        Math.round(
+          (Date.parse(after.plannedEnd + 'T00:00:00') -
+            Date.parse(after.plannedStart + 'T00:00:00')) /
+            86400000
+        ) + 1;
+      if (startIdx >= 0) {
+        bar.style.left = `${startIdx * dayW}px`;
+        bar.style.width = `${Math.max(dayW, len * dayW - 2)}px`;
+      }
+    }
+  }
+
   function handleFieldChange(rowId, field, value) {
     const row = state.rows.find((r) => r.id === rowId);
     if (!row) return;
@@ -293,15 +341,19 @@ export function createGanttController(mountEl, options = {}) {
       const end = field === 'plannedEnd' ? value : row.plannedEnd;
       const next = setPlannedDates(row, start, end);
       state.rows = state.rows.map((r) => (r.id === rowId ? next : r));
+      state.dirty = true;
+      state.statusText = '已改日期（尚未存檔）';
     } else if (field === 'actualStart' || field === 'actualEnd') {
       state.rows = state.rows.map((r) =>
         r.id === rowId ? { ...r, [field]: value || null } : r
       );
+      state.dirty = true;
+      state.statusText = '已改日期（尚未存檔）';
     } else if (field === 'status') {
       state.rows = state.rows.map((r) => (r.id === rowId ? { ...r, status: value } : r));
+      state.dirty = true;
+      state.statusText = '已改狀態（尚未存檔）';
     }
-    state.dirty = true;
-    state.statusText = '已改日期（尚未存檔）';
     paint();
   }
 

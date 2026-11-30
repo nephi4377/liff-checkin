@@ -1,0 +1,47 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { formatShortRange, renderGanttView } from '../ganttView.js';
+import { getDemoSchedule, getDemoOverview, getDemoHolidays } from '../demoData.js';
+import { fromLegacySchedule, buildHolidaySet, computeTimelineRange } from '../../gantt-engine/src/index.js';
+
+describe('formatShortRange', () => {
+  it('把 YYYY-MM-DD 縮成 11/23–12/12', () => {
+    expect(formatShortRange('2026-11-23', '2026-12-12')).toBe('11/23–12/12');
+  });
+
+  it('缺值顯示 —', () => {
+    expect(formatShortRange(null, '2026-12-12')).toBe('—');
+    expect(formatShortRange('2026-11-23', '')).toBe('—');
+  });
+});
+
+describe('renderGanttView 第四輪', () => {
+  let root;
+
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="g"></div>';
+    root = document.getElementById('g');
+  });
+
+  it('不渲染 date 輸入與編日期；有狀態膠囊與兩段切換', () => {
+    const rows = fromLegacySchedule(getDemoSchedule());
+    const holidays = buildHolidaySet(getDemoHolidays());
+    renderGanttView(
+      root,
+      {
+        rows,
+        range: computeTimelineRange(rows, { padDays: 7 }),
+        holidays,
+        zoom: 'day',
+        cascadeMode: 'none',
+        overview: getDemoOverview(),
+      },
+      {}
+    );
+    expect(root.querySelectorAll('input[type="date"]').length).toBe(0);
+    expect(root.textContent).not.toContain('編日期');
+    expect(root.querySelectorAll('[data-testid="gantt-status-badge"]').length).toBeGreaterThan(0);
+    expect(root.querySelector('[data-testid="gantt-cascade-toggle"]')).toBeTruthy();
+    expect(root.querySelector('[data-testid="gantt-date-range"]')?.textContent).toMatch(/\d+\/\d+/);
+    expect(root.querySelector('.gantt-bar-label')).toBeTruthy();
+  });
+});

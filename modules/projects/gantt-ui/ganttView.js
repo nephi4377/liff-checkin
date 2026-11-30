@@ -12,6 +12,8 @@ import {
   isNonWorkingDay,
 } from '../gantt-engine/src/index.js';
 
+const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
+
 /**
  * @param {HTMLElement} root
  * @param {{
@@ -19,6 +21,7 @@ import {
  *   range: { start: string, end: string },
  *   holidays: Set<string>,
  *   zoom: 'day'|'week'|'month',
+ *   cascadeMode?: string,
  *   statusText?: string,
  *   statusKind?: 'ok'|'error'|'',
  *   loadFailed?: boolean,
@@ -59,6 +62,7 @@ export function renderGanttView(root, model, handlers = {}) {
   const dates = eachDateInclusive(model.range.start, model.range.end);
   const today = todayStr();
   const todayIdx = dates.indexOf(today);
+  const cascadeMode = model.cascadeMode || 'none';
 
   let monthsHtml = '';
   let daysHtml = '';
@@ -68,7 +72,7 @@ export function renderGanttView(root, model, handlers = {}) {
     const m = d.slice(0, 7);
     if (m !== curMonth) {
       if (monthCount) {
-        monthsHtml += `<div class="gantt-month" style="width:${monthCount * dayW}px">${curMonth}</div>`;
+        monthsHtml += `<div class="gantt-month" style="width:${monthCount * dayW}px">${formatMonthLabel(curMonth)}</div>`;
       }
       curMonth = m;
       monthCount = 0;
@@ -76,16 +80,18 @@ export function renderGanttView(root, model, handlers = {}) {
     monthCount += 1;
     const weekend = dayOfWeek(d) === 0 || dayOfWeek(d) === 6;
     const holiday = isNonWorkingDay(d, model.holidays) && dayOfWeek(d) !== 0;
+    const isToday = d === today;
     const cls = [
       weekend ? 'is-weekend' : '',
       model.holidays.has(d) ? 'is-holiday' : '',
       holiday && !weekend ? 'is-holiday' : '',
+      isToday ? 'is-today' : '',
     ]
       .filter(Boolean)
       .join(' ');
     daysHtml += `<div class="gantt-day ${cls}" style="width:${dayW}px">${Number(d.slice(8))}</div>`;
     if (i === dates.length - 1 && monthCount) {
-      monthsHtml += `<div class="gantt-month" style="width:${monthCount * dayW}px">${curMonth}</div>`;
+      monthsHtml += `<div class="gantt-month" style="width:${monthCount * dayW}px">${formatMonthLabel(curMonth)}</div>`;
     }
   });
 
@@ -96,33 +102,16 @@ export function renderGanttView(root, model, handlers = {}) {
     .map((row) => {
       const info = rowDurationInfo(row, model.holidays);
       const status = row.status || '未完成';
-      const badgeClass =
-        status === '施工中' ? 'is-doing' : status === '已完成' ? 'is-done' : '';
+      const badgeClass = statusBadgeClass(status);
+      const dateRange = formatShortRange(row.plannedStart, row.plannedEnd);
       return `
-      <div class="gantt-side-row" data-row-id="${row.id}">
+      <div class="gantt-side-row" data-row-id="${row.id}" data-status="${escapeHtml(status)}">
         <div class="gantt-side-primary">
           <div class="trade-name">${escapeHtml(row.trade || row.name || '（未命名）')}</div>
           <div class="days-meta">${info.calendarDays ?? '—'} 天／工作天 ${info.workDays ?? '—'}</div>
-          <div class="gantt-side-actions">
-            <span class="gantt-status-badge ${badgeClass}" data-status-badge>${escapeHtml(status)}</span>
-            <button type="button" class="gantt-side-expand" data-gantt-side-expand aria-expanded="false">編日期</button>
-          </div>
-        </div>
-        <div class="gantt-side-fields">
-          <div class="gantt-side-dates-planned">
-            <input type="date" data-field="plannedStart" value="${row.plannedStart || ''}" aria-label="預排開始" />
-            <input type="date" data-field="plannedEnd" value="${row.plannedEnd || ''}" aria-label="預排結束" />
-          </div>
-          <div class="gantt-side-dates-actual">
-            <input type="date" data-field="actualStart" value="${row.actualStart || ''}" aria-label="實排開始" />
-            <input type="date" data-field="actualEnd" value="${row.actualEnd || ''}" aria-label="實排結束" />
-          </div>
-          <div class="gantt-side-status-field">
-            <select data-field="status" aria-label="狀態">
-              ${['未完成', '施工中', '已完成']
-                .map((s) => `<option value="${s}" ${row.status === s ? 'selected' : ''}>${s}</option>`)
-                .join('')}
-            </select>
+          <div class="gantt-side-meta-row">
+            <span class="gantt-date-range" data-testid="gantt-date-range" title="預排 ${escapeHtml(row.plannedStart || '')}～${escapeHtml(row.plannedEnd || '')}">${escapeHtml(dateRange)}</span>
+            <button type="button" class="gantt-status-badge ${badgeClass}" data-status-badge data-gantt-status-cycle data-testid="gantt-status-badge" title="點一下切換狀態" aria-label="狀態：${escapeHtml(status)}，點一下切換">${escapeHtml(status)}</button>
           </div>
         </div>
       </div>`;
@@ -139,26 +128,36 @@ export function renderGanttView(root, model, handlers = {}) {
         })
         .join('');
 
+      const status = row.status || '未完成';
+      const barTone = statusBarClass(status);
+      const days =
+        row.plannedStart && row.plannedEnd
+          ? calendarDaysInclusive(row.plannedStart, row.plannedEnd) || 1
+          : 0;
+      const shortName = shortTradeLabel(row.trade || row.name || '');
+      const barLabel = days > 0 ? (days >= 3 ? `${days}天` : shortName || `${days}天`) : '';
+
       let planned = '';
       if (row.plannedStart && row.plannedEnd && dateIndex.has(row.plannedStart)) {
         const i0 = dateIndex.get(row.plannedStart);
-        const len = calendarDaysInclusive(row.plannedStart, row.plannedEnd) || 1;
+        const len = days || 1;
         const left = i0 * dayW;
         const width = Math.max(dayW, len * dayW - 2);
         planned = `
-          <div class="gantt-bar-planned" data-row-id="${row.id}" data-testid="gantt-bar"
+          <div class="gantt-bar-planned ${barTone}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}"
                style="left:${left}px;width:${width}px"
                title="${escapeHtml(row.name)} ${row.plannedStart}～${row.plannedEnd}">
+            <span class="gantt-bar-label">${escapeHtml(barLabel)}</span>
             <span class="gantt-handle left" data-handle="left"></span>
             <span class="gantt-handle right" data-handle="right"></span>
           </div>`;
       } else if (row.plannedStart && row.plannedEnd) {
-        // 超出目前軸：仍畫，用 clamp 到可見範圍外擴張由 controller 處理
         const i0 = Math.max(0, dates.findIndex((d) => d >= row.plannedStart));
-        const len = calendarDaysInclusive(row.plannedStart, row.plannedEnd) || 1;
+        const len = days || 1;
         planned = `
-          <div class="gantt-bar-planned" data-row-id="${row.id}" data-testid="gantt-bar"
+          <div class="gantt-bar-planned ${barTone}" data-row-id="${row.id}" data-testid="gantt-bar" data-status="${escapeHtml(status)}"
                style="left:${i0 * dayW}px;width:${Math.max(dayW, len * dayW - 2)}px">
+            <span class="gantt-bar-label">${escapeHtml(barLabel)}</span>
             <span class="gantt-handle left" data-handle="left"></span>
             <span class="gantt-handle right" data-handle="right"></span>
           </div>`;
@@ -183,25 +182,34 @@ export function renderGanttView(root, model, handlers = {}) {
 
   const todayLine =
     todayIdx >= 0
-      ? `<div class="gantt-today-line" style="left:${todayIdx * dayW + dayW / 2}px"></div>`
+      ? `<div class="gantt-today-line" style="left:${todayIdx * dayW + dayW / 2}px" data-testid="gantt-today-line">
+          <span class="gantt-today-marker" aria-hidden="true"></span>
+          <span class="gantt-today-label">今天</span>
+        </div>`
       : '';
 
   const warn = model.projectEndWarning
     ? `<span class="gantt-status-msg is-error">${escapeHtml(model.projectEndWarning)}</span>`
     : '';
 
+  const freePressed = cascadeMode === 'none' ? 'true' : 'false';
+  const cascadePressed = cascadeMode === 'cascade' || cascadeMode === 'same-trade' ? 'true' : 'false';
+
   root.innerHTML = `
     <div class="gantt-root" data-testid="gantt-root">
       <div class="gantt-toolbar">
-        <button type="button" data-gantt-action="zoom-day">日</button>
-        <button type="button" data-gantt-action="zoom-week">週</button>
-        <button type="button" data-gantt-action="zoom-month">月</button>
-        <button type="button" data-gantt-action="scroll-today">今天</button>
-        <select data-gantt-action="cascade-mode" aria-label="連動模式">
-          <option value="cascade">連動後續</option>
-          <option value="none">只動這一條</option>
-          <option value="same-trade">只連動同工種</option>
-        </select>
+        <div class="gantt-toolbar-group" role="group" aria-label="縮放">
+          <button type="button" data-gantt-action="zoom-day">日</button>
+          <button type="button" data-gantt-action="zoom-week">週</button>
+          <button type="button" data-gantt-action="zoom-month">月</button>
+          <button type="button" data-gantt-action="scroll-today">今天</button>
+        </div>
+        <div class="gantt-mode-toggle" role="group" aria-label="拖曳模式" data-testid="gantt-cascade-toggle">
+          <button type="button" class="gantt-mode-seg ${cascadeMode === 'none' ? 'is-active' : ''}"
+                  data-gantt-action="cascade-mode" data-value="none" aria-pressed="${freePressed}">自由拖曳（可重疊）</button>
+          <button type="button" class="gantt-mode-seg ${cascadeMode !== 'none' ? 'is-active' : ''}"
+                  data-gantt-action="cascade-mode" data-value="cascade" aria-pressed="${cascadePressed}">連動後續</button>
+        </div>
         <button type="button" data-gantt-action="add-missing" ${model.canTemplate ? '' : 'disabled'}>加入缺少的工種</button>
         <button type="button" data-gantt-action="undo" ${model.canUndo ? '' : 'disabled'}>回復上一版</button>
         <button type="button" data-gantt-action="save" data-testid="gantt-save" ${model.canSave ? '' : 'disabled'}>儲存</button>
@@ -211,7 +219,7 @@ export function renderGanttView(root, model, handlers = {}) {
       <div class="gantt-body">
         <div class="gantt-sidebar">
           <div class="gantt-sidebar-head">
-            <span>工種／天數</span><span>預排起迄</span><span>實排</span><span>狀態</span>
+            <span>工種／日期</span>
           </div>
           <div class="gantt-sidebar-pad" aria-hidden="true"></div>
           ${sideRows}
@@ -237,49 +245,60 @@ export function renderGanttView(root, model, handlers = {}) {
       <div class="gantt-preview-host" data-testid="gantt-preview-host"></div>
     </div>`;
 
-  const cascadeSelect = root.querySelector('[data-gantt-action="cascade-mode"]');
-  if (cascadeSelect && model.cascadeMode) cascadeSelect.value = model.cascadeMode;
-
   bindRootActions(root, handlers);
-  bindSideInputs(root, handlers);
-  bindSideExpand(root);
-  bindExpandedRowHeightSync(root);
+  bindStatusCycle(root, handlers);
   bindHorizontalScroll(root);
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
 
-export function renderPreviewPanel(host, preview, handlers = {}) {
+/**
+ * @param {HTMLElement} host
+ * @param {object|null} preview
+ * @param {object} handlers
+ * @param {{ cascadeMode?: string }} [opts]
+ */
+export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
   if (!host) return;
   if (!preview) {
     host.innerHTML = '';
     return;
   }
+  const freeMode = (opts.cascadeMode || 'none') === 'none';
   const changes = (preview.changes || [])
-    .filter((c) => c.kind !== 'dragged' || true)
     .map((c) => {
       const label = c.kind === 'dragged' ? '本次拖拉' : '連動';
-      return `<li>${label}：${c.before.plannedStart}～${c.before.plannedEnd} → <strong>${c.after.plannedStart}～${c.after.plannedEnd}</strong></li>`;
+      return `<li>${label}：${formatShortRange(c.before.plannedStart, c.before.plannedEnd)} → <strong>${formatShortRange(c.after.plannedStart, c.after.plannedEnd)}</strong></li>`;
     })
     .join('');
-  const overlaps = (preview.overlapCandidates || [])
-    .map(
-      (o) => `
+  const overlaps =
+    freeMode
+      ? ''
+      : (preview.overlapCandidates || [])
+          .map(
+            (o) => `
       <li class="overlap-item">
         <label>
           <input type="checkbox" data-overlap-id="${o.id}" ${o.selected ? 'checked' : ''}/>
-          與本條重疊、預設未連動：${escapeHtml(o.trade || o.name)}（${o.before.plannedStart}～${o.before.plannedEnd}）
+          與本條重疊、預設未連動：${escapeHtml(o.trade || o.name)}（${formatShortRange(o.before.plannedStart, o.before.plannedEnd)}）
         </label>
       </li>`
-    )
-    .join('');
+          )
+          .join('');
 
   host.innerHTML = `
     <div class="gantt-preview-panel" data-testid="gantt-preview">
-      <strong>放開後預覽</strong>
+      <div class="gantt-preview-head">
+        <strong>放開後預覽</strong>
+        <div class="gantt-nudge" role="group" aria-label="微調天數">
+          <button type="button" data-gantt-action="preview-nudge" data-value="-1" data-testid="gantt-nudge-minus">−1天</button>
+          <button type="button" data-gantt-action="preview-nudge" data-value="1" data-testid="gantt-nudge-plus">+1天</button>
+        </div>
+      </div>
       <ul>${changes || '<li>（無變更）</li>'}</ul>
       ${overlaps ? `<p>重疊項（可勾選一起動）：</p><ul>${overlaps}</ul>` : ''}
-      <div style="display:flex;gap:0.5rem;margin-top:0.5rem">
+      ${freeMode ? '<p class="gantt-preview-hint">自由拖曳：允許工種重疊，只改這一條。</p>' : ''}
+      <div class="gantt-preview-actions">
         <button type="button" data-gantt-action="preview-apply">套用</button>
         <button type="button" data-gantt-action="preview-cancel">取消</button>
       </div>
@@ -293,95 +312,27 @@ function bindRootActions(root, handlers) {
     if (el.tagName === 'SELECT') {
       el.addEventListener('change', () => handlers.onAction?.(action, el.value));
     } else {
-      el.addEventListener('click', () => handlers.onAction?.(action));
+      el.addEventListener('click', () => {
+        const value = el.getAttribute('data-value');
+        handlers.onAction?.(action, value != null ? value : undefined);
+      });
     }
   });
 }
 
-function bindSideInputs(root, handlers) {
-  root.querySelectorAll('.gantt-side-row').forEach((rowEl) => {
-    const id = rowEl.getAttribute('data-row-id');
-    rowEl.querySelectorAll('[data-field]').forEach((input) => {
-      input.addEventListener('change', () => {
-        const field = input.getAttribute('data-field');
-        handlers.onFieldChange?.(id, field, input.value);
-        if (field === 'status') {
-          const badge = rowEl.querySelector('[data-status-badge]');
-          if (badge) {
-            badge.textContent = input.value;
-            badge.classList.toggle('is-doing', input.value === '施工中');
-            badge.classList.toggle('is-done', input.value === '已完成');
-          }
-        }
-      });
-    });
-  });
-}
-
-function bindSideExpand(root) {
-  root.querySelectorAll('[data-gantt-side-expand]').forEach((btn) => {
+function bindStatusCycle(root, handlers) {
+  root.querySelectorAll('[data-gantt-status-cycle]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const row = btn.closest('.gantt-side-row');
-      if (!row) return;
-      const open = !row.classList.contains('is-expanded');
-      root.querySelectorAll('.gantt-side-row.is-expanded').forEach((r) => {
-        if (r !== row) {
-          r.classList.remove('is-expanded');
-          const prevBtn = r.querySelector('[data-gantt-side-expand]');
-          if (prevBtn) {
-            prevBtn.setAttribute('aria-expanded', 'false');
-            prevBtn.textContent = '編日期';
-          }
-        }
-      });
-      row.classList.toggle('is-expanded', open);
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btn.textContent = open ? '收合' : '編日期';
-      scheduleExpandedRowHeightSync(root);
+      const id = row?.getAttribute('data-row-id');
+      if (!id) return;
+      const cur = (btn.textContent || '').trim();
+      const idx = STATUS_CYCLE.indexOf(cur);
+      const next = STATUS_CYCLE[(idx < 0 ? 0 : idx + 1) % STATUS_CYCLE.length];
+      handlers.onFieldChange?.(id, 'status', next);
     });
   });
-}
-
-function clearGanttRowInlineHeights(root) {
-  root.querySelectorAll('.gantt-row').forEach((row) => {
-    row.style.height = '';
-    row.style.minHeight = '';
-  });
-}
-
-export function syncExpandedRowHeights(root) {
-  const scope = root.querySelector?.('.gantt-root') || root;
-  clearGanttRowInlineHeights(scope);
-  const expanded = scope.querySelector('.gantt-side-row.is-expanded');
-  if (!expanded) return;
-  const id = expanded.getAttribute('data-row-id');
-  if (!id) return;
-  const ganttRow = scope.querySelector(`.gantt-row[data-row-id="${CSS.escape(id)}"]`);
-  if (!ganttRow) return;
-  const h = expanded.offsetHeight;
-  if (h <= 0) return;
-  ganttRow.style.height = `${h}px`;
-  ganttRow.style.minHeight = `${h}px`;
-}
-
-function scheduleExpandedRowHeightSync(root) {
-  const scope = root.querySelector?.('.gantt-root') || root;
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => syncExpandedRowHeights(scope));
-  });
-}
-
-function bindExpandedRowHeightSync(root) {
-  const scope = root.querySelector('.gantt-root') || root;
-  const sidebar = scope.querySelector('.gantt-sidebar');
-  if (!sidebar || typeof ResizeObserver === 'undefined') return;
-  const ro = new ResizeObserver(() => {
-    if (scope.querySelector('.gantt-side-row.is-expanded')) {
-      syncExpandedRowHeights(scope);
-    }
-  });
-  ro.observe(sidebar);
 }
 
 function bindHorizontalScroll(root) {
@@ -468,6 +419,39 @@ export function scrollMainToToday(root) {
   if (range && bar && !bar.hidden) {
     range.value = String(main.scrollLeft);
   }
+}
+
+/** @param {string|null|undefined} start @param {string|null|undefined} end */
+export function formatShortRange(start, end) {
+  if (!start || !end) return '—';
+  const a = `${Number(start.slice(5, 7))}/${Number(start.slice(8))}`;
+  const b = `${Number(end.slice(5, 7))}/${Number(end.slice(8))}`;
+  return `${a}–${b}`;
+}
+
+function formatMonthLabel(ym) {
+  if (!ym || ym.length < 7) return ym || '';
+  const y = ym.slice(0, 4);
+  const m = Number(ym.slice(5, 7));
+  return `${y}年${m}月`;
+}
+
+function statusBadgeClass(status) {
+  if (status === '施工中') return 'is-doing';
+  if (status === '已完成') return 'is-done';
+  return 'is-todo';
+}
+
+function statusBarClass(status) {
+  if (status === '施工中') return 'tone-doing';
+  if (status === '已完成') return 'tone-done';
+  return 'tone-todo';
+}
+
+function shortTradeLabel(name) {
+  const s = String(name || '').replace(/工程$/, '').trim();
+  if (!s) return '';
+  return s.length <= 3 ? s : s.slice(0, 2);
 }
 
 function escapeHtml(s) {
