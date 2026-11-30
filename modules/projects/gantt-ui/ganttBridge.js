@@ -106,6 +106,9 @@ export function renderGanttSchedule(mountEl, ctx = {}) {
     reloadFn: ctx.reloadFn,
     templateFn: ctx.templateFn,
     templateRows: ctx.templateRows,
+    crossProjectSchedules: ctx.crossProjectSchedules,
+    listOtherProjectIdsFn: ctx.listOtherProjectIdsFn,
+    fetchProjectScheduleFn: ctx.fetchProjectScheduleFn,
   });
 
   mountEl.style.display = '';

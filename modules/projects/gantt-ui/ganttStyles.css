@@ -65,8 +65,10 @@
   --gantt-day-w: 40px;
   --gantt-planned: #94a3b8;
   --gantt-actual: #0f766e;
-  --gantt-weekend: rgba(148, 163, 184, 0.12);
-  --gantt-holiday: rgba(251, 191, 36, 0.18);
+  --gantt-weekend: rgba(148, 163, 184, 0.14);
+  --gantt-sunday: rgba(148, 163, 184, 0.16);
+  --gantt-holiday: rgba(248, 113, 113, 0.2);
+  --gantt-conflict: rgba(250, 204, 21, 0.35);
   --gantt-today: #ef4444;
   --gantt-surface: #fffefb;
   --gantt-surface-2: #f7f5f2;
@@ -475,22 +477,47 @@
   flex: none;
   width: var(--gantt-day-w);
   text-align: center;
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   color: #78716c;
   box-sizing: border-box;
   border-right: 1px solid #f0eeeb;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1px;
+  line-height: 1.05;
+  padding: 2px 0;
 }
 
-.gantt-day.is-weekend {
-  background: var(--gantt-weekend);
+.gantt-day-num {
+  display: block;
+}
+
+.gantt-day-hol {
+  display: block;
+  font-size: 0.58rem;
+  color: #b91c1c;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 1px;
+}
+
+.gantt-day.is-weekend,
+.gantt-day.is-sunday {
+  background: var(--gantt-sunday);
   color: #a8a29e;
 }
 
 .gantt-day.is-holiday {
   background: var(--gantt-holiday);
+  color: #7f1d1d;
+}
+
+.gantt-day.is-holiday.is-sunday {
+  background: linear-gradient(180deg, rgba(248, 113, 113, 0.28), rgba(148, 163, 184, 0.16));
 }
 
 .gantt-day.is-today {
@@ -523,12 +550,63 @@
   border-right: 1px solid #faf8f5;
 }
 
-.gantt-row-bg span.is-weekend {
-  background: var(--gantt-weekend);
+.gantt-row-bg span.is-weekend,
+.gantt-row-bg span.is-sunday {
+  background: var(--gantt-sunday);
 }
 
 .gantt-row-bg span.is-holiday {
   background: var(--gantt-holiday);
+}
+
+.gantt-side-row.is-conflict,
+.gantt-row.is-conflict {
+  background: var(--gantt-conflict);
+}
+
+.gantt-bar-planned.is-conflict {
+  outline: 2px solid #ca8a04;
+  outline-offset: 1px;
+}
+
+.gantt-bar-planned.is-readonly {
+  cursor: default;
+}
+
+.gantt-conflict-dot {
+  margin-left: 0.25rem;
+  color: #a16207;
+  font-size: 0.85em;
+}
+
+.gantt-conflict-tip {
+  margin-top: 0.25rem;
+  font-size: 0.72rem;
+  color: #854d0e;
+  line-height: 1.35;
+}
+
+.gantt-assignee-group {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f766e;
+  margin-bottom: 0.2rem;
+}
+
+.gantt-project-meta,
+.gantt-assignee-tag {
+  font-size: 0.72rem;
+  color: var(--gantt-muted);
+  margin: 0.1rem 0;
+}
+
+.gantt-readonly-badge {
+  font-size: 0.8rem;
+  color: #9a3412;
+  background: #ffedd5;
+  border: 1px solid #fdba74;
+  border-radius: 8px;
+  padding: 0.2rem 0.55rem;
 }
 
 .gantt-bar-planned,

@@ -1,6 +1,7 @@
 /**
  * 甘特測試版控制器：串 engine + view + interaction；存檔／讀取防呆。
  * 階段 2：FS 前置依賴連動＋多步 Undo/Redo。
+ * 階段 3：跨案撞期提示、假日底色名稱、依師傅看全部（只讀）。
  */
 
 import {
@@ -22,11 +23,19 @@ import {
   checkProjectEndWarning,
   cloneRows,
   listDependencyEdges,
+  detectAssigneeConflicts,
+  buildAssigneeViewRows,
+  assigneeGroupHeaders,
 } from '../gantt-engine/src/index.js';
 import { renderGanttView, renderPreviewPanel, scrollMainToToday } from './ganttView.js';
 import { attachGanttInteractions } from './ganttInteraction.js';
-import { getDemoSchedule, getDemoTemplate } from './demoData.js';
+import { getDemoSchedule, getDemoTemplate, getDemoCrossProjectSchedules, getDemoOverview } from './demoData.js';
 import { applyLocalDeps, saveLocalDeps } from './depLocalStore.js';
+import {
+  listCachedOtherProjectIds,
+  loadOtherProjectSchedules,
+  flattenProjectSchedules,
+} from './crossProjectLoader.js';
 
 /**
  * @param {HTMLElement} mountEl
@@ -42,6 +51,9 @@ import { applyLocalDeps, saveLocalDeps } from './depLocalStore.js';
  *   reloadFn?: () => Promise<void>,
  *   templateFn?: (type: string) => Promise<void>,
  *   canEdit?: boolean,
+ *   listOtherProjectIdsFn?: (currentProjectId: string) => string[]|Promise<string[]>,
+ *   fetchProjectScheduleFn?: (projectId: string) => Promise<{ schedule?: object[], overview?: object }|null>,
+ *   crossProjectSchedules?: { projectId: string, projectName?: string, schedule: object[] }[],
  * }} options
  */
 export function createGanttController(mountEl, options = {}) {
@@ -50,6 +62,7 @@ export function createGanttController(mountEl, options = {}) {
   let pendingPreview = null;
   let dragBefore = null;
   let keyHandler = null;
+  let crossLoadToken = 0;
 
   const state = {
     rows: [],
@@ -61,12 +74,26 @@ export function createGanttController(mountEl, options = {}) {
     zoom: 'day',
     /** 連動後續任務（FS 依賴）；預設開 */
     depCascadeEnabled: true,
+    /** project = 本案編輯；assignee = 依師傅看全部（只讀） */
+    viewMode: 'project',
     statusText: options.demoMode ? '示範模式（不會寫入正式後端）' : '',
     statusKind: '',
     canEdit: options.canEdit !== false,
     dirty: false,
     cycleMessage: '',
+    /** @type {{ projectId: string, projectName: string, schedule: object[] }[]} */
+    crossProjects: Array.isArray(options.crossProjectSchedules)
+      ? options.crossProjectSchedules
+      : [],
+    crossLoadState: 'idle', // idle | loading | ready | skipped
+    conflictByRowId: new Map(),
+    assigneeRows: [],
+    assigneeHeaders: new Map(),
   };
+
+  if (!state.crossProjects.length && (state.demoMode || options.demoMode)) {
+    state.crossProjects = getDemoCrossProjectSchedules();
+  }
 
   function persistDeps() {
     if (!state.projectId) return;
@@ -77,52 +104,106 @@ export function createGanttController(mountEl, options = {}) {
     snapshots.push(state.rows, label);
   }
 
+  function refreshConflicts() {
+    if (state.viewMode === 'assignee') {
+      state.conflictByRowId = new Map();
+      return;
+    }
+    const foreign = flattenProjectSchedules(state.crossProjects || []);
+    state.conflictByRowId = detectAssigneeConflicts(state.rows, foreign, {
+      currentProjectId: state.projectId,
+    });
+  }
+
+  function rebuildAssigneeRows() {
+    const selfSchedule = toLegacySchedule(state.rows).map((row) => ({
+      ...row,
+      案號: row['案號'] || state.projectId,
+      案場名稱:
+        row['案場名稱'] ||
+        state.overview['案場名稱'] ||
+        state.overview.siteName ||
+        '',
+    }));
+    const projects = [
+      {
+        projectId: state.projectId || 'current',
+        projectName:
+          state.overview['案場名稱'] ||
+          state.overview.siteName ||
+          (state.demoMode ? getDemoOverview()['案場名稱'] : ''),
+        schedule: selfSchedule,
+      },
+      ...(state.crossProjects || []),
+    ];
+    state.assigneeRows = buildAssigneeViewRows(projects);
+    state.assigneeHeaders = assigneeGroupHeaders(state.assigneeRows);
+  }
+
   function ingest(schedule, overview, holidays, loadFailed) {
     state.loadFailed = !!loadFailed;
     if (overview) state.overview = overview;
     if (holidays) {
-      state.holidays = buildHolidaySet(holidays, {
-        preferBackendOnly: holidays.length > 0,
-      });
+      // 畫面名稱仍靠前端設定檔；工作天集合：有後端清單就聯集內建，避免缺 2026/2027 名稱日
+      state.holidays = buildHolidaySet(holidays, { preferBackendOnly: false });
     }
     // 切換案件或重新載入排程 → 清空 Undo/Redo
     snapshots.clear();
     pendingPreview = null;
     state.cycleMessage = '';
+    state.viewMode = 'project';
     if (state.loadFailed) {
       state.rows = [];
     } else {
       const loaded = fromLegacySchedule(schedule || []);
       state.rows = applyLocalDeps(state.projectId, loaded);
     }
+    refreshConflicts();
+    rebuildAssigneeRows();
     paint();
+    void ensureCrossProjectsLoaded();
   }
 
   ingest(options.schedule, options.overview, options.holidays || [], options.loadFailed);
 
+  function visibleRows() {
+    return state.viewMode === 'assignee' ? state.assigneeRows : state.rows;
+  }
+
   function range() {
-    return computeTimelineRange(state.rows, { padDays: 14 });
+    return computeTimelineRange(visibleRows(), { padDays: 14 });
   }
 
   function model() {
-    const empty = !state.loadFailed && state.rows.length === 0;
-    const warn = checkProjectEndWarning(state.rows, state.overview['預計完工日']);
+    const rows = visibleRows();
+    const projectEmpty = !state.loadFailed && state.rows.length === 0;
+    const assigneeEmpty = state.viewMode === 'assignee' && rows.length === 0;
+    const warn =
+      state.viewMode === 'project'
+        ? checkProjectEndWarning(state.rows, state.overview['預計完工日'])
+        : { exceeded: false };
+    const canEditDates = state.canEdit && state.viewMode === 'project' && !state.loadFailed;
     return {
-      rows: state.rows,
+      rows,
       range: range(),
       holidays: state.holidays,
       zoom: state.zoom,
+      viewMode: state.viewMode,
       depCascadeEnabled: state.depCascadeEnabled,
       cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
       statusText: state.cycleMessage || state.statusText,
       statusKind: state.cycleMessage ? 'error' : state.statusKind,
       loadFailed: state.loadFailed,
-      empty,
-      canSave: state.canEdit && !state.loadFailed && !empty && !state.demoMode,
-      canTemplate: state.canEdit && !state.loadFailed,
-      canUndo: snapshots.canUndo(),
-      canRedo: snapshots.canRedo(),
-      dependencyEdges: listDependencyEdges(state.rows),
+      empty: state.viewMode === 'assignee' ? assigneeEmpty : projectEmpty,
+      emptyKind: state.viewMode === 'assignee' ? 'assignee' : 'project',
+      canSave: canEditDates && !projectEmpty && !state.demoMode,
+      canTemplate: canEditDates && state.viewMode === 'project',
+      canUndo: canEditDates && snapshots.canUndo(),
+      canRedo: canEditDates && snapshots.canRedo(),
+      canEditDates,
+      conflictByRowId: state.conflictByRowId,
+      assigneeGroupHeaders: state.assigneeHeaders,
+      dependencyEdges: state.viewMode === 'project' ? listDependencyEdges(state.rows) : [],
       projectEndWarning: warn.exceeded
         ? `警告：最晚預排 ${warn.latestEnd} 已超過預計完工日 ${warn.projectEnd}（只提醒，不自動改）`
         : null,
@@ -138,61 +219,111 @@ export function createGanttController(mountEl, options = {}) {
       onAction: handleAction,
       onFieldChange: handleFieldChange,
       onAfterRender: (root) => {
-        interaction = attachGanttInteractions(root, {
-          dayWidth: dayWidthForZoom(state.zoom),
-          rangeStart: range().start,
-          onDragStart: ({ rowId }) => {
-            dragBefore = state.rows.find((r) => r.id === rowId) || null;
-          },
-          onDragMove: ({ rowId, mode, deltaDays, tipEl }) => {
-            if (!dragBefore) return;
-            const live = applyDragLocal(dragBefore, mode, deltaDays);
-            if (tipEl && live) {
-              tipEl.textContent = `${live.plannedStart} ～ ${live.plannedEnd}`;
-            }
-            const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${rowId}"]`);
-            if (bar && live) {
-              const dayW = dayWidthForZoom(state.zoom);
-              const startIdx = dateIndex(live.plannedStart);
-              const len =
-                Math.round(
-                  (Date.parse(live.plannedEnd + 'T00:00:00') -
-                    Date.parse(live.plannedStart + 'T00:00:00')) /
-                    86400000
-                ) + 1;
-              if (startIdx >= 0) {
-                bar.style.left = `${startIdx * dayW}px`;
-                bar.style.width = `${Math.max(dayW, len * dayW - 2)}px`;
+        const canDrag = state.canEdit && state.viewMode === 'project' && !state.loadFailed;
+        if (canDrag) {
+          interaction = attachGanttInteractions(root, {
+            dayWidth: dayWidthForZoom(state.zoom),
+            rangeStart: range().start,
+            onDragStart: ({ rowId }) => {
+              dragBefore = state.rows.find((r) => r.id === rowId) || null;
+            },
+            onDragMove: ({ rowId, mode, deltaDays, tipEl }) => {
+              if (!dragBefore) return;
+              const live = applyDragLocal(dragBefore, mode, deltaDays);
+              if (tipEl && live) {
+                tipEl.textContent = `${live.plannedStart} ～ ${live.plannedEnd}`;
               }
-            }
-          },
-          onDragEnd: ({ rowId, mode, deltaDays }) => {
-            if (!dragBefore || dragBefore.id !== rowId) return;
-            const after = applyDragLocal(dragBefore, mode, deltaDays);
-            if (!after) {
+              const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${rowId}"]`);
+              if (bar && live) {
+                const dayW = dayWidthForZoom(state.zoom);
+                const startIdx = dateIndex(live.plannedStart);
+                const len =
+                  Math.round(
+                    (Date.parse(live.plannedEnd + 'T00:00:00') -
+                      Date.parse(live.plannedStart + 'T00:00:00')) /
+                      86400000
+                  ) + 1;
+                if (startIdx >= 0) {
+                  bar.style.left = `${startIdx * dayW}px`;
+                  bar.style.width = `${Math.max(dayW, len * dayW - 2)}px`;
+                }
+              }
+            },
+            onDragEnd: ({ rowId, mode, deltaDays }) => {
+              if (!dragBefore || dragBefore.id !== rowId) return;
+              const after = applyDragLocal(dragBefore, mode, deltaDays);
+              if (!after) {
+                dragBefore = null;
+                paint();
+                return;
+              }
+              pendingPreview = buildDependencyCascadePreview(dragBefore, after, state.rows, {
+                enabled: state.depCascadeEnabled,
+                holidays: state.holidays,
+              });
+              const host = mountEl.querySelector('.gantt-preview-host');
+              renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
+                cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+              });
+              dragBefore = null;
+            },
+            onDragCancel: () => {
+              pendingPreview = null;
               dragBefore = null;
               paint();
-              return;
-            }
-            pendingPreview = buildDependencyCascadePreview(dragBefore, after, state.rows, {
-              enabled: state.depCascadeEnabled,
-              holidays: state.holidays,
-            });
-            const host = mountEl.querySelector('.gantt-preview-host');
-            renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
-              cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
-            });
-            dragBefore = null;
-          },
-          onDragCancel: () => {
-            pendingPreview = null;
-            dragBefore = null;
-            paint();
-          },
-        });
+            },
+          });
+        }
         scrollMainToToday(root);
       },
     });
+  }
+
+  async function ensureCrossProjectsLoaded() {
+    if (state.demoMode) {
+      if (!state.crossProjects.length) state.crossProjects = getDemoCrossProjectSchedules();
+      state.crossLoadState = 'ready';
+      refreshConflicts();
+      rebuildAssigneeRows();
+      paint();
+      return;
+    }
+    if (Array.isArray(options.crossProjectSchedules) && options.crossProjectSchedules.length) {
+      state.crossProjects = options.crossProjectSchedules;
+      state.crossLoadState = 'ready';
+      refreshConflicts();
+      rebuildAssigneeRows();
+      paint();
+      return;
+    }
+    if (typeof options.fetchProjectScheduleFn !== 'function') {
+      state.crossLoadState = 'skipped';
+      return;
+    }
+    const token = ++crossLoadToken;
+    state.crossLoadState = 'loading';
+    try {
+      let ids = [];
+      if (typeof options.listOtherProjectIdsFn === 'function') {
+        ids = (await options.listOtherProjectIdsFn(state.projectId)) || [];
+      } else {
+        ids = listCachedOtherProjectIds(state.projectId);
+      }
+      const loaded = await loadOtherProjectSchedules(ids, options.fetchProjectScheduleFn, {
+        maxProjects: 24,
+        concurrency: 3,
+      });
+      if (token !== crossLoadToken) return;
+      state.crossProjects = loaded;
+      state.crossLoadState = 'ready';
+      refreshConflicts();
+      rebuildAssigneeRows();
+      paint();
+    } catch (_) {
+      if (token !== crossLoadToken) return;
+      state.crossLoadState = 'skipped';
+      // 靜默：不擋操作
+    }
   }
 
   function dateIndex(dateStr) {
@@ -301,6 +432,29 @@ export function createGanttController(mountEl, options = {}) {
       scrollMainToToday(mountEl);
       return;
     }
+    if (action === 'view-mode') {
+      const next = value === 'assignee' ? 'assignee' : 'project';
+      if (next === state.viewMode) return;
+      pendingPreview = null;
+      state.viewMode = next;
+      if (next === 'assignee') {
+        await ensureCrossProjectsLoaded();
+        rebuildAssigneeRows();
+        state.statusText = '依師傅看全部案件（只讀）';
+        state.statusKind = '';
+        state.cycleMessage = '';
+      } else {
+        refreshConflicts();
+        state.statusText = state.demoMode ? '示範模式（不會寫入正式後端）' : state.dirty ? '尚未存檔' : '';
+        state.statusKind = '';
+      }
+      paint();
+      return;
+    }
+    if (state.viewMode === 'assignee') {
+      // 只讀模式：僅允許縮放／今天／切回本案件
+      return;
+    }
     if (action === 'cascade-mode' || action === 'dep-cascade') {
       const on =
         value === 'cascade' ||
@@ -354,6 +508,7 @@ export function createGanttController(mountEl, options = {}) {
       const focus = state.rows[0]?.plannedEnd;
       if (focus) extendTimelineIfNeeded(r0, focus);
       persistDeps();
+      refreshConflicts();
       paint();
       return;
     }
@@ -447,11 +602,13 @@ export function createGanttController(mountEl, options = {}) {
   }
 
   function handleFieldChange(rowId, field, value) {
+    if (state.viewMode === 'assignee' || !state.canEdit) return;
     const row = state.rows.find((r) => r.id === rowId);
     if (!row) return;
 
     if (field === 'predecessorId') {
       applySetPredecessorSync(rowId, value || '');
+      refreshConflicts();
       return;
     }
 
@@ -486,6 +643,7 @@ export function createGanttController(mountEl, options = {}) {
     }
     state.cycleMessage = '';
     persistDeps();
+    refreshConflicts();
     paint();
   }
 
@@ -604,6 +762,8 @@ export function createGanttController(mountEl, options = {}) {
     paint,
     getRows: () => cloneRows(state.rows),
     getLegacy: () => toLegacySchedule(state.rows),
+    getViewMode: () => state.viewMode,
+    getConflictInfo: (rowId) => state.conflictByRowId.get(rowId) || null,
     setLoadFailed(v) {
       state.loadFailed = !!v;
       paint();
@@ -615,6 +775,9 @@ export function createGanttController(mountEl, options = {}) {
     },
     setPredecessorForTest(rowId, predId) {
       return applySetPredecessorSync(rowId, predId);
+    },
+    async setViewModeForTest(mode) {
+      await handleAction('view-mode', mode);
     },
     getHistorySize: () => snapshots.size(),
     canUndo: () => snapshots.canUndo(),
@@ -628,6 +791,7 @@ export function createGanttController(mountEl, options = {}) {
       paint();
     },
     destroy() {
+      crossLoadToken += 1;
       unbindKeyboard();
       interaction?.destroy();
       mountEl.innerHTML = '';

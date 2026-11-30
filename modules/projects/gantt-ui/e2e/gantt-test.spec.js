@@ -23,7 +23,7 @@ test.describe('甘特獨立測試頁', () => {
   test('電腦可拖整條並取消（Esc）', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-bar').first()).toBeVisible({ timeout: 15000 });
-    const bar = page.getByTestId('gantt-bar').nth(2); // 木作
+    const bar = page.getByTestId('gantt-bar').nth(3); // 木作
     const box = await bar.boundingBox();
     expect(box).toBeTruthy();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -63,10 +63,10 @@ test.describe('套範本保護與手機長按', () => {
     });
     await page.getByRole('button', { name: '加入缺少的工種' }).click();
     await expect(page.locator('.gantt-side-row')).toHaveCount(before + 1);
-    // 木作主體日期應仍為示範簡寫 11/23–12/12（用 .trade-name，避免前置下拉 option 誤匹配）
+    // 木作主體日期應仍為示範簡寫 11/23–12/12（撞期 tip 可能讓 trade-name 多 ⚠，故不用整段精確比對）
     const woodDates = page
       .locator('.gantt-side-row')
-      .filter({ has: page.locator('.trade-name', { hasText: /^木作工程$/ }) })
+      .filter({ has: page.locator('.trade-name', { hasText: '木作工程' }) })
       .getByTestId('gantt-date-range');
     await expect(woodDates.first()).toHaveText('11/23–12/12');
   });
@@ -79,7 +79,7 @@ test.describe('套範本保護與手機長按', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(2);
+    const bar = page.getByTestId('gantt-bar').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
     const box = await bar.boundingBox();
     const x = box.x + box.width / 2;
@@ -334,7 +334,7 @@ test.describe('手機水平捲與列內容完整', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(2);
+    const bar = page.getByTestId('gantt-bar').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
     const box = await bar.boundingBox();
     const x = box.x + box.width / 2;
@@ -427,7 +427,7 @@ test.describe('第三輪手機觸控（CDP）保留', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(2);
+    const bar = page.getByTestId('gantt-bar').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
     const box = await bar.boundingBox();
     expect(box).toBeTruthy();
@@ -558,8 +558,8 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await page.getByTestId('gantt-dep-cascade-off').click();
     await expect(page.getByTestId('gantt-dep-cascade-off')).toHaveClass(/is-active/);
 
-    // 丈量列（第 2 條 bar，index 1）往左拖到木作區間附近
-    const bar = page.getByTestId('gantt-bar').nth(1);
+    // 丈量列（index 2；前面多了假日錨點）往左拖到木作區間附近
+    const bar = page.getByTestId('gantt-bar').nth(2);
     const box = await bar.boundingBox();
     expect(box).toBeTruthy();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -589,7 +589,7 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     });
     const page = await context.newPage();
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
-    const bar = page.getByTestId('gantt-bar').nth(2);
+    const bar = page.getByTestId('gantt-bar').nth(3);
     await expect(bar).toBeVisible({ timeout: 15000 });
     const box = await bar.boundingBox();
     const x = box.x + box.width / 2;
@@ -650,16 +650,16 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
 
-    // 油漆（第5列 index 4）設前置＝木作（第3列）
-    const paintPred = page.locator('.gantt-side-row').nth(4).getByTestId('gantt-pred-select');
-    const woodId = await page.locator('.gantt-side-row').nth(2).getAttribute('data-row-id');
+    // 油漆（index 5）設前置＝木作（index 3）
+    const paintPred = page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select');
+    const woodId = await page.locator('.gantt-side-row').nth(3).getAttribute('data-row-id');
     await paintPred.selectOption(woodId);
     await expect(page.getByTestId('gantt-status')).toContainText('前置');
     await expect(page.getByTestId('gantt-dep-svg').locator('path.gantt-dep-path')).toHaveCount(1);
 
     // 木作再設前置＝油漆 → 循環
-    const woodPred = page.locator('.gantt-side-row').nth(2).getByTestId('gantt-pred-select');
-    const paintId = await page.locator('.gantt-side-row').nth(4).getAttribute('data-row-id');
+    const woodPred = page.locator('.gantt-side-row').nth(3).getByTestId('gantt-pred-select');
+    const paintId = await page.locator('.gantt-side-row').nth(5).getAttribute('data-row-id');
     await woodPred.selectOption(paintId);
     await expect(page.getByTestId('gantt-status')).toContainText('循環');
   });
@@ -668,22 +668,22 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
 
-    const woodId = await page.locator('.gantt-side-row').nth(2).getAttribute('data-row-id');
-    const paintPred = page.locator('.gantt-side-row').nth(4).getByTestId('gantt-pred-select');
+    const woodId = await page.locator('.gantt-side-row').nth(3).getAttribute('data-row-id');
+    const paintPred = page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select');
     await paintPred.selectOption(woodId);
 
-    const cleanId = await page.locator('.gantt-side-row').nth(5).getAttribute('data-row-id');
-    const paintId = await page.locator('.gantt-side-row').nth(4).getAttribute('data-row-id');
-    await page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select').selectOption(paintId);
+    const cleanId = await page.locator('.gantt-side-row').nth(6).getAttribute('data-row-id');
+    const paintId = await page.locator('.gantt-side-row').nth(5).getAttribute('data-row-id');
+    await page.locator('.gantt-side-row').nth(6).getByTestId('gantt-pred-select').selectOption(paintId);
 
     const paintRangeBefore = await page
       .locator('.gantt-side-row')
-      .nth(4)
+      .nth(5)
       .getByTestId('gantt-date-range')
       .innerText();
 
     // 拖木作右端延長並套用（連動整批算一步）
-    const bar = page.getByTestId('gantt-bar').nth(2);
+    const bar = page.getByTestId('gantt-bar').nth(3);
     const box = await bar.boundingBox();
     await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -694,7 +694,7 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
 
     const paintRangeAfter = await page
       .locator('.gantt-side-row')
-      .nth(4)
+      .nth(5)
       .getByTestId('gantt-date-range')
       .innerText();
     expect(paintRangeAfter).not.toBe(paintRangeBefore);
@@ -705,7 +705,7 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
     // 連動整批復原：可能回到「套用前」或再退一步到「設前置前」；至少油漆日期應回到套用前
     const afterUndo = await page
       .locator('.gantt-side-row')
-      .nth(4)
+      .nth(5)
       .getByTestId('gantt-date-range')
       .innerText();
     expect(afterUndo).toBe(paintRangeBefore);
@@ -761,6 +761,53 @@ async function measureRowAlignment(page) {
     };
   });
 }
+
+test.describe('階段3：撞期／假日／依師傅檢視', () => {
+  test('示範頁：木作列標黃並寫出撞哪案；國慶有假日名稱', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-conflict-row').first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('gantt-conflict-tip').first()).toContainText('demo-other-658');
+    await expect(page.getByTestId('gantt-conflict-tip').first()).toContainText('示範木作');
+    // 時間軸可見國定假日名稱（內建表含中秋／國慶等）
+    const holiday = page.getByTestId('gantt-holiday-day').first();
+    await expect(holiday).toBeVisible();
+    await expect(holiday.getByTestId('gantt-holiday-name')).toContainText(/中秋|國慶|元旦|春節/);
+    await expect(page.locator('.gantt-day.is-sunday').first()).toBeVisible();
+  });
+
+  test('依師傅看全部案件：只讀、不可拖日期；可切回本案件', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('gantt-view-assignee').click();
+    await expect(page.getByTestId('gantt-root')).toHaveAttribute('data-view-mode', 'assignee');
+    await expect(page.getByTestId('gantt-readonly-badge')).toBeVisible();
+    await expect(page.getByTestId('gantt-save')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-assignee-group').first()).toBeVisible();
+    await expect(page.locator('.gantt-handle')).toHaveCount(0);
+
+    const bar = page.getByTestId('gantt-bar').first();
+    const box = await bar.boundingBox();
+    expect(box).toBeTruthy();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 4 });
+    await expect(page.getByTestId('gantt-drag-tip')).toHaveCount(0);
+    await page.mouse.up();
+
+    await page.getByTestId('gantt-view-project').click();
+    await expect(page.getByTestId('gantt-root')).toHaveAttribute('data-view-mode', 'project');
+    await expect(page.getByTestId('gantt-save')).toBeVisible();
+  });
+
+  test('預設仍本案件編輯；緊急 ganttNew=0 不受影響', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toHaveAttribute('data-view-mode', 'project');
+    await page.goto('/modules/projects/managementconsole.html?id=752&ganttNew=0');
+    await page.waitForTimeout(1200);
+    await expect(page.getByTestId('gantt-test-toolbar')).toHaveCount(0);
+  });
+});
 
 test.describe('第五輪：左右列垂直對齊 ≤1px', () => {
   test('桌面 1280×800：表頭＋每列 top／height ≤1px；換行撐高後仍對齊', async ({ browser }) => {
