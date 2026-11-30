@@ -80,6 +80,9 @@ export default {
         const accountingHubUrl = computed(() => '#/accounting');
         const shopOrdersUrl = computed(() => '#/shop/orders');
         const materialSelectionUrl = computed(() => '#/material-selection');
+        /** 派工單／派工清單：hash 路由 → 獨立頁 ?role=paigong（專用 LIFF；權限 ≥ 2 顯示，對齊寫入門檻） */
+        const employeeTodoUrl = computed(() => '#/employee-todo');
+        const canShowDispatchEntry = computed(() => Number(props.currentUser?.permission || 0) >= 2);
 
         /** 副本文字冒險：外部靜態站（非 iframe）；完整 URL 供開啟／複製 */
         const storyAdventurePublicUrl = 'https://info.tanxin.space/tools/story-adventure/';
@@ -474,6 +477,8 @@ export default {
             employeeEditorUrl,
             reportUrl,
             materialSelectionUrl,
+            employeeTodoUrl,
+            canShowDispatchEntry,
             layoutPlannerUrl,
             floorplanStraightenerUrl,
             budgetWebUrl,
@@ -678,6 +683,16 @@ export default {
                     <div class="min-w-0 flex-1">
                         <h2 class="text-base font-bold text-gray-800 leading-tight">施工回報</h2>
                         <p class="text-xs text-gray-500 mt-1 leading-snug">在此上傳每日施工進度與照片。</p>
+                    </div>
+                </a>
+
+                <!-- 3a. 派工單／派工清單（獨立頁＋專用 LIFF；權限 ≥ 2，對齊 employee-todo 寫入） -->
+                <a v-if="canShowDispatchEntry" :href="employeeTodoUrl" data-testid="hub-dispatch-entry"
+                    class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-orange-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center text-xl">📌</div>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-base font-bold text-gray-800 leading-tight">派工單／派工清單</h2>
+                        <p class="text-xs text-gray-500 mt-1 leading-snug">開啟派工清單（派工視圖）；獨立網址與 LINE 登入不變。</p>
                     </div>
                 </a>
 
