@@ -49,7 +49,7 @@ async function maybeRenderGanttNew(overview, schedule) {
     if (!isGanttConsoleEntryOnQuick()) return false;
     try {
         const bridge = await import('../gantt-ui/ganttBridge.js');
-        const { fingerprintSchedule, guardSavePayload } = await import('../gantt-ui/scheduleGuard.js');
+        const { fingerprintSchedule } = await import('../gantt-ui/scheduleGuard.js');
         if (!bridge.isGanttConsoleEntryEnabled()) {
             bridge.unmountViewSwitcher?.();
             return false;
@@ -73,12 +73,35 @@ async function maybeRenderGanttNew(overview, schedule) {
             baselineCount: state.scheduleBaselineCount || 0,
             templateRows: state.templateTasks || [],
             saveFn: async (scheduleData) => {
-                const guard = guardSavePayload({
+                const { guardSaveAfterRefetch } = await import('../gantt-ui/scheduleGuard.js');
+                // Codex P2：必須重抓伺服器排程再比指紋，不可用本機快取
+                let refetch;
+                try {
+                    const fresh = await apiRequest({
+                        action: 'project',
+                        payload: { id: state.projectId, userId: state.currentUserId },
+                    });
+                    if (!fresh.success || !fresh.data) {
+                        refetch = {
+                            ok: false,
+                            error: fresh.message || fresh.error || '後端未回傳案件資料',
+                        };
+                    } else {
+                        refetch = {
+                            ok: true,
+                            schedule: Array.isArray(fresh.data.schedule) ? fresh.data.schedule : [],
+                        };
+                    }
+                } catch (err) {
+                    refetch = { ok: false, error: err.message || String(err) };
+                }
+
+                const guard = guardSaveAfterRefetch({
                     loadFailed: !!state.scheduleLoadFailed,
                     baselineCount: state.scheduleBaselineCount || 0,
                     baselineFingerprint: state.scheduleBaselineFingerprint || '',
-                    currentServerFingerprint: fingerprintSchedule(state.currentScheduleData),
                     outgoing: scheduleData,
+                    refetch,
                 });
                 if (!guard.ok) {
                     return { success: false, message: guard.message };

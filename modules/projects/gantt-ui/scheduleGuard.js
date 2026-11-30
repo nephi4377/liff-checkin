@@ -67,3 +67,36 @@ export function guardSavePayload(input = {}) {
 
   return { ok: true };
 }
+
+/**
+ * 存檔前必須用「剛從伺服器抓回」的排程算指紋，不可用本機快取。
+ * @param {{
+ *   loadFailed?: boolean,
+ *   baselineCount?: number,
+ *   baselineFingerprint?: string,
+ *   outgoing?: object[]|null,
+ *   refetch?: { ok: boolean, schedule?: object[]|null, error?: string }|null,
+ * }} input
+ * @returns {{ ok: true } | { ok: false, message: string, code: string }}
+ */
+export function guardSaveAfterRefetch(input = {}) {
+  const refetch = input.refetch;
+  if (!refetch || !refetch.ok) {
+    const detail = refetch && refetch.error ? String(refetch.error) : '';
+    return {
+      ok: false,
+      code: 'refetch-failed',
+      message: detail
+        ? `存檔前無法確認最新排程：${detail}`
+        : '存檔前無法確認最新排程，請稍後再試',
+    };
+  }
+
+  return guardSavePayload({
+    loadFailed: input.loadFailed,
+    baselineCount: input.baselineCount,
+    baselineFingerprint: input.baselineFingerprint,
+    currentServerFingerprint: fingerprintSchedule(refetch.schedule),
+    outgoing: input.outgoing,
+  });
+}
