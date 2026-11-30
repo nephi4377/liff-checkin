@@ -188,12 +188,7 @@
 
     <!-- 收款（收款確認那一鍵直達） -->
     <div id="content" class="hidden">
-      <!--
-        【未來待確認】總監指示：先不看追加減
-        暫時對客戶（含員工預覽）隱藏此區塊；後端 API 與下方繪製／確認／簽名邏輯保留不刪。
-        恢復時：移除此卡的 hidden class，並把腳本內 SHOW_CUSTOMER_ADJUSTMENTS 改回 true。
-      -->
-      <div class="card hidden" id="adjSection">
+      <div class="card" id="adjSection">
         <h3 style="margin:0 0 8px">追加減</h3>
         <div id="adjList">—</div>
       </div>
@@ -226,8 +221,8 @@
     var session = null;
     var staffPreview = false;
     var matCacheFillSent_ = {};
-    // 【未來待確認】總監指示：先不看追加減 — false＝不繪製／不深連結開啟；後端 API 不動。改 true 可恢復。
-    var SHOW_CUSTOMER_ADJUSTMENTS = false;
+    // 客人端顯示追加減明細與確認／簽名（Batch 2C）
+    var SHOW_CUSTOMER_ADJUSTMENTS = true;
     var pendingSignAdjId = null;
     var canvas = document.getElementById('signCanvas');
     var ctx = canvas.getContext('2d');
@@ -375,9 +370,11 @@
           }
         }
         if (!res.success) { showMsg(res.message); return; }
-        // 【未來待確認】先不看追加減：略過前端繪製，仍照常顯示收款
         if (SHOW_CUSTOMER_ADJUSTMENTS) {
+          $('adjSection').classList.remove('hidden');
           renderAdj(res.adjustments || []);
+        } else {
+          $('adjSection').classList.add('hidden');
         }
         renderRec(res.receipts || []);
         focusDeepLinkEntity();
@@ -426,7 +423,6 @@
       if (!deepLink.entityId) return;
       var target = null;
       if (deepLink.entity === 'adjustment') {
-        // 【未來待確認】先不看追加減：深連結也不自動捲到／開啟簽名
         if (!SHOW_CUSTOMER_ADJUSTMENTS) return;
         target = document.querySelector('[data-adj-id="' + deepLink.entityId + '"]')
           || document.querySelector('[data-adj-confirm="' + deepLink.entityId + '"]')
@@ -468,6 +464,34 @@
       return (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('zh-TW');
     }
 
+    function bindAdjSignButton(btn) {
+      if (!btn || btn._bound) return;
+      btn._bound = true;
+      btn.onclick = function () {
+        pendingSignAdjId = btn.getAttribute('data-adj-sign');
+        // 先顯示簽名板再量尺寸；隱藏時 getBoundingClientRect 為 0，畫布會變成空白
+        $('signModal').classList.remove('hidden');
+        setupCanvas();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      };
+    }
+
+    function showAdjSignLocally(adjustmentId) {
+      var row = document.querySelector('[data-adj-id="' + adjustmentId + '"]');
+      if (!row) return;
+      var tag = row.querySelector('.tag');
+      if (tag) tag.textContent = statusLabel('content_confirmed');
+      row.querySelectorAll('[data-adj-confirm]').forEach(function (b) { b.remove(); });
+      if (row.querySelector('[data-adj-sign]')) return;
+      var cell = row.querySelector('td:last-child') || row;
+      var btn = document.createElement('button');
+      btn.className = 'btn btn-primary';
+      btn.setAttribute('data-adj-sign', adjustmentId);
+      btn.textContent = '② 電子簽名';
+      cell.appendChild(btn);
+      bindAdjSignButton(btn);
+    }
+
     function renderAdj(items) {
       if (!items.length) {
         $('adjList').innerHTML = '<p>目前無待確認追加減</p>';
@@ -483,9 +507,11 @@
         if (!staffPreview && a.status === 'content_confirmed') {
           btns = '<button class="btn btn-primary" data-adj-sign="' + a.adjustment_id + '">② 電子簽名</button>';
         }
+        var typeLabel = String(a.type || '').trim() || (tp < 0 ? '減項' : '追加');
         return '<tr data-adj-id="' + a.adjustment_id + '">' +
           '<td class="num">' + (a.item_no || '—') + '</td>' +
           '<td>' + (a.item_name || a.item_desc || '') + '</td>' +
+          '<td>' + typeLabel + '</td>' +
           '<td>' + (a.unit || '—') + '</td>' +
           '<td class="num">' + (a.quantity !== '' && a.quantity != null ? a.quantity : '—') + '</td>' +
           '<td class="num' + (tp < 0 ? ' neg' : '') + '">' + fmtMoney(tp) + '</td>' +
@@ -494,24 +520,24 @@
       }).join('');
       $('adjList').innerHTML =
         '<table class="adj-table"><thead><tr>' +
-        '<th>項次</th><th>項目</th><th>單位</th><th>數量</th><th>總價</th><th>備註</th><th>狀態</th>' +
+        '<th>項次</th><th>項目</th><th>類型</th><th>單位</th><th>數量</th><th>總價</th><th>備註</th><th>狀態</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table>';
       $('adjList').querySelectorAll('[data-adj-confirm]').forEach(function (btn) {
         btn.onclick = function () {
           CustomerFinanceUi.runBtnAsync(btn, async function () {
-            var res = await AccountingApi.cfAdjCustomerConfirm(session, btn.getAttribute('data-adj-confirm'));
-            if (!res.success) showMsg(res.message); else return loadData();
+            var adjId = btn.getAttribute('data-adj-confirm');
+            var res = await AccountingApi.cfAdjCustomerConfirm(session, adjId);
+            if (!res.success) showMsg(res.message);
+            else {
+              if (typeof AccountingListCache !== 'undefined') {
+                AccountingListCache.invalidatePortalData(session, $('projectSelect').value);
+              }
+              showAdjSignLocally(adjId);
+            }
           }, { busyLabel: '處理中…', lockRoot: $('adjList') });
         };
       });
-      $('adjList').querySelectorAll('[data-adj-sign]').forEach(function (btn) {
-        btn.onclick = function () {
-          pendingSignAdjId = btn.getAttribute('data-adj-sign');
-          setupCanvas();
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          $('signModal').classList.remove('hidden');
-        };
-      });
+      $('adjList').querySelectorAll('[data-adj-sign]').forEach(bindAdjSignButton);
     }
 
     function renderRec(items) {
@@ -559,7 +585,9 @@
       $('mainMenu').classList.add('hidden');
       $('content').classList.remove('hidden');
       $('materialView').classList.add('hidden');
-      $('portalHeading').textContent = '收款確認';
+      $('portalHeading').textContent = SHOW_CUSTOMER_ADJUSTMENTS ? '追加減與收款' : '收款確認';
+      if (SHOW_CUSTOMER_ADJUSTMENTS) $('adjSection').classList.remove('hidden');
+      else $('adjSection').classList.add('hidden');
     }
     function showMaterialOnlyView() {
       document.title = '我的裝修案';
@@ -980,7 +1008,10 @@
         else {
           pendingSignAdjId = null;
           $('signModal').classList.add('hidden');
-          return loadData();
+          if (typeof AccountingListCache !== 'undefined') {
+            AccountingListCache.invalidatePortalData(session, $('projectSelect').value);
+          }
+          return loadData(true);
         }
       }, { busyLabel: '提交中…', lockRoot: $('signModal') });
     };
@@ -1063,7 +1094,12 @@
           var bundled = session.portal && session.portal.receipts &&
             String(session.portal.project_no || '') === pnoNow;
           if (bundled) {
-            if (SHOW_CUSTOMER_ADJUSTMENTS) renderAdj(session.portal.adjustments || []);
+            if (SHOW_CUSTOMER_ADJUSTMENTS) {
+              $('adjSection').classList.remove('hidden');
+              renderAdj(session.portal.adjustments || []);
+            } else {
+              $('adjSection').classList.add('hidden');
+            }
             renderRec(session.portal.receipts || []);
             focusDeepLinkEntity();
             if (typeof AccountingListCache !== 'undefined') {
