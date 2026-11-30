@@ -32,6 +32,13 @@ import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
 import { CONFIG } from '/shared/js/config.js'; // [v602.0 重構] 引入統一設定檔
 import { initializeTaskSender, addRecipient } from '/shared/js/taskSender.js'; // [v544.0 修正] 改為絕對路徑
+import { fingerprintSchedule } from '../gantt-ui/scheduleGuard.js';
+
+function rememberScheduleBaseline(schedule) {
+  const rows = Array.isArray(schedule) ? schedule : [];
+  state.scheduleBaselineFingerprint = fingerprintSchedule(rows);
+  state.scheduleBaselineCount = rows.length;
+}
 
 /** 排程範本：僅「工程排程」頁的空狀態按鈕，只註冊一次 */
 function ensureScheduleTemplateImportDelegation() {
@@ -182,9 +189,10 @@ function handleDataResponse(data) {
   state.currentScheduleData = data.schedule || [];
   state.currentLogsData = data.dailyLogs || [];
   state.communicationHistory = data.communicationHistory || {};
-  // 甘特測試用（卡片版不讀）；讀成功時清掉失敗旗標
+  // 甘特新版用（卡片版不讀）；讀成功時清掉失敗旗標並記指紋防覆蓋
   state.holidays = Array.isArray(data.holidays) ? data.holidays : [];
   state.scheduleLoadFailed = false;
+  rememberScheduleBaseline(state.currentScheduleData);
 
   state.templateTasks = data.templates || [];
 
@@ -486,6 +494,7 @@ async function refreshProjectData(showNotification = false) {
     state.communicationHistory = freshData.communicationHistory || {};
     state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
     state.scheduleLoadFailed = false;
+    rememberScheduleBaseline(state.currentScheduleData);
 
     // [v304.0 核心修正] 移除對已不存在的 runWhenReady 函式的呼叫。
     // 在資料刷新後，直接呼叫渲染函式來更新畫面。

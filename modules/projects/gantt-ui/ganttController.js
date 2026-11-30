@@ -33,6 +33,7 @@ import { getDemoSchedule, getDemoTemplate } from './demoData.js';
  *   projectId?: string,
  *   loadFailed?: boolean,
  *   demoMode?: boolean,
+ *   baselineCount?: number,
  *   saveFn?: (legacyRows: object[]) => Promise<{ success: boolean, message?: string }>,
  *   reloadFn?: () => Promise<void>,
  *   templateFn?: (type: string) => Promise<void>,
@@ -383,6 +384,13 @@ export function createGanttController(mountEl, options = {}) {
     state.statusKind = '';
     paint();
     const legacy = toLegacySchedule(state.rows);
+    // 前端保底：載入時有資料卻要存空表 → 不呼叫後端
+    if ((options.baselineCount || 0) > 0 && legacy.length === 0) {
+      state.statusText = '沒有存成功：存檔內容是空的，已擋下以免蓋掉舊排程';
+      state.statusKind = 'error';
+      paint();
+      return;
+    }
     try {
       const result = await options.saveFn(legacy);
       if (result && result.success) {

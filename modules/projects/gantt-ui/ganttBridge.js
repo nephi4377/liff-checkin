@@ -1,8 +1,10 @@
 /**
- * 主控台橋接：開關關閉時完全不介入；開啟時在「工程排程」加卡片／甘特切換。
+ * 主控台橋接：正式站在「工程排程」放卡片／甘特（新版）切換；預設卡片。
+ * 緊急關閉（?ganttNew=0）時完全不介入。
  */
 
 import {
+  isGanttConsoleEntryEnabled,
   isGanttTestEnabled,
   getScheduleViewMode,
   setScheduleViewMode,
@@ -26,12 +28,12 @@ export function ensureGanttStyles() {
 }
 
 /**
- * 在排程容器上方放切換鈕（僅測試開關開時）。
+ * 在排程容器上方放切換鈕（入口開啟時）。
  * @param {HTMLElement} scheduleContainer
  * @param {{ onModeChange: (mode: 'cards'|'gantt') => void }} handlers
  */
 export function mountViewSwitcher(scheduleContainer, handlers = {}) {
-  if (!isGanttTestEnabled() || !scheduleContainer) return null;
+  if (!isGanttConsoleEntryEnabled() || !scheduleContainer) return null;
   ensureGanttStyles();
 
   let bar = document.getElementById('gantt-test-toolbar');
@@ -47,13 +49,14 @@ export function mountViewSwitcher(scheduleContainer, handlers = {}) {
   const testUrl = buildGanttTestUrl({
     origin: window.location.origin,
     projectId: new URLSearchParams(window.location.search).get('id') || '',
+    demo: true,
   });
 
   bar.innerHTML = `
-    <span class="gantt-test-badge">甘特測試中</span>
-    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards">卡片排程</button>
-    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt">甘特圖測試</button>
-    <a href="${testUrl}" style="font-size:0.8rem;margin-left:0.25rem">獨立測試頁</a>
+    <span class="gantt-test-badge">排程視圖</span>
+    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards" data-testid="gantt-mode-cards">卡片排程</button>
+    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt" data-testid="gantt-mode-new">甘特圖（新版）</button>
+    <a href="${testUrl}" data-testid="gantt-demo-link" style="font-size:0.8rem;margin-left:0.25rem">示範測試頁</a>
   `;
 
   bar.querySelectorAll('[data-mode]').forEach((btn) => {
@@ -98,6 +101,7 @@ export function renderGanttSchedule(mountEl, ctx = {}) {
     loadFailed: !!ctx.loadFailed,
     demoMode,
     canEdit: ctx.canEdit !== false,
+    baselineCount: ctx.baselineCount || 0,
     saveFn: ctx.saveFn,
     reloadFn: ctx.reloadFn,
     templateFn: ctx.templateFn,
@@ -113,6 +117,7 @@ export function getActiveGanttController() {
 }
 
 export {
+  isGanttConsoleEntryEnabled,
   isGanttTestEnabled,
   getScheduleViewMode,
   setScheduleViewMode,
