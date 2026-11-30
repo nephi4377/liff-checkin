@@ -842,6 +842,104 @@
   cursor: not-allowed;
 }
 
+.gantt-client-export-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0.75rem;
+  background: rgba(28, 25, 23, 0.45);
+  box-sizing: border-box;
+}
+
+.gantt-client-export-panel {
+  width: min(920px, 100%);
+  max-height: min(88vh, 900px);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: #fffefb;
+  border: 1px solid var(--gantt-line);
+  border-radius: 14px 14px 10px 10px;
+  box-shadow: 0 12px 40px rgba(28, 25, 23, 0.22);
+  padding: 0.85rem 1rem 1rem;
+}
+
+.gantt-client-export-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+
+.gantt-client-export-meta,
+.gantt-client-export-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.78rem;
+  color: var(--gantt-muted);
+  line-height: 1.4;
+}
+
+.gantt-client-export-table-wrap {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--gantt-line);
+  border-radius: 10px;
+}
+
+.gantt-client-export-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  min-width: 520px;
+}
+
+.gantt-client-export-table th,
+.gantt-client-export-table td {
+  border-bottom: 1px solid #e7e5e4;
+  padding: 0.55rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.gantt-client-export-table th {
+  background: #f5f5f4;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 700;
+}
+
+.gantt-client-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.gantt-client-export-actions button,
+.gantt-client-export-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.45rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid #d6d3d1;
+  background: #fffefb;
+  color: var(--gantt-ink);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gantt-client-export-actions button:hover,
+.gantt-client-export-close:hover {
+  background: #f5f2ed;
+}
+
 .gantt-reminder-empty {
   margin: 0;
   color: var(--gantt-muted);
@@ -874,6 +972,13 @@
 .gantt-nudge {
   display: inline-flex;
   gap: 0.35rem;
+}
+
+.gantt-nudge button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.35rem 0.7rem;
+  touch-action: manipulation;
 }
 
 .gantt-preview-actions {
@@ -955,12 +1060,50 @@
 
   .gantt-toolbar button {
     font-size: 0.72rem;
-    padding: 0.3rem 0.48rem;
+    min-height: 44px;
+    padding: 0.45rem 0.62rem;
+    touch-action: manipulation;
   }
 
   .gantt-mode-seg {
     font-size: 0.68rem !important;
-    padding: 0.32rem 0.45rem !important;
+    min-height: 44px !important;
+    padding: 0.4rem 0.55rem !important;
+    touch-action: manipulation;
+  }
+
+  .gantt-pred-select {
+    min-height: 44px;
+    font-size: 0.78rem;
+    padding: 0.35rem 0.4rem;
+    touch-action: manipulation;
+  }
+
+  .gantt-status-badge {
+    min-height: 36px;
+    min-width: 44px;
+    padding: 0.28rem 0.45rem;
+    touch-action: manipulation;
+  }
+
+  .gantt-nudge button,
+  .gantt-preview-panel button {
+    min-width: 48px;
+    min-height: 48px;
+    font-size: 0.85rem;
+    touch-action: manipulation;
+  }
+
+  .gantt-client-export-overlay {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .gantt-client-export-panel {
+    width: 100%;
+    max-height: 100%;
+    border-radius: 0;
+    padding: 0.75rem 0.7rem 1.1rem;
   }
 
   .gantt-body {
@@ -1014,25 +1157,37 @@
   }
 
   .gantt-hscroll-range {
-    min-height: 36px;
-    height: 1.4rem;
+    min-height: 44px;
+    height: 1.65rem;
+  }
+
+  .gantt-hscroll-btn {
+    min-width: 48px;
+    min-height: 48px;
+    width: 2.75rem;
+    height: 2.75rem;
   }
 
   .gantt-timeline-header {
     z-index: 2;
   }
 
+  .gantt-main {
+    /* 捲動優先；長按拖日期仍由 handle／bar 的 touch-action:none 接管 */
+    touch-action: pan-x pan-y;
+  }
+
   .gantt-handle {
-    width: 20px;
+    width: 28px;
     touch-action: none;
   }
 
   .gantt-handle.left {
-    left: -4px;
+    left: -8px;
   }
 
   .gantt-handle.right {
-    right: -4px;
+    right: -8px;
   }
 
   .gantt-bar-planned {

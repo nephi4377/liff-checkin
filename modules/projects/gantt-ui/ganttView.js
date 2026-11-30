@@ -40,6 +40,8 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   dependencyEdges?: { fromId: string, toId: string }[],
  *   projectEndWarning?: string|null,
  *   materialReminders?: object[],
+ *   clientExportOpen?: boolean,
+ *   clientExport?: object|null,
  * }} model
  * @param {object} handlers
  */
@@ -344,6 +346,7 @@ export function renderGanttView(root, model, handlers = {}) {
           <button type="button" data-gantt-action="redo" data-testid="gantt-redo" ${model.canRedo ? '' : 'disabled'} title="Ctrl/Cmd+Shift+Z 或 Ctrl+Y">重做</button>
         </div>
         <button type="button" data-gantt-action="add-missing" ${model.canTemplate ? '' : 'disabled'}>加入缺少的工種</button>
+        <button type="button" data-gantt-action="client-export-open" data-testid="gantt-client-export" title="匯出不含師傅／成本／內部備註的進度表">匯出客人版</button>
         <button type="button" data-gantt-action="save" data-testid="gantt-save" ${model.canSave ? '' : 'disabled'}>儲存</button>`
             : `<span class="gantt-readonly-badge" data-testid="gantt-readonly-badge">只讀：此模式不可改日期</span>`
         }
@@ -379,6 +382,7 @@ export function renderGanttView(root, model, handlers = {}) {
       </div>
       ${renderMaterialReminderPanel(model.materialReminders || [], viewMode)}
       <div class="gantt-preview-host" data-testid="gantt-preview-host"></div>
+      ${renderClientExportOverlay(model.clientExportOpen ? model.clientExport : null)}
     </div>`;
 
   bindRootActions(root, handlers);
@@ -396,6 +400,68 @@ export function renderGanttView(root, model, handlers = {}) {
   });
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
+}
+
+/**
+ * 客人版乾淨進度表預覽（列印／存圖／分享；不上傳、不自動發送）。
+ * @param {object|null|undefined} payload
+ */
+function renderClientExportOverlay(payload) {
+  if (!payload) return '';
+  const rows = Array.isArray(payload.rows) ? payload.rows : [];
+  const body = rows.length
+    ? rows
+        .map((r) => {
+          const range =
+            r.plannedStart && r.plannedEnd
+              ? `${escapeHtml(r.plannedStart)}～${escapeHtml(r.plannedEnd)}`
+              : '（未排）';
+          const days = r.calendarDays != null ? String(r.calendarDays) : '—';
+          return `<tr data-testid="gantt-client-export-row">
+            <td>${escapeHtml(r.phase || '未分類')}</td>
+            <td>${escapeHtml(r.trade || '—')}</td>
+            <td>${escapeHtml(r.name || '—')}</td>
+            <td>${range}</td>
+            <td>${escapeHtml(r.status || '未完成')}</td>
+            <td>${escapeHtml(days)}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="6">尚無排程可匯出</td></tr>`;
+
+  return `
+    <div class="gantt-client-export-overlay" data-testid="gantt-client-export-overlay" role="dialog" aria-modal="true" aria-label="客人版施工進度表">
+      <div class="gantt-client-export-panel" data-testid="gantt-client-export-panel">
+        <div class="gantt-client-export-head">
+          <div>
+            <strong data-testid="gantt-client-export-title">${escapeHtml(payload.title || '施工進度表（客人版）')}</strong>
+            <p class="gantt-client-export-meta">
+              ${
+                payload.projectName || payload.projectId
+                  ? `案件：${escapeHtml(payload.projectName || '')}${payload.projectId ? `（${escapeHtml(payload.projectId)}）` : ''}　`
+                  : ''
+              }
+              ${payload.exportedAt ? `匯出日：${escapeHtml(payload.exportedAt)}` : ''}
+            </p>
+            <p class="gantt-client-export-hint">${escapeHtml(payload.notice || '本表不含師傅／工班、成本與內部備註；僅供列印／存圖／分享，不會自動上傳或發送。')}</p>
+          </div>
+          <button type="button" class="gantt-client-export-close" data-gantt-action="client-export-close" data-testid="gantt-client-export-close" aria-label="關閉">關閉</button>
+        </div>
+        <div class="gantt-client-export-table-wrap">
+          <table class="gantt-client-export-table" data-testid="gantt-client-export-table">
+            <thead>
+              <tr><th>階段</th><th>工種</th><th>項目</th><th>預排</th><th>狀態</th><th>天數</th></tr>
+            </thead>
+            <tbody>${body}</tbody>
+          </table>
+        </div>
+        <div class="gantt-client-export-actions" role="group" aria-label="客人版匯出動作">
+          <button type="button" data-gantt-action="client-export-print" data-testid="gantt-client-export-print">列印</button>
+          <button type="button" data-gantt-action="client-export-image" data-testid="gantt-client-export-image">存圖</button>
+          <button type="button" data-gantt-action="client-export-share" data-testid="gantt-client-export-share">分享</button>
+        </div>
+      </div>
+    </div>`;
 }
 
 /**

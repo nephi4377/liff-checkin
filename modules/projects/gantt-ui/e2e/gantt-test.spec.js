@@ -778,6 +778,48 @@ test.describe('階段4：叫料／進場前提醒', () => {
   });
 });
 
+test.describe('階段5：客人版匯出＋手機觸控', () => {
+  test('匯出客人版面板隱藏師傅／成本／內部備註；可關閉', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-client-export')).toBeVisible();
+    await page.getByTestId('gantt-client-export').click();
+
+    const overlay = page.getByTestId('gantt-client-export-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toContainText('施工進度表（客人版）');
+    await expect(overlay).toContainText('不含師傅');
+    await expect(overlay).not.toContainText('內部備註勿給客人');
+    await expect(overlay).not.toContainText('12345');
+    await expect(overlay).not.toContainText('盧師傅');
+    await expect(overlay).not.toContainText('示範木作');
+    await expect(page.getByTestId('gantt-client-export-print')).toBeVisible();
+    await expect(page.getByTestId('gantt-client-export-image')).toBeVisible();
+    await expect(page.getByTestId('gantt-client-export-share')).toBeVisible();
+
+    await page.getByTestId('gantt-client-export-close').click();
+    await expect(page.getByTestId('gantt-client-export-overlay')).toHaveCount(0);
+  });
+
+  test('手機寬度：微調鈕與水平捲動觸控目標夠大', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const hBtn = page.locator('.gantt-hscroll-btn').first();
+    await expect(hBtn).toBeVisible();
+    const box = await hBtn.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+
+    const exportBtn = page.getByTestId('gantt-client-export');
+    const exportBox = await exportBtn.boundingBox();
+    expect(exportBox).toBeTruthy();
+    expect(exportBox.height).toBeGreaterThanOrEqual(40);
+  });
+});
+
 test.describe('階段3：撞期／假日／依師傅檢視', () => {
   test('示範頁：木作列紅框並寫出撞哪案；週末＋假日；避開假日預設關', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
