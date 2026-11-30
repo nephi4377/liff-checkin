@@ -1,5 +1,6 @@
 /**
  * 甘特測試版控制器：串 engine + view + interaction；存檔／讀取防呆。
+ * 階段 2：FS 前置依賴連動＋多步 Undo/Redo。
  */
 
 import {
@@ -12,17 +13,21 @@ import {
   createSnapshotStack,
   applyDrag,
   addCalendarDays,
-  buildCascadePreview,
-  applyCascadePreview,
+  buildDependencyCascadePreview,
+  applyDependencyCascadePreview,
+  setPredecessor,
+  enforceFsAgainstPredecessors,
   setPlannedDates,
   mergeMissingTrades,
   canApplyFullTemplate,
   checkProjectEndWarning,
   cloneRows,
+  listDependencyEdges,
 } from '../gantt-engine/src/index.js';
 import { renderGanttView, renderPreviewPanel, scrollMainToToday } from './ganttView.js';
 import { attachGanttInteractions } from './ganttInteraction.js';
 import { getDemoSchedule, getDemoTemplate } from './demoData.js';
+import { applyLocalDeps, saveLocalDeps } from './depLocalStore.js';
 
 /**
  * @param {HTMLElement} mountEl
@@ -41,10 +46,11 @@ import { getDemoSchedule, getDemoTemplate } from './demoData.js';
  * }} options
  */
 export function createGanttController(mountEl, options = {}) {
-  const snapshots = createSnapshotStack();
+  const snapshots = createSnapshotStack(20);
   let interaction = null;
   let pendingPreview = null;
   let dragBefore = null;
+  let keyHandler = null;
 
   const state = {
     rows: [],
@@ -54,31 +60,49 @@ export function createGanttController(mountEl, options = {}) {
     loadFailed: !!options.loadFailed,
     demoMode: !!options.demoMode,
     zoom: 'day',
-    cascadeMode: 'none', // 預設自由拖曳（可重疊）；可切「連動後續」
+    /** 連動後續任務（FS 依賴）；預設開 */
+    depCascadeEnabled: true,
     statusText: options.demoMode ? '示範模式（不會寫入正式後端）' : '',
     statusKind: '',
     canEdit: options.canEdit !== false,
     dirty: false,
+    cycleMessage: '',
   };
+
+  function persistDeps() {
+    if (!state.projectId) return;
+    saveLocalDeps(state.projectId, state.rows);
+  }
+
+  function commitHistory(label) {
+    snapshots.push(state.rows, label);
+  }
 
   function ingest(schedule, overview, holidays, loadFailed) {
     state.loadFailed = !!loadFailed;
     if (overview) state.overview = overview;
-    if (holidays) state.holidays = buildHolidaySet(holidays, { preferBackendOnly: holidays.length > 0 });
+    if (holidays) {
+      state.holidays = buildHolidaySet(holidays, {
+        preferBackendOnly: holidays.length > 0,
+      });
+    }
+    // 切換案件或重新載入排程 → 清空 Undo/Redo
+    snapshots.clear();
+    pendingPreview = null;
+    state.cycleMessage = '';
     if (state.loadFailed) {
       state.rows = [];
     } else {
-      state.rows = fromLegacySchedule(schedule || []);
+      const loaded = fromLegacySchedule(schedule || []);
+      state.rows = applyLocalDeps(state.projectId, loaded);
     }
-    pendingPreview = null;
     paint();
   }
 
   ingest(options.schedule, options.overview, options.holidays || [], options.loadFailed);
 
   function range() {
-    let r = computeTimelineRange(state.rows, { padDays: 14 });
-    return r;
+    return computeTimelineRange(state.rows, { padDays: 14 });
   }
 
   function model() {
@@ -89,14 +113,17 @@ export function createGanttController(mountEl, options = {}) {
       range: range(),
       holidays: state.holidays,
       zoom: state.zoom,
-      cascadeMode: state.cascadeMode,
-      statusText: state.statusText,
-      statusKind: state.statusKind,
+      depCascadeEnabled: state.depCascadeEnabled,
+      cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
+      statusText: state.cycleMessage || state.statusText,
+      statusKind: state.cycleMessage ? 'error' : state.statusKind,
       loadFailed: state.loadFailed,
       empty,
       canSave: state.canEdit && !state.loadFailed && !empty && !state.demoMode,
       canTemplate: state.canEdit && !state.loadFailed,
       canUndo: snapshots.canUndo(),
+      canRedo: snapshots.canRedo(),
+      dependencyEdges: listDependencyEdges(state.rows),
       projectEndWarning: warn.exceeded
         ? `警告：最晚預排 ${warn.latestEnd} 已超過預計完工日 ${warn.projectEnd}（只提醒，不自動改）`
         : null,
@@ -124,7 +151,6 @@ export function createGanttController(mountEl, options = {}) {
             if (tipEl && live) {
               tipEl.textContent = `${live.plannedStart} ～ ${live.plannedEnd}`;
             }
-            // 即時挪 bar 位置（視覺）
             const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${rowId}"]`);
             if (bar && live) {
               const dayW = dayWidthForZoom(state.zoom);
@@ -149,13 +175,13 @@ export function createGanttController(mountEl, options = {}) {
               paint();
               return;
             }
-            pendingPreview = buildCascadePreview(dragBefore, after, state.rows, {
-              cascadeMode: state.cascadeMode,
+            pendingPreview = buildDependencyCascadePreview(dragBefore, after, state.rows, {
+              enabled: state.depCascadeEnabled,
               holidays: state.holidays,
             });
             const host = mountEl.querySelector('.gantt-preview-host');
             renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
-              cascadeMode: state.cascadeMode,
+              cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
             });
             dragBefore = null;
           },
@@ -191,6 +217,75 @@ export function createGanttController(mountEl, options = {}) {
     return null;
   }
 
+  function isTypingTarget(el) {
+    if (!el || !(el instanceof Element)) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (el.isContentEditable) return true;
+    return !!el.closest('input, textarea, select, [contenteditable="true"]');
+  }
+
+  function bindKeyboard() {
+    unbindKeyboard();
+    keyHandler = (e) => {
+      if (isTypingTarget(e.target)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = String(e.key || '').toLowerCase();
+      if (key === 'z' && e.shiftKey) {
+        e.preventDefault();
+        handleAction('redo');
+        return;
+      }
+      if (key === 'z') {
+        e.preventDefault();
+        handleAction('undo');
+        return;
+      }
+      if (key === 'y') {
+        e.preventDefault();
+        handleAction('redo');
+      }
+    };
+    window.addEventListener('keydown', keyHandler);
+  }
+
+  function unbindKeyboard() {
+    if (keyHandler) {
+      window.removeEventListener('keydown', keyHandler);
+      keyHandler = null;
+    }
+  }
+
+  bindKeyboard();
+
+  function applySetPredecessorSync(rowId, predId) {
+    const result = setPredecessor(state.rows, rowId, predId || '');
+    if (!result.ok) {
+      state.cycleMessage = result.message;
+      state.statusKind = 'error';
+      paint();
+      return false;
+    }
+    commitHistory('before-set-predecessor');
+    let next = result.rows;
+    if (state.depCascadeEnabled && predId) {
+      const row = next.find((r) => r.id === rowId);
+      if (row) {
+        const enforced = enforceFsAgainstPredecessors(row, next, state.holidays);
+        next = next.map((r) => (r.id === rowId ? enforced : r));
+      }
+    }
+    state.rows = next;
+    state.dirty = true;
+    state.cycleMessage = '';
+    state.statusText = predId ? '已設定前置任務（尚未存檔）' : '已清除前置任務（尚未存檔）';
+    state.statusKind = '';
+    persistDeps();
+    paint();
+    return true;
+  }
+
   async function handleAction(action, value) {
     if (action === 'zoom-day') {
       state.zoom = 'day';
@@ -211,8 +306,15 @@ export function createGanttController(mountEl, options = {}) {
       scrollMainToToday(mountEl);
       return;
     }
-    if (action === 'cascade-mode') {
-      state.cascadeMode = value === 'cascade' || value === 'same-trade' ? value : 'none';
+    if (action === 'cascade-mode' || action === 'dep-cascade') {
+      const on =
+        value === 'cascade' ||
+        value === 'same-trade' ||
+        value === 'on' ||
+        value === 'true' ||
+        value === true;
+      state.depCascadeEnabled = on;
+      state.cycleMessage = '';
       paint();
       return;
     }
@@ -234,46 +336,54 @@ export function createGanttController(mountEl, options = {}) {
     }
     if (action === 'preview-apply') {
       if (!pendingPreview) return;
-      const host = mountEl.querySelector('.gantt-preview-host');
-      const checked = [...(host?.querySelectorAll('[data-overlap-id]:checked') || [])].map((el) =>
-        el.getAttribute('data-overlap-id')
-      );
-      snapshots.push(state.rows, 'before-drag-apply');
-      state.rows = applyCascadePreview(state.rows, pendingPreview, {
-        includeOverlapIds: checked,
-        holidays: state.holidays,
-      });
-      // 確保 dragged after 套上
+      commitHistory('before-drag-apply');
+      state.rows = applyDependencyCascadePreview(state.rows, pendingPreview);
       const dragged = pendingPreview.changes.find((c) => c.kind === 'dragged');
       if (dragged) {
         state.rows = state.rows.map((r) =>
           r.id === dragged.id
-            ? { ...r, plannedStart: dragged.after.plannedStart, plannedEnd: dragged.after.plannedEnd }
+            ? {
+                ...r,
+                plannedStart: dragged.after.plannedStart,
+                plannedEnd: dragged.after.plannedEnd,
+              }
             : r
         );
       }
       pendingPreview = null;
       state.dirty = true;
+      state.cycleMessage = '';
       state.statusText = '已套用預覽（尚未存檔）';
       state.statusKind = '';
-      // 時間軸延長
       const r0 = range();
       const focus = state.rows[0]?.plannedEnd;
-      if (focus) {
-        const ext = extendTimelineIfNeeded(r0, focus);
-        if (ext.extended) {
-          /* range() 依 rows 重算即可 */
-        }
-      }
+      if (focus) extendTimelineIfNeeded(r0, focus);
+      persistDeps();
       paint();
       return;
     }
     if (action === 'undo') {
-      const prev = snapshots.undo();
+      const prev = snapshots.undo(state.rows);
       if (prev) {
         state.rows = prev;
-        state.statusText = '已回復上一版（記憶體內）';
+        state.dirty = true;
+        state.cycleMessage = '';
+        state.statusText = '已復原';
         state.statusKind = '';
+        persistDeps();
+        paint();
+      }
+      return;
+    }
+    if (action === 'redo') {
+      const next = snapshots.redo(state.rows);
+      if (next) {
+        state.rows = next;
+        state.dirty = true;
+        state.cycleMessage = '';
+        state.statusText = '已重做';
+        state.statusKind = '';
+        persistDeps();
         paint();
       }
       return;
@@ -289,6 +399,13 @@ export function createGanttController(mountEl, options = {}) {
     if (action === 'add-missing') {
       doAddMissing();
       return;
+    }
+    if (action === 'set-predecessor') {
+      const raw = String(value || '');
+      const sep = raw.indexOf('::');
+      const rowId = sep >= 0 ? raw.slice(0, sep) : raw;
+      const predId = sep >= 0 ? raw.slice(sep + 2) : '';
+      applySetPredecessorSync(rowId, predId);
     }
   }
 
@@ -309,13 +426,13 @@ export function createGanttController(mountEl, options = {}) {
       plannedEnd: addCalendarDays(dragged.after.plannedEnd, deltaDays),
     };
     if (!after.plannedStart || !after.plannedEnd) return;
-    pendingPreview = buildCascadePreview(before, after, state.rows, {
-      cascadeMode: state.cascadeMode,
+    pendingPreview = buildDependencyCascadePreview(before, after, state.rows, {
+      enabled: state.depCascadeEnabled,
       holidays: state.holidays,
     });
     const host = mountEl.querySelector('.gantt-preview-host');
     renderPreviewPanel(host, pendingPreview, { onAction: handleAction }, {
-      cascadeMode: state.cascadeMode,
+      cascadeMode: state.depCascadeEnabled ? 'cascade' : 'none',
     });
     const bar = mountEl.querySelector(`.gantt-bar-planned[data-row-id="${dragged.id}"]`);
     if (bar) {
@@ -337,11 +454,28 @@ export function createGanttController(mountEl, options = {}) {
   function handleFieldChange(rowId, field, value) {
     const row = state.rows.find((r) => r.id === rowId);
     if (!row) return;
+
+    if (field === 'predecessorId') {
+      applySetPredecessorSync(rowId, value || '');
+      return;
+    }
+
+    commitHistory(`before-edit-${field}`);
+    const beforeRows = cloneRows(state.rows);
+
     if (field === 'plannedStart' || field === 'plannedEnd') {
       const start = field === 'plannedStart' ? value : row.plannedStart;
       const end = field === 'plannedEnd' ? value : row.plannedEnd;
       const next = setPlannedDates(row, start, end);
-      state.rows = state.rows.map((r) => (r.id === rowId ? next : r));
+      let rows = state.rows.map((r) => (r.id === rowId ? next : r));
+      if (state.depCascadeEnabled) {
+        const preview = buildDependencyCascadePreview(row, next, beforeRows, {
+          enabled: true,
+          holidays: state.holidays,
+        });
+        rows = applyDependencyCascadePreview(rows, preview);
+      }
+      state.rows = rows;
       state.dirty = true;
       state.statusText = '已改日期（尚未存檔）';
     } else if (field === 'actualStart' || field === 'actualEnd') {
@@ -355,6 +489,8 @@ export function createGanttController(mountEl, options = {}) {
       state.dirty = true;
       state.statusText = '已改狀態（尚未存檔）';
     }
+    state.cycleMessage = '';
+    persistDeps();
     paint();
   }
 
@@ -366,7 +502,8 @@ export function createGanttController(mountEl, options = {}) {
       return;
     }
     if (state.demoMode) {
-      snapshots.push(state.rows, 'before-demo-save');
+      commitHistory('before-demo-save');
+      persistDeps();
       state.statusText = '示範模式：已在本機模擬儲存（未打後端）';
       state.statusKind = 'ok';
       state.dirty = false;
@@ -379,12 +516,12 @@ export function createGanttController(mountEl, options = {}) {
       paint();
       return;
     }
-    snapshots.push(state.rows, 'before-save');
+    commitHistory('before-save');
     state.statusText = '儲存中…';
     state.statusKind = '';
     paint();
+    // 重要：updateSchedule 只送既有欄位，不含依賴（本機相容層另存）
     const legacy = toLegacySchedule(state.rows);
-    // 前端保底：載入時有資料卻要存空表 → 不呼叫後端
     if ((options.baselineCount || 0) > 0 && legacy.length === 0) {
       state.statusText = '沒有存成功：存檔內容是空的，已擋下以免蓋掉舊排程';
       state.statusKind = 'error';
@@ -394,13 +531,17 @@ export function createGanttController(mountEl, options = {}) {
     try {
       const result = await options.saveFn(legacy);
       if (result && result.success) {
-        state.statusText = `已儲存 ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+        persistDeps();
+        state.statusText = `已儲存 ${new Date().toLocaleTimeString('zh-TW', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })}`;
         state.statusKind = 'ok';
         state.dirty = false;
       } else {
         state.statusText = `沒有存成功${result?.message ? '：' + result.message : ''}`;
         state.statusKind = 'error';
-        // 保留畫面內容
       }
     } catch (err) {
       state.statusText = `沒有存成功：${err.message || err}`;
@@ -418,17 +559,17 @@ export function createGanttController(mountEl, options = {}) {
     }
     if (canApplyFullTemplate(state.rows)) {
       if (state.demoMode) {
-        snapshots.push(state.rows, 'before-template');
-        state.rows = fromLegacySchedule(getDemoSchedule());
+        commitHistory('before-template');
+        state.rows = applyLocalDeps(state.projectId, fromLegacySchedule(getDemoSchedule()));
         state.statusText = '示範：已套用示範排程';
         state.statusKind = 'ok';
+        persistDeps();
         paint();
         return;
       }
       await options.templateFn?.(type);
       return;
     }
-    // 已有排程 → 走加入缺少
     doAddMissing();
   }
 
@@ -454,11 +595,12 @@ export function createGanttController(mountEl, options = {}) {
         preview.added.map((a) => `- ${a.trade}／${a.name}`).join('\n')
     );
     if (!ok) return;
-    snapshots.push(state.rows, 'before-add-missing');
+    commitHistory('before-add-missing');
     state.rows = preview.merged;
     state.dirty = true;
     state.statusText = `已加入 ${preview.added.length} 項（尚未存檔）`;
     state.statusKind = '';
+    persistDeps();
     paint();
   }
 
@@ -476,7 +618,13 @@ export function createGanttController(mountEl, options = {}) {
       state.statusKind = kind;
       paint();
     },
-    /** 測試用：模擬存檔失敗 */
+    setPredecessorForTest(rowId, predId) {
+      return applySetPredecessorSync(rowId, predId);
+    },
+    getHistorySize: () => snapshots.size(),
+    canUndo: () => snapshots.canUndo(),
+    canRedo: () => snapshots.canRedo(),
+    isDepCascadeEnabled: () => state.depCascadeEnabled,
     async simulateSaveFailure() {
       state.statusText = '儲存中…';
       paint();
@@ -485,6 +633,7 @@ export function createGanttController(mountEl, options = {}) {
       paint();
     },
     destroy() {
+      unbindKeyboard();
       interaction?.destroy();
       mountEl.innerHTML = '';
     },
