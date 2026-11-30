@@ -155,3 +155,76 @@ export function chooseLoadErrorMode(opts) {
   if (opts && opts.hasRenderedFromCache) return 'soft';
   return 'fatal';
 }
+
+/**
+ * 偵測後端 #410 排程唯讀失敗：`scheduleLoadError`／`loadFailed`。
+ * 整體 GET 仍可能 success，但排程不可信（空列≠尚無排程）。
+ * @param {object|null|undefined} payload 專案頁 data 或含 loadFailed 的正規化物件
+ * @returns {{ failed: boolean, message: string }}
+ */
+export function detectScheduleLoadFailure(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return { failed: false, message: '' };
+  }
+  const explicitMsg = String(
+    payload.scheduleLoadError ||
+      payload.message ||
+      (typeof payload.error === 'string' ? payload.error : '') ||
+      ''
+  ).trim();
+  if (payload.loadFailed === true) {
+    return {
+      failed: true,
+      message: explicitMsg || '讀取排程失敗，請稍後再試',
+    };
+  }
+  if (payload.scheduleLoadError) {
+    return {
+      failed: true,
+      message: explicitMsg || '讀取排程失敗，請稍後再試',
+    };
+  }
+  return { failed: false, message: '' };
+}
+
+/**
+ * Hub／WebApp 失敗殼：`{ok:false,code,message}` 或 `{success:false,code,message}`。
+ * @param {object|null|undefined} envelope
+ * @returns {{ code: string, message: string }|null} 非失敗回 null
+ */
+export function interpretHubFailure(envelope) {
+  if (!envelope || typeof envelope !== 'object') return null;
+
+  if (envelope.ok === false) {
+    return {
+      code: String(envelope.code || ''),
+      message: String(envelope.message || '讀取失敗，請稍後再試'),
+    };
+  }
+
+  if (envelope.success === false) {
+    return {
+      code: String(envelope.code || ''),
+      message: String(envelope.message || envelope.error || '讀取失敗，請稍後再試'),
+    };
+  }
+
+  const nested = envelope.data;
+  if (nested && typeof nested === 'object' && nested.ok === false) {
+    return {
+      code: String(nested.code || ''),
+      message: String(nested.message || '讀取失敗，請稍後再試'),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 排程讀失敗時絕不可出現「匯入／套用範本」。
+ * @param {{ loadFailed?: boolean }} opts
+ * @returns {boolean}
+ */
+export function shouldOfferScheduleTemplates(opts = {}) {
+  return !opts.loadFailed;
+}

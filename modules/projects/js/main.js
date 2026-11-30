@@ -24,7 +24,7 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.12.01.9';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.11';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
 import {
   displaySkeletonLoader,
@@ -37,7 +37,7 @@ import {
   _buildLogCard,
   renderCommunicationHistory,
   lazyLoadImages,
-} from './ui.js?v=26.12.01.9';
+} from './ui.js?v=26.12.01.11';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
@@ -47,8 +47,10 @@ import { fingerprintSchedule } from '../gantt-ui/scheduleGuard.js';
 import {
   chooseLoadErrorMode,
   createInFlightMap,
+  detectScheduleLoadFailure,
+  humanizeProjectLoadError,
   isBrowserOffline,
-} from './consoleLoadHelpers.js?v=26.12.01.9';
+} from './consoleLoadHelpers.js?v=26.12.01.11';
 
 /** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
 const projectGetInFlight = createInFlightMap();
@@ -240,15 +242,30 @@ function handleDataResponse(data) {
   // [v303.0 核心修正] 調整資料處理順序，確保 overview 和 schedule 的 dataReady 旗標能被一同觸發。
   // 舊的寫法將 overview 的處理放在函式末尾，可能導致依賴 'projectOverview' 的元件無法即時渲染。
   state.overview = data.overview || {};
-  state.currentScheduleData = data.schedule || [];
   state.currentLogsData = data.dailyLogs || [];
   state.communicationHistory = data.communicationHistory || {};
   // 甘特新版用（卡片版不讀）；讀成功時清掉失敗旗標並記指紋防覆蓋
   state.holidays = Array.isArray(data.holidays) ? data.holidays : [];
-  state.scheduleLoadFailed = false;
-  rememberScheduleBaseline(state.currentScheduleData);
 
-  state.templateTasks = data.templates || [];
+  const scheduleFail = detectScheduleLoadFailure(data);
+  if (scheduleFail.failed) {
+    // 排程讀失敗 ≠ 尚無排程：空列不可當可匯入範本；也不記「成功空白」基準
+    state.scheduleLoadFailed = true;
+    state.scheduleLoadErrorMessage =
+      humanizeProjectLoadError(scheduleFail.message, { offline: isBrowserOffline() }) ||
+      scheduleFail.message;
+    state.currentScheduleData = Array.isArray(data.schedule) ? data.schedule : [];
+    state.templateTasks = [];
+    state.scheduleBaselineFingerprint = '';
+    state.scheduleBaselineCount = 0;
+    logToPage(`⚠️ 排程讀取失敗：${state.scheduleLoadErrorMessage}`, 'error');
+  } else {
+    state.scheduleLoadFailed = false;
+    state.scheduleLoadErrorMessage = '';
+    state.currentScheduleData = data.schedule || [];
+    rememberScheduleBaseline(state.currentScheduleData);
+    state.templateTasks = data.templates || [];
+  }
 
   // 將所有相關的 dataReady 旗標一起設定，確保依賴它們的任務能被正確觸發
   Object.assign(state.dataReady, {
@@ -560,16 +577,49 @@ function hasUnsavedScheduleEdits() {
  */
 function applyFreshProjectData(freshData, opts = {}) {
   const skipSchedule = !!(opts.skipScheduleIfDirty && hasUnsavedScheduleEdits());
+  const scheduleFail = detectScheduleLoadFailure(freshData);
+  const hadScheduleOnScreen =
+    Array.isArray(state.currentScheduleData) && state.currentScheduleData.length > 0;
 
   state.overview = normalizeOverview(freshData.overview);
-  if (!skipSchedule) {
-    state.currentScheduleData = freshData.schedule || [];
-    rememberScheduleBaseline(state.currentScheduleData);
-  }
   state.currentLogsData = freshData.dailyLogs || [];
   state.communicationHistory = freshData.communicationHistory || {};
   state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
+
+  if (scheduleFail.failed) {
+    state.scheduleLoadFailed = true;
+    state.scheduleLoadErrorMessage =
+      humanizeProjectLoadError(scheduleFail.message, { offline: isBrowserOffline() }) ||
+      scheduleFail.message;
+    state.templateTasks = [];
+    // 已有畫面排程時不要用失敗空列覆蓋；避免誤以為可匯入範本
+    if (!skipSchedule && !hadScheduleOnScreen) {
+      state.currentScheduleData = Array.isArray(freshData.schedule) ? freshData.schedule : [];
+      state.scheduleBaselineFingerprint = '';
+      state.scheduleBaselineCount = 0;
+    }
+    displaySoftLoadBanner(
+      { message: state.scheduleLoadErrorMessage || '讀取排程失敗，請稍後再試' },
+      {
+        offline: isBrowserOffline(),
+        onRetry: makeLoadRetryHandler(state.projectId, state.currentUserId),
+      }
+    );
+    displayProjectInfo(state.overview, state.currentScheduleData);
+    if (!skipSchedule && !hadScheduleOnScreen) {
+      ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
+    }
+    logToPage(`⚠️ 排程讀取失敗（保留既有畫面）：${state.scheduleLoadErrorMessage}`, 'error');
+    return { appliedSchedule: false, scheduleLoadFailed: true };
+  }
+
+  if (!skipSchedule) {
+    state.currentScheduleData = freshData.schedule || [];
+    rememberScheduleBaseline(state.currentScheduleData);
+    state.templateTasks = freshData.templates || [];
+  }
   state.scheduleLoadFailed = false;
+  state.scheduleLoadErrorMessage = '';
   clearSoftLoadBanner();
 
   displayProjectInfo(state.overview, skipSchedule ? state.currentScheduleData : (freshData.schedule || []));
@@ -586,7 +636,7 @@ function applyFreshProjectData(freshData, opts = {}) {
   } else {
     logToPage('✅ 專案資料已無縫更新。');
   }
-  return { appliedSchedule: !skipSchedule };
+  return { appliedSchedule: !skipSchedule, scheduleLoadFailed: false };
 }
 
 /**
@@ -1027,8 +1077,8 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
           // --- 情況一：快取有效 ---
           // [v202.0 核心修正] 增加對快取內容的健康檢查。
           // 如果快取中儲存的是一筆錯誤的回應，則將其視為無效快取，並繼續向後端請求。
-          if (data.error) {
-            logToPage('🗑️ 快取中包含錯誤紀錄，將其視為無效並清除。');
+          if (data.error || detectScheduleLoadFailure(data).failed) {
+            logToPage('🗑️ 快取中包含錯誤／排程讀取失敗紀錄，將其視為無效並清除。');
             localStorage.removeItem(CACHE_KEY);
           } else {
             logToPage('⚡️ 偵測到有效快取，立即渲染畫面...');
@@ -1126,15 +1176,36 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
     logToPage(`✅ 操作者已設定: ${state.currentUserName}`);
 
     freshData.ownerId = userId;
-    clearSoftLoadBanner();
-    state.scheduleLoadFailed = false;
+    const scheduleFail = detectScheduleLoadFailure(freshData);
 
     if (!hasRenderedFromCache) {
       // 情況一：沒有快取，這是第一次載入。直接渲染畫面並設定快取。
       logToPage('✅ 首次載入資料，正在渲染畫面並建立快取...');
       handleDataResponse(freshData);
-      localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: Date.now(), data: freshData }));
+      if (scheduleFail.failed) {
+        // 排程失敗不寫「成功空白」進快取；並顯示可重試提示
+        displaySoftLoadBanner(
+          { message: state.scheduleLoadErrorMessage || scheduleFail.message },
+          { offline: isBrowserOffline(), onRetry: makeLoadRetryHandler(projectId, userId) }
+        );
+      } else {
+        clearSoftLoadBanner();
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: Date.now(), data: freshData }));
+      }
+    } else if (scheduleFail.failed) {
+      // 快取畫面還在：排程讀失敗只軟提示，不覆寫成空排程、不寫壞快取
+      state.scheduleLoadFailed = true;
+      state.scheduleLoadErrorMessage =
+        humanizeProjectLoadError(scheduleFail.message, { offline: isBrowserOffline() }) ||
+        scheduleFail.message;
+      state.templateTasks = [];
+      displaySoftLoadBanner(
+        { message: state.scheduleLoadErrorMessage },
+        { offline: isBrowserOffline(), onRetry: makeLoadRetryHandler(projectId, userId) }
+      );
+      logToPage(`⚠️ 背景更新：排程讀取失敗，保留快取畫面。${state.scheduleLoadErrorMessage}`, 'error');
     } else {
+      clearSoftLoadBanner();
       // 情況二：畫面已由快取渲染，在背景比對新舊資料。
       const cachedItem = localStorage.getItem(CACHE_KEY);
       if (cachedItem) {
@@ -1163,6 +1234,10 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
           localStorage.setItem(CACHE_KEY, JSON.stringify({ timestamp: Date.now(), data: freshData }));
 
           showGlobalNotification('偵測到專案資料更新，畫面已自動刷新。', 3000, 'info');
+        } else {
+          // 內容沒變也清失敗旗標（先前背景失敗後這次成功）
+          state.scheduleLoadFailed = false;
+          state.scheduleLoadErrorMessage = '';
         }
       }
     }

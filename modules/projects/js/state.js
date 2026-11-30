@@ -19,6 +19,8 @@ export const state = {
     holidays: [],
     /** 排程讀取是否失敗（與「尚無排程」區分；甘特新版用） */
     scheduleLoadFailed: false,
+    /** 後端 scheduleLoadError／Hub 失敗的白話說明（給橫幅／空狀態） */
+    scheduleLoadErrorMessage: '',
     /** 成功載入當下的排程指紋／筆數（甘特存檔防覆蓋） */
     scheduleBaselineFingerprint: '',
     scheduleBaselineCount: 0,

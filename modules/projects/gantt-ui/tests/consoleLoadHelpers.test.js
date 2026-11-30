@@ -2,11 +2,14 @@ import { describe, it, expect } from 'vitest';
 import {
   chooseLoadErrorMode,
   createInFlightMap,
+  detectScheduleLoadFailure,
   humanizeProjectLoadError,
   humanizeSaveFailure,
+  interpretHubFailure,
   isBrowserOffline,
   normalizeScheduleDateRanges,
   normalizeTaskDateRange,
+  shouldOfferScheduleTemplates,
 } from '../../js/consoleLoadHelpers.js';
 
 describe('consoleLoadHelpers 離線／白話錯誤', () => {
@@ -150,5 +153,61 @@ describe('consoleLoadHelpers 載入模式與去重', () => {
     expect(await second).toBe(2);
     expect(await first).toBe(1);
     expect(runs).toBe(2);
+  });
+});
+
+describe('consoleLoadHelpers 排程／Hub 失敗銜接（#410）', () => {
+  it('偵測 scheduleLoadError 與 loadFailed', () => {
+    expect(detectScheduleLoadFailure(null).failed).toBe(false);
+    expect(detectScheduleLoadFailure({ schedule: [] }).failed).toBe(false);
+
+    const byMsg = detectScheduleLoadFailure({
+      schedule: [],
+      scheduleLoadError: '讀取排程失敗，請稍後再試',
+    });
+    expect(byMsg.failed).toBe(true);
+    expect(byMsg.message).toContain('讀取排程失敗');
+
+    const byFlag = detectScheduleLoadFailure({
+      loadFailed: true,
+      message: '表忙碌',
+    });
+    expect(byFlag.failed).toBe(true);
+    expect(byFlag.message).toContain('表忙碌');
+  });
+
+  it('讀失敗時不提供套用範本', () => {
+    expect(shouldOfferScheduleTemplates({ loadFailed: true })).toBe(false);
+    expect(shouldOfferScheduleTemplates({ loadFailed: false })).toBe(true);
+    expect(shouldOfferScheduleTemplates({})).toBe(true);
+  });
+
+  it('解讀 Hub {ok:false}／{success:false} 與巢狀 data', () => {
+    expect(interpretHubFailure(null)).toBe(null);
+    expect(interpretHubFailure({ ok: true, project: {} })).toBe(null);
+
+    const hub = interpretHubFailure({
+      ok: false,
+      code: 'HUB_PROJECT_ID_REQUIRED',
+      message: '請指定案號',
+    });
+    expect(hub).toEqual({
+      code: 'HUB_PROJECT_ID_REQUIRED',
+      message: '請指定案號',
+    });
+
+    const web = interpretHubFailure({
+      success: false,
+      code: 'HUB_PROJECT_FORBIDDEN',
+      message: '無權限或找不到案場',
+    });
+    expect(web.code).toBe('HUB_PROJECT_FORBIDDEN');
+    expect(web.message).toContain('無權限');
+
+    const nested = interpretHubFailure({
+      success: true,
+      data: { ok: false, code: 'X', message: '巢狀失敗' },
+    });
+    expect(nested).toEqual({ code: 'X', message: '巢狀失敗' });
   });
 });
