@@ -3,6 +3,7 @@
  * 階段 2：FS 前置依賴連動＋多步 Undo/Redo。
  * 階段 3：跨案撞期提示、假日底色名稱、依師傅看全部（只讀）。
  * 階段 4：叫料／進場前提醒（唯讀清單＋複製草稿；不發 LINE、不寫入）。
+ * 階段 5：客人版乾淨進度匯出（列印／存圖／分享）＋手機觸控優化。
  */
 
 import {
@@ -32,6 +33,8 @@ import {
   buildMaterialReminders,
   formatReminderDraft,
   formatReminderListDraft,
+  buildClientProgressExport,
+  clientPayloadForbiddenToken,
 } from '../gantt-engine/src/index.js';
 import { renderGanttView, renderPreviewPanel, scrollMainToToday } from './ganttView.js';
 import { attachGanttInteractions } from './ganttInteraction.js';
@@ -42,6 +45,13 @@ import {
   loadOtherProjectSchedules,
   flattenProjectSchedules,
 } from './crossProjectLoader.js';
+import {
+  prepareClientExport,
+  printClientProgress,
+  renderClientProgressPngBlob,
+  downloadBlob,
+  shareClientProgress,
+} from './clientExportActions.js';
 
 /**
  * @param {HTMLElement} mountEl
@@ -97,6 +107,8 @@ export function createGanttController(mountEl, options = {}) {
     conflictByRowId: new Map(),
     assigneeRows: [],
     assigneeHeaders: new Map(),
+    /** 客人版匯出預覽開合（純前端，不上傳） */
+    clientExportOpen: false,
   };
 
   if (!state.crossProjects.length && (state.demoMode || options.demoMode)) {
@@ -220,7 +232,106 @@ export function createGanttController(mountEl, options = {}) {
         state.viewMode === 'project' && !state.loadFailed
           ? buildMaterialReminders(state.rows, state.holidays)
           : [],
+      clientExportOpen: state.viewMode === 'project' && state.clientExportOpen,
+      clientExport:
+        state.viewMode === 'project' && state.clientExportOpen
+          ? buildClientProgressExport(state.rows, {
+              projectId: state.projectId,
+              projectName: projectLabel(),
+            })
+          : null,
     };
+  }
+
+  function openClientExport() {
+    if (state.viewMode !== 'project' || state.loadFailed) return;
+    const prepared = prepareClientExport(state.rows, {
+      projectId: state.projectId,
+      projectName: projectLabel(),
+    });
+    const leaked = clientPayloadForbiddenToken(prepared.payload);
+    if (leaked) {
+      state.statusText = '客人版產生失敗：仍含內部欄位';
+      state.statusKind = 'error';
+      paint({ restorePreview: true });
+      return;
+    }
+    state.clientExportOpen = true;
+    state.cycleMessage = '';
+    state.statusText = '已開啟客人版進度表（不含師傅／成本／備註）';
+    state.statusKind = 'ok';
+    paint({ restorePreview: true });
+  }
+
+  function closeClientExport() {
+    state.clientExportOpen = false;
+    paint({ restorePreview: true });
+  }
+
+  async function runClientExportPrint() {
+    const { payload } = prepareClientExport(state.rows, {
+      projectId: state.projectId,
+      projectName: projectLabel(),
+    });
+    const res = printClientProgress(payload);
+    state.statusText = res.ok
+      ? '已開啟列印預覽（請自行確認後列印）'
+      : res.reason === 'popup-blocked'
+        ? '瀏覽器擋住預覽視窗，請允許後再試'
+        : '無法開啟列印預覽';
+    state.statusKind = res.ok ? 'ok' : 'error';
+    paint({ restorePreview: true });
+  }
+
+  async function runClientExportImage() {
+    try {
+      const { payload } = prepareClientExport(state.rows, {
+        projectId: state.projectId,
+        projectName: projectLabel(),
+      });
+      const blob = await renderClientProgressPngBlob(payload);
+      const safeId = String(state.projectId || 'progress').replace(/[^\w.-]+/g, '_');
+      downloadBlob(blob, `施工進度-客人版-${safeId}.png`);
+      state.statusText = '已下載進度圖（僅存本機，未上傳）';
+      state.statusKind = 'ok';
+    } catch (_) {
+      state.statusText = '存圖失敗，請改用列印或分享文字';
+      state.statusKind = 'error';
+    }
+    paint({ restorePreview: true });
+  }
+
+  async function runClientExportShare() {
+    const prepared = prepareClientExport(state.rows, {
+      projectId: state.projectId,
+      projectName: projectLabel(),
+    });
+    let file;
+    try {
+      const blob = await renderClientProgressPngBlob(prepared.payload);
+      file = new File([blob], '施工進度-客人版.png', { type: 'image/png' });
+    } catch (_) {
+      file = undefined;
+    }
+    const shared = await shareClientProgress({
+      title: prepared.payload.title,
+      text: prepared.text,
+      file,
+    });
+    if (shared.ok) {
+      state.statusText = '已叫出分享（不會自動發送）';
+      state.statusKind = 'ok';
+    } else if (shared.mode === 'cancelled') {
+      state.statusText = '已取消分享';
+      state.statusKind = '';
+    } else {
+      const ok = await copyTextToClipboard(prepared.text);
+      state.statusText = ok
+        ? '此裝置不支援系統分享，已複製客人版文字到剪貼簿'
+        : '分享失敗，請改用列印或存圖';
+      state.statusKind = ok ? 'ok' : 'error';
+    }
+    paint({ restorePreview: true });
   }
 
   function projectLabel() {
@@ -541,10 +652,31 @@ export function createGanttController(mountEl, options = {}) {
       await copyReminderDraft(value);
       return;
     }
+    if (action === 'client-export-open') {
+      openClientExport();
+      return;
+    }
+    if (action === 'client-export-close') {
+      closeClientExport();
+      return;
+    }
+    if (action === 'client-export-print') {
+      await runClientExportPrint();
+      return;
+    }
+    if (action === 'client-export-image') {
+      await runClientExportImage();
+      return;
+    }
+    if (action === 'client-export-share') {
+      await runClientExportShare();
+      return;
+    }
     if (action === 'view-mode') {
       const next = value === 'assignee' ? 'assignee' : 'project';
       if (next === state.viewMode) return;
       pendingPreview = null;
+      state.clientExportOpen = false;
       state.viewMode = next;
       if (next === 'assignee') {
         await ensureCrossProjectsLoaded();
@@ -952,6 +1084,18 @@ export function createGanttController(mountEl, options = {}) {
     getMaterialRemindersForTest: () => buildMaterialReminders(state.rows, state.holidays),
     async copyReminderDraftForTest(id) {
       await copyReminderDraft(id);
+    },
+    openClientExportForTest() {
+      openClientExport();
+    },
+    getClientExportPayloadForTest() {
+      return buildClientProgressExport(state.rows, {
+        projectId: state.projectId,
+        projectName: projectLabel(),
+      });
+    },
+    async runClientExportShareForTest() {
+      await runClientExportShare();
     },
     async setViewModeForTest(mode) {
       await handleAction('view-mode', mode === 'assignee' ? 'assignee' : 'project');
