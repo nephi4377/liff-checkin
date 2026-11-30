@@ -1125,6 +1125,7 @@ var AccountingApi = (function () {
       if (patch && patch.ai_override_reason != null && String(patch.ai_override_reason).trim()) {
         body.ai_override_reason = String(patch.ai_override_reason).trim();
       }
+      if (patch && patch.force_duplicate) body.force_duplicate = true;
       return post(body, 120000);
     },
     vendorPaymentReject: function (sessionOrToken, paymentRequestId, reason, extra) {
@@ -1235,7 +1236,7 @@ var AccountingApi = (function () {
       });
     },
     paymentRequestSubmit: function (sessionOrToken, payload) {
-      return post({
+      var body = {
         action: 'payment_request_submit',
         auth: resolveAuth(sessionOrToken),
         submit_mode: payload.submit_mode || 'review',
@@ -1255,7 +1256,9 @@ var AccountingApi = (function () {
         photos: payload.photos || [],
         from_line: payload.from_line,
         quick_review_id: payload.quick_review_id || ''
-      }, 180000);
+      };
+      if (payload && payload.force_duplicate) body.force_duplicate = true;
+      return post(body, 180000);
     },
     vendorPaymentUpdate: function (sessionOrToken, paymentRequestId, patch) {
       patch = patch || {};
@@ -2016,7 +2019,7 @@ var AccountingApi = (function () {
         material_id: payload.material_id,
         project_no: payload.project_no,
         photos: payload.photos || []
-      }));
+      }), 120000);
     },
     materialDesignerList: function (sessionOrToken, projectNo) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, { action: 'margin_material_designer_list', project_no: projectNo }));
@@ -2079,7 +2082,8 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || '',
         payment_schedule: payload.payment_schedule,
         case_fields: payload.case_fields || {},
-        customer_line_user_id: payload.customer_line_user_id || ''
+        customer_line_user_id: payload.customer_line_user_id || '',
+        reset_sent: payload.reset_sent || ''
       }));
     },
     /** 線上報價 QUOTE-EDITOR-3 — project-console */

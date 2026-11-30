@@ -548,7 +548,7 @@
         }
       }
       if (!res || !res.success) throw new Error((res && res.message) || '載入失敗');
-      applyStaff(res, usedFixture ? '已載入本機假資料（測案 999；後端未部署時）' : '已更新');
+      applyStaff(res, usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新');
       await loadTradeTabs(usedFixture);
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
@@ -834,6 +834,21 @@
     }
     setBusy(true);
     try {
+      // Batch 2A：送出前先跑檢核；擋下就不打送出
+      var pre = await AccountingApi.quoteEditorPreflight(session, projectNo);
+      var preBox = $('preflightBox');
+      if (preBox && pre) {
+        preBox.hidden = false;
+        preBox.textContent = JSON.stringify({
+          ok_to_send: pre.ok_to_send, blockers: pre.blockers, warnings: pre.warnings,
+          totals: pre.totals, message: pre.message
+        }, null, 2);
+      }
+      if (!pre || !pre.success) throw new Error((pre && pre.message) || '送出前檢查失敗');
+      if (!pre.ok_to_send) {
+        setStatus('尚有需處理項目，無法送出', 'err');
+        return;
+      }
       var res = await AccountingApi.quoteEditorSend(session, projectNo, {
         version_note: ($('versionNote') && $('versionNote').value) || '',
         draft_revision: draftRevision_()
@@ -846,6 +861,7 @@
             ok_to_send: res.ok_to_send, blockers: res.blockers, warnings: res.warnings, message: res.message
           }, null, 2);
         }
+        if (handleConflict_(res)) return;
         throw new Error((res && res.message) || '送出失敗');
       }
       if (typeof QuoteEditorSanitize !== 'undefined' && res.customer_preview) {

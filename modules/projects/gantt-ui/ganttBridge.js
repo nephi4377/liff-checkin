@@ -1,0 +1,123 @@
+/**
+ * 主控台橋接：開關關閉時完全不介入；開啟時在「工程排程」加卡片／甘特切換。
+ */
+
+import {
+  isGanttTestEnabled,
+  getScheduleViewMode,
+  setScheduleViewMode,
+  buildGanttTestUrl,
+} from './ganttFlag.js';
+import { createGanttController } from './ganttController.js';
+import { getDemoOverview, getDemoSchedule, getDemoHolidays, DEMO_PROJECT_ID } from './demoData.js';
+
+let stylesInjected = false;
+let controller = null;
+
+export function ensureGanttStyles() {
+  if (stylesInjected) return;
+  if (typeof document === 'undefined') return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = new URL('./ganttStyles.css', import.meta.url).href;
+  link.dataset.ganttTestCss = '1';
+  document.head.appendChild(link);
+  stylesInjected = true;
+}
+
+/**
+ * 在排程容器上方放切換鈕（僅測試開關開時）。
+ * @param {HTMLElement} scheduleContainer
+ * @param {{ onModeChange: (mode: 'cards'|'gantt') => void }} handlers
+ */
+export function mountViewSwitcher(scheduleContainer, handlers = {}) {
+  if (!isGanttTestEnabled() || !scheduleContainer) return null;
+  ensureGanttStyles();
+
+  let bar = document.getElementById('gantt-test-toolbar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'gantt-test-toolbar';
+    bar.className = 'gantt-test-toolbar';
+    bar.dataset.testid = 'gantt-test-toolbar';
+    scheduleContainer.parentElement?.insertBefore(bar, scheduleContainer);
+  }
+
+  const mode = getScheduleViewMode();
+  const testUrl = buildGanttTestUrl({
+    origin: window.location.origin,
+    projectId: new URLSearchParams(window.location.search).get('id') || '',
+  });
+
+  bar.innerHTML = `
+    <span class="gantt-test-badge">甘特測試中</span>
+    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards">卡片排程</button>
+    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt">甘特圖測試</button>
+    <a href="${testUrl}" style="font-size:0.8rem;margin-left:0.25rem">獨立測試頁</a>
+  `;
+
+  bar.querySelectorAll('[data-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.getAttribute('data-mode');
+      setScheduleViewMode(m);
+      handlers.onModeChange?.(m);
+    });
+  });
+
+  return bar;
+}
+
+export function unmountViewSwitcher() {
+  document.getElementById('gantt-test-toolbar')?.remove();
+  controller?.destroy();
+  controller = null;
+}
+
+/**
+ * 渲染甘特到 #schedule-container（或指定 mount）。
+ */
+export function renderGanttSchedule(mountEl, ctx = {}) {
+  ensureGanttStyles();
+  if (controller) {
+    controller.destroy();
+    controller = null;
+  }
+
+  const demoMode = !!ctx.demoMode || ctx.projectId === DEMO_PROJECT_ID;
+  const schedule = demoMode && (!ctx.schedule || ctx.schedule.length === 0)
+    ? getDemoSchedule()
+    : ctx.schedule || [];
+  const overview = demoMode && !ctx.overview ? getDemoOverview() : ctx.overview || {};
+  const holidays = ctx.holidays || (demoMode ? getDemoHolidays() : []);
+
+  controller = createGanttController(mountEl, {
+    overview,
+    schedule,
+    holidays,
+    projectId: ctx.projectId,
+    loadFailed: !!ctx.loadFailed,
+    demoMode,
+    canEdit: ctx.canEdit !== false,
+    saveFn: ctx.saveFn,
+    reloadFn: ctx.reloadFn,
+    templateFn: ctx.templateFn,
+    templateRows: ctx.templateRows,
+  });
+
+  mountEl.style.display = '';
+  return controller;
+}
+
+export function getActiveGanttController() {
+  return controller;
+}
+
+export {
+  isGanttTestEnabled,
+  getScheduleViewMode,
+  setScheduleViewMode,
+  buildGanttTestUrl,
+  getDemoOverview,
+  getDemoSchedule,
+  DEMO_PROJECT_ID,
+};
