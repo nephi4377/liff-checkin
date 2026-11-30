@@ -1,0 +1,157 @@
+/**
+ * 主控台案場頁：載入／錯誤／日期防呆的純函式（便於單元測）。
+ * 不碰金錢、個資欄位；不呼叫後端。
+ */
+
+/**
+ * @param {Navigator|null|undefined} nav
+ * @returns {boolean}
+ */
+export function isBrowserOffline(nav) {
+  const n = nav == null && typeof navigator !== 'undefined' ? navigator : nav;
+  return !!(n && n.onLine === false);
+}
+
+/**
+ * 白話說明讀取失敗原因。
+ * @param {string|Error|null|undefined} raw
+ * @param {{ offline?: boolean }} [opts]
+ * @returns {string}
+ */
+export function humanizeProjectLoadError(raw, opts = {}) {
+  if (opts.offline) {
+    return '目前離線，無法向伺服器讀取最新資料。請恢復網路後按「再試一次」。';
+  }
+  const t = String(
+    raw && typeof raw === 'object' && raw.message != null ? raw.message : raw || ''
+  );
+  if (/quota has been exceeded|Quota exceeded|quota/i.test(t)) {
+    return '系統暫時忙不過來（配額用盡）。請等約半分鐘再按「再試一次」。若多人同時開案場較容易出現。';
+  }
+  if (/timeout|逾時|AbortError|Failed to fetch|NetworkError|網路/i.test(t)) {
+    return '連線不穩或等太久。請確認網路後再試一次。';
+  }
+  if (/Unauthorized|找不到您的使用者/i.test(t)) {
+    return '找不到您的員工資料。請從 LINE 主控台重新進入，或連絡管理員。';
+  }
+  return t || '發生未知錯誤。';
+}
+
+/**
+ * 白話說明儲存失敗；離線時明示離線。
+ * @param {string|Error|null|undefined} raw
+ * @param {{ offline?: boolean }} [opts]
+ * @returns {string}
+ */
+export function humanizeSaveFailure(raw, opts = {}) {
+  if (opts.offline) {
+    return '目前離線，無法儲存。請連上網路後再按「重試儲存」。';
+  }
+  const t = String(
+    raw && typeof raw === 'object' && raw.message != null ? raw.message : raw || ''
+  );
+  if (/timeout|逾時|AbortError|Failed to fetch|NetworkError|網路/i.test(t)) {
+    return '連線不穩，儲存沒送成。請確認網路後按「重試儲存」。';
+  }
+  if (/quota/i.test(t)) {
+    return '系統暫時忙不過來，儲存沒送成。請稍候再按「重試儲存」。';
+  }
+  return t ? `儲存失敗：${t}` : '儲存失敗，請再試一次。';
+}
+
+/**
+ * 結束日不得早於開始日；若顛倒則把結束日改成與開始日同一天。
+ * 只處理 YYYY-MM-DD（或帶 T 的 ISO 前綴）。
+ * @param {string|null|undefined} startRaw
+ * @param {string|null|undefined} endRaw
+ * @returns {{ start: string, end: string, adjusted: boolean, message: string }}
+ */
+export function normalizeTaskDateRange(startRaw, endRaw) {
+  const start = String(startRaw || '')
+    .split('T')[0]
+    .trim();
+  const end = String(endRaw || '')
+    .split('T')[0]
+    .trim();
+  if (!start || !end) {
+    return { start, end, adjusted: false, message: '' };
+  }
+  if (end < start) {
+    return {
+      start,
+      end: start,
+      adjusted: true,
+      message: '結束日不得早於開始日，已改成與開始日同一天。',
+    };
+  }
+  return { start, end, adjusted: false, message: '' };
+}
+
+/**
+ * 對多筆任務套用日期防呆。
+ * @param {Array<object>} tasks
+ * @param {{ startKey?: string, endKey?: string }} [opts]
+ * @returns {{ tasks: Array<object>, adjustedCount: number }}
+ */
+export function normalizeScheduleDateRanges(tasks, opts = {}) {
+  const startKey = opts.startKey || '預計開始日';
+  const endKey = opts.endKey || '預計完成日';
+  const list = Array.isArray(tasks) ? tasks : [];
+  let adjustedCount = 0;
+  const next = list.map((task) => {
+    if (!task || typeof task !== 'object') return task;
+    const n = normalizeTaskDateRange(task[startKey], task[endKey]);
+    if (!n.adjusted) return task;
+    adjustedCount += 1;
+    return { ...task, [startKey]: n.start, [endKey]: n.end };
+  });
+  return { tasks: next, adjustedCount };
+}
+
+/**
+ * 同 key 進行中的 Promise 共用，避免重複請求。
+ * invalidate(key) 後，舊 Promise 仍可結束但不佔用 slot；下一次 run 必開新請求。
+ * run(key, fn, { bypass: true }) 一律開新請求（寫入後刷新用）。
+ * @returns {{
+ *   run: (key: string, fn: () => Promise<any>, opts?: { bypass?: boolean }) => Promise<any>,
+ *   has: (key: string) => boolean,
+ *   invalidate: (key: string) => void,
+ *   clear: () => void
+ * }}
+ */
+export function createInFlightMap() {
+  const map = new Map();
+  return {
+    run(key, fn, opts) {
+      const k = String(key || '');
+      const bypass = !!(opts && opts.bypass);
+      if (!bypass && map.has(k)) return map.get(k);
+      const p = Promise.resolve()
+        .then(fn)
+        .finally(() => {
+          if (map.get(k) === p) map.delete(k);
+        });
+      map.set(k, p);
+      return p;
+    },
+    has(key) {
+      return map.has(String(key || ''));
+    },
+    invalidate(key) {
+      map.delete(String(key || ''));
+    },
+    clear() {
+      map.clear();
+    },
+  };
+}
+
+/**
+ * 已有快取畫面時，網路失敗應顯示軟提示而非整頁蓋掉。
+ * @param {{ hasRenderedFromCache: boolean, offline?: boolean }} opts
+ * @returns {'soft'|'fatal'}
+ */
+export function chooseLoadErrorMode(opts) {
+  if (opts && opts.hasRenderedFromCache) return 'soft';
+  return 'fatal';
+}

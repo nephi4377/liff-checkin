@@ -11,6 +11,10 @@ import { state } from './state.js'; // 同一層
 // [v406.0 重構] 移除舊的 driveFileId，改為使用新的 extractDriveFileId 函式。
 import { logToPage, extractDriveFileId } from '/shared/js/utils.js'; // [v546.0 修正] 改為絕對路徑以解決本地測試 404 問題
 import { buildAiAnalysisHtml } from './siteReportAiUi.js';
+import {
+    humanizeProjectLoadError,
+    isBrowserOffline,
+} from './consoleLoadHelpers.js';
 
 /**
  * 在等待 API 資料時，於主要內容區塊顯示骨架屏（載入中的動畫效果）。
@@ -40,20 +44,53 @@ export function displaySkeletonLoader() {
 }
 
 /**
+ * 綁定「再試一次」：優先走 onRetry（不整頁重載），否則才 location.reload。
+ * @param {HTMLElement|null} retryBtn
+ * @param {(() => void|Promise<void>)|undefined} onRetry
+ */
+function bindLoadRetryButton_(retryBtn, onRetry) {
+    if (!retryBtn) return;
+    retryBtn.addEventListener('click', function () {
+        retryBtn.disabled = true;
+        retryBtn.textContent = '重試中…';
+        if (typeof onRetry === 'function') {
+            Promise.resolve()
+                .then(onRetry)
+                .catch(function () { /* 呼叫端自行顯示錯誤 */ })
+                .finally(function () {
+                    if (document.body.contains(retryBtn)) {
+                        retryBtn.disabled = false;
+                        retryBtn.textContent = '再試一次';
+                    }
+                });
+            return;
+        }
+        location.reload();
+    });
+}
+
+/**
  * 當發生嚴重錯誤時，清空主內容區塊並顯示一個格式化的錯誤訊息。
- * @param {Error} err - 從 try-catch 捕捉到的錯誤物件。
+ * @param {Error|string|{message?: string}} err
+ * @param {{ onRetry?: () => void|Promise<void>, offline?: boolean }} [opts]
  * @returns {void}
  */
 /** 顯示錯誤訊息 */
-export function displayError(err) {
+export function displayError(err, opts) {
+    const options = opts && typeof opts === 'object' ? opts : {};
     const raw = (err && err.message) ? err.message : (typeof err === 'string' ? err : '發生未知錯誤。');
-    const msg = humanizeProjectLoadError_(raw);
+    const offline = options.offline != null ? !!options.offline : isBrowserOffline();
+    const msg = humanizeProjectLoadError(raw, { offline });
     console.error('PAGE ERROR: ' + raw);
     const statusContainer = document.getElementById('main-content');
+    const title = offline ? '目前離線' : '暫時打不開這個案場';
+    const hint = offline
+        ? '請先確認網路已連上，再按「再試一次」。'
+        : '這不代表案場資料消失了，多半是後端暫時忙不過來。請再試一次。';
     const errorHtml = `<div id="status-message" style="border:1px solid #c62828;background:#ffebee;color:#c62828;padding:1rem;border-radius:8px;margin:1rem;">
-            <strong style="font-size:1.05rem;">暫時打不開這個案場</strong>
+            <strong style="font-size:1.05rem;">${escapeHtmlForError_(title)}</strong>
             <p style="margin:0.75rem 0 0;line-height:1.5;white-space:pre-wrap;">${escapeHtmlForError_(msg)}</p>
-            <p style="margin:0.75rem 0 0;font-size:0.9rem;color:#6d4c41;">這不代表案場資料消失了，多半是後端暫時忙不過來。請再試一次。</p>
+            <p style="margin:0.75rem 0 0;font-size:0.9rem;color:#6d4c41;">${escapeHtmlForError_(hint)}</p>
             <button type="button" id="project-load-retry" style="margin-top:1rem;min-height:44px;padding:0.6rem 1.2rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;font-size:1rem;cursor:pointer;">再試一次</button>
             </div>`;
 
@@ -62,28 +99,43 @@ export function displayError(err) {
     } else {
         document.body.innerHTML = errorHtml;
     }
-    const retryBtn = document.getElementById('project-load-retry');
-    if (retryBtn) {
-        retryBtn.addEventListener('click', function () {
-            retryBtn.disabled = true;
-            retryBtn.textContent = '重試中…';
-            location.reload();
-        });
-    }
+    bindLoadRetryButton_(document.getElementById('project-load-retry'), options.onRetry);
 }
 
-function humanizeProjectLoadError_(raw) {
-    const t = String(raw || '');
-    if (/quota has been exceeded|Quota exceeded|quota/i.test(t)) {
-        return '系統暫時忙不過來（配額用盡）。請等約半分鐘再按「再試一次」。若多人同時開案場較容易出現。';
+/**
+ * 已有快取畫面時：不蓋掉內容，只在上方顯示白話提示＋重試。
+ * @param {Error|string|{message?: string}} err
+ * @param {{ onRetry?: () => void|Promise<void>, offline?: boolean }} [opts]
+ */
+export function displaySoftLoadBanner(err, opts) {
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const raw = (err && err.message) ? err.message : (typeof err === 'string' ? err : '發生未知錯誤。');
+    const offline = options.offline != null ? !!options.offline : isBrowserOffline();
+    const msg = humanizeProjectLoadError(raw, { offline });
+    const host = document.getElementById('main-content') || document.body;
+    let banner = document.getElementById('project-load-soft-banner');
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'project-load-soft-banner';
+        banner.setAttribute('role', 'alert');
+        if (host.firstChild) {
+            host.insertBefore(banner, host.firstChild);
+        } else {
+            host.appendChild(banner);
+        }
     }
-    if (/timeout|逾時|AbortError|Failed to fetch|NetworkError/i.test(t)) {
-        return '連線不穩或等太久。請確認網路後再試一次。';
-    }
-    if (/Unauthorized|找不到您的使用者/i.test(t)) {
-        return '找不到您的員工資料。請從 LINE 主控台重新進入，或連絡管理員。';
-    }
-    return t || '發生未知錯誤。';
+    banner.style.cssText = 'border:1px solid #ef6c00;background:#fff3e0;color:#e65100;padding:0.85rem 1rem;border-radius:8px;margin:0.75rem 1rem;';
+    banner.innerHTML = `<strong style="font-size:1rem;">${offline ? '目前離線' : '最新資料暫時讀不到'}</strong>
+      <p style="margin:0.5rem 0 0;line-height:1.5;">${escapeHtmlForError_(msg)}</p>
+      <p style="margin:0.5rem 0 0;font-size:0.9rem;color:#6d4c41;">畫面上仍是先前載入的內容，可先查看；恢復後請按「再試一次」更新。</p>
+      <button type="button" id="project-load-retry-soft" style="margin-top:0.75rem;min-height:44px;padding:0.55rem 1.1rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;cursor:pointer;">再試一次</button>`;
+    bindLoadRetryButton_(document.getElementById('project-load-retry-soft'), options.onRetry);
+}
+
+/** 移除軟提示橫幅 */
+export function clearSoftLoadBanner() {
+    const banner = document.getElementById('project-load-soft-banner');
+    if (banner) banner.remove();
 }
 
 function escapeHtmlForError_(s) {

@@ -1,0 +1,138 @@
+import { describe, it, expect } from 'vitest';
+import {
+  chooseLoadErrorMode,
+  createInFlightMap,
+  humanizeProjectLoadError,
+  humanizeSaveFailure,
+  isBrowserOffline,
+  normalizeScheduleDateRanges,
+  normalizeTaskDateRange,
+} from '../../js/consoleLoadHelpers.js';
+
+describe('consoleLoadHelpers 離線／白話錯誤', () => {
+  it('isBrowserOffline 只在 onLine===false 時為真', () => {
+    expect(isBrowserOffline({ onLine: false })).toBe(true);
+    expect(isBrowserOffline({ onLine: true })).toBe(false);
+    expect(isBrowserOffline(null)).toBe(false);
+  });
+
+  it('離線時讀取錯誤改寫白話', () => {
+    expect(humanizeProjectLoadError('whatever', { offline: true })).toContain('目前離線');
+  });
+
+  it('配額／網路錯誤有白話', () => {
+    expect(humanizeProjectLoadError('Quota exceeded')).toContain('配額');
+    expect(humanizeProjectLoadError('Failed to fetch')).toContain('連線');
+  });
+
+  it('儲存失敗離線／連線白話', () => {
+    expect(humanizeSaveFailure('', { offline: true })).toContain('目前離線');
+    expect(humanizeSaveFailure('Failed to fetch')).toContain('重試儲存');
+    expect(humanizeSaveFailure('權限不足')).toContain('儲存失敗：權限不足');
+  });
+});
+
+describe('consoleLoadHelpers 日期防呆', () => {
+  it('結束日早於開始日時改成同一天', () => {
+    const r = normalizeTaskDateRange('2026-12-10', '2026-12-01');
+    expect(r.adjusted).toBe(true);
+    expect(r.start).toBe('2026-12-10');
+    expect(r.end).toBe('2026-12-10');
+    expect(r.message).toContain('結束日不得早於開始日');
+  });
+
+  it('正常區間不調整', () => {
+    const r = normalizeTaskDateRange('2026-12-01', '2026-12-10');
+    expect(r.adjusted).toBe(false);
+    expect(r.end).toBe('2026-12-10');
+  });
+
+  it('缺任一日不強制改', () => {
+    expect(normalizeTaskDateRange('2026-12-01', '').adjusted).toBe(false);
+    expect(normalizeTaskDateRange('', '2026-12-01').adjusted).toBe(false);
+  });
+
+  it('批次調整計數正確', () => {
+    const { tasks, adjustedCount } = normalizeScheduleDateRanges([
+      { 預計開始日: '2026-03-10', 預計完成日: '2026-03-01', 工種: '木作' },
+      { 預計開始日: '2026-03-01', 預計完成日: '2026-03-05', 工種: '水電' },
+    ]);
+    expect(adjustedCount).toBe(1);
+    expect(tasks[0]['預計完成日']).toBe('2026-03-10');
+    expect(tasks[1]['預計完成日']).toBe('2026-03-05');
+  });
+});
+
+describe('consoleLoadHelpers 載入模式與去重', () => {
+  it('有快取時選 soft，否則 fatal', () => {
+    expect(chooseLoadErrorMode({ hasRenderedFromCache: true })).toBe('soft');
+    expect(chooseLoadErrorMode({ hasRenderedFromCache: false })).toBe('fatal');
+  });
+
+  it('同 key 共用 in-flight Promise', async () => {
+    const map = createInFlightMap();
+    let runs = 0;
+    const p1 = map.run('a', async () => {
+      runs += 1;
+      await new Promise((r) => setTimeout(r, 20));
+      return 'ok';
+    });
+    const p2 = map.run('a', async () => {
+      runs += 1;
+      return 'other';
+    });
+    expect(p1).toBe(p2);
+    expect(await p1).toBe('ok');
+    expect(runs).toBe(1);
+    expect(map.has('a')).toBe(false);
+
+    const p3 = map.run('a', async () => {
+      runs += 1;
+      return 'again';
+    });
+    expect(await p3).toBe('again');
+    expect(runs).toBe(2);
+  });
+
+  it('bypass 不 join 進行中請求（寫入後刷新）', async () => {
+    const map = createInFlightMap();
+    let runs = 0;
+    const slow = map.run('a', async () => {
+      runs += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return 'stale';
+    });
+    const fresh = map.run(
+      'a',
+      async () => {
+        runs += 1;
+        return 'fresh';
+      },
+      { bypass: true }
+    );
+    expect(fresh).not.toBe(slow);
+    expect(await fresh).toBe('fresh');
+    expect(await slow).toBe('stale');
+    expect(runs).toBe(2);
+  });
+
+  it('invalidate 後下一次 run 必開新請求', async () => {
+    const map = createInFlightMap();
+    let runs = 0;
+    const first = map.run('a', async () => {
+      runs += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return 1;
+    });
+    map.invalidate('a');
+    expect(map.has('a')).toBe(false);
+    const second = map.run('a', async () => {
+      runs += 1;
+      return 2;
+    });
+    expect(second).not.toBe(first);
+    expect(await second).toBe(2);
+    expect(await first).toBe(1);
+    expect(runs).toBe(2);
+  });
+});

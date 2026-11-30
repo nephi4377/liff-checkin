@@ -24,15 +24,69 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.09.22.1';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.9';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
-import { displaySkeletonLoader, displayError, renderLogPage, displayProjectInfo, renderPostCreator, _buildLogCard, renderCommunicationHistory, lazyLoadImages } from './ui.js?v=26.09.22.1';
+import {
+  displaySkeletonLoader,
+  displayError,
+  displaySoftLoadBanner,
+  clearSoftLoadBanner,
+  renderLogPage,
+  displayProjectInfo,
+  renderPostCreator,
+  _buildLogCard,
+  renderCommunicationHistory,
+  lazyLoadImages,
+} from './ui.js?v=26.12.01.9';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
 import { CONFIG } from '/shared/js/config.js'; // [v602.0 重構] 引入統一設定檔
 import { initializeTaskSender, addRecipient } from '/shared/js/taskSender.js'; // [v544.0 修正] 改為絕對路徑
 import { fingerprintSchedule } from '../gantt-ui/scheduleGuard.js';
+import {
+  chooseLoadErrorMode,
+  createInFlightMap,
+  isBrowserOffline,
+} from './consoleLoadHelpers.js?v=26.12.01.9';
+
+/** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
+const projectGetInFlight = createInFlightMap();
+
+function projectGetKey(projectId, userId) {
+  return `${projectId || ''}::${userId || ''}`;
+}
+
+/**
+ * @param {string} projectId
+ * @param {string} userId
+ * @param {{ bypass?: boolean }} [opts] bypass=true：不 join 進行中請求（寫入後刷新）
+ */
+async function fetchProjectOnce(projectId, userId, opts) {
+  const key = projectGetKey(projectId, userId);
+  if (opts && opts.bypass) {
+    projectGetInFlight.invalidate(key);
+  }
+  return projectGetInFlight.run(
+    key,
+    () =>
+      apiRequest({
+        action: 'project',
+        payload: { id: projectId, userId },
+      }),
+    opts && opts.bypass ? { bypass: true } : undefined
+  );
+}
+
+/**
+ * 軟提示「再試一次」：只打網路，不重播 cache／skeleton，保留當前畫面與未存編輯。
+ */
+function makeLoadRetryHandler(projectId, userId) {
+  return async () => {
+    clearSoftLoadBanner();
+    await refreshProjectData(false, { bypassInFlight: true, preserveOnFail: true });
+  };
+}
 
 function rememberScheduleBaseline(schedule) {
   const rows = Array.isArray(schedule) ? schedule : [];
@@ -426,20 +480,40 @@ function setupScrollListener() {
 }
 /**
  * [v130.0 新增] 定期刷新資料的函式
+ * 只打一次 project GET；有變動才套用畫面（不再二次請求）。
  */
-async function refreshData(projectId, userId, API_BASE_URL) {
-  // [v602.0 重構] 改為使用統一的 apiRequest 函式，不再直接使用 fetch。
-  const fetchUrl = `${CONFIG.GAS_WEB_APP_URL}?page=project&id=${encodeURIComponent(projectId)}&userId=${encodeURIComponent(userId)}`;
-  const response = await fetch(fetchUrl); // 維持 fetch，因為此函式在 apiRequest 之外
-  const freshData = await response.json();
+async function refreshData(projectId, userId) {
+  try {
+    if (isBrowserOffline()) {
+      logToPage('⏸️ 背景自動更新略過：目前離線。');
+      return;
+    }
+    const result = await fetchProjectOnce(projectId, userId);
+    if (!result.success || !result.data) {
+      logToPage(`❌ 背景自動更新失敗: ${result.message || result.error || '未知錯誤'}`, 'error');
+      return;
+    }
+    const freshData = result.data;
+    const oldDataSignature = JSON.stringify({
+      overview: state.overview,
+      schedule: state.currentScheduleData,
+      dailyLogs: state.currentLogsData,
+      communicationHistory: state.communicationHistory,
+    });
+    const newDataSignature = JSON.stringify({
+      overview: freshData.overview,
+      schedule: freshData.schedule,
+      dailyLogs: freshData.dailyLogs,
+      communicationHistory: freshData.communicationHistory,
+    });
 
-  const oldDataSignature = JSON.stringify({ overview: state.overview, schedule: state.currentScheduleData, dailyLogs: state.currentLogsData, communicationHistory: state.communicationHistory });
-  const newDataSignature = JSON.stringify({ overview: freshData.overview, schedule: freshData.schedule, dailyLogs: freshData.dailyLogs, communicationHistory: freshData.communicationHistory });
-
-  if (oldDataSignature !== newDataSignature) {
-    await refreshProjectData(true); // 呼叫新的刷新函式，並顯示通知
-  } else {
-    logToPage('✅ 背景自動更新：資料無變動。');
+    if (oldDataSignature !== newDataSignature) {
+      applyFreshProjectData(freshData, { showNotification: true });
+    } else {
+      logToPage('✅ 背景自動更新：資料無變動。');
+    }
+  } catch (err) {
+    logToPage(`❌ 背景自動更新例外: ${err.message}`, 'error');
   }
 }
 
@@ -472,47 +546,89 @@ async function refreshCommunicationHistory(projectId, userId, API_BASE_URL) {
   }
 }
 
+/** 排程「儲存」鈕可見＝畫面上可能有未存編輯 */
+function hasUnsavedScheduleEdits() {
+  const btn = document.getElementById('save-schedule-btn');
+  return !!(btn && !btn.classList.contains('hidden'));
+}
+
+/**
+ * 將已取得的專案 payload 套到 state／畫面（不再額外請求）。
+ * @param {object} freshData
+ * @param {{ showNotification?: boolean, skipScheduleIfDirty?: boolean }} [opts]
+ * @returns {{ appliedSchedule: boolean }}
+ */
+function applyFreshProjectData(freshData, opts = {}) {
+  const skipSchedule = !!(opts.skipScheduleIfDirty && hasUnsavedScheduleEdits());
+
+  state.overview = normalizeOverview(freshData.overview);
+  if (!skipSchedule) {
+    state.currentScheduleData = freshData.schedule || [];
+    rememberScheduleBaseline(state.currentScheduleData);
+  }
+  state.currentLogsData = freshData.dailyLogs || [];
+  state.communicationHistory = freshData.communicationHistory || {};
+  state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
+  state.scheduleLoadFailed = false;
+  clearSoftLoadBanner();
+
+  displayProjectInfo(state.overview, skipSchedule ? state.currentScheduleData : (freshData.schedule || []));
+  if (!skipSchedule) {
+    ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
+  }
+
+  if (skipSchedule) {
+    showGlobalNotification('已連上伺服器；你有未存的排程修改，畫面先保留，請存檔或自行重整。', 6000, 'info');
+    logToPage('⚠️ 網路資料已到，但保留未存排程編輯，未覆寫畫面。');
+  } else if (opts.showNotification) {
+    showGlobalNotification('偵測到專案資料更新，畫面已自動刷新。', 3000, 'info');
+    logToPage('✅ 專案資料已無縫更新。');
+  } else {
+    logToPage('✅ 專案資料已無縫更新。');
+  }
+  return { appliedSchedule: !skipSchedule };
+}
+
 /**
  * [v292.0 新增] 輕量級的資料刷新與局部渲染函式。
+ * 預設 bypass in-flight：存檔後刷新不會吃到存檔前那次 GET。
  * @param {boolean} [showNotification=false] - 是否在刷新後顯示通知。
+ * @param {{ bypassInFlight?: boolean, preserveOnFail?: boolean, protectUnsaved?: boolean }} [opts]
  */
-async function refreshProjectData(showNotification = false) {
+async function refreshProjectData(showNotification = false, opts = {}) {
+  const bypassInFlight = opts.bypassInFlight !== false; // 預設 true
+  const preserveOnFail = opts.preserveOnFail !== false; // 預設 true：失敗不重繪、不毀編輯
+  const protectUnsaved = opts.protectUnsaved !== false;
   try {
     logToPage('🔄 輕量更新：正在請求最新的專案資料...');
-    const result = await apiRequest({ // [v317.0 API化] 改為使用統一請求函式
-      action: 'project',
-      payload: { id: state.projectId, userId: state.currentUserId }
+    const result = await fetchProjectOnce(state.projectId, state.currentUserId, {
+      bypass: bypassInFlight,
     });
 
-    if (!result.success) throw new Error(result.error);
+    if (!result.success) throw new Error(result.error || result.message || '讀取失敗');
     const freshData = result.data;
+    if (!freshData) throw new Error('後端未回傳專案資料');
 
-    // 更新 state
-    state.overview = normalizeOverview(freshData.overview);
-    state.currentScheduleData = freshData.schedule || [];
-    state.currentLogsData = freshData.dailyLogs || [];
-    state.communicationHistory = freshData.communicationHistory || {};
-    state.holidays = Array.isArray(freshData.holidays) ? freshData.holidays : state.holidays || [];
-    state.scheduleLoadFailed = false;
-    rememberScheduleBaseline(state.currentScheduleData);
-
-    // [v304.0 核心修正] 移除對已不存在的 runWhenReady 函式的呼叫。
-    // 在資料刷新後，直接呼叫渲染函式來更新畫面。
-    displayProjectInfo(state.overview, state.currentScheduleData);
-    ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
-
-    if (showNotification) {
-      showGlobalNotification('偵測到專案資料更新，畫面已自動刷新。', 3000, 'info');
-    }
-    logToPage('✅ 專案資料已無縫更新。');
+    applyFreshProjectData(freshData, {
+      showNotification,
+      skipScheduleIfDirty: protectUnsaved,
+    });
   } catch (err) {
     // 甘特測試：讀取失敗 ≠ 尚無排程；鎖存檔／套範本（保留畫面上既有內容）
     state.scheduleLoadFailed = true;
     logToPage(`❌ 輕量更新失敗: ${err.message}`, 'error');
-    try {
-      ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
-    } catch (_) {
-      /* ignore */
+    const offline = isBrowserOffline();
+    displaySoftLoadBanner(err, {
+      offline,
+      onRetry: makeLoadRetryHandler(state.projectId, state.currentUserId),
+    });
+    // preserveOnFail：不重跑 renderSchedulePage，避免清掉 DOM 上未存編輯
+    if (!preserveOnFail) {
+      try {
+        ScheduleActions.renderSchedulePage(state.overview, state.currentScheduleData);
+      } catch (_) {
+        /* ignore */
+      }
     }
   }
 }
@@ -944,13 +1060,36 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
     displaySkeletonLoader(); // 顯示載入動畫
   }
 
+  const reportLoadFailure = (failMsg) => {
+    state.scheduleLoadFailed = true;
+    const offline = isBrowserOffline();
+    const mode = chooseLoadErrorMode({ hasRenderedFromCache, offline });
+    if (mode === 'soft') {
+      // 快取畫面還在：重試只重拉資料，不整頁重載
+      displaySoftLoadBanner(
+        { message: failMsg },
+        { offline, onRetry: makeLoadRetryHandler(projectId, userId) }
+      );
+    } else {
+      // 主內容已被錯誤畫面取代，容器已不在 → 只能整頁重載
+      displayError({ message: failMsg }, { offline });
+    }
+  };
+
   // [v249.0 重構] 移除 includeEmployees 參數，因為員工資料已由前端獨立獲取
   try {
+    if (isBrowserOffline() && !hasRenderedFromCache) {
+      reportLoadFailure('目前離線');
+      return;
+    }
+    if (isBrowserOffline() && hasRenderedFromCache) {
+      reportLoadFailure('目前離線');
+      logToPage('⏸️ 已顯示快取畫面；離線中略過網路更新。');
+      return;
+    }
+
     logToPage('🔄 正在從後端請求專案資料...');
-    const result = await apiRequest({ // [v317.0 API化] 改為使用統一請求函式
-      action: 'project',
-      payload: { id: projectId, userId: userId }
-    });
+    let result = await fetchProjectOnce(projectId, userId);
 
     // [v201.0 核心修正] 在處理任何資料前，先檢查後端是否回傳錯誤。
     if (!result.success) {
@@ -961,20 +1100,15 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
         window.__projectQuotaRetried = true;
         logToPage('⏳ 配額忙碌，2 秒後自動再試…');
         await new Promise(function (r) { setTimeout(r, 2000); });
-        const retry = await apiRequest({
-          action: 'project',
-          payload: { id: projectId, userId: userId }
-        });
+        const retry = await fetchProjectOnce(projectId, userId);
         if (retry.success && retry.data) {
           result = retry;
         } else {
-          state.scheduleLoadFailed = true;
-          displayError({ message: (retry && (retry.message || retry.error)) || failMsg });
+          reportLoadFailure((retry && (retry.message || retry.error)) || failMsg);
           return;
         }
       } else {
-        state.scheduleLoadFailed = true;
-        displayError({ message: failMsg });
+        reportLoadFailure(failMsg);
         return;
       }
     }
@@ -985,14 +1119,15 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
     if (!freshData) {
       const errorMsg = `後端未回傳有效的專案資料 (ID: ${projectId})，可能該專案不存在或已被刪除。`;
       logToPage(`❌ ${errorMsg}`, 'error');
-      state.scheduleLoadFailed = true;
-      displayError({ message: errorMsg });
+      reportLoadFailure(errorMsg);
       return;
     }
     state.currentUserName = freshData.userName || `使用者 (${userId.slice(-6)})`;
     logToPage(`✅ 操作者已設定: ${state.currentUserName}`);
 
     freshData.ownerId = userId;
+    clearSoftLoadBanner();
+    state.scheduleLoadFailed = false;
 
     if (!hasRenderedFromCache) {
       // 情況一：沒有快取，這是第一次載入。直接渲染畫面並設定快取。
@@ -1034,7 +1169,7 @@ async function loadDataAndRender(projectId, userId, pageLoadId) {
 
   } catch (err) {
     logToPage(`❌ 應用程式初始化失敗: ${err.message}`, 'error');
-    displayError(err);
+    reportLoadFailure(err.message || String(err));
   }
 }
 
