@@ -1,7 +1,29 @@
 {
   "rules": {
     "quotations": {
+      ".read": "auth != null",
       "$projectNo": {
+        ".write": "auth != null"
+      }
+    },
+    "notifications": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": true
+      }
+    },
+    "quickRenovationQuote": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "settings": {
+      "icloud_config": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "userStatus": {
+      "$uid": {
         ".read": "auth != null",
         ".write": "auth != null"
       }
