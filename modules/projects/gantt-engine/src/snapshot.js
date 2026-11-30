@@ -1,42 +1,95 @@
 /**
- * 存檔前上一版快照（記憶體內），可回復。不寫暫存檔。
+ * 多步 Undo／Redo（記憶體內）。預設至少 20 步；切換案件或重新載入時 clear。
  */
 
 import { cloneRows } from './scheduleModel.js';
 
 /**
- * @returns {{ push: Function, undo: Function, canUndo: Function, clear: Function, size: Function }}
+ * @param {number} [max]
+ * @returns {{
+ *   push: Function,
+ *   undo: Function,
+ *   redo: Function,
+ *   canUndo: Function,
+ *   canRedo: Function,
+ *   clear: Function,
+ *   size: Function,
+ *   redoSize: Function,
+ * }}
  */
 export function createSnapshotStack(max = 20) {
-  /** @type {import('./scheduleModel.js').GanttRow[][]} */
-  const stack = [];
+  const limit = Math.max(1, Number(max) || 20);
+  /** @type {{ at: number, label: string, rows: import('./scheduleModel.js').GanttRow[] }[]} */
+  const undoStack = [];
+  /** @type {{ at: number, label: string, rows: import('./scheduleModel.js').GanttRow[] }[]} */
+  const redoStack = [];
+
+  function push(rows, label = '') {
+    undoStack.push({
+      at: Date.now(),
+      label: String(label || ''),
+      rows: cloneRows(rows),
+    });
+    while (undoStack.length > limit) undoStack.shift();
+    // 新操作後不能再往前重做
+    redoStack.length = 0;
+  }
+
+  /** @returns {import('./scheduleModel.js').GanttRow[]|null} */
+  function undo(currentRows) {
+    const item = undoStack.pop();
+    if (!item) return null;
+    if (currentRows) {
+      redoStack.push({
+        at: Date.now(),
+        label: item.label,
+        rows: cloneRows(currentRows),
+      });
+      while (redoStack.length > limit) redoStack.shift();
+    }
+    return cloneRows(item.rows);
+  }
+
+  /** @returns {import('./scheduleModel.js').GanttRow[]|null} */
+  function redo(currentRows) {
+    const item = redoStack.pop();
+    if (!item) return null;
+    if (currentRows) {
+      undoStack.push({
+        at: Date.now(),
+        label: item.label,
+        rows: cloneRows(currentRows),
+      });
+      while (undoStack.length > limit) undoStack.shift();
+    }
+    return cloneRows(item.rows);
+  }
 
   return {
-    /** 存檔／套範本前呼叫 */
-    push(rows, label = '') {
-      stack.push({
-        at: Date.now(),
-        label: String(label || ''),
-        rows: cloneRows(rows),
-      });
-      while (stack.length > max) stack.shift();
-    },
-    /** @returns {import('./scheduleModel.js').GanttRow[]|null} */
-    undo() {
-      const item = stack.pop();
-      return item ? cloneRows(item.rows) : null;
-    },
+    push,
+    undo,
+    redo,
     canUndo() {
-      return stack.length > 0;
+      return undoStack.length > 0;
+    },
+    canRedo() {
+      return redoStack.length > 0;
     },
     peek() {
-      return stack.length ? stack[stack.length - 1] : null;
+      return undoStack.length ? undoStack[undoStack.length - 1] : null;
     },
     clear() {
-      stack.length = 0;
+      undoStack.length = 0;
+      redoStack.length = 0;
     },
     size() {
-      return stack.length;
+      return undoStack.length;
+    },
+    redoSize() {
+      return redoStack.length;
     },
   };
 }
+
+/** 別名：語意更清楚 */
+export const createHistoryStack = createSnapshotStack;

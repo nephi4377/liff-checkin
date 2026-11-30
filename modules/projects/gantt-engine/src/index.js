@@ -9,6 +9,7 @@ export * from './workdays.js';
 export * from './scheduleModel.js';
 export * from './dragOps.js';
 export * from './cascade.js';
+export * from './dependency.js';
 export * from './timeline.js';
 export * from './snapshot.js';
 export * from './templateMerge.js';
@@ -22,6 +23,11 @@ export const BACKEND_MISSING_FIELDS = [
   {
     field: '實際結束日 / actualEnd',
     reason: '同上',
+  },
+  {
+    field: '前置任務 / predecessorIds（Finish-to-Start）',
+    reason:
+      '專案進度表固定 10 欄無依賴欄；階段 2 以案號隔離本機相容層保存，updateSchedule 不寫入依賴以免破壞既有列',
   },
   {
     field: '版本鎖（optimistic lock / updatedAt）',

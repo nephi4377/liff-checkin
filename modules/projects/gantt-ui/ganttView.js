@@ -22,6 +22,7 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   holidays: Set<string>,
  *   zoom: 'day'|'week'|'month',
  *   cascadeMode?: string,
+ *   depCascadeEnabled?: boolean,
  *   statusText?: string,
  *   statusKind?: 'ok'|'error'|'',
  *   loadFailed?: boolean,
@@ -29,6 +30,8 @@ const STATUS_CYCLE = ['未完成', '施工中', '已完成'];
  *   canSave?: boolean,
  *   canTemplate?: boolean,
  *   canUndo?: boolean,
+ *   canRedo?: boolean,
+ *   dependencyEdges?: { fromId: string, toId: string }[],
  *   projectEndWarning?: string|null,
  * }} model
  * @param {object} handlers
@@ -62,7 +65,8 @@ export function renderGanttView(root, model, handlers = {}) {
   const dates = eachDateInclusive(model.range.start, model.range.end);
   const today = todayStr();
   const todayIdx = dates.indexOf(today);
-  const cascadeMode = model.cascadeMode || 'none';
+  const depOn = model.depCascadeEnabled !== false && (model.cascadeMode || 'cascade') !== 'none';
+  const cascadeMode = depOn ? 'cascade' : 'none';
 
   let monthsHtml = '';
   let daysHtml = '';
@@ -104,6 +108,15 @@ export function renderGanttView(root, model, handlers = {}) {
       const status = row.status || '未完成';
       const badgeClass = statusBadgeClass(status);
       const dateRange = formatShortRange(row.plannedStart, row.plannedEnd);
+      const predId = Array.isArray(row.predecessorIds) && row.predecessorIds[0] ? row.predecessorIds[0] : '';
+      const predOptions = model.rows
+        .filter((r) => r.id !== row.id)
+        .map((r) => {
+          const label = r.trade || r.name || r.id;
+          const sel = r.id === predId ? 'selected' : '';
+          return `<option value="${escapeHtml(r.id)}" ${sel}>${escapeHtml(label)}</option>`;
+        })
+        .join('');
       return `
       <div class="gantt-side-row" data-row-id="${row.id}" data-status="${escapeHtml(status)}">
         <div class="gantt-side-primary">
@@ -113,6 +126,12 @@ export function renderGanttView(root, model, handlers = {}) {
             <span class="gantt-date-range" data-testid="gantt-date-range" title="預排 ${escapeHtml(row.plannedStart || '')}～${escapeHtml(row.plannedEnd || '')}">${escapeHtml(dateRange)}</span>
             <button type="button" class="gantt-status-badge ${badgeClass}" data-status-badge data-gantt-status-cycle data-testid="gantt-status-badge" title="點一下切換狀態" aria-label="狀態：${escapeHtml(status)}，點一下切換">${escapeHtml(status)}</button>
           </div>
+          <label class="gantt-pred-label">前置
+            <select class="gantt-pred-select" data-testid="gantt-pred-select" data-gantt-pred-for="${escapeHtml(row.id)}" aria-label="前置任務">
+              <option value="">（無）</option>
+              ${predOptions}
+            </select>
+          </label>
         </div>
       </div>`;
     })
@@ -193,7 +212,8 @@ export function renderGanttView(root, model, handlers = {}) {
     : '';
 
   const freePressed = cascadeMode === 'none' ? 'true' : 'false';
-  const cascadePressed = cascadeMode === 'cascade' || cascadeMode === 'same-trade' ? 'true' : 'false';
+  const cascadePressed = cascadeMode !== 'none' ? 'true' : 'false';
+  const depSvg = buildDependencySvg(model.rows, model.dependencyEdges || [], dateIndex, dayW);
 
   root.innerHTML = `
     <div class="gantt-root" data-testid="gantt-root">
@@ -204,14 +224,19 @@ export function renderGanttView(root, model, handlers = {}) {
           <button type="button" data-gantt-action="zoom-month">月</button>
           <button type="button" data-gantt-action="scroll-today">今天</button>
         </div>
-        <div class="gantt-mode-toggle" role="group" aria-label="拖曳模式" data-testid="gantt-cascade-toggle">
-          <button type="button" class="gantt-mode-seg ${cascadeMode === 'none' ? 'is-active' : ''}"
-                  data-gantt-action="cascade-mode" data-value="none" aria-pressed="${freePressed}">自由拖曳（可重疊）</button>
+        <div class="gantt-mode-toggle" role="group" aria-label="連動後續任務" data-testid="gantt-cascade-toggle">
           <button type="button" class="gantt-mode-seg ${cascadeMode !== 'none' ? 'is-active' : ''}"
-                  data-gantt-action="cascade-mode" data-value="cascade" aria-pressed="${cascadePressed}">連動後續</button>
+                  data-gantt-action="cascade-mode" data-value="cascade" data-testid="gantt-dep-cascade-on"
+                  aria-pressed="${cascadePressed}">連動後續任務</button>
+          <button type="button" class="gantt-mode-seg ${cascadeMode === 'none' ? 'is-active' : ''}"
+                  data-gantt-action="cascade-mode" data-value="none" data-testid="gantt-dep-cascade-off"
+                  aria-pressed="${freePressed}">不連動</button>
+        </div>
+        <div class="gantt-toolbar-group" role="group" aria-label="復原重做">
+          <button type="button" data-gantt-action="undo" data-testid="gantt-undo" ${model.canUndo ? '' : 'disabled'} title="Ctrl/Cmd+Z">復原</button>
+          <button type="button" data-gantt-action="redo" data-testid="gantt-redo" ${model.canRedo ? '' : 'disabled'} title="Ctrl/Cmd+Shift+Z 或 Ctrl+Y">重做</button>
         </div>
         <button type="button" data-gantt-action="add-missing" ${model.canTemplate ? '' : 'disabled'}>加入缺少的工種</button>
-        <button type="button" data-gantt-action="undo" ${model.canUndo ? '' : 'disabled'}>回復上一版</button>
         <button type="button" data-gantt-action="save" data-testid="gantt-save" ${model.canSave ? '' : 'disabled'}>儲存</button>
         ${warn}
         <span class="gantt-status-msg ${model.statusKind === 'error' ? 'is-error' : ''} ${model.statusKind === 'ok' ? 'is-ok' : ''}" data-testid="gantt-status">${escapeHtml(model.statusText || '')}</span>
@@ -219,7 +244,7 @@ export function renderGanttView(root, model, handlers = {}) {
       <div class="gantt-body">
         <div class="gantt-sidebar">
           <div class="gantt-sidebar-head">
-            <span>工種／日期</span>
+            <span>工種／日期／前置</span>
           </div>
           <div class="gantt-sidebar-pad" aria-hidden="true"></div>
           ${sideRows}
@@ -238,6 +263,7 @@ export function renderGanttView(root, model, handlers = {}) {
             <div class="gantt-rows" style="width:${totalW}px;position:relative">
               ${barRows}
               ${todayLine}
+              ${depSvg}
             </div>
           </div>
         </div>
@@ -247,10 +273,15 @@ export function renderGanttView(root, model, handlers = {}) {
 
   bindRootActions(root, handlers);
   bindStatusCycle(root, handlers);
+  bindPredecessorSelects(root, handlers);
   bindHorizontalScroll(root);
   bindVerticalScrollSync(root);
   bindRowAlignmentSync(root);
   scheduleVerticalAlignmentSync(root);
+  // 列高對齊後再重算依賴連線 Y
+  requestAnimationFrame(() => {
+    redrawDependencyLinks(root, model.dependencyEdges || []);
+  });
 
   if (handlers.onAfterRender) handlers.onAfterRender(root);
 }
@@ -270,24 +301,10 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
   const freeMode = (opts.cascadeMode || 'none') === 'none';
   const changes = (preview.changes || [])
     .map((c) => {
-      const label = c.kind === 'dragged' ? '本次拖拉' : '連動';
+      const label = c.kind === 'dragged' ? '本次拖拉' : '連動後續';
       return `<li>${label}：${formatShortRange(c.before.plannedStart, c.before.plannedEnd)} → <strong>${formatShortRange(c.after.plannedStart, c.after.plannedEnd)}</strong></li>`;
     })
     .join('');
-  const overlaps =
-    freeMode
-      ? ''
-      : (preview.overlapCandidates || [])
-          .map(
-            (o) => `
-      <li class="overlap-item">
-        <label>
-          <input type="checkbox" data-overlap-id="${o.id}" ${o.selected ? 'checked' : ''}/>
-          與本條重疊、預設未連動：${escapeHtml(o.trade || o.name)}（${formatShortRange(o.before.plannedStart, o.before.plannedEnd)}）
-        </label>
-      </li>`
-          )
-          .join('');
 
   host.innerHTML = `
     <div class="gantt-preview-panel" data-testid="gantt-preview">
@@ -299,8 +316,7 @@ export function renderPreviewPanel(host, preview, handlers = {}, opts = {}) {
         </div>
       </div>
       <ul>${changes || '<li>（無變更）</li>'}</ul>
-      ${overlaps ? `<p>重疊項（可勾選一起動）：</p><ul>${overlaps}</ul>` : ''}
-      ${freeMode ? '<p class="gantt-preview-hint">自由拖曳：允許工種重疊，只改這一條。</p>' : ''}
+      ${freeMode ? '<p class="gantt-preview-hint">不連動：只改這一條；有設前置連線仍會顯示，但不會自動順延。</p>' : '<p class="gantt-preview-hint">連動後續任務：有設前置的後續會一併順延（算一步復原）。</p>'}
       <div class="gantt-preview-actions">
         <button type="button" data-gantt-action="preview-apply">套用</button>
         <button type="button" data-gantt-action="preview-cancel">取消</button>
@@ -336,6 +352,85 @@ function bindStatusCycle(root, handlers) {
       handlers.onFieldChange?.(id, 'status', next);
     });
   });
+}
+
+function bindPredecessorSelects(root, handlers) {
+  root.querySelectorAll('[data-gantt-pred-for]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const rowId = sel.getAttribute('data-gantt-pred-for');
+      if (!rowId) return;
+      handlers.onFieldChange?.(rowId, 'predecessorId', sel.value || '');
+    });
+  });
+}
+
+/**
+ * 初繪：用日期索引估 X；Y 先用列序，之後 redrawDependencyLinks 校正。
+ */
+function buildDependencySvg(rows, edges, dateIndex, dayW) {
+  if (!edges?.length) {
+    return `<svg class="gantt-dep-svg" data-testid="gantt-dep-svg" aria-hidden="true"></svg>`;
+  }
+  const rowIndex = new Map(rows.map((r, i) => [r.id, i]));
+  const ROW_H = 56; // 初估；對齊後會重算
+  const paths = edges
+    .map((e) => {
+      const from = rows.find((r) => r.id === e.fromId);
+      const to = rows.find((r) => r.id === e.toId);
+      if (!from?.plannedEnd || !to?.plannedStart) return '';
+      if (!dateIndex.has(from.plannedEnd) || !dateIndex.has(to.plannedStart)) return '';
+      const x1 = dateIndex.get(from.plannedEnd) * dayW + dayW;
+      const x2 = dateIndex.get(to.plannedStart) * dayW;
+      const y1 = (rowIndex.get(e.fromId) ?? 0) * ROW_H + ROW_H / 2;
+      const y2 = (rowIndex.get(e.toId) ?? 0) * ROW_H + ROW_H / 2;
+      const mid = (x1 + x2) / 2;
+      const d = `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
+      return `<path class="gantt-dep-path" data-from="${escapeHtml(e.fromId)}" data-to="${escapeHtml(e.toId)}" d="${d}" marker-end="url(#gantt-dep-arrow)" />`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  return `
+    <svg class="gantt-dep-svg" data-testid="gantt-dep-svg" aria-hidden="true">
+      <defs>
+        <marker id="gantt-dep-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#0f766e"></path>
+        </marker>
+      </defs>
+      ${paths}
+    </svg>`;
+}
+
+function redrawDependencyLinks(root, edges) {
+  const svg = root.querySelector('.gantt-dep-svg');
+  const rowsEl = root.querySelector('.gantt-rows');
+  if (!svg || !rowsEl || !edges?.length) return;
+  const rowEls = [...rowsEl.querySelectorAll('.gantt-row')];
+  const rowsBox = rowsEl.getBoundingClientRect();
+  const esc =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape
+      : (s) => String(s).replace(/["\\]/g, '\\$&');
+  edges.forEach((e) => {
+    const path = svg.querySelector(`path[data-from="${esc(e.fromId)}"][data-to="${esc(e.toId)}"]`);
+    const fromBar = rowsEl.querySelector(`.gantt-bar-planned[data-row-id="${esc(e.fromId)}"]`);
+    const toBar = rowsEl.querySelector(`.gantt-bar-planned[data-row-id="${esc(e.toId)}"]`);
+    const fromRow = rowEls.find((r) => r.getAttribute('data-row-id') === e.fromId);
+    const toRow = rowEls.find((r) => r.getAttribute('data-row-id') === e.toId);
+    if (!path || !fromBar || !toBar || !fromRow || !toRow) return;
+    const fb = fromBar.getBoundingClientRect();
+    const tb = toBar.getBoundingClientRect();
+    const fr = fromRow.getBoundingClientRect();
+    const tr = toRow.getBoundingClientRect();
+    const x1 = fb.right - rowsBox.left;
+    const x2 = tb.left - rowsBox.left;
+    const y1 = fr.top + fr.height / 2 - rowsBox.top + rowsEl.scrollTop;
+    const y2 = tr.top + tr.height / 2 - rowsBox.top + rowsEl.scrollTop;
+    const mid = (x1 + x2) / 2;
+    path.setAttribute('d', `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
+  });
+  svg.setAttribute('width', String(rowsEl.scrollWidth || rowsEl.clientWidth));
+  svg.setAttribute('height', String(rowsEl.scrollHeight || rowsEl.clientHeight));
 }
 
 /**

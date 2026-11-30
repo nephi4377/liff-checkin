@@ -63,10 +63,10 @@ test.describe('套範本保護與手機長按', () => {
     });
     await page.getByRole('button', { name: '加入缺少的工種' }).click();
     await expect(page.locator('.gantt-side-row')).toHaveCount(before + 1);
-    // 木作主體日期應仍為示範簡寫 11/23–12/12
+    // 木作主體日期應仍為示範簡寫 11/23–12/12（用 .trade-name，避免前置下拉 option 誤匹配）
     const woodDates = page
       .locator('.gantt-side-row')
-      .filter({ hasText: '木作工程' })
+      .filter({ has: page.locator('.trade-name', { hasText: /^木作工程$/ }) })
       .getByTestId('gantt-date-range');
     await expect(woodDates.first()).toHaveText('11/23–12/12');
   });
@@ -550,13 +550,13 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await context.close();
   });
 
-  test('自由拖曳可重疊：拖丈量到木作區間可套用且無錯誤', async ({ page }) => {
+  test('不連動可重疊：拖丈量到木作區間可套用且無錯誤', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
 
-    // 預設應為自由拖曳
-    const freeBtn = page.getByRole('button', { name: '自由拖曳（可重疊）' });
-    await expect(freeBtn).toHaveClass(/is-active/);
+    // 階段 2：連動預設開 → 先切「不連動」再測重疊拖曳
+    await page.getByTestId('gantt-dep-cascade-off').click();
+    await expect(page.getByTestId('gantt-dep-cascade-off')).toHaveClass(/is-active/);
 
     // 丈量列（第 2 條 bar，index 1）往左拖到木作區間附近
     const bar = page.getByTestId('gantt-bar').nth(1);
@@ -568,13 +568,13 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await page.mouse.up();
 
     await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 3000 });
-    await expect(page.getByTestId('gantt-preview')).toContainText('自由拖曳');
+    await expect(page.getByTestId('gantt-preview')).toContainText('不連動');
     await expect(page.locator('.overlap-item')).toHaveCount(0);
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
     await expect(page.getByTestId('gantt-nudge-minus')).toBeVisible();
     await expect(page.getByTestId('gantt-nudge-plus')).toBeVisible();
 
-    await page.getByRole('button', { name: '套用' }).click();
+    await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
     await expect(page.getByTestId('gantt-preview')).toHaveCount(0);
     const status = page.getByTestId('gantt-status');
     await expect(status).not.toContainText('錯誤');
@@ -635,12 +635,91 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await context.close();
   });
 
-  test('切換連動後續後工具列狀態正確', async ({ page }) => {
+  test('連動後續任務預設開；可切到不連動', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-cascade-toggle')).toBeVisible({ timeout: 15000 });
-    await page.getByRole('button', { name: '連動後續' }).click();
-    await expect(page.getByRole('button', { name: '連動後續' })).toHaveClass(/is-active/);
-    await expect(page.getByRole('button', { name: '自由拖曳（可重疊）' })).not.toHaveClass(/is-active/);
+    await expect(page.getByTestId('gantt-dep-cascade-on')).toHaveClass(/is-active/);
+    await page.getByTestId('gantt-dep-cascade-off').click();
+    await expect(page.getByTestId('gantt-dep-cascade-off')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('gantt-dep-cascade-on')).not.toHaveClass(/is-active/);
+  });
+});
+
+test.describe('階段2：前置依賴與 Undo/Redo', () => {
+  test('可設前置、顯示連線；循環依賴擋下', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    // 油漆（第5列 index 4）設前置＝木作（第3列）
+    const paintPred = page.locator('.gantt-side-row').nth(4).getByTestId('gantt-pred-select');
+    const woodId = await page.locator('.gantt-side-row').nth(2).getAttribute('data-row-id');
+    await paintPred.selectOption(woodId);
+    await expect(page.getByTestId('gantt-status')).toContainText('前置');
+    await expect(page.getByTestId('gantt-dep-svg').locator('path.gantt-dep-path')).toHaveCount(1);
+
+    // 木作再設前置＝油漆 → 循環
+    const woodPred = page.locator('.gantt-side-row').nth(2).getByTestId('gantt-pred-select');
+    const paintId = await page.locator('.gantt-side-row').nth(4).getAttribute('data-row-id');
+    await woodPred.selectOption(paintId);
+    await expect(page.getByTestId('gantt-status')).toContainText('循環');
+  });
+
+  test('連動順延後可多步復原／重做；切換案件清歷史', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+
+    const woodId = await page.locator('.gantt-side-row').nth(2).getAttribute('data-row-id');
+    const paintPred = page.locator('.gantt-side-row').nth(4).getByTestId('gantt-pred-select');
+    await paintPred.selectOption(woodId);
+
+    const cleanId = await page.locator('.gantt-side-row').nth(5).getAttribute('data-row-id');
+    const paintId = await page.locator('.gantt-side-row').nth(4).getAttribute('data-row-id');
+    await page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select').selectOption(paintId);
+
+    const paintRangeBefore = await page
+      .locator('.gantt-side-row')
+      .nth(4)
+      .getByTestId('gantt-date-range')
+      .innerText();
+
+    // 拖木作右端延長並套用（連動整批算一步）
+    const bar = page.getByTestId('gantt-bar').nth(2);
+    const box = await bar.boundingBox();
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
+
+    const paintRangeAfter = await page
+      .locator('.gantt-side-row')
+      .nth(4)
+      .getByTestId('gantt-date-range')
+      .innerText();
+    expect(paintRangeAfter).not.toBe(paintRangeBefore);
+
+    await expect(page.getByTestId('gantt-undo')).toBeEnabled();
+    await page.getByTestId('gantt-undo').click();
+    await expect(page.getByTestId('gantt-status')).toContainText('復原');
+    // 連動整批復原：可能回到「套用前」或再退一步到「設前置前」；至少油漆日期應回到套用前
+    const afterUndo = await page
+      .locator('.gantt-side-row')
+      .nth(4)
+      .getByTestId('gantt-date-range')
+      .innerText();
+    expect(afterUndo).toBe(paintRangeBefore);
+
+    await expect(page.getByTestId('gantt-redo')).toBeEnabled();
+    await page.keyboard.press('Control+Shift+Z');
+    await expect(page.getByTestId('gantt-status')).toContainText('重做');
+
+    // 重新載入示範＝清空歷史
+    await page.getByTestId('btn-demo').click();
+    await expect(page.getByTestId('gantt-root')).toBeVisible();
+    await expect(page.getByTestId('gantt-undo')).toBeDisabled();
+    await expect(page.getByTestId('gantt-redo')).toBeDisabled();
+    expect(cleanId).toBeTruthy();
   });
 });
 

@@ -10,6 +10,28 @@ import { workdaysInclusive } from './workdays.js';
 
 let _idSeq = 0;
 
+/** @param {unknown} v @returns {string[]} */
+function parsePredecessorIds(v) {
+  if (!v) return [];
+  if (Array.isArray(v)) {
+    return [...new Set(v.map((x) => String(x || '').trim()).filter(Boolean))];
+  }
+  const s = String(v).trim();
+  if (!s) return [];
+  // 後端若日後加欄，或本機相容層寫入 JSON／逗號分隔
+  if (s.startsWith('[')) {
+    try {
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr)) {
+        return [...new Set(arr.map((x) => String(x || '').trim()).filter(Boolean))];
+      }
+    } catch (_) {
+      /* fall through */
+    }
+  }
+  return [...new Set(s.split(/[,;|]/).map((x) => x.trim()).filter(Boolean))];
+}
+
 export function resetIdSeq(n = 0) {
   _idSeq = n;
 }
@@ -34,6 +56,7 @@ function nextId() {
  * @property {string|null} actualEnd
  * @property {string} status
  * @property {string} note
+ * @property {string[]} predecessorIds 前置任務 id（Finish-to-Start；可空）
  */
 
 /**
@@ -56,8 +79,13 @@ export function fromLegacyTask(raw, opts = {}) {
     raw.actualEnd ?? raw['實際結束日'] ?? raw['實際完成日'] ?? null
   );
 
+  const id = opts.id || raw.id || raw.ganttId || raw['甘特列id'] || nextId();
+  const predecessorIds = parsePredecessorIds(
+    raw.predecessorIds ?? raw['前置任務'] ?? raw.predecessors ?? []
+  );
+
   return {
-    id: opts.id || raw.id || nextId(),
+    id: String(id),
     projectId: String(raw.projectId ?? raw['案號'] ?? ''),
     phase: String(raw.phase ?? raw['階段'] ?? '未分類'),
     trade: String(raw.trade ?? raw['工種'] ?? ''),
@@ -70,6 +98,7 @@ export function fromLegacyTask(raw, opts = {}) {
     actualEnd: actualEnd || null,
     status: String(raw.status ?? raw['狀態'] ?? '未完成'),
     note: String(raw.note ?? raw['備註'] ?? ''),
+    predecessorIds,
   };
 }
 
@@ -94,6 +123,25 @@ export function toLegacyTask(row) {
   // 後端缺欄時前端仍可帶；後端忽略不破壞既有 API
   if (row.actualStart) out['實際開始日'] = row.actualStart;
   if (row.actualEnd) out['實際結束日'] = row.actualEnd;
+  // 依賴欄：試算表目前無此欄；存檔路徑預設不寫入，改由案號隔離本機相容層保存。
+  // 若呼叫端顯式要求（opts.includeDeps）才帶出，避免污染 updateSchedule 固定欄。
+  return out;
+}
+
+/**
+ * 內部列 → 既有存檔格式；可選擇是否附帶依賴／列 id（僅本機或未來後端擴欄用）。
+ * @param {GanttRow} row
+ * @param {{ includeDeps?: boolean }} [opts]
+ */
+export function toLegacyTaskWithMeta(row, opts = {}) {
+  const out = toLegacyTask(row);
+  if (opts.includeDeps) {
+    out.id = row.id;
+    if (row.predecessorIds?.length) {
+      out['前置任務'] = row.predecessorIds.join(',');
+      out.predecessorIds = [...row.predecessorIds];
+    }
+  }
   return out;
 }
 
@@ -151,5 +199,22 @@ export function rowDurationInfo(row, holidays = null) {
  * @param {GanttRow[]} rows
  */
 export function cloneRows(rows) {
-  return rows.map((r) => ({ ...r }));
+  return rows.map((r) => ({
+    ...r,
+    predecessorIds: Array.isArray(r.predecessorIds) ? [...r.predecessorIds] : [],
+  }));
+}
+
+/**
+ * 任務內容指紋（不含 id／依賴），供本機相容層對回同一列。
+ * @param {Pick<GanttRow,'trade'|'name'|'phase'>} row
+ * @param {number} [occurrenceIndex] 同工種＋任務名第幾筆（0-based）
+ */
+export function rowMatchKey(row, occurrenceIndex = 0) {
+  return [
+    String(row.phase || ''),
+    String(row.trade || ''),
+    String(row.name || ''),
+    String(occurrenceIndex),
+  ].join('\u0001');
 }
