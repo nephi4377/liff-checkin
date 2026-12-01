@@ -716,6 +716,8 @@ export function initPayrollReviewPanel(ctx) {
     let contextData = null;
     let payrollLoaded = false;
     let submitGateTimer = null;
+    /** 上次已套用表單值的鍵（期別＋申請）；換期或送審後才重置／讀回，避免試算重算清掉輸入 */
+    let appliedFormKey = null;
 
     function clearSubmitGateTimer() {
         if (submitGateTimer) {
@@ -861,14 +863,30 @@ export function initPayrollReviewPanel(ctx) {
             el.classList.toggle('bg-gray-100', locked);
         });
 
-        if (existingReview) {
-            if (els.overtimeHours) els.overtimeHours.value = existingReview.overtimeHours || 0;
-            if (els.overtimeNote) els.overtimeNote.value = existingReview.overtimeNote || '';
-            if (els.remoteAmount) els.remoteAmount.value = existingReview.remoteAllowanceAmount || 0;
-            if (els.remoteNote) els.remoteNote.value = existingReview.remoteAllowanceNote || '';
-            if (els.supplement) {
-                els.supplement.value = existingReview.supplementNote || '';
-                els.supplement.dataset.userEdited = '1';
+        const periodKey = String(period.periodLabel || '');
+        const formKey = periodKey + '|' + (existingReview ? String(existingReview.reviewId || 'submitted') : 'draft');
+        const formNeedsApply = appliedFormKey !== formKey;
+        if (formNeedsApply) {
+            appliedFormKey = formKey;
+            if (existingReview) {
+                if (els.overtimeHours) els.overtimeHours.value = existingReview.overtimeHours || 0;
+                if (els.overtimeNote) els.overtimeNote.value = existingReview.overtimeNote || '';
+                if (els.remoteAmount) els.remoteAmount.value = existingReview.remoteAllowanceAmount || 0;
+                if (els.remoteNote) els.remoteNote.value = existingReview.remoteAllowanceNote || '';
+                if (els.supplement) {
+                    els.supplement.value = existingReview.supplementNote || '';
+                    els.supplement.dataset.userEdited = '1';
+                }
+            } else {
+                // 換到尚未送審的期別：清掉上一期（含已送審）殘留的加班／津貼／備註
+                if (els.overtimeHours) els.overtimeHours.value = '';
+                if (els.overtimeNote) els.overtimeNote.value = '';
+                if (els.remoteAmount) els.remoteAmount.value = '';
+                if (els.remoteNote) els.remoteNote.value = '';
+                if (els.supplement) {
+                    els.supplement.value = '';
+                    delete els.supplement.dataset.userEdited;
+                }
             }
         }
 

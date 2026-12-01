@@ -30,6 +30,11 @@ ok(panel.indexOf('els.supplement.value = existingReview.supplementNote') >= 0, '
 ok(panel.indexOf('supplementNote: els.supplement.value.trim()') >= 0, '送出時帶備註');
 ok(panel.indexOf('<strong>備註：</strong>') >= 0, '已送出狀態顯示備註');
 ok(panel.indexOf('el.readOnly = locked') >= 0, '已送出後表單改唯讀');
+ok(panel.indexOf('appliedFormKey') >= 0, '表單套用鍵避免換期殘留');
+ok(panel.indexOf("existingReview ? String(existingReview.reviewId || 'submitted') : 'draft'") >= 0,
+  '換期／送審後才重置或讀回');
+ok(panel.indexOf("els.overtimeHours.value = ''") >= 0, '未送審期別清空加班時數');
+ok(panel.indexOf("els.remoteAmount.value = ''") >= 0, '未送審期別清空遠程津貼');
 
 ok(reviewHtml.indexOf('員工備註') >= 0, '主管審核頁顯示員工備註');
 ok(reviewHtml.indexOf('employee_note') >= 0, '審核頁讀 employee_note');
