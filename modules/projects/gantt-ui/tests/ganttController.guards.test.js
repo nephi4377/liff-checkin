@@ -17,7 +17,7 @@ describe('ganttController 防呆', () => {
       schedule: getDemoSchedule(),
       holidays: getDemoHolidays(),
     });
-    expect(mount.textContent).toContain('讀取失敗，不是沒有排程');
+    expect(mount.textContent).toContain('讀取排程失敗，不是沒有排程');
     expect(mount.textContent).not.toContain('這一案還沒有排程');
     const save = mount.querySelector('[data-testid="gantt-save"]');
     expect(save).toBeNull(); // 錯誤畫面無存檔鈕

@@ -1,5 +1,143 @@
 import { test, expect } from '@playwright/test';
 
+/**
+ * 關鍵流程驗收（?ganttTest=1&demo=1）
+ * 拖曳改期／前置連動／Undo·Redo／撞期紅框／客人版匯出／讀取失敗擋存
+ */
+test.describe('關鍵流程補強', () => {
+  test('拖曳改期並套用後左欄日期改變', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    // 關閉連動，只驗本列改期
+    await page.getByTestId('gantt-dep-cascade-off').click();
+
+    const woodRow = page
+      .locator('.gantt-side-row')
+      .filter({ has: page.locator('.trade-name', { hasText: '木作工程' }) });
+    const before = (await woodRow.getByTestId('gantt-date-range').innerText()).trim();
+    expect(before).toBe('11/23–12/12');
+
+    // 木作主體：多天條、既有拖曳測穩定
+    const bar = page.getByTestId('gantt-bar').nth(3);
+    await bar.scrollIntoViewIfNeeded();
+    const box = await bar.boundingBox();
+    expect(box).toBeTruthy();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 96, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
+    await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
+    await expect(page.getByTestId('gantt-preview')).toHaveCount(0);
+
+    const after = (await woodRow.getByTestId('gantt-date-range').innerText()).trim();
+    expect(after).not.toBe(before);
+  });
+
+  test('前置連動順延：拖前置完成日後續跟著走', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-dep-cascade-on')).toHaveClass(/is-active/);
+
+    const woodId = await page.locator('.gantt-side-row').nth(3).getAttribute('data-row-id');
+    await page.locator('.gantt-side-row').nth(5).getByTestId('gantt-pred-select').selectOption(woodId);
+
+    const paintBefore = (
+      await page.locator('.gantt-side-row').nth(5).getByTestId('gantt-date-range').innerText()
+    ).trim();
+
+    const bar = page.getByTestId('gantt-bar').nth(3);
+    const box = await bar.boundingBox();
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await expect(page.getByTestId('gantt-preview')).toContainText(/連動|後續/);
+    await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
+
+    const paintAfter = (
+      await page.locator('.gantt-side-row').nth(5).getByTestId('gantt-date-range').innerText()
+    ).trim();
+    expect(paintAfter).not.toBe(paintBefore);
+  });
+
+  test('Undo／Redo 可來回還原改期', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('gantt-dep-cascade-off').click();
+
+    const woodRow = page
+      .locator('.gantt-side-row')
+      .filter({ has: page.locator('.trade-name', { hasText: '木作工程' }) });
+    const original = (await woodRow.getByTestId('gantt-date-range').innerText()).trim();
+
+    const bar = page.getByTestId('gantt-bar').nth(3);
+    await bar.scrollIntoViewIfNeeded();
+    const box = await bar.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 96, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
+    await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
+
+    const changed = (await woodRow.getByTestId('gantt-date-range').innerText()).trim();
+    expect(changed).not.toBe(original);
+
+    await page.getByTestId('gantt-undo').click();
+    await expect(page.getByTestId('gantt-status')).toContainText('復原');
+    await expect(woodRow.getByTestId('gantt-date-range')).toHaveText(original);
+
+    await page.getByTestId('gantt-redo').click();
+    await expect(page.getByTestId('gantt-status')).toContainText('重做');
+    await expect(woodRow.getByTestId('gantt-date-range')).toHaveText(changed);
+  });
+
+  test('撞期列紅框＋提示寫出他案', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('gantt-conflict-row').first()).toBeVisible({ timeout: 10000 });
+    const tip = page.getByTestId('gantt-conflict-tip').first();
+    await expect(tip).toContainText('demo-other-658');
+    const conflictBar = page.locator('.gantt-bar-planned.is-conflict').first();
+    await expect(conflictBar).toBeVisible();
+    await expect(conflictBar).toHaveAttribute('data-conflict', '1');
+    await expect(conflictBar).toHaveCSS('outline-color', 'rgb(220, 38, 38)');
+  });
+
+  test('客人版匯出隱藏師傅名／成本／備註', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('gantt-client-export').click();
+    const overlay = page.getByTestId('gantt-client-export-overlay');
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toContainText('施工進度表（客人版）');
+    await expect(overlay).toContainText(/不含師傅/);
+    await expect(overlay).toContainText(/成本/);
+    await expect(overlay).toContainText(/備註/);
+    await expect(overlay).not.toContainText('內部備註勿給客人');
+    await expect(overlay).not.toContainText('12345');
+    await expect(overlay).not.toContainText('盧師傅');
+    await expect(overlay).not.toContainText('示範木作');
+    // 表頭／內容不應出現成本欄（提示文可提「成本」二字）
+    await expect(overlay.locator('th', { hasText: '成本' })).toHaveCount(0);
+    await expect(overlay.locator('td', { hasText: '成本' })).toHaveCount(0);
+  });
+
+  test('讀取失敗顯示正確文案且擋存檔、不是空排程', async ({ page }) => {
+    await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
+    await expect(page.getByTestId('gantt-root')).toBeVisible({ timeout: 15000 });
+    await page.getByTestId('btn-fail-load').click();
+    await expect(page.getByTestId('gantt-load-error')).toBeVisible();
+    await expect(page.getByTestId('gantt-load-error')).toContainText('讀取排程失敗，不是沒有排程');
+    await expect(page.getByTestId('gantt-empty')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-save')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-root')).toHaveCount(0);
+  });
+});
+
 test.describe('甘特獨立測試頁', () => {
   test('示範案件可載入；模擬讀取失敗不顯示尚無排程', async ({ page }) => {
     await page.goto('/modules/projects/gantt-test.html?ganttTest=1&demo=1');
@@ -8,8 +146,9 @@ test.describe('甘特獨立測試頁', () => {
 
     await page.getByTestId('btn-fail-load').click();
     await expect(page.getByTestId('gantt-load-error')).toBeVisible();
-    await expect(page.getByTestId('gantt-load-error')).toContainText('讀取失敗，不是沒有排程');
+    await expect(page.getByTestId('gantt-load-error')).toContainText('讀取排程失敗，不是沒有排程');
     await expect(page.getByTestId('gantt-empty')).toHaveCount(0);
+    await expect(page.getByTestId('gantt-save')).toHaveCount(0);
   });
 
   test('模擬存檔失敗顯示沒有存成功', async ({ page }) => {
