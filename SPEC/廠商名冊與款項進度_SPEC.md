@@ -1,6 +1,6 @@
 # 廠商名冊與款項進度
 
-最後對照程式：2026-11-16（Asia/Taipei）
+最後對照程式：2026-12-01（Asia/Taipei）
 
 給誰：主管（權限 3 以上）維護廠商與匯款帳戶；已綁定的廠商看自己的款項走到哪；權限 4 以上的員工也可開同一頁進度。
 
@@ -13,8 +13,8 @@
 ### 1.1 主管維護名冊
 
 1. 從會計選單開「廠商名冊」（權限不足會被擋在門外）。
-2. 這台瀏覽器若已有名單，先顯示上一份；沒有就顯示「載入中」，再向後端要整包主檔。
-3. 可依工項、合作狀態篩選。一家都沒有才寫「目前沒有廠商」；篩選沒命中才寫「沒有符合篩選的廠商」。
+2. 這台瀏覽器若已有名單，先顯示上一份，再開頁就背景向後端拉最新（含「待審核」）；後端忙或失敗不跳錯，留舊名單並寫小提示。沒有快取才顯示「載入中」並前景載入。
+3. 可依工項、合作狀態篩選；關鍵字輸入即篩（不必按套用）。一家都沒有才寫「目前沒有廠商」；篩選沒命中才寫「沒有符合篩選的廠商」。待審核在列表有琥珀標籤。
 4. 新增或編輯：名稱、聯絡人、銀行代碼、帳號、戶名必填。有填分行時，存檔前會先問這分行能不能對上匯款代號，對不上就擋下。
 5. 新增時若已有同名，預設改去編輯那一筆；人確認後才允許再加一筆同名。統編跟別家一樣時只再問一次，後端不擋。
 6. 存成後留在編輯畫面，以便綁 LINE、上傳名片或存摺。照片若沒存上，會用黃字說明「廠商資料已儲存」。
@@ -66,12 +66,12 @@ flowchart TD
 | 主管開廠商名冊 | `modules/accounting/vendors.html`；進頁門檻 `AccountingBoot`＋`SUPERVISOR_MIN_PERMISSION`（3） |
 | 這台有沒有上一份名單 | `AccountingCache.get`／`peekVendors` |
 | 先顯示上一份 | `boot` 裡有快取就先 `renderList` |
-| 顯示載入中並向後端要整包主檔 | `loadVendorList`；`AccountingCache.load` → `accounting_bootstrap` |
-| 背景再更新 | 已有名單時 `loadVendorList` 不擋畫面；失敗走 catch |
-| 寫載入失敗並可再載 | `listLoadFailed` 與「重新載入最新」 |
-| 留著舊名單並說明更新失敗 | 已有 `allVendors` 時失敗只 `setMsg`，不把列表清成沒有 |
+| 顯示載入中並向後端要整包主檔 | 無快取時 `loadVendorList({ force: true })`；`AccountingCache.load` → `accounting_bootstrap` |
+| 背景再更新 | 有快取時 `softBackgroundRefresh` → `AccountingCache.revalidateInBackground`；失敗只 `setListLive` |
+| 寫載入失敗並可再載 | `listLoadFailed` 與「重新載入」 |
+| 留著舊名單並說明更新失敗 | 背景失敗寫「仍顯示先前內容」；前景失敗且已有名單只 `setMsg` |
 | 寫目前沒有廠商 | `renderList`：名單空且非載入中、非失敗 |
-| 列出廠商可篩選 | `filterLocal`（工項、合作狀態） |
+| 列出廠商可篩選 | `filterLocal`（工項、合作狀態、關鍵字即時） |
 | 新增或編輯並按儲存 | `readForm` → `crud_create`／`crud_update`，entity `vendor` |
 | 分行對得上匯款代號嗎 | 有填分行才呼叫 `ctbc_lookup_branch`；後端 `validateVendorBankBranchFields_` 再擋一次 |
 | 擋下並請人修正 | 存檔前 `setMsg`；後端回失敗訊息 |

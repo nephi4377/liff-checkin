@@ -20,9 +20,11 @@ assert(/after_vendor_id/.test(api), 'api sends after_vendor_id');
 assert(!/options\.offset/.test(api), 'api must not use offset');
 assert(/VENDOR_ALIAS_SCAN_TIMEOUT_MS = 300000/.test(api), '300s timeout');
 
-assert(/掃描暱稱（只看）/.test(vendors), 'scan button');
+assert(/掃描暱稱/.test(vendors), 'scan button');
 assert(/確認寫入/.test(vendors), 'write button');
-assert(/vendorAliasWriteBtn.*disabled/.test(vendors), 'write button starts disabled');
+assert(/vendorAliasWriteBtn[^>]*disabled/.test(vendors), 'write button starts disabled');
+assert(/進階／除錯：請款 UID 對照/.test(vendors), 'UID check folded under debug');
+assert(!/id="filterBtn"/.test(vendors), 'no apply-filter button; keyword filters live');
 assert(/aliasScanDryRunForAfterVendorId/.test(vendors), 'dry-run gate for write');
 assert(/next_after_vendor_id/.test(vendors), 'uses next_after_vendor_id cursor');
 assert(!/aliasScanNextOffset|aliasScanCurrentOffset/.test(vendors), 'no offset state');

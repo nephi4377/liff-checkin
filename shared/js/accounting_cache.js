@@ -278,9 +278,15 @@ var AccountingCache = (function () {
     throw lastErr || new Error('載入主檔失敗');
   }
 
+  /**
+   * 背景重抓主檔。成功會觸發 accounting-bootstrap-updated；失敗靜默（回 null）。
+   * 若已有同鑰 in-flight／外框正在載，直接回既有 Promise 或 null，不另開請求。
+   */
   function backgroundRevalidate(session) {
     var key = storageKey(session);
-    if (_swrInflight[key] || _inflight[key] || isBootstrapInflight_(session)) return;
+    if (_swrInflight[key]) return _swrInflight[key];
+    if (_inflight[key]) return _inflight[key];
+    if (isBootstrapInflight_(session)) return null;
     _swrInflight[key] = fetchBootstrapFromApi_(session).then(function (data) {
       notifyBootstrapUpdated_(session);
       return data;
@@ -289,6 +295,7 @@ var AccountingCache = (function () {
     }).finally(function () {
       delete _swrInflight[key];
     });
+    return _swrInflight[key];
   }
 
   function clear(session) {
@@ -469,6 +476,11 @@ var AccountingCache = (function () {
       if (vendors.length) return false;
       return mastersFromPeek('vendors', true).length === 0;
     },
+    /** 背景向 GAS 拉最新主檔；失敗不拋錯（頁面應保留舊資料） */
+    revalidateInBackground: function (session) {
+      if (!session) return null;
+      return backgroundRevalidate(session);
+    },
     load: async function (session, force) {
       if (!session) throw new Error('需要登入');
       try { purgeLegacyKeys_(); } catch (ePurge) {}
@@ -477,12 +489,9 @@ var AccountingCache = (function () {
         if (wrapped) {
           var age = Date.now() - wrapped.ts;
           var vendorCount = ((wrapped.data.masters && wrapped.data.masters.vendors) || []).length;
-          if (vendorCount > 0) {
-            traceUi('主檔快取', '已有廠商 ' + vendorCount + ' 筆 · 不再重抓');
-            return mergeEnums(wrapped.data);
-          }
+          // 有廠商也要走 SWR：逾 SWR 才背景重抓；不可再「有廠商就不再重抓」
           if (age > swrMs()) {
-            traceUi('主檔快取', '先顯示 · ' + formatAgeLabel_(age) + ' · 背景更新中');
+            traceUi('主檔快取', '先顯示 · ' + formatAgeLabel_(age) + ' · 廠商 ' + vendorCount + ' 筆 · 背景更新中');
             backgroundRevalidate(session);
           } else {
             traceUi('主檔快取', '直接顯示 · ' + formatAgeLabel_(age) + ' · 廠商 ' + vendorCount + ' 筆');
