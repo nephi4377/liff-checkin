@@ -38,6 +38,7 @@ export function ensureGanttStyles() {
  * @param {{ onModeChange: (mode: 'cards'|'gantt') => void }} handlers
  */
 export function mountViewSwitcher(scheduleContainer, handlers = {}) {
+  // 無障礙／分頁顯示邏輯在 ganttViewSwitcher（#382）；此處只委派輕量模組
   return mountLightweightSwitcher(scheduleContainer, handlers);
 }
 

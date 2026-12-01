@@ -105,7 +105,10 @@ export function openPhotoModal(logId, photoLinksCsv) {
             img.loading = 'lazy';
             const del = document.createElement('button'); 
             del.type = 'button'; // [問題1 修正] 避免觸發 form submit 導致頁面重整
-            del.className = 'delete-photo-btn'; del.innerHTML = '&times;'; del.title = '標記刪除';
+            del.className = 'delete-photo-btn';
+            del.innerHTML = '&times;';
+            del.title = '標記刪除';
+            del.setAttribute('aria-label', '標記刪除此照片');
             del.onclick = () => { item.style.opacity = '.3'; item.classList.add('deleted'); };
             item.appendChild(img); item.appendChild(del); grid.appendChild(item);
         });

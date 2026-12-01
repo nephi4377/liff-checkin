@@ -53,7 +53,7 @@
        以便後續的模組腳本 (main.js) 可以透過 window.API_BASE_URL 存取。 -->
   <script>
     var API_BASE_URL = 'https://script.google.com/macros/s/AKfycbwbEVAfoO9eRzcUSfESIwih1Poub657h_9jz5UcqTXbxsDQOZ3mjLm1nHZfn_WM2K8/exec';
-    var FRONTEND_VERSION = 'v26.12.01.15'; // merge #379 後 bump：首屏效能＋Codex P1
+    var FRONTEND_VERSION = 'v26.12.01.15'; // merge #382 後：首屏效能＋Codex P1＋無障礙
   </script>
   <!-- [v2026.02.28 核心修正] 更新版本號以強制瀏覽器下載最新的 JavaScript 檔案。
        這可以解決因瀏覽器快取舊版 api.js，導致輪詢任務狀態時發送錯誤 POST 請求的問題。 -->
@@ -64,9 +64,10 @@
   <div class="container">
     <header class="console-top-header">
       <!-- 手機／平板：漢堡為 fixed 不佔排版列；標題列預留左側空間 -->
-      <button type="button" id="mobile-nav-toggle" class="mobile-nav-toggle">
+      <button type="button" id="mobile-nav-toggle" class="mobile-nav-toggle"
+        aria-label="開啟導覽選單" aria-expanded="false" aria-controls="console-left-nav">
         <span class="sr-only">開啟選單</span>
-        <div class="hamburger-icon"></div>
+        <div class="hamburger-icon" aria-hidden="true"></div>
       </button>
       <div class="console-top-header__titles">
         <h1 id="project-title">專案工作區</h1>
@@ -79,15 +80,15 @@
     <!-- 主要三欄式布局 -->
     <div class="app-layout">
       <!-- 左欄：導覽區 -->
-      <aside class="left-sidebar">
-        <nav class="main-nav">
-          <button class="nav-button active" data-view="logs">
+      <aside class="left-sidebar" id="console-left-nav">
+        <nav class="main-nav" aria-label="案場功能分頁">
+          <button type="button" class="nav-button active" data-view="logs" aria-current="page">
             <span>施工日誌</span>
           </button>
-          <button class="nav-button" data-view="auditor">
+          <button type="button" class="nav-button" data-view="auditor">
             <span>驗收表</span>
           </button>
-          <button class="nav-button" data-view="schedule">
+          <button type="button" class="nav-button" data-view="schedule">
             <span>工程排程</span>
           </button>
           <!-- 手機／平板：專案基本資料獨立分頁（寬螢幕仍顯示於右欄，此按鈕以 CSS 隱藏） -->
@@ -142,10 +143,11 @@
           <input type="file" id="photo-file-input" multiple accept="image/*" style="display:none;">
           <!-- 【⭐️ 核心修正：移除行內樣式，改用 CSS class 統一管理顏色 ⭐️】 -->
           <button id="add-photos-button" type="button" class="btn btn-green"
-            data-action="triggerPhotoUpload">新增照片</button>
+            data-action="triggerPhotoUpload" aria-label="新增照片到此日誌">新增照片</button>
           <button id="modal-cancel-btn" type="button" class="btn btn-secondary"
-            data-action="closePhotoModal">取消</button>
-          <button id="save-photos-button" type="button" class="btn btn-primary" data-action="savePhotos">儲存變更</button>
+            data-action="closePhotoModal" aria-label="取消並關閉照片管理">取消</button>
+          <button id="save-photos-button" type="button" class="btn btn-primary" data-action="savePhotos"
+            aria-label="儲存照片變更">儲存變更</button>
         </footer>
       </form>
     </div>
@@ -154,7 +156,7 @@
   <div id="lightbox" aria-hidden="true">
     <div class="lb-wrap">
       <img class="lb-img" alt="preview">
-      <button class="lb-close" aria-label="關閉">✕</button>
+      <button type="button" class="lb-close" aria-label="關閉照片預覽">✕</button>
     </div>
   </div>
 
@@ -205,6 +207,93 @@
       border: 0;
       border-radius: var(--radius, 0.5rem);
       background: #f1f5f9;
+    }
+
+    /* 無障礙：作用中導覽／連結對比（莫蘭迪主色 #8fa8b7 對白底不足） */
+    .nav-button.active {
+      background-color: #0f766e !important;
+      color: #fff !important;
+      border-left: 4px solid #115e59 !important;
+    }
+    .nav-button.active:focus-visible {
+      outline-color: #134e4a;
+    }
+    #main-content .clickable-work-type,
+    .task-card .clickable-work-type {
+      color: #0f766e !important;
+    }
+
+    /* 無障礙：可見焦點、圖示鈕對比、鍵盤／觸控可見刪除 */
+    .mobile-nav-toggle:focus-visible,
+    .nav-button:focus-visible,
+    .btn:focus-visible,
+    .action-btn:focus-visible,
+    .delete-task-btn:focus-visible,
+    .remove-preview-btn:focus-visible,
+    .delete-photo-btn:focus-visible,
+    .lb-close:focus-visible,
+    .lb-prev:focus-visible,
+    .lb-next:focus-visible,
+    #lightbox .lb-close:focus-visible,
+    .photo-thumb:focus-visible,
+    .gantt-mode-btn:focus-visible {
+      outline: 3px solid #0f766e;
+      outline-offset: 2px;
+    }
+
+    .delete-task-btn {
+      color: #4b5563 !important;
+    }
+    .delete-task-btn:hover,
+    .delete-task-btn:focus-visible {
+      color: #b91c1c !important;
+    }
+
+    .photo-preview-item:focus-within .remove-preview-btn,
+    .remove-preview-btn:focus-visible {
+      opacity: 1;
+    }
+
+    .delete-photo-btn {
+      color: #fff;
+      background: rgba(55, 65, 81, 0.88);
+    }
+
+    /* 360px 小螢幕：避免頂列擠破、圖示鈕點得到 */
+    @media (max-width: 360px) {
+      .container {
+        padding: 0.55rem;
+      }
+      .console-top-header__titles h1 {
+        font-size: 0.95rem;
+      }
+      .console-header-copy-btn {
+        font-size: 0.72rem;
+        padding: 0.4rem 0.5rem;
+        max-width: 7.5rem;
+        white-space: normal;
+        line-height: 1.2;
+        text-align: center;
+      }
+      .delete-task-btn,
+      .remove-preview-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+      }
+      .remove-preview-btn {
+        opacity: 1;
+        top: 0;
+        right: 0;
+      }
+      .task-card {
+        padding: 0.75rem !important;
+      }
+      #schedule-container .card.p-6,
+      .schedule-list-wrapper.card.p-6 {
+        padding: 0.7rem !important;
+      }
     }
   </style>
 </body>

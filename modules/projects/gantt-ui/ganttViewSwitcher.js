@@ -84,10 +84,16 @@ export function mountViewSwitcher(scheduleContainer, handlers = {}) {
     demo: true,
   });
 
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', '排程視圖切換');
+  // 切換列掛在 #main-content，非排程分頁時先藏，避免蓋到日誌；導覽切到排程再開
+  const scheduleActive =
+    document.querySelector('.main-nav .nav-button.active')?.dataset?.view === 'schedule';
+  bar.style.display = scheduleActive ? '' : 'none';
   bar.innerHTML = `
     <span class="gantt-test-badge">排程視圖</span>
-    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards" data-testid="gantt-mode-cards">卡片排程</button>
-    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt" data-testid="gantt-mode-new">甘特圖（新版）</button>
+    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards" data-testid="gantt-mode-cards" aria-pressed="${mode === 'cards' ? 'true' : 'false'}" aria-label="切換到卡片排程">卡片排程</button>
+    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt" data-testid="gantt-mode-new" aria-pressed="${mode === 'gantt' ? 'true' : 'false'}" aria-label="切換到甘特圖">甘特圖（新版）</button>
     <a href="${testUrl}" data-testid="gantt-demo-link" style="font-size:0.8rem;margin-left:0.25rem">示範測試頁</a>
   `;
 

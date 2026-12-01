@@ -350,8 +350,8 @@ export async function renderSchedulePage(overview, schedule, opts = {}) {
         container.innerHTML = `
           <div class="card schedule-load-error mb-4" data-testid="schedule-load-error" style="padding:1rem 1.1rem;border:1px solid #c62828;background:#ffebee;color:#b71c1c">
             <p style="margin:0 0 0.5rem;font-weight:600;font-size:1rem">讀取排程失敗，不是沒有排程</p>
-            <p class="muted" style="margin:0 0 0.85rem;font-size:0.9rem;line-height:1.45;color:#6d4c41;white-space:pre-wrap">${escapeHtml_(msg)}</p>
-            <button type="button" id="schedule-load-retry" class="btn btn-primary" style="width:100%;min-height:44px">再試一次</button>
+            <p class="muted" style="margin:0 0 0.85rem;font-size:0.9rem;line-height:1.45;color:#5d4037;white-space:pre-wrap">${escapeHtml_(msg)}</p>
+            <button type="button" id="schedule-load-retry" class="btn btn-primary" style="width:100%;min-height:44px" aria-label="再試一次讀取排程">再試一次</button>
           </div>`;
         const retryBtn = container.querySelector('#schedule-load-retry');
         if (retryBtn) {
@@ -458,8 +458,8 @@ export async function renderSchedulePage(overview, schedule, opts = {}) {
     const addTaskDiv = document.createElement('div');
     addTaskDiv.className = 'add-task-controls mt-4 pt-4 border-t flex justify-end items-center gap-4';
     addTaskDiv.innerHTML = `
-      <button id="save-schedule-btn" class="btn btn-danger hidden" data-action="handleSaveSchedule">儲存排程變更</button>
-      <button id="add-task-btn" class="btn btn-primary w-full md:w-auto" data-action="handleAddTask">＋ 新增任務</button>
+      <button type="button" id="save-schedule-btn" class="btn btn-danger hidden" data-action="handleSaveSchedule" aria-label="儲存排程變更">儲存排程變更</button>
+      <button type="button" id="add-task-btn" class="btn btn-primary w-full md:w-auto" data-action="handleAddTask" aria-label="新增任務">＋ 新增任務</button>
     `;
     listWrapper.appendChild(addTaskDiv);
 
@@ -583,22 +583,31 @@ function renderTaskCard(task, index) {
     card.id = `task-card-${index}`;
     card.dataset.taskIndex = index;
 
+    const taskName = task['任務項目'] || '新任務';
+    const tradeId = `task-trade-${index}`;
+    const titleId = `task-title-${index}`;
+    const noteId = `task-note-${index}`;
+    const crewId = `task-crew-${index}`;
+    const statusId = `task-status-${index}`;
+    const dateId = `task-date-${index}`;
+    const remarkId = `task-remark-${index}`;
+
     card.innerHTML = `
       <div class="flex flex-col gap-1">
-        <label class="form-label">階段 / 工種</label>
+        <label class="form-label" for="${tradeId}">階段 / 工種</label>
         <div class="phase-tag">${task['階段'] || '未分類'}</div>
-        <input type="text" data-field="工種" value="${task['工種'] || ''}" class="form-input clickable-work-type" list="trade-datalist" autocomplete="off">
+        <input id="${tradeId}" type="text" data-field="工種" value="${task['工種'] || ''}" class="form-input clickable-work-type" list="trade-datalist" autocomplete="off" aria-label="工種">
       </div>
       <div class="md:col-span-2 flex flex-col gap-1">
-        <label class="form-label">任務項目 / 說明</label>
-        <input type="text" class="form-input font-semibold" data-field="任務項目" value="${task['任務項目'] || ''}" placeholder="請輸入任務項目">
-        <textarea data-field="任務說明" class="form-textarea" placeholder="任務的詳細說明...">${task['任務說明'] || ''}</textarea>
+        <label class="form-label" for="${titleId}">任務項目 / 說明</label>
+        <input id="${titleId}" type="text" class="form-input font-semibold" data-field="任務項目" value="${task['任務項目'] || ''}" placeholder="請輸入任務項目" aria-label="任務項目">
+        <textarea id="${noteId}" data-field="任務說明" class="form-textarea" placeholder="任務的詳細說明..." aria-label="任務說明">${task['任務說明'] || ''}</textarea>
       </div>
       <div class="flex flex-col gap-1">
-          <label class="form-label">工班 / 狀態</label>
-          <input type="text" data-field="負責人/工班" value="${task['負責人/工班'] || ''}" class="form-input" placeholder="請輸入工班">
+          <label class="form-label" for="${crewId}">工班 / 狀態</label>
+          <input id="${crewId}" type="text" data-field="負責人/工班" value="${task['負責人/工班'] || ''}" class="form-input" placeholder="請輸入工班" aria-label="工班">
           <div class="status-cell mt-1">
-              <select data-field="狀態" class="form-select">
+              <select id="${statusId}" data-field="狀態" class="form-select" aria-label="任務狀態">
                   <option value="未完成">未完成</option>
                   <option value="施工中">施工中</option>
                   <option value="已完成">已完成</option>
@@ -606,13 +615,13 @@ function renderTaskCard(task, index) {
           </div>
       </div>
       <div class="flex flex-col gap-1">
-        <label class="form-label">預計時程 / 備註</label>
-        <input type="text" class="date-range-picker form-input" placeholder="點擊選擇日期範圍">
+        <label class="form-label" for="${dateId}">預計時程 / 備註</label>
+        <input id="${dateId}" type="text" class="date-range-picker form-input" placeholder="點擊選擇日期範圍" aria-label="預計時程">
         <input type="hidden" data-field="預計開始日" value="${(task['預計開始日'] || '').split('T')[0]}">
         <input type="hidden" data-field="預計完成日" value="${(task['預計完成日'] || '').split('T')[0]}">
-        <textarea data-field="備註" class="form-textarea" placeholder="備註...">${task['備註'] || ''}</textarea>
+        <textarea id="${remarkId}" data-field="備註" class="form-textarea" placeholder="備註..." aria-label="備註">${task['備註'] || ''}</textarea>
       </div>
-      <button class="delete-task-btn" title="刪除此任務">&times;</button>
+      <button type="button" class="delete-task-btn" title="刪除此任務" aria-label="刪除任務：${escapeHtml_(taskName)}">&times;</button>
     `;
 
     flatpickr(card.querySelector('.date-range-picker'), {
