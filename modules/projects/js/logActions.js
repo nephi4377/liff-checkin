@@ -13,6 +13,10 @@ import { logToPage, extractDriveFileId, showGlobalNotification } from '/shared/j
 import { buildPhotoGrid, _buildLogCard } from './ui.js'; // 同一層
 import { buildAiAnalysisHtml } from './siteReportAiUi.js';
 import { request as apiRequest } from './projectApi.js'; // [v317.0 API化] 引入新的統一請求函式
+import {
+  buildLogsEmptyStateHtml,
+  planLogsEmptyStateOnCreate,
+} from './consoleLoadHelpers.js';
 
 /** 處理文字編輯 */
 export function handleEditText(logId) {
@@ -541,24 +545,39 @@ export function handleCreateNewPost() {
   newCard.style.opacity = '0.7';
 
   const logsContainer = document.getElementById('logs-container');
-  const postCreator = logsContainer.querySelector('.post-creator');
+  const postCreator = logsContainer?.querySelector('.post-creator');
+  const emptyWasVisible = !!(logsContainer && logsContainer.querySelector('.logs-empty-state'));
+  if (planLogsEmptyStateOnCreate({ emptyWasVisible, outcome: 'start' }) === 'remove') {
+    logsContainer.querySelectorAll('.logs-empty-state').forEach((el) => el.remove());
+  }
   if (logsContainer && postCreator) {
     logsContainer.insertBefore(newCard, postCreator.nextSibling);
   }
+
+  const restoreEmptyIfNeeded = () => {
+    if (planLogsEmptyStateOnCreate({ emptyWasVisible, outcome: 'fail' }) !== 'restore') return;
+    if (!logsContainer || logsContainer.querySelector('.logs-empty-state')) return;
+    if (postCreator) postCreator.insertAdjacentHTML('afterend', buildLogsEmptyStateHtml());
+    else logsContainer.insertAdjacentHTML('beforeend', buildLogsEmptyStateHtml());
+  };
 
   apiRequest({ action: 'createLog', payload: requestPayload })
     .then(result => {
       if (result.success) {
         window.replaceOptimisticCard(optimisticLog.LogID, result.data);
+        // 成功：空狀態維持拿掉（與 planLogsEmptyStateOnCreate success→noop 一致）
+        logsContainer?.querySelectorAll('.logs-empty-state').forEach((el) => el.remove());
         showGlobalNotification(result.message || '日誌已成功建立！', 3000, 'success');
       } else {
         showGlobalNotification(`建立日誌失敗: ${result.error || '未知錯誤'}`, 8000, 'error');
-        newCard.style.border = '2px solid red';
+        newCard.remove();
+        restoreEmptyIfNeeded();
       }
     })
     .catch(error => {
       showGlobalNotification(`請求失敗: ${error.message}`, 8000, 'error');
-      newCard.style.border = '2px solid red';
+      newCard.remove();
+      restoreEmptyIfNeeded();
     });
 
   submitBtn.disabled = false;

@@ -12,6 +12,7 @@ import { state } from './state.js'; // 同一層
 import { logToPage, extractDriveFileId } from '/shared/js/utils.js'; // [v546.0 修正] 改為絕對路徑以解決本地測試 404 問題
 import { buildAiAnalysisHtml } from './siteReportAiUi.js';
 import {
+    buildLogsEmptyStateHtml,
     humanizeProjectLoadError,
     isBrowserOffline,
 } from './consoleLoadHelpers.js';
@@ -453,6 +454,9 @@ export function renderLogPage() {
         logsToShow.forEach(log => { logsContainer.appendChild(_buildLogCard(log, isDraftMode)); });
         // [核心修正] 移除此處的呼叫，將其職責交還給 main.js
         // lazyLoadImages();
+    } else if (state.currentPage === 1 && (!state.currentLogsData || state.currentLogsData.length === 0)) {
+        // 有發文框、尚無任何日誌：給人話空狀態，避免以為畫面壞掉
+        logsContainer.insertAdjacentHTML('beforeend', buildLogsEmptyStateHtml());
     }
 
     if (endIndex < state.currentLogsData.length) {
@@ -502,8 +506,8 @@ export function displayProjectInfo(overview, schedule) {
     // [v215.0 核心修正] 將結案按鈕的 HTML 產生邏輯移至 panel.innerHTML 內部。
     // 舊寫法將其放在外部，導致 innerHTML 賦值時沒有包含此按鈕。
     const closeProjectButtonHtml = overview['專案狀態'] !== '已結案'
-      ? `<button id="close-project-btn" class="btn btn-danger w-full mt-4">將此專案結案</button>`
-      : `<div class="text-center p-2 bg-gray-200 text-gray-600 rounded-md mt-4">此專案已結案</div>`;
+      ? `<button type="button" id="close-project-btn" class="btn btn-danger w-full mt-4" aria-label="將此專案標示為已結案">將此專案結案</button>`
+      : `<div class="text-center p-2 bg-gray-200 text-gray-600 rounded-md mt-4" role="status">此專案已結案</div>`;
 
     const tradeContacts = new Map();
     if (schedule && schedule.length > 0) {

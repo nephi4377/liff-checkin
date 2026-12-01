@@ -369,3 +369,29 @@ export function canSaveScheduleCards(opts = {}) {
   }
   return { ok: true, reason: '' };
 }
+
+/**
+ * 施工日誌列表為空時的提示 HTML（純字串，便於單元測）。
+ * 不寫入個資／金額；不呼叫後端。
+ * @returns {string}
+ */
+export function buildLogsEmptyStateHtml() {
+  return `<div class="card logs-empty-state mb-4" data-testid="logs-empty-state" role="status" style="padding:1rem 1.1rem">
+      <p class="m-0" style="color:#374151;line-height:1.5">目前尚無施工日誌。可用上方表單發佈第一則。</p>
+    </div>`;
+}
+
+/**
+ * 發佈第一則日誌時，空狀態提示的處理計畫（純函式）。
+ * start：插入樂觀卡前若畫面上有空狀態 → 先拿掉。
+ * fail：若當初拿掉過 → 還原（成功路徑維持拿掉）。
+ * @param {{ emptyWasVisible?: boolean, outcome?: 'start'|'success'|'fail' }} opts
+ * @returns {'remove'|'restore'|'noop'}
+ */
+export function planLogsEmptyStateOnCreate(opts = {}) {
+  const emptyWasVisible = !!opts.emptyWasVisible;
+  const outcome = opts.outcome || 'start';
+  if (outcome === 'start' && emptyWasVisible) return 'remove';
+  if (outcome === 'fail' && emptyWasVisible) return 'restore';
+  return 'noop';
+}
