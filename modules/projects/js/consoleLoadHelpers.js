@@ -380,3 +380,18 @@ export function buildLogsEmptyStateHtml() {
       <p class="m-0" style="color:#374151;line-height:1.5">目前尚無施工日誌。可用上方表單發佈第一則。</p>
     </div>`;
 }
+
+/**
+ * 發佈第一則日誌時，空狀態提示的處理計畫（純函式）。
+ * start：插入樂觀卡前若畫面上有空狀態 → 先拿掉。
+ * fail：若當初拿掉過 → 還原（成功路徑維持拿掉）。
+ * @param {{ emptyWasVisible?: boolean, outcome?: 'start'|'success'|'fail' }} opts
+ * @returns {'remove'|'restore'|'noop'}
+ */
+export function planLogsEmptyStateOnCreate(opts = {}) {
+  const emptyWasVisible = !!opts.emptyWasVisible;
+  const outcome = opts.outcome || 'start';
+  if (outcome === 'start' && emptyWasVisible) return 'remove';
+  if (outcome === 'fail' && emptyWasVisible) return 'restore';
+  return 'noop';
+}

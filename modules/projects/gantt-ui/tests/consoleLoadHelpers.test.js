@@ -15,6 +15,7 @@ import {
   isBrowserOffline,
   normalizeScheduleDateRanges,
   normalizeTaskDateRange,
+  planLogsEmptyStateOnCreate,
   planScheduleListChunks,
   shouldOfferScheduleTemplates,
   shouldSkipScheduleRerender,
@@ -358,5 +359,13 @@ describe('施工日誌空狀態文案', () => {
     expect(html).toContain('data-testid="logs-empty-state"');
     expect(html).toContain('目前尚無施工日誌');
     expect(html).toContain('role="status"');
+  });
+
+  it('發第一則：有空狀態時 start 拿掉、fail 還原、success 維持拿掉', () => {
+    expect(planLogsEmptyStateOnCreate({ emptyWasVisible: true, outcome: 'start' })).toBe('remove');
+    expect(planLogsEmptyStateOnCreate({ emptyWasVisible: true, outcome: 'fail' })).toBe('restore');
+    expect(planLogsEmptyStateOnCreate({ emptyWasVisible: true, outcome: 'success' })).toBe('noop');
+    expect(planLogsEmptyStateOnCreate({ emptyWasVisible: false, outcome: 'start' })).toBe('noop');
+    expect(planLogsEmptyStateOnCreate({ emptyWasVisible: false, outcome: 'fail' })).toBe('noop');
   });
 });
