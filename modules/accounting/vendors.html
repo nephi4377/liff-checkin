@@ -1266,12 +1266,22 @@
 
       function fillSelect(id, options, withEmpty) {
         var sel = $(id);
+        var prev = sel.value;
         sel.innerHTML = withEmpty ? '<option value="">（請選）</option>' : '';
         options.forEach(function (o) {
           var opt = document.createElement('option');
           opt.value = o; opt.textContent = o;
           sel.appendChild(opt);
         });
+        // 背景更新會重建選單；保留使用者／編輯中已選值，避免存檔時默默蓋掉
+        if (prev != null && prev !== '') {
+          var has = false;
+          for (var i = 0; i < sel.options.length; i++) {
+            if (sel.options[i].value === prev) { has = true; break; }
+          }
+          if (has) sel.value = prev;
+          else if (withEmpty) sel.value = '';
+        }
       }
 
       function initFormOptions() {

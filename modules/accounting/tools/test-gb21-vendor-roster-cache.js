@@ -29,5 +29,7 @@ assert(/tag warn">待審核/.test(vendors), 'pending review uses warn tag');
 assert(/AccountingCache\.clear\(session\)/.test(vendors), 'Drive sync clears cache before reload');
 assert(/loadVendorList\(\{ force: true/.test(vendors), 'Drive sync force reloads list');
 assert(/輸入即篩/.test(vendors), 'keyword placeholder hints live filter');
+assert(/背景更新會重建選單/.test(vendors) || /sel\.value = prev/.test(vendors),
+  'fillSelect preserves selection across enum refresh');
 
 console.log('test-gb21-vendor-roster-cache.js: OK');
