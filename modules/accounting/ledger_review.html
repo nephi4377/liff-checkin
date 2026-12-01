@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=8" />
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/accounting_amount_formula.js?v=1"></script>
+  <script src="../../shared/js/accounting_ai_evidence_lights.js?v=1"></script>
   <script src="../../shared/js/accounting_tax_mode.js?v=14"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
   <script src="../../shared/js/accounting_api.js?v=113"></script>
@@ -125,10 +126,12 @@
     .ai-ev-table tr.is-red { background: #fce8e6; }
     .ai-ev-table tr.is-yellow { background: #fef7e0; }
     .ai-ev-table tr.is-green { background: #e6f4ea; }
+    .ai-ev-table tr.is-gray { background: #f1f3f4; color: #5f6368; }
     .ai-ev-table .sev { font-weight: 700; white-space: nowrap; }
     .ai-ev-table .sev-red { color: #c5221f; }
     .ai-ev-table .sev-yellow { color: #b06000; }
     .ai-ev-table .sev-green { color: #137333; }
+    .ai-ev-table .sev-gray { color: #5f6368; font-weight: 600; }
     @media (max-width: 640px) {
       .ai-ev-table th:nth-child(1), .ai-ev-table td:nth-child(1) { display: none; }
     }
@@ -351,6 +354,10 @@
       }
 
       function pickRecentPaidRemits_(items, limit) {
+        if (typeof AccountingAiEvidenceLights !== 'undefined' &&
+            AccountingAiEvidenceLights.pickRecentPaidRemits) {
+          return AccountingAiEvidenceLights.pickRecentPaidRemits(items, limit);
+        }
         var paid = (items || []).filter(function (it) {
           return String(it.stage || '') === '已匯款' ||
             String(it.payment_status || '') === '已匯款';
@@ -359,7 +366,11 @@
       }
 
       function formatRemitLine_(it) {
-        var d = String(it.request_date || it.txn_date || it.updated_at || '').slice(0, 10) || '—';
+        var sortKey = (typeof AccountingAiEvidenceLights !== 'undefined' &&
+          AccountingAiEvidenceLights.remitSortKey)
+          ? AccountingAiEvidenceLights.remitSortKey(it)
+          : String(it.paid_at || it.updated_at || it.txn_date || it.request_date || '');
+        var d = String(sortKey || '').slice(0, 10) || '—';
         var amt = (parseInt(it.amount, 10) || 0).toLocaleString('zh-TW');
         var pn = String(it.project_no || '').trim();
         var sum = String(it.summary || it.item_desc || it.doc_type || '匯款').trim();
@@ -1104,7 +1115,7 @@
       function aiPreauditDisagrees(item, decision) {
         var ai = item && item.ai_preaudit;
         if (!ai || String(ai.status || '') !== 'done') return false;
-        var color = String(ai.color || '');
+        var color = aiDisplayColor(item) || String(ai.color || '');
         if (decision === 'approve' && color === 'red') return true;
         if (decision === 'reject' && color === 'green') return true;
         return false;
@@ -1540,13 +1551,33 @@
       function aiEvidenceRows(item) {
         var ai = item && item.ai_preaudit;
         if (!ai) return [];
-        return Array.isArray(ai.evidence_rows) ? ai.evidence_rows : [];
+        var raw = Array.isArray(ai.evidence_rows) ? ai.evidence_rows : [];
+        if (typeof AccountingAiEvidenceLights !== 'undefined' &&
+            AccountingAiEvidenceLights.normalizeEvidenceRows) {
+          return AccountingAiEvidenceLights.normalizeEvidenceRows(raw);
+        }
+        return raw;
       }
 
       function aiRedCount(item) {
-        var ai = item && item.ai_preaudit;
-        if (ai && ai.red_count != null) return parseInt(ai.red_count, 10) || 0;
+        if (typeof AccountingAiEvidenceLights !== 'undefined' &&
+            AccountingAiEvidenceLights.countRed) {
+          var ai0 = item && item.ai_preaudit;
+          var raw0 = ai0 && Array.isArray(ai0.evidence_rows) ? ai0.evidence_rows : [];
+          return AccountingAiEvidenceLights.countRed(raw0);
+        }
         return aiEvidenceRows(item).filter(function (r) { return r && r.severity === 'red'; }).length;
+      }
+
+      function aiDisplayColor(item) {
+        var ai = item && item.ai_preaudit;
+        var fallback = ai && ai.color ? String(ai.color) : '';
+        if (typeof AccountingAiEvidenceLights !== 'undefined' &&
+            AccountingAiEvidenceLights.displayColor) {
+          var raw = ai && Array.isArray(ai.evidence_rows) ? ai.evidence_rows : [];
+          if (raw.length) return AccountingAiEvidenceLights.displayColor(raw, fallback);
+        }
+        return fallback;
       }
 
       function aiEvidenceTableHtml(item) {
@@ -1559,8 +1590,14 @@
         }
         var body = rows.map(function (r) {
           var sev = String(r.severity || '');
-          var trClass = sev === 'red' ? 'is-red' : (sev === 'yellow' ? 'is-yellow' : (sev === 'green' ? 'is-green' : ''));
-          var sevLabel = sev === 'red' ? '紅' : (sev === 'yellow' ? '黃' : (sev === 'green' ? '綠' : '—'));
+          var trClass = sev === 'red' ? 'is-red'
+            : (sev === 'yellow' ? 'is-yellow'
+              : (sev === 'green' ? 'is-green'
+                : (sev === 'gray' ? 'is-gray' : '')));
+          var sevLabel = sev === 'red' ? '紅'
+            : (sev === 'yellow' ? '黃'
+              : (sev === 'green' ? '綠'
+                : (sev === 'gray' ? '灰' : '—')));
           var sevClass = sev ? ('sev-' + sev) : '';
           return '<tr class="' + trClass + '" data-ai-sev="' + sev + '" id="ai-ev-' +
             escapeHtml(item.payment_request_id || '') + '-' + escapeHtml(r.id || '') + '">' +
@@ -1575,7 +1612,7 @@
         }).join('');
         return '<div class="ai-evidence" data-ai-evidence="1">' +
           '<h4>手填 vs 圖／報價</h4>' +
-          '<p class="ai-ev-hint">左欄助理填的，右欄圖／報價證據。紅列優先；不擋核准。</p>' +
+          '<p class="ai-ev-hint">左欄助理填的，右欄圖／報價證據。紅＝可能付錯；黃＝小差；灰＝無法比對。不擋核准。</p>' +
           '<table class="ai-ev-table"><thead><tr>' +
           '<th>燈</th><th>欄位</th><th>助理手填</th><th>圖／報價證據</th><th>說明</th>' +
           '</tr></thead><tbody>' + body + '</tbody></table></div>';
@@ -1595,8 +1632,22 @@
         if (!isPaymentRequest(item)) return '';
         var ai = item.ai_preaudit || null;
         var st = ai && ai.status ? String(ai.status) : 'missing';
-        var color = ai && ai.color ? String(ai.color) : '';
+        var color = aiDisplayColor(item);
         var label = (ai && ai.label) || '預審尚未完成，可直接審';
+        // 後端色燈若因「缺報價快取」偏紅，前端以降噪後色燈為準
+        if (st === 'done' && color) {
+          var redN0 = aiRedCount(item);
+          var hasYellow = aiEvidenceRows(item).some(function (r) { return r && r.severity === 'yellow'; });
+          if (color === 'red' && redN0 === 0) {
+            color = hasYellow ? 'yellow' : 'green';
+            if (hasYellow) label = '有小差異可對照；無高風險紅列，可直接審';
+            else if (!aiEvidenceRows(item).some(function (r) { return r && r.severity === 'gray'; })) {
+              label = '對照無高風險差異，可直接審';
+            } else {
+              label = '部分資料無法比對（灰列）；無高風險紅列，可直接審';
+            }
+          }
+        }
         var lampClass = 'lamp-pending';
         if (st === 'done') {
           if (color === 'red') lampClass = 'lamp-red';
