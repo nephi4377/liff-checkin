@@ -12,12 +12,23 @@ import { logToPage, showGlobalNotification } from '/shared/js/utils.js';
 import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
 import {
+    buildScheduleRenderKey,
     detectScheduleLoadFailure,
+    fingerprintSchedule,
     humanizeSaveFailure,
     isBrowserOffline,
     normalizeTaskDateRange,
+    planScheduleListChunks,
     shouldOfferScheduleTemplates,
+    shouldSkipScheduleRerender,
 } from './consoleLoadHelpers.js';
+
+/** 上次排程重繪鍵；同內容略過，避免快取＋背景刷新叠畫 */
+let lastScheduleRenderKey = '';
+/** 分批渲染世代：新一輪重繪會作廢舊的 rAF 續畫 */
+let scheduleListRenderGen = 0;
+/** 閒置時預取甘特重模組（只預取一次） */
+let ganttBridgePrefetchStarted = false;
 
 /** 緊急關閉時零成本短路，不載入甘特模組 */
 function isGanttConsoleEntryOnQuick() {
@@ -49,25 +60,72 @@ function isGanttConsoleEntryOnQuick() {
     }
 }
 
+function readScheduleViewModeQuick() {
+    try {
+        if (typeof window === 'undefined') return 'cards';
+        const path = window.location.pathname || '';
+        if (/gantt-test\.html?$/i.test(path) || /\/gantt-test\/?$/i.test(path)) return 'gantt';
+        const v = window.localStorage.getItem('gantt_schedule_view_mode');
+        if (v === 'gantt' || v === 'cards') return v;
+    } catch (_) {
+        /* ignore */
+    }
+    return 'cards';
+}
+
+function prefetchGanttBridgeIdle() {
+    if (ganttBridgePrefetchStarted || !isGanttConsoleEntryOnQuick()) return;
+    ganttBridgePrefetchStarted = true;
+    const run = () => {
+        import('../gantt-ui/ganttBridge.js').catch(() => {
+            ganttBridgePrefetchStarted = false;
+        });
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(run, { timeout: 4000 });
+    } else {
+        setTimeout(run, 1200);
+    }
+}
+
 /**
- * [甘特新版] 入口開啟時掛切換列；切到甘特才渲染新版畫面，否則維持原卡片。
+ * 掛輕量切換列（不拉 ganttBridge／controller）。
+ */
+async function ensureScheduleViewSwitcher(overview, schedule) {
+    if (!isGanttConsoleEntryOnQuick()) {
+        document.getElementById('gantt-test-toolbar')?.remove();
+        return null;
+    }
+    const container = document.getElementById('schedule-container');
+    if (!container) return null;
+    const switcher = await import('../gantt-ui/ganttViewSwitcher.js');
+    if (!switcher.isGanttConsoleEntryEnabled()) {
+        switcher.unmountViewSwitcher?.();
+        return null;
+    }
+    switcher.mountViewSwitcher(container, {
+        onModeChange: () => renderSchedulePage(overview, schedule, { force: true }),
+    });
+    return switcher;
+}
+
+/**
+ * [甘特新版] 僅在視圖＝甘特時才動態載入重模組；卡片預設零成本。
  */
 async function maybeRenderGanttNew(overview, schedule) {
     if (!isGanttConsoleEntryOnQuick()) return false;
     try {
-        const bridge = await import('../gantt-ui/ganttBridge.js');
-        const { fingerprintSchedule } = await import('../gantt-ui/scheduleGuard.js');
-        if (!bridge.isGanttConsoleEntryEnabled()) {
-            bridge.unmountViewSwitcher?.();
+        const switcher = await ensureScheduleViewSwitcher(overview, schedule);
+        if (!switcher) return false;
+        if (switcher.getScheduleViewMode() !== 'gantt') {
+            prefetchGanttBridgeIdle();
             return false;
         }
+
         const container = document.getElementById('schedule-container');
         if (!container) return false;
-        bridge.mountViewSwitcher(container, {
-            onModeChange: () => renderSchedulePage(overview, schedule),
-        });
-        if (bridge.getScheduleViewMode() !== 'gantt') return false;
 
+        const bridge = await import('../gantt-ui/ganttBridge.js');
         container.innerHTML = '';
         container.style.display = '';
         bridge.renderGanttSchedule(container, {
@@ -183,23 +241,56 @@ async function maybeRenderGanttNew(overview, schedule) {
  * [重構] 渲染整個排程頁面 (取代 ui.js 中的 displaySchedule)
  * @param {object} overview - 專案總覽資訊
  * @param {Array<object>} schedule - 專案排程資料
+ * @param {{ force?: boolean }} [opts]
  */
-export async function renderSchedulePage(overview, schedule) {
+export async function renderSchedulePage(overview, schedule, opts = {}) {
     const container = document.getElementById('schedule-container');
     if (!container) return;
 
-    // 切到甘特（新版）→ 不跑卡片；否則維持原卡片（預設）
-    if (await maybeRenderGanttNew(overview, schedule)) return;
+    const viewMode = readScheduleViewModeQuick();
+    const nextKey = buildScheduleRenderKey({
+        schedule,
+        viewMode,
+        loadFailed: !!state.scheduleLoadFailed,
+        overview,
+    });
+    const hasDom =
+        !!document.getElementById('schedule-list-container') ||
+        !!container.querySelector('[data-testid="gantt-root"]') ||
+        !!container.querySelector('[data-testid="schedule-load-error"]') ||
+        !!container.querySelector('.schedule-empty-state');
+    if (
+        shouldSkipScheduleRerender({
+            force: !!opts.force,
+            prevKey: lastScheduleRenderKey,
+            nextKey,
+            hasDom,
+        })
+    ) {
+        // 仍確保切換列在；不重畫卡片／甘特
+        if (isGanttConsoleEntryOnQuick()) {
+            await ensureScheduleViewSwitcher(overview, schedule);
+        }
+        return;
+    }
 
-    // 緊急關閉或停留卡片：拿掉切換列以外的甘特殘影（入口開時切換列由 bridge 維護）
+    // 切到甘特（新版）→ 不跑卡片；否則維持原卡片（預設）
+    if (await maybeRenderGanttNew(overview, schedule)) {
+        lastScheduleRenderKey = nextKey;
+        return;
+    }
+
+    // 緊急關閉：拿掉切換列
     if (!isGanttConsoleEntryOnQuick()) {
         document.getElementById('gantt-test-toolbar')?.remove();
     }
 
+    scheduleListRenderGen += 1;
     container.innerHTML = '';
 
     if (!overview || !Array.isArray(schedule)) {
         container.style.display = 'none';
+        lastScheduleRenderKey = nextKey;
         return;
     }
 
@@ -234,6 +325,7 @@ export async function renderSchedulePage(overview, schedule) {
                     });
             });
         }
+        lastScheduleRenderKey = nextKey;
         return;
     }
 
@@ -254,11 +346,13 @@ export async function renderSchedulePage(overview, schedule) {
               <button type="button" id="btn-import-old" class="btn btn-primary" style="width:100%">套用舊屋案範本</button>
             </div>
           </div>`;
+        lastScheduleRenderKey = nextKey;
         return;
     }
 
     if (!overview['專案起始日']) {
         container.style.display = 'none';
+        lastScheduleRenderKey = nextKey;
         return;
     }
 
@@ -309,9 +403,32 @@ export async function renderSchedulePage(overview, schedule) {
     listWrapper.className = 'schedule-list-wrapper card p-6';
     listWrapper.appendChild(listContainer);
 
-    schedule.forEach((task, index) => {
-        listContainer.appendChild(renderTaskCard(task, index));
-    });
+    // 大清單節流：先畫首批，其餘 rAF 分批（flatpickr 初始化成本高）
+    const gen = scheduleListRenderGen;
+    const plan = planScheduleListChunks(schedule.length, { initial: 12, chunk: 10 });
+    const firstFrag = document.createDocumentFragment();
+    for (let i = 0; i < plan.initialCount; i += 1) {
+        firstFrag.appendChild(renderTaskCard(schedule[i], i));
+    }
+    listContainer.appendChild(firstFrag);
+
+    if (plan.remainingStarts.length > 0) {
+        let cursor = plan.initialCount;
+        const appendChunk = () => {
+            if (gen !== scheduleListRenderGen) return;
+            if (!document.body.contains(listContainer)) return;
+            const end = Math.min(cursor + plan.chunkSize, schedule.length);
+            const frag = document.createDocumentFragment();
+            for (; cursor < end; cursor += 1) {
+                frag.appendChild(renderTaskCard(schedule[cursor], cursor));
+            }
+            listContainer.appendChild(frag);
+            if (cursor < schedule.length) {
+                requestAnimationFrame(appendChunk);
+            }
+        };
+        requestAnimationFrame(appendChunk);
+    }
 
     const addTaskDiv = document.createElement('div');
     addTaskDiv.className = 'add-task-controls mt-4 pt-4 border-t flex justify-end items-center gap-4';
@@ -323,6 +440,8 @@ export async function renderSchedulePage(overview, schedule) {
 
     container.appendChild(progressWrapper);
     container.appendChild(listWrapper);
+    lastScheduleRenderKey = nextKey;
+    prefetchGanttBridgeIdle();
 }
 
 /** 根據任務日期，智慧更新其所屬的階段 */

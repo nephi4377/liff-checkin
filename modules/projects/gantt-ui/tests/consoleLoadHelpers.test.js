@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildScheduleRenderKey,
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
+  fingerprintSchedule,
   hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   humanizeSaveFailure,
@@ -10,7 +12,9 @@ import {
   isBrowserOffline,
   normalizeScheduleDateRanges,
   normalizeTaskDateRange,
+  planScheduleListChunks,
   shouldOfferScheduleTemplates,
+  shouldSkipScheduleRerender,
 } from '../../js/consoleLoadHelpers.js';
 
 describe('consoleLoadHelpers 離線／白話錯誤', () => {
@@ -223,5 +227,88 @@ describe('consoleLoadHelpers 排程／Hub 失敗銜接（#410）', () => {
     expect(
       hasUnsavedScheduleEditsState({ dirtyFlag: false, saveBtnVisible: false })
     ).toBe(false);
+  });
+});
+
+describe('consoleLoadHelpers 首屏效能輔助', () => {
+  const sample = [
+    {
+      案號: '752',
+      工種: '木作',
+      任務項目: '主體',
+      預計開始日: '2026-03-01',
+      預計完成日: '2026-03-10',
+      狀態: '施工中',
+    },
+  ];
+
+  it('fingerprintSchedule 順序無關', () => {
+    const a = fingerprintSchedule(sample);
+    const b = fingerprintSchedule([
+      { ...sample[0], 工種: '水電', 任務項目: '配管' },
+      { ...sample[0] },
+    ]);
+    const shuffled = fingerprintSchedule([
+      { ...sample[0] },
+      { ...sample[0], 工種: '水電', 任務項目: '配管' },
+    ]);
+    expect(a).not.toBe(b);
+    expect(b).toBe(shuffled);
+  });
+
+  it('同鍵略過重繪；force／無 DOM 不略過', () => {
+    const key = buildScheduleRenderKey({
+      schedule: sample,
+      viewMode: 'cards',
+      loadFailed: false,
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    const keyOverviewChanged = buildScheduleRenderKey({
+      schedule: sample,
+      viewMode: 'cards',
+      loadFailed: false,
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-07-01' },
+    });
+    expect(key).not.toBe(keyOverviewChanged);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key,
+        hasDom: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldSkipScheduleRerender({
+        force: true,
+        prevKey: key,
+        nextKey: key,
+        hasDom: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key,
+        hasDom: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key + '|x',
+        hasDom: true,
+      })
+    ).toBe(false);
+  });
+
+  it('大清單分批計畫：先 12 其餘每 10', () => {
+    const p = planScheduleListChunks(35, { initial: 12, chunk: 10 });
+    expect(p.initialCount).toBe(12);
+    expect(p.remainingStarts).toEqual([12, 22, 32]);
+    expect(planScheduleListChunks(5).initialCount).toBe(5);
+    expect(planScheduleListChunks(5).remainingStarts).toEqual([]);
   });
 });
