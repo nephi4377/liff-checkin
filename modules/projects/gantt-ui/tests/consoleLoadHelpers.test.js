@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildScheduleRenderKey,
+  canSaveScheduleCards,
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
+  fingerprintSchedule,
+  fingerprintScheduleForRender,
   hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   humanizeSaveFailure,
@@ -10,7 +14,9 @@ import {
   isBrowserOffline,
   normalizeScheduleDateRanges,
   normalizeTaskDateRange,
+  planScheduleListChunks,
   shouldOfferScheduleTemplates,
+  shouldSkipScheduleRerender,
 } from '../../js/consoleLoadHelpers.js';
 
 describe('consoleLoadHelpers 離線／白話錯誤', () => {
@@ -223,5 +229,124 @@ describe('consoleLoadHelpers 排程／Hub 失敗銜接（#410）', () => {
     expect(
       hasUnsavedScheduleEditsState({ dirtyFlag: false, saveBtnVisible: false })
     ).toBe(false);
+  });
+});
+
+describe('consoleLoadHelpers 首屏效能輔助', () => {
+  const sample = [
+    {
+      案號: '752',
+      工種: '木作',
+      任務項目: '主體',
+      預計開始日: '2026-03-01',
+      預計完成日: '2026-03-10',
+      狀態: '施工中',
+    },
+  ];
+
+  it('fingerprintSchedule 順序無關', () => {
+    const a = fingerprintSchedule(sample);
+    const b = fingerprintSchedule([
+      { ...sample[0], 工種: '水電', 任務項目: '配管' },
+      { ...sample[0] },
+    ]);
+    const shuffled = fingerprintSchedule([
+      { ...sample[0] },
+      { ...sample[0], 工種: '水電', 任務項目: '配管' },
+    ]);
+    expect(a).not.toBe(b);
+    expect(b).toBe(shuffled);
+  });
+
+  it('同鍵略過重繪；force／無 DOM 不略過', () => {
+    const key = buildScheduleRenderKey({
+      schedule: sample,
+      viewMode: 'cards',
+      loadFailed: false,
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    const keyOverviewChanged = buildScheduleRenderKey({
+      schedule: sample,
+      viewMode: 'cards',
+      loadFailed: false,
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-07-01' },
+    });
+    expect(key).not.toBe(keyOverviewChanged);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key,
+        hasDom: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldSkipScheduleRerender({
+        force: true,
+        prevKey: key,
+        nextKey: key,
+        hasDom: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key,
+        hasDom: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipScheduleRerender({
+        force: false,
+        prevKey: key,
+        nextKey: key + '|x',
+        hasDom: true,
+      })
+    ).toBe(false);
+  });
+
+  it('大清單分批計畫：先 12 其餘每 10', () => {
+    const p = planScheduleListChunks(35, { initial: 12, chunk: 10 });
+    expect(p.initialCount).toBe(12);
+    expect(p.remainingStarts).toEqual([12, 22, 32]);
+    expect(planScheduleListChunks(5).initialCount).toBe(5);
+    expect(planScheduleListChunks(5).remainingStarts).toEqual([]);
+  });
+
+  it('重繪指紋含工班／說明／備註／階段；窄指紋不變仍可略過工期欄', () => {
+    const base = { ...sample[0], 階段: '木作工程', 任務說明: 'A', '負責人/工班': '甲', 備註: '舊' };
+    const noteOnly = { ...base, 備註: '新備註' };
+    const assigneeOnly = { ...base, '負責人/工班': '乙' };
+    const phaseOnly = { ...base, 階段: '泥作工程' };
+    expect(fingerprintSchedule([base])).toBe(fingerprintSchedule([noteOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([noteOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([assigneeOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([phaseOnly]));
+    const k1 = buildScheduleRenderKey({
+      schedule: [base],
+      viewMode: 'cards',
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    const k2 = buildScheduleRenderKey({
+      schedule: [noteOnly],
+      viewMode: 'cards',
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    expect(k1).not.toBe(k2);
+  });
+
+  it('分批未完或 DOM 筆數不足時不可存', () => {
+    expect(canSaveScheduleCards({ renderPending: true }).ok).toBe(false);
+    expect(canSaveScheduleCards({ renderPending: true }).reason).toBe('render-pending');
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 35, renderedCount: 12 }).ok
+    ).toBe(false);
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 35, renderedCount: 12 }).reason
+    ).toBe('incomplete-dom');
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 12, renderedCount: 12 }).ok
+    ).toBe(true);
   });
 });

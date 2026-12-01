@@ -3,27 +3,9 @@
  * 純函式，可單元測試。後端尚無正式版本鎖時，前端先用指紋擋明顯風險。
  */
 
-/**
- * 穩定指紋：只取會影響工期／身分的欄位，順序無關。
- * @param {object[]|null|undefined} schedule
- * @returns {string}
- */
-export function fingerprintSchedule(schedule) {
-  const rows = Array.isArray(schedule) ? schedule : [];
-  const lines = rows
-    .map((r) =>
-      [
-        String(r['案號'] ?? r.projectId ?? ''),
-        String(r['工種'] ?? r.trade ?? ''),
-        String(r['任務項目'] ?? r.name ?? ''),
-        String(r['預計開始日'] ?? r.plannedStart ?? ''),
-        String(r['預計完成日'] ?? r.plannedEnd ?? ''),
-        String(r['狀態'] ?? r.status ?? ''),
-      ].join('\t')
-    )
-    .sort();
-  return `${rows.length}|${lines.join('\n')}`;
-}
+import { fingerprintSchedule } from '../js/consoleLoadHelpers.js';
+
+export { fingerprintSchedule };
 
 /**
  * @param {{

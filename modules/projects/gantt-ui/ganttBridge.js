@@ -1,6 +1,7 @@
 /**
  * 主控台橋接：正式站在「工程排程」放卡片／甘特（新版）切換；預設卡片。
  * 緊急關閉（?ganttNew=0）時完全不介入。
+ * 切換列本體在 ganttViewSwitcher（輕量）；本檔只在真正開甘特時載入。
  */
 
 import {
@@ -10,6 +11,10 @@ import {
   setScheduleViewMode,
   buildGanttTestUrl,
 } from './ganttFlag.js';
+import {
+  mountViewSwitcher as mountLightweightSwitcher,
+  unmountViewSwitcher as unmountLightweightSwitcher,
+} from './ganttViewSwitcher.js';
 import { createGanttController } from './ganttController.js';
 import { getDemoOverview, getDemoSchedule, getDemoHolidays, DEMO_PROJECT_ID } from './demoData.js';
 
@@ -33,51 +38,12 @@ export function ensureGanttStyles() {
  * @param {{ onModeChange: (mode: 'cards'|'gantt') => void }} handlers
  */
 export function mountViewSwitcher(scheduleContainer, handlers = {}) {
-  if (!isGanttConsoleEntryEnabled() || !scheduleContainer) return null;
-  ensureGanttStyles();
-
-  let bar = document.getElementById('gantt-test-toolbar');
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'gantt-test-toolbar';
-    bar.className = 'gantt-test-toolbar';
-    bar.dataset.testid = 'gantt-test-toolbar';
-    scheduleContainer.parentElement?.insertBefore(bar, scheduleContainer);
-  }
-
-  const mode = getScheduleViewMode();
-  const testUrl = buildGanttTestUrl({
-    origin: window.location.origin,
-    projectId: new URLSearchParams(window.location.search).get('id') || '',
-    demo: true,
-  });
-
-  bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', '排程視圖切換');
-  // 切換列掛在 #main-content，非排程分頁時先藏，避免蓋到日誌；導覽切到排程再開
-  const scheduleActive =
-    document.querySelector('.main-nav .nav-button.active')?.dataset?.view === 'schedule';
-  bar.style.display = scheduleActive ? '' : 'none';
-  bar.innerHTML = `
-    <span class="gantt-test-badge">排程視圖</span>
-    <button type="button" class="gantt-mode-btn ${mode === 'cards' ? 'is-active' : ''}" data-mode="cards" data-testid="gantt-mode-cards" aria-pressed="${mode === 'cards' ? 'true' : 'false'}" aria-label="切換到卡片排程">卡片排程</button>
-    <button type="button" class="gantt-mode-btn ${mode === 'gantt' ? 'is-active' : ''}" data-mode="gantt" data-testid="gantt-mode-new" aria-pressed="${mode === 'gantt' ? 'true' : 'false'}" aria-label="切換到甘特圖">甘特圖（新版）</button>
-    <a href="${testUrl}" data-testid="gantt-demo-link" style="font-size:0.8rem;margin-left:0.25rem">示範測試頁</a>
-  `;
-
-  bar.querySelectorAll('[data-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const m = btn.getAttribute('data-mode');
-      setScheduleViewMode(m);
-      handlers.onModeChange?.(m);
-    });
-  });
-
-  return bar;
+  // 無障礙／分頁顯示邏輯在 ganttViewSwitcher（#382）；此處只委派輕量模組
+  return mountLightweightSwitcher(scheduleContainer, handlers);
 }
 
 export function unmountViewSwitcher() {
-  document.getElementById('gantt-test-toolbar')?.remove();
+  unmountLightweightSwitcher();
   controller?.destroy();
   controller = null;
 }

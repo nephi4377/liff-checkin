@@ -24,7 +24,7 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.12.01.12';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.15';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
 import {
   displaySkeletonLoader,
@@ -37,21 +37,21 @@ import {
   _buildLogCard,
   renderCommunicationHistory,
   lazyLoadImages,
-} from './ui.js?v=26.12.01.12';
+} from './ui.js?v=26.12.01.15';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
 import { CONFIG } from '/shared/js/config.js'; // [v602.0 重構] 引入統一設定檔
 import { initializeTaskSender, addRecipient } from '/shared/js/taskSender.js'; // [v544.0 修正] 改為絕對路徑
-import { fingerprintSchedule } from '../gantt-ui/scheduleGuard.js';
 import {
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
+  fingerprintSchedule,
   hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   isBrowserOffline,
-} from './consoleLoadHelpers.js?v=26.12.01.12';
+} from './consoleLoadHelpers.js?v=26.12.01.15';
 
 /** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
 const projectGetInFlight = createInFlightMap();
