@@ -411,7 +411,12 @@
           '<button type="button" class="btn btn-warn" data-reject="' + row.payroll_request_id + '">退回</button>' +
           '</div></div>';
         if (MULTI_BONUS) {
-          setTimeout(function () { renumberBonusRows(row.payroll_request_id); }, 0);
+          // 卡片掛上列表後：重編列號並立刻重算實發／稅提示（含讀回既有獎金）
+          setTimeout(function () {
+            var prId = row.payroll_request_id;
+            renumberBonusRows(prId);
+            recalcFinalAmount(prId);
+          }, 0);
         }
         return div;
       }

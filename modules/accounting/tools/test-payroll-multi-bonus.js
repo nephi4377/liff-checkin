@@ -117,4 +117,11 @@ describe('審核頁契約', () => {
     assert.match(reviewHtml, /bonus_items/);
     assert.match(reviewHtml, /multiBonus=1/);
   });
+
+  it('掛卡後會 renumber＋recalcFinalAmount（讀回獎金立刻反映實發）', () => {
+    assert.match(
+      reviewHtml,
+      /renumberBonusRows\(prId\);\s*\n\s*recalcFinalAmount\(prId\);/
+    );
+  });
 });
