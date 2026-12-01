@@ -24,7 +24,7 @@
  */
 
 // [v521.0 修正] 移除多餘的 api.js 和 handlers.js 引入，並修正所有模組的相對路徑。
-import { request as apiRequest } from './projectApi.js?v=26.12.01.13';
+import { request as apiRequest } from './projectApi.js?v=26.12.01.14';
 import { logToPage, showGlobalNotification } from '/shared/js/utils.js'; // [v544.0 修正] 改為絕對路徑
 import {
   displaySkeletonLoader,
@@ -37,7 +37,7 @@ import {
   _buildLogCard,
   renderCommunicationHistory,
   lazyLoadImages,
-} from './ui.js?v=26.12.01.13';
+} from './ui.js?v=26.12.01.14';
 import * as LogActions from './logActions.js';
 import * as ScheduleActions from './scheduleActions.js';
 import { state } from './state.js';
@@ -51,7 +51,7 @@ import {
   hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   isBrowserOffline,
-} from './consoleLoadHelpers.js?v=26.12.01.13';
+} from './consoleLoadHelpers.js?v=26.12.01.14';
 
 /** 同案同人進行中的 project GET 共用，避免背景刷新與手動重試叠打 */
 const projectGetInFlight = createInFlightMap();

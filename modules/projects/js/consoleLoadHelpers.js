@@ -243,7 +243,7 @@ export function hasUnsavedScheduleEditsState(opts = {}) {
 
 /**
  * 穩定指紋：只取會影響工期／身分的欄位，順序無關。
- * 放在 helpers 讓主控台首屏不必靜態拉甘特模組。
+ * 給存檔衝突／基準比對用（窄指紋）。畫面重繪請用 fingerprintScheduleForRender。
  * @param {object[]|null|undefined} schedule
  * @returns {string}
  */
@@ -258,6 +258,33 @@ export function fingerprintSchedule(schedule) {
         String(r['預計開始日'] ?? r.plannedStart ?? ''),
         String(r['預計完成日'] ?? r.plannedEnd ?? ''),
         String(r['狀態'] ?? r.status ?? ''),
+      ].join('\t')
+    )
+    .sort();
+  return `${rows.length}|${lines.join('\n')}`;
+}
+
+/**
+ * 畫面／會寫回存檔的欄位指紋（含階段、說明、工班、備註）。
+ * 刷新略過重繪必須用這個，不可沿用窄版衝突指紋。
+ * @param {object[]|null|undefined} schedule
+ * @returns {string}
+ */
+export function fingerprintScheduleForRender(schedule) {
+  const rows = Array.isArray(schedule) ? schedule : [];
+  const lines = rows
+    .map((r) =>
+      [
+        String(r['案號'] ?? r.projectId ?? ''),
+        String(r['階段'] ?? r.phase ?? ''),
+        String(r['工種'] ?? r.trade ?? ''),
+        String(r['任務項目'] ?? r.name ?? ''),
+        String(r['任務說明'] ?? r.description ?? ''),
+        String(r['負責人/工班'] ?? r.assignee ?? ''),
+        String(r['預計開始日'] ?? r.plannedStart ?? ''),
+        String(r['預計完成日'] ?? r.plannedEnd ?? ''),
+        String(r['狀態'] ?? r.status ?? ''),
+        String(r['備註'] ?? r.note ?? r.notes ?? ''),
       ].join('\t')
     )
     .sort();
@@ -282,7 +309,7 @@ export function shouldSkipScheduleRerender(opts = {}) {
 }
 
 /**
- * 組出排程重繪鍵：指紋＋視圖＋讀失敗旗標＋總覽起訖（進度條依賴）。
+ * 組出排程重繪鍵：畫面全欄指紋＋視圖＋讀失敗旗標＋總覽起訖（進度條依賴）。
  * @param {{
  *   schedule?: object[]|null,
  *   viewMode?: string,
@@ -297,7 +324,7 @@ export function buildScheduleRenderKey(opts = {}) {
   const ov = opts.overview && typeof opts.overview === 'object' ? opts.overview : {};
   const start = String(ov['專案起始日'] || ov.projectStart || '');
   const end = String(ov['預計完工日'] || ov.projectEnd || '');
-  return `${fingerprintSchedule(opts.schedule)}|${mode}|${failed}|${start}|${end}`;
+  return `${fingerprintScheduleForRender(opts.schedule)}|${mode}|${failed}|${start}|${end}`;
 }
 
 /**
@@ -314,4 +341,31 @@ export function planScheduleListChunks(total, opts = {}) {
   const remainingStarts = [];
   for (let i = initialCount; i < n; i += chunk) remainingStarts.push(i);
   return { initialCount, chunkSize: chunk, remainingStarts };
+}
+
+/**
+ * 分批卡片尚未畫完時不可存檔（避免 DOM 漏列回寫）。
+ * @param {{
+ *   renderPending?: boolean,
+ *   expectedCount?: number|null,
+ *   renderedCount?: number|null,
+ * }} opts
+ * @returns {{ ok: boolean, reason: string }}
+ */
+export function canSaveScheduleCards(opts = {}) {
+  if (opts.renderPending) {
+    return { ok: false, reason: 'render-pending' };
+  }
+  const expected = opts.expectedCount;
+  const rendered = opts.renderedCount;
+  if (
+    expected != null &&
+    rendered != null &&
+    Number.isFinite(Number(expected)) &&
+    Number.isFinite(Number(rendered)) &&
+    Number(rendered) < Number(expected)
+  ) {
+    return { ok: false, reason: 'incomplete-dom' };
+  }
+  return { ok: true, reason: '' };
 }

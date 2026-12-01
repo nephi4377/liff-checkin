@@ -13,6 +13,7 @@ import { state } from './state.js';
 import { request as apiRequest } from './projectApi.js'; // [v508.0 修正] 引入重構後的 projectApi 模組
 import {
     buildScheduleRenderKey,
+    canSaveScheduleCards,
     detectScheduleLoadFailure,
     fingerprintSchedule,
     humanizeSaveFailure,
@@ -27,8 +28,48 @@ import {
 let lastScheduleRenderKey = '';
 /** 分批渲染世代：新一輪重繪會作廢舊的 rAF 續畫 */
 let scheduleListRenderGen = 0;
+/** 卡片分批尚未畫完：禁存／禁新增，避免漏列回寫 */
+let scheduleCardsRenderPending = false;
+/** 本輪預期卡片數（含尚未進 DOM） */
+let scheduleCardsExpectedCount = 0;
 /** 閒置時預取甘特重模組（只預取一次） */
 let ganttBridgePrefetchStarted = false;
+
+function setScheduleCardsRenderPending(pending, expectedCount) {
+    scheduleCardsRenderPending = !!pending;
+    if (expectedCount != null) scheduleCardsExpectedCount = Number(expectedCount) || 0;
+    const list = document.getElementById('schedule-list-container');
+    if (list) {
+        if (pending) list.setAttribute('data-render-pending', '1');
+        else list.removeAttribute('data-render-pending');
+    }
+    const addBtn = document.getElementById('add-task-btn');
+    if (addBtn) addBtn.disabled = !!pending;
+    const saveBtn = document.getElementById('save-schedule-btn');
+    if (saveBtn) {
+        if (pending) {
+            saveBtn.disabled = true;
+            if (state.scheduleHasUnsavedEdits) {
+                saveBtn.classList.remove('hidden');
+                saveBtn.textContent = '清單載入中…';
+            }
+        } else if (state.scheduleHasUnsavedEdits) {
+            enableSaveButton();
+        }
+    }
+    // 分批期間先鎖已畫出的欄位，避免半套編輯後誤存
+    if (list) {
+        list.querySelectorAll('input, select, textarea, button.delete-task-btn').forEach((el) => {
+            el.disabled = !!pending;
+        });
+    }
+}
+
+function countVisibleScheduleCards() {
+    return Array.from(document.querySelectorAll('#schedule-list-container .task-card')).filter(
+        (card) => card.style.display !== 'none'
+    ).length;
+}
 
 /** 緊急關閉時零成本短路，不載入甘特模組 */
 function isGanttConsoleEntryOnQuick() {
@@ -286,6 +327,8 @@ export async function renderSchedulePage(overview, schedule, opts = {}) {
     }
 
     scheduleListRenderGen += 1;
+    // 作廢上一輪分批；先解除 pending，避免舊 rAF 被取消後永遠禁存
+    setScheduleCardsRenderPending(false, 0);
     container.innerHTML = '';
 
     if (!overview || !Array.isArray(schedule)) {
@@ -412,24 +455,6 @@ export async function renderSchedulePage(overview, schedule, opts = {}) {
     }
     listContainer.appendChild(firstFrag);
 
-    if (plan.remainingStarts.length > 0) {
-        let cursor = plan.initialCount;
-        const appendChunk = () => {
-            if (gen !== scheduleListRenderGen) return;
-            if (!document.body.contains(listContainer)) return;
-            const end = Math.min(cursor + plan.chunkSize, schedule.length);
-            const frag = document.createDocumentFragment();
-            for (; cursor < end; cursor += 1) {
-                frag.appendChild(renderTaskCard(schedule[cursor], cursor));
-            }
-            listContainer.appendChild(frag);
-            if (cursor < schedule.length) {
-                requestAnimationFrame(appendChunk);
-            }
-        };
-        requestAnimationFrame(appendChunk);
-    }
-
     const addTaskDiv = document.createElement('div');
     addTaskDiv.className = 'add-task-controls mt-4 pt-4 border-t flex justify-end items-center gap-4';
     addTaskDiv.innerHTML = `
@@ -440,6 +465,38 @@ export async function renderSchedulePage(overview, schedule, opts = {}) {
 
     container.appendChild(progressWrapper);
     container.appendChild(listWrapper);
+
+    if (plan.remainingStarts.length > 0) {
+        setScheduleCardsRenderPending(true, schedule.length);
+        let cursor = plan.initialCount;
+        const appendChunk = () => {
+            if (gen !== scheduleListRenderGen) return;
+            if (!document.body.contains(listContainer)) return;
+            const end = Math.min(cursor + plan.chunkSize, schedule.length);
+            const frag = document.createDocumentFragment();
+            for (; cursor < end; cursor += 1) {
+                frag.appendChild(renderTaskCard(schedule[cursor], cursor));
+            }
+            listContainer.appendChild(frag);
+            // 新批卡片先鎖住，等全部完成再開
+            if (scheduleCardsRenderPending) {
+                listContainer
+                    .querySelectorAll('input, select, textarea, button.delete-task-btn')
+                    .forEach((el) => {
+                        el.disabled = true;
+                    });
+            }
+            if (cursor < schedule.length) {
+                requestAnimationFrame(appendChunk);
+            } else {
+                setScheduleCardsRenderPending(false, schedule.length);
+            }
+        };
+        requestAnimationFrame(appendChunk);
+    } else {
+        setScheduleCardsRenderPending(false, schedule.length);
+    }
+
     lastScheduleRenderKey = nextKey;
     prefetchGanttBridgeIdle();
 }
@@ -489,6 +546,10 @@ export function updateTaskPhaseByDate(taskCardElement, targetDate) {
 export function handleAddTask() {
     const listContainer = document.getElementById('schedule-list-container');
     if (!listContainer) return;
+    if (scheduleCardsRenderPending) {
+        showGlobalNotification('排程清單還在載入，請稍候再新增。', 4000, 'info');
+        return;
+    }
 
     const newTaskIndex = listContainer.children.length;
     const newTaskData = {
@@ -603,8 +664,13 @@ export function enableSaveButton() {
     const btn = document.getElementById('save-schedule-btn');
     if (btn) {
         btn.classList.remove('hidden');
-        btn.disabled = false;
-        btn.textContent = state.scheduleLoadFailed ? '請先再試一次再存' : '儲存排程變更';
+        if (scheduleCardsRenderPending) {
+            btn.disabled = true;
+            btn.textContent = '清單載入中…';
+        } else {
+            btn.disabled = false;
+            btn.textContent = state.scheduleLoadFailed ? '請先再試一次再存' : '儲存排程變更';
+        }
     }
     if (state.scheduleLoadFailed) {
         showGlobalNotification('讀取排程失敗時不能存檔，以免蓋掉舊資料。請先按「再試一次」。', 6000, 'error');
@@ -623,6 +689,21 @@ function escapeHtml_(s) {
 export function handleSaveSchedule() {
     if (state.scheduleLoadFailed) {
         showGlobalNotification('讀取排程失敗時不能存檔，以免蓋掉舊資料。請先按「再試一次」。', 8000, 'error');
+        return;
+    }
+    const saveGate = canSaveScheduleCards({
+        renderPending: scheduleCardsRenderPending,
+        expectedCount: scheduleCardsExpectedCount || null,
+        renderedCount: countVisibleScheduleCards(),
+    });
+    if (!saveGate.ok) {
+        showGlobalNotification('排程清單還在載入，請等全部任務出現後再存。', 5000, 'info');
+        const waitBtn = document.getElementById('save-schedule-btn');
+        if (waitBtn) {
+            waitBtn.classList.remove('hidden');
+            waitBtn.disabled = true;
+            waitBtn.textContent = '清單載入中…';
+        }
         return;
     }
     if (isBrowserOffline()) {

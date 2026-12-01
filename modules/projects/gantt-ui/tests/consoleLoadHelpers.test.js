@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildScheduleRenderKey,
+  canSaveScheduleCards,
   chooseLoadErrorMode,
   createInFlightMap,
   detectScheduleLoadFailure,
   fingerprintSchedule,
+  fingerprintScheduleForRender,
   hasUnsavedScheduleEditsState,
   humanizeProjectLoadError,
   humanizeSaveFailure,
@@ -310,5 +312,41 @@ describe('consoleLoadHelpers 首屏效能輔助', () => {
     expect(p.remainingStarts).toEqual([12, 22, 32]);
     expect(planScheduleListChunks(5).initialCount).toBe(5);
     expect(planScheduleListChunks(5).remainingStarts).toEqual([]);
+  });
+
+  it('重繪指紋含工班／說明／備註／階段；窄指紋不變仍可略過工期欄', () => {
+    const base = { ...sample[0], 階段: '木作工程', 任務說明: 'A', '負責人/工班': '甲', 備註: '舊' };
+    const noteOnly = { ...base, 備註: '新備註' };
+    const assigneeOnly = { ...base, '負責人/工班': '乙' };
+    const phaseOnly = { ...base, 階段: '泥作工程' };
+    expect(fingerprintSchedule([base])).toBe(fingerprintSchedule([noteOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([noteOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([assigneeOnly]));
+    expect(fingerprintScheduleForRender([base])).not.toBe(fingerprintScheduleForRender([phaseOnly]));
+    const k1 = buildScheduleRenderKey({
+      schedule: [base],
+      viewMode: 'cards',
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    const k2 = buildScheduleRenderKey({
+      schedule: [noteOnly],
+      viewMode: 'cards',
+      overview: { 專案起始日: '2026-01-01', 預計完工日: '2026-06-01' },
+    });
+    expect(k1).not.toBe(k2);
+  });
+
+  it('分批未完或 DOM 筆數不足時不可存', () => {
+    expect(canSaveScheduleCards({ renderPending: true }).ok).toBe(false);
+    expect(canSaveScheduleCards({ renderPending: true }).reason).toBe('render-pending');
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 35, renderedCount: 12 }).ok
+    ).toBe(false);
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 35, renderedCount: 12 }).reason
+    ).toBe('incomplete-dom');
+    expect(
+      canSaveScheduleCards({ renderPending: false, expectedCount: 12, renderedCount: 12 }).ok
+    ).toBe(true);
   });
 });
