@@ -44,6 +44,14 @@
         box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
       }
     }
+
+    /* 系統「減少動態」：關掉逾期脈衝，改靜態邊框提示 */
+    @media (prefers-reduced-motion: reduce) {
+      .card-overdue {
+        animation: none;
+        box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.55);
+      }
+    }
   </style>
   <!-- [新增] 引入 flatpickr 日期選擇器樣式 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
@@ -53,11 +61,11 @@
        以便後續的模組腳本 (main.js) 可以透過 window.API_BASE_URL 存取。 -->
   <script>
     var API_BASE_URL = 'https://script.google.com/macros/s/AKfycbwbEVAfoO9eRzcUSfESIwih1Poub657h_9jz5UcqTXbxsDQOZ3mjLm1nHZfn_WM2K8/exec';
-    var FRONTEND_VERSION = 'v26.12.01.15'; // merge #382 後：首屏效能＋Codex P1＋無障礙
+    var FRONTEND_VERSION = 'v26.12.01.16'; // 日誌空狀態＋結案 aria＋減少動態
   </script>
   <!-- [v2026.02.28 核心修正] 更新版本號以強制瀏覽器下載最新的 JavaScript 檔案。
        這可以解決因瀏覽器快取舊版 api.js，導致輪詢任務狀態時發送錯誤 POST 請求的問題。 -->
-  <script type="module" src="./js/main.js?v=26.12.01.15"></script>
+  <script type="module" src="./js/main.js?v=26.12.01.16"></script>
 </head>
 
 <body>

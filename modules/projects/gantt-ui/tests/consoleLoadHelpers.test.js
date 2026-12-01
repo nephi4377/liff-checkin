@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildLogsEmptyStateHtml,
   buildScheduleRenderKey,
   canSaveScheduleCards,
   chooseLoadErrorMode,
@@ -348,5 +349,14 @@ describe('consoleLoadHelpers 首屏效能輔助', () => {
     expect(
       canSaveScheduleCards({ renderPending: false, expectedCount: 12, renderedCount: 12 }).ok
     ).toBe(true);
+  });
+});
+
+describe('施工日誌空狀態文案', () => {
+  it('buildLogsEmptyStateHtml 含人話提示與 testid', () => {
+    const html = buildLogsEmptyStateHtml();
+    expect(html).toContain('data-testid="logs-empty-state"');
+    expect(html).toContain('目前尚無施工日誌');
+    expect(html).toContain('role="status"');
   });
 });

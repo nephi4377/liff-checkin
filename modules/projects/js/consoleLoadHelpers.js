@@ -369,3 +369,14 @@ export function canSaveScheduleCards(opts = {}) {
   }
   return { ok: true, reason: '' };
 }
+
+/**
+ * 施工日誌列表為空時的提示 HTML（純字串，便於單元測）。
+ * 不寫入個資／金額；不呼叫後端。
+ * @returns {string}
+ */
+export function buildLogsEmptyStateHtml() {
+  return `<div class="card logs-empty-state mb-4" data-testid="logs-empty-state" role="status" style="padding:1rem 1.1rem">
+      <p class="m-0" style="color:#374151;line-height:1.5">目前尚無施工日誌。可用上方表單發佈第一則。</p>
+    </div>`;
+}
