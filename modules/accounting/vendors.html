@@ -9,7 +9,7 @@
   <script src="../../shared/js/accounting_master_data.js?v=19"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
   <script src="../../shared/js/accounting_api.js?v=103"></script>
-  <script src="../../shared/js/accounting_cache.js?v=34"></script>
+  <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
   <script src="../../shared/js/accounting_ui.js?v=25"></script>
@@ -219,6 +219,64 @@
       border-bottom: 1px solid #e8eaed;
     }
     .list-filters label:first-child { margin-top: 0; }
+    .list-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      align-items: center;
+    }
+    .list-toolbar .btn-sm {
+      padding: 6px 10px;
+      font-size: 13px;
+      margin-top: 0;
+      width: auto;
+      flex: 0 0 auto;
+    }
+    .list-tools-fold {
+      margin-top: 10px;
+      border: 1px solid #e8eaed;
+      border-radius: 10px;
+      padding: 0 10px 10px;
+      background: #fafafa;
+    }
+    .list-tools-fold > summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      color: #5f6368;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      list-style: none;
+    }
+    .list-tools-fold > summary::-webkit-details-marker { display: none; }
+    .list-tools-fold > summary::after {
+      content: '展開';
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 600;
+      color: #1a73e8;
+    }
+    .list-tools-fold[open] > summary::after { content: '收合'; }
+    .list-tools-fold .btn { margin-top: 8px; }
+    .list-tools-fold .btn-block { width: 100%; }
+    .debug-fold {
+      margin-top: 10px;
+      border-top: 1px dashed #e0e0e0;
+      padding-top: 8px;
+    }
+    .debug-fold > summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: #5f6368;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      list-style: none;
+    }
+    .debug-fold > summary::-webkit-details-marker { display: none; }
     .step-num { display: inline-block; background: #1a73e8; color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 6px; margin-right: 6px; vertical-align: middle; }
     .alias-scan-bar { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
     .alias-scan-table-wrap { overflow: auto; max-height: min(52vh, 520px); margin-top: 10px; border: 1px solid #e8eaed; border-radius: 10px; }
@@ -429,24 +487,15 @@
           </div>
         </div>
         <label>關鍵字</label>
-        <input id="filterKw" placeholder="名稱、別名、統編、電話…" />
-        <button type="button" class="btn btn-secondary btn-block" id="filterBtn">套用篩選</button>
-        <button type="button" class="btn btn-secondary btn-block" id="reloadVendorsBtn" title="略過暫存，立刻向後端重抓最新名冊">重新載入最新</button>
-        <button type="button" class="btn btn-secondary btn-block" id="syncDriveBtn" title="將 ~裝潢建材廠商 資料夾連結到廠商主檔">同步 Drive 舊資料夾</button>
-        <div id="vendorAliasScanBar" class="alias-scan-bar hidden">
-          <button type="button" class="btn btn-secondary btn-block" id="vendorAliasScanBtn" title="比對 LINE 暱稱與名冊顯示名（不寫入）">掃描暱稱（只看）</button>
-          <button type="button" class="btn btn-secondary btn-block hidden" id="vendorAliasScanMoreBtn" title="尚有未掃描的廠商">繼續下一批</button>
-          <button type="button" class="btn btn-primary btn-block" id="vendorAliasWriteBtn" disabled title="請先對本批執行「掃描暱稱（只看）」再寫入">確認寫入</button>
+        <input id="filterKw" placeholder="名稱、別名、統編、電話…（輸入即篩）" autocomplete="off" />
+        <div class="list-toolbar" role="toolbar" aria-label="名冊工具">
+          <button type="button" class="btn btn-secondary btn-sm" id="reloadVendorsBtn" title="略過暫存，立刻向後端重抓最新名冊">重新載入</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="syncDriveBtn" title="將 ~裝潢建材廠商 資料夾連結到廠商主檔">同步 Drive</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="vendorAliasScanBtn" title="比對 LINE 暱稱與名冊顯示名（不寫入）">掃描暱稱</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="vendorAliasScanMoreBtn" title="尚有未掃描的廠商">下一批</button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="vendorAliasWriteBtn" disabled title="請先對本批執行「掃描暱稱」再寫入">確認寫入</button>
         </div>
-        <div id="vendorAliasUidCheckBar" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px dashed #e0e0e0">
-          <p class="section-title" style="margin-top:0">請款 UID 對照（除錯）</p>
-          <label>廠商名稱</label>
-          <input id="vendorAliasUidCheckName" value="宋仁凱" autocomplete="off" />
-          <label>請款 ID 前綴</label>
-          <input id="vendorAliasUidCheckPrefix" value="7133913065be" autocomplete="off" />
-          <button type="button" class="btn btn-secondary btn-block" id="vendorAliasUidCheckBtn" style="margin-top:8px">檢查仁凱 UID（只看）</button>
-          <pre id="vendorAliasUidCheckResult" class="sub" style="margin:8px 0 0;padding:10px;background:#f8f9fa;border-radius:8px;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:240px;overflow:auto"></pre>
-        </div>
+        <div id="vendorAliasScanBar" class="hidden" aria-hidden="true"></div>
         <div id="vendorAliasScanResult" class="hidden" style="margin-top:12px">
           <p class="section-title" style="margin-top:0">LINE 暱稱掃描結果</p>
           <p class="sub" id="vendorAliasScanSummary" style="margin:0 0 8px;white-space:pre-wrap"></p>
@@ -463,6 +512,18 @@
               <tbody id="vendorAliasScanTableBody"></tbody>
             </table>
           </div>
+        </div>
+        <div id="vendorAliasUidCheckBar" class="hidden">
+          <details class="debug-fold" id="vendorAliasUidCheckFold">
+            <summary>進階／除錯：請款 UID 對照</summary>
+            <p class="hint" style="margin-top:6px">用途：對單一家廠商，核對請款單上的 LINE UID 是否與名冊綁定一致（除錯用，不寫入）。</p>
+            <label>廠商名稱</label>
+            <input id="vendorAliasUidCheckName" value="宋仁凱" autocomplete="off" />
+            <label>請款 ID 前綴</label>
+            <input id="vendorAliasUidCheckPrefix" value="7133913065be" autocomplete="off" />
+            <button type="button" class="btn btn-secondary btn-block" id="vendorAliasUidCheckBtn" style="margin-top:8px">檢查 UID（只看）</button>
+            <pre id="vendorAliasUidCheckResult" class="sub" style="margin:8px 0 0;padding:10px;background:#f8f9fa;border-radius:8px;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:240px;overflow:auto"></pre>
+          </details>
         </div>
       </div>
       <div id="list"></div>
@@ -575,7 +636,8 @@
 
       function updateVendorAliasAdminUi() {
         var on = canVendorAliasAdmin();
-        $('vendorAliasScanBar').classList.toggle('hidden', !on);
+        $('vendorAliasScanBtn').classList.toggle('hidden', !on);
+        $('vendorAliasWriteBtn').classList.toggle('hidden', !on);
         $('vendorAliasUidCheckBar').classList.toggle('hidden', !on);
         if (!on) {
           $('vendorAliasScanResult').classList.add('hidden');
@@ -704,7 +766,7 @@
         if (opts.confirm) {
           if (aliasScanDryRunForAfterVendorId == null ||
             String(aliasScanDryRunForAfterVendorId) !== String(aliasScanCurrentAfterVendorId)) {
-            setMsg('請先對本批執行「掃描暱稱（只看）」再寫入');
+            setMsg('請先對本批執行「掃描暱稱」再寫入');
             return Promise.resolve();
           }
         }
@@ -1204,12 +1266,22 @@
 
       function fillSelect(id, options, withEmpty) {
         var sel = $(id);
+        var prev = sel.value;
         sel.innerHTML = withEmpty ? '<option value="">（請選）</option>' : '';
         options.forEach(function (o) {
           var opt = document.createElement('option');
           opt.value = o; opt.textContent = o;
           sel.appendChild(opt);
         });
+        // 背景更新會重建選單；保留使用者／編輯中已選值，避免存檔時默默蓋掉
+        if (prev != null && prev !== '') {
+          var has = false;
+          for (var i = 0; i < sel.options.length; i++) {
+            if (sel.options[i].value === prev) { has = true; break; }
+          }
+          if (has) sel.value = prev;
+          else if (withEmpty) sel.value = '';
+        }
       }
 
       function initFormOptions() {
@@ -1720,7 +1792,7 @@
       function coopStatusTag(v) {
         var st = String(v.coop_status || '合作中');
         if (st === '暫停合作') return '<span class="tag pause">暫停合作</span>';
-        if (st === '待審核') return '<span class="tag pause">待審核</span>';
+        if (st === '待審核') return '<span class="tag warn">待審核</span>';
         return '<span class="tag ok">合作中</span>';
       }
 
@@ -1937,6 +2009,34 @@
         return loadVendorList({ force: true, showUpdating: true });
       }
 
+      /** 開頁／工具列：先顯示快取，背景拉 GAS；忙或失敗只留小提示，不蓋掉列表 */
+      function softBackgroundRefresh(opts) {
+        opts = opts || {};
+        if (!session || typeof AccountingCache.revalidateInBackground !== 'function') return;
+        if (opts.showUpdating !== false) setListLive('背景更新中…');
+        var p = AccountingCache.revalidateInBackground(session);
+        if (!p || typeof p.then !== 'function') {
+          setListLive('');
+          return;
+        }
+        p.then(function (data) {
+          if (data) {
+            allVendors = AccountingCache.vendors(session) || [];
+            listLoadFailed = false;
+            mergeEnumsFromCache(data);
+            renderList();
+            setListLive('已更新');
+            setTimeout(function () { setListLive(''); }, 1800);
+          } else {
+            setListLive(allVendors.length ? '仍顯示先前內容（背景更新未完成）' : '');
+            if (allVendors.length) setTimeout(function () { setListLive(''); }, 2800);
+          }
+        }).catch(function () {
+          setListLive(allVendors.length ? '仍顯示先前內容（背景更新失敗）' : '');
+          if (allVendors.length) setTimeout(function () { setListLive(''); }, 2800);
+        });
+      }
+
       $('saveBtn').addEventListener('click', async function () {
         showFeedback('', '');
         var payload = readForm();
@@ -2063,7 +2163,16 @@
         clearForm({ focusName: false });
         setFormExpanded(false);
       });
-      $('filterBtn').addEventListener('click', renderList);
+      $('filterTrade').addEventListener('change', renderList);
+      $('filterCoop').addEventListener('change', renderList);
+      var filterKwTimer = null;
+      $('filterKw').addEventListener('input', function () {
+        if (filterKwTimer) clearTimeout(filterKwTimer);
+        filterKwTimer = setTimeout(function () {
+          filterKwTimer = null;
+          renderList();
+        }, 120);
+      });
       $('reloadVendorsBtn').addEventListener('click', function () {
         AccountingUi.runAsync($('reloadVendorsBtn'), { busyLabel: '載入中…', clear: false }, function () {
           return loadVendorList({ force: true, showUpdating: true, clearFeedback: true });
@@ -2179,7 +2288,9 @@
           });
           if (!done.success) { setMsg(done.message || '同步失敗'); return; }
           showFeedback('success', done.message || '同步完成');
-          refreshVendors(true);
+          // Drive 同步會在試算表新增「待審核」；必須略過本機快取重抓，否則左側仍是舊名冊
+          if (typeof AccountingCache.clear === 'function') AccountingCache.clear(session);
+          await loadVendorList({ force: true, showUpdating: true });
         } catch (e) {
           setMsg(e.message || String(e));
         }
@@ -2221,10 +2332,15 @@
               listLoading = true;
               renderList();
             }
-            loadVendorList({
-              force: !allVendors.length,
-              showUpdating: false
-            }).catch(function () {});
+            // 有快取：秒開後一律背景重抓（含待審核新建）；無快取：前景載入
+            if (allVendors.length) {
+              softBackgroundRefresh({ showUpdating: true });
+            } else {
+              loadVendorList({
+                force: true,
+                showUpdating: false
+              }).catch(function () {});
+            }
           }
         });
       })();
