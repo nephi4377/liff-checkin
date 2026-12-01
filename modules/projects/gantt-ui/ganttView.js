@@ -52,7 +52,7 @@ export function renderGanttView(root, model, handlers = {}) {
   if (model.loadFailed) {
     root.innerHTML = `
       <div class="gantt-load-error" data-testid="gantt-load-error">
-        <p><strong>讀取失敗，不是沒有排程</strong></p>
+        <p><strong>讀取排程失敗，不是沒有排程</strong></p>
         <p>請檢查網路或稍後再試。此時不能存檔、也不能套範本，以免蓋掉原排程。</p>
         <button type="button" data-gantt-action="retry">重試</button>
       </div>`;
