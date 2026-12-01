@@ -689,18 +689,124 @@
         });
       });
 
+      /** ui.clear() 為空函式：標記結果面板需本頁自行清掉，避免上一輪殘留 */
+      function clearMarkResultPanels() {
+        var draftsBox = document.getElementById('emailDrafts');
+        if (draftsBox) {
+          draftsBox.innerHTML = '';
+          draftsBox.classList.add('hidden');
+        }
+        var confirmBox = document.getElementById('confirmLineBox');
+        if (confirmBox) {
+          confirmBox.innerHTML = '';
+          confirmBox.classList.add('hidden');
+        }
+      }
+
+      function draftReasonLabel(reason) {
+        return String(reason || '').trim() === 'unlinked' ? '未綁 LINE' : 'LINE 推播失敗';
+      }
+
+      function draftDedupeKey(d) {
+        if (d && d.vendor_id) return 'id:' + String(d.vendor_id);
+        return 'n:' + String((d && d.vendor_name) || '') + '|' + String((d && d.body) || '').slice(0, 120);
+      }
+
+      function dedupeVendorEmailDrafts(drafts) {
+        var seen = {};
+        var out = [];
+        (drafts || []).forEach(function (d) {
+          if (!d || !d.body) return;
+          var key = draftDedupeKey(d);
+          if (seen[key] != null) {
+            var prev = out[seen[key]];
+            if (d.reason === 'unlinked' && prev.reason !== 'unlinked') {
+              prev.reason = 'unlinked';
+              if (d.hint) prev.hint = d.hint;
+            }
+            return;
+          }
+          seen[key] = out.length;
+          out.push({
+            vendor_id: d.vendor_id || '',
+            vendor_name: d.vendor_name || '',
+            subject: d.subject || '',
+            to: d.to || '',
+            body: d.body,
+            mailto_url: d.mailto_url || '',
+            reason: d.reason || '',
+            hint: d.hint || ''
+          });
+        });
+        return out;
+      }
+
+      function collectVendorEmailDrafts(data) {
+        var raw = [];
+        function pushDraft(d, fallbackReason) {
+          if (!d || !d.body) return;
+          raw.push({
+            vendor_id: d.vendor_id || '',
+            vendor_name: d.vendor_name || '',
+            subject: d.subject || '',
+            to: d.to || '',
+            body: d.body,
+            mailto_url: d.mailto_url || '',
+            reason: d.reason || fallbackReason || '',
+            hint: d.hint || ''
+          });
+        }
+        data = data || {};
+        (data.email_drafts || []).forEach(function (d) { pushDraft(d); });
+        (data.push_results || []).forEach(function (p) {
+          if (p && p.email_draft && !p.ok) pushDraft(p.email_draft, 'notify_failed');
+        });
+        (data.unlinked_vendors || []).forEach(function (u) {
+          if (u && u.email_draft) pushDraft(u.email_draft, 'unlinked');
+        });
+        return dedupeVendorEmailDrafts(raw);
+      }
+
+      function emailDraftsSectionCopy(drafts) {
+        var hasUnlinked = (drafts || []).some(function (d) {
+          return String(d.reason || '').trim() === 'unlinked';
+        });
+        var hasFailed = (drafts || []).some(function (d) {
+          return String(d.reason || '').trim() !== 'unlinked';
+        });
+        if (hasUnlinked && hasFailed) {
+          return {
+            title: '匯款通知 — EMAIL 替代方案',
+            sub: '以下廠商無法用 LINE 送達（未綁或推播失敗）。請用下方開信或複製內容手動寄給廠商（副本會計 nephihuang@gmail.com）。'
+          };
+        }
+        if (hasUnlinked) {
+          return {
+            title: '匯款通知 — EMAIL 替代方案（未綁 LINE）',
+            sub: '以下廠商名冊尚未綁 LINE，無法推播。請用下方開信或複製內容手動寄給廠商（副本會計 nephihuang@gmail.com）。'
+          };
+        }
+        return {
+          title: '匯款通知 — EMAIL 替代方案（LINE 推播失敗）',
+          sub: '以下廠商 LINE 推播未送達。請用下方開信或複製內容手動寄給廠商（副本會計 nephihuang@gmail.com）。'
+        };
+      }
+
       function renderVendorEmailDrafts(drafts) {
         var box = document.getElementById('emailDrafts');
         if (!box) return;
         box.innerHTML = '';
-        if (!drafts || !drafts.length) { box.classList.add('hidden'); return; }
+        drafts = dedupeVendorEmailDrafts(drafts || []);
+        if (!drafts.length) { box.classList.add('hidden'); return; }
         box.classList.remove('hidden');
-        box.innerHTML = '<h3 style="margin:0 0 8px">匯款通知 — EMAIL 替代方案</h3><p class="sub">LINE 推播失敗或未綁定時，請用下方開信或複製內容手動寄給廠商（副本會計 nephihuang@gmail.com）。</p>';
+        var copy = emailDraftsSectionCopy(drafts);
+        box.innerHTML = '<h3 style="margin:0 0 8px">' + copy.title + '</h3><p class="sub">' + copy.sub + '</p>';
         drafts.forEach(function (d) {
           if (!d || !d.body) return;
           var div = document.createElement('div');
           div.style.cssText = 'background:#f8f9fa;border-radius:8px;padding:10px;margin-top:8px;font-size:13px';
-          div.innerHTML = '<strong>' + (d.vendor_name || d.subject || '匯款通知') + '</strong>' +
+          div.innerHTML = '<span class="tag">' + draftReasonLabel(d.reason) + '</span> ' +
+            '<strong>' + (d.vendor_name || d.subject || '匯款通知') + '</strong>' +
             (d.to ? (' → ' + d.to) : '（無廠商 email，寄至會計）');
           var copyBtn = document.createElement('button');
           copyBtn.type = 'button';
@@ -870,6 +976,7 @@
           startMessage: '正在標記已匯款…'
         }, async function () {
           ui.clear();
+          clearMarkResultPanels();
           var markedIds = [];
           var failLines = [];
           var allNotifyRecords = [];
@@ -896,14 +1003,8 @@
               remDate = data.remit_date || remDate;
               (data.payment_request_ids || [id]).forEach(function (pid) { markedIds.push(pid); });
               (data.notify_records || []).forEach(function (r) { allNotifyRecords.push(r); });
-              (data.email_drafts || []).forEach(function (d) { allDrafts.push(d); });
-              (data.push_results || []).forEach(function (p) {
-                if (p.email_draft && !p.ok) allDrafts.push(p.email_draft);
-              });
-              (data.unlinked_vendors || []).forEach(function (u) {
-                allUnlinked.push(u);
-                if (u.email_draft) allDrafts.push(u.email_draft);
-              });
+              collectVendorEmailDrafts(data).forEach(function (d) { allDrafts.push(d); });
+              (data.unlinked_vendors || []).forEach(function (u) { allUnlinked.push(u); });
               if (data.warnings && data.warnings.length) {
                 data.warnings.forEach(function (w) { failLines.push(w); });
               }
@@ -925,7 +1026,8 @@
           var msg = '已標記 ' + markedCount + '／' + ids.length + ' 筆已匯款';
           var pushSummary = summarizePushResults(summaryData);
           if (pushSummary) msg += '\n' + pushSummary;
-          if (allDrafts.length) renderVendorEmailDrafts(allDrafts);
+          allDrafts = dedupeVendorEmailDrafts(allDrafts);
+          renderVendorEmailDrafts(allDrafts);
           renderVendorConfirmLineActions(allNotifyRecords);
           if (failLines.length) {
             setMsg('以下未完成：' + failLines.join('；'));
