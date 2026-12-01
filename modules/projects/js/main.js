@@ -217,7 +217,7 @@ function handleDataResponse(data) {
             previewItem.dataset.type = file.type; // [優化] 儲存檔案類型
             previewItem.dataset.base64 = base64String;
             previewItem.style.backgroundImage = `url(${base64String})`;
-            previewItem.innerHTML = `<button class="remove-preview-btn" title="移除此照片">&times;</button>`;
+            previewItem.innerHTML = `<button type="button" class="remove-preview-btn" title="移除此照片" aria-label="移除此照片">&times;</button>`;
             previewItem.querySelector('.remove-preview-btn').onclick = () => previewItem.remove();
             previewContainer.appendChild(previewItem);
           };
@@ -414,9 +414,15 @@ function initializeLightbox() {
   const lightboxImg = lightbox.querySelector('.lb-img');
   const closeBtn = lightbox.querySelector('.lb-close');
   const prevBtn = document.createElement('button');
-  prevBtn.className = 'lb-prev'; prevBtn.ariaLabel = '上一張'; prevBtn.innerHTML = '&#10094;';
+  prevBtn.type = 'button';
+  prevBtn.className = 'lb-prev';
+  prevBtn.setAttribute('aria-label', '上一張照片');
+  prevBtn.innerHTML = '&#10094;';
   const nextBtn = document.createElement('button');
-  nextBtn.className = 'lb-next'; nextBtn.ariaLabel = '下一張'; nextBtn.innerHTML = '&#10095;';
+  nextBtn.type = 'button';
+  nextBtn.className = 'lb-next';
+  nextBtn.setAttribute('aria-label', '下一張照片');
+  nextBtn.innerHTML = '&#10095;';
   lightbox.querySelector('.lb-wrap').append(prevBtn, nextBtn);
 
   let currentImages = [];
@@ -972,12 +978,21 @@ function setupNavigation() {
         }
       }
 
-      navButtons.forEach(btn => btn.classList.remove('active'));
+      navButtons.forEach((btn) => {
+        btn.classList.remove('active');
+        btn.removeAttribute('aria-current');
+      });
       button.classList.add('active');
+      button.setAttribute('aria-current', 'page');
 
       if (newView === 'project-basic') {
         appMainRow?.classList.add('app-main-row--mobile-project-basic');
         Array.from(mainContent.children).forEach((child) => {
+          // 排程切換列掛在 main 底下，勿當一般分頁容器一起藏死
+          if (child.id === 'gantt-test-toolbar') {
+            child.style.display = 'none';
+            return;
+          }
           child.style.display = 'none';
         });
         if (projectAside) {
@@ -989,6 +1004,10 @@ function setupNavigation() {
       appMainRow?.classList.remove('app-main-row--mobile-project-basic');
 
       Array.from(mainContent.children).forEach((child) => {
+        if (child.id === 'gantt-test-toolbar') {
+          child.style.display = newView === 'schedule' ? '' : 'none';
+          return;
+        }
         child.style.display = 'none';
       });
 
@@ -1268,7 +1287,9 @@ document.addEventListener('click', (e) => {
     // [v27.0 修正] 點擊漢堡選單時，應為 .left-sidebar 切換 .open class，而不是 .container
     const leftSidebar = document.querySelector('.left-sidebar');
     if (leftSidebar) {
-      leftSidebar.classList.toggle('open');
+      const isOpen = leftSidebar.classList.toggle('open');
+      mobileNavToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      mobileNavToggle.setAttribute('aria-label', isOpen ? '關閉導覽選單' : '開啟導覽選單');
     }
     return; // 處理完畢，結束函式
   }
@@ -1281,6 +1302,11 @@ document.addEventListener('click', (e) => {
     // 確保只有在選單是開啟狀態時才關閉
     if (leftSidebar && leftSidebar.classList.contains('open')) {
       leftSidebar.classList.remove('open');
+      const toggleBtn = document.getElementById('mobile-nav-toggle');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.setAttribute('aria-label', '開啟導覽選單');
+      }
     }
   }
 
@@ -1385,6 +1411,19 @@ document.addEventListener('click', (e) => {
         handleCommunicationAction(action, notificationId, content);
       }
       break;
+  }
+});
+
+/** Esc：關閉手機導覽選單 */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const leftSidebar = document.querySelector('.left-sidebar');
+  if (!leftSidebar || !leftSidebar.classList.contains('open')) return;
+  leftSidebar.classList.remove('open');
+  const toggleBtn = document.getElementById('mobile-nav-toggle');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.setAttribute('aria-label', '開啟導覽選單');
   }
 });
 

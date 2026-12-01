@@ -77,7 +77,7 @@
   --gantt-surface: #fffefb;
   --gantt-surface-2: #f7f5f2;
   --gantt-ink: #1c1917;
-  --gantt-muted: #78716c;
+  --gantt-muted: #57534e;
   --gantt-line: #e7e5e4;
   --gantt-tone-todo: #8fa3b8;
   --gantt-tone-doing: #2a9d8f;
@@ -149,7 +149,7 @@
   gap: 0.35rem;
   margin-top: 0.35rem;
   font-size: 0.72rem;
-  color: #78716c;
+  color: #57534e;
   font-weight: 600;
 }
 
@@ -208,10 +208,20 @@
 }
 
 .gantt-toolbar button:disabled {
-  opacity: 0.45;
+  opacity: 0.55;
   cursor: not-allowed;
-  color: #78716c;
+  color: #57534e;
   box-shadow: none;
+}
+
+.gantt-toolbar button:focus-visible,
+.gantt-preview-panel button:focus-visible,
+.gantt-mode-btn:focus-visible,
+.gantt-mode-seg:focus-visible,
+.gantt-hscroll-btn:focus-visible,
+.gantt-status-badge:focus-visible {
+  outline: 3px solid #0f766e;
+  outline-offset: 2px;
 }
 
 .gantt-status-msg {
@@ -482,7 +492,7 @@
   width: var(--gantt-day-w);
   text-align: center;
   font-size: 0.72rem;
-  color: #78716c;
+  color: #57534e;
   box-sizing: border-box;
   border-right: 1px solid #f0eeeb;
   display: flex;
@@ -1210,5 +1220,27 @@
 
   .gantt-today-label {
     font-size: 0.58rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .gantt-root {
+    --gantt-sidebar-w: 108px;
+  }
+
+  .gantt-sidebar {
+    width: 108px;
+    max-width: 108px;
+    flex: 0 0 108px;
+  }
+
+  .gantt-test-toolbar {
+    gap: 0.35rem;
+    padding: 0.5rem 0.55rem;
+  }
+
+  .gantt-test-toolbar .gantt-mode-btn {
+    font-size: 0.72rem;
+    padding: 0.4rem 0.5rem;
   }
 }

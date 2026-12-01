@@ -91,7 +91,7 @@ export function displayError(err, opts) {
             <strong style="font-size:1.05rem;">${escapeHtmlForError_(title)}</strong>
             <p style="margin:0.75rem 0 0;line-height:1.5;white-space:pre-wrap;">${escapeHtmlForError_(msg)}</p>
             <p style="margin:0.75rem 0 0;font-size:0.9rem;color:#6d4c41;">${escapeHtmlForError_(hint)}</p>
-            <button type="button" id="project-load-retry" style="margin-top:1rem;min-height:44px;padding:0.6rem 1.2rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;font-size:1rem;cursor:pointer;">再試一次</button>
+            <button type="button" id="project-load-retry" style="margin-top:1rem;min-height:44px;padding:0.6rem 1.2rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;font-size:1rem;cursor:pointer;" aria-label="再試一次載入案場">再試一次</button>
             </div>`;
 
     if (statusContainer) {
@@ -127,8 +127,8 @@ export function displaySoftLoadBanner(err, opts) {
     banner.style.cssText = 'border:1px solid #ef6c00;background:#fff3e0;color:#e65100;padding:0.85rem 1rem;border-radius:8px;margin:0.75rem 1rem;';
     banner.innerHTML = `<strong style="font-size:1rem;">${offline ? '目前離線' : '最新資料暫時讀不到'}</strong>
       <p style="margin:0.5rem 0 0;line-height:1.5;">${escapeHtmlForError_(msg)}</p>
-      <p style="margin:0.5rem 0 0;font-size:0.9rem;color:#6d4c41;">畫面上仍是先前載入的內容，可先查看；恢復後請按「再試一次」更新。</p>
-      <button type="button" id="project-load-retry-soft" style="margin-top:0.75rem;min-height:44px;padding:0.55rem 1.1rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;cursor:pointer;">再試一次</button>`;
+      <p style="margin:0.5rem 0 0;font-size:0.9rem;color:#5d4037;">畫面上仍是先前載入的內容，可先查看；恢復後請按「再試一次」更新。</p>
+      <button type="button" id="project-load-retry-soft" style="margin-top:0.75rem;min-height:44px;padding:0.55rem 1.1rem;border:none;border-radius:8px;background:#1a73e8;color:#fff;font-weight:600;cursor:pointer;" aria-label="再試一次更新案場資料">再試一次</button>`;
     bindLoadRetryButton_(document.getElementById('project-load-retry-soft'), options.onRetry);
 }
 
@@ -156,6 +156,7 @@ function renderSmartImg(fileId) {
     const wrap = document.createElement('div'); wrap.className = 'photo-item';
     const img = document.createElement('img');
     img.className = 'photo-thumb lazy';
+    img.alt = '施工日誌照片';
     const thumbnailUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=w300`;
     const largeUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`;
     img.dataset.full = largeUrl;
@@ -175,6 +176,7 @@ function renderDirectImg(src) {
     const wrap = document.createElement('div'); wrap.className = 'photo-item';
     const img = document.createElement('img');
     img.className = 'photo-thumb lazy';
+    img.alt = '施工日誌照片';
 
     if (src.startsWith('data:image/')) {
         img.dataset.src = src;
@@ -320,10 +322,20 @@ export function _buildLogCard(log, isDraftMode) {
 
         const images = photoGrid.querySelectorAll('img.photo-thumb');
         images.forEach((img) => {
-            img.addEventListener('click', () => {
+            const openAt = () => {
                 const index = parseInt(img.dataset.index || 0);
                 // 呼叫掛載在 window 上的全域函式來開啟燈箱
                 if (window.__openLightbox__) window.__openLightbox__(fullUrls, index);
+            };
+            img.setAttribute('tabindex', '0');
+            img.setAttribute('role', 'button');
+            img.setAttribute('aria-label', '放大檢視照片');
+            img.addEventListener('click', openAt);
+            img.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    openAt();
+                }
             });
         });
     }
@@ -337,8 +349,11 @@ export function _buildLogCard(log, isDraftMode) {
     }
 
     // 【⭐️ 核心修正：移除行內樣式，改用 CSS class 統一管理顏色 ⭐️】
-    const btnManagePhotos = document.createElement('button'); btnManagePhotos.textContent = '管理相片';
+    const btnManagePhotos = document.createElement('button');
+    btnManagePhotos.type = 'button';
+    btnManagePhotos.textContent = '管理相片';
     btnManagePhotos.className = 'btn btn-green'; // 1. 移除 style.background, 2. 套用 .btn-green class
+    btnManagePhotos.setAttribute('aria-label', '管理此則日誌的相片');
     btnManagePhotos.dataset.action = 'openPhotoModal'; btnManagePhotos.dataset.logId = log.LogID; btnManagePhotos.dataset.photoLinks = log.PhotoLinks; buttonContainer.appendChild(btnManagePhotos);
 
     const btnEditText = document.createElement('button');
@@ -350,9 +365,11 @@ export function _buildLogCard(log, isDraftMode) {
 
     if (isDraftMode) {
         const btnPublish = document.createElement('button');
+        btnPublish.type = 'button';
         btnPublish.id = 'btn-' + log.LogID;
         btnPublish.textContent = '審核與發布';
         btnPublish.style.background = '#16a34a';
+        btnPublish.setAttribute('aria-label', '審核與發布此則日誌');
         btnPublish.dataset.action = 'handlePublish'; btnPublish.dataset.logId = log.LogID;
         buttonContainer.appendChild(btnPublish);
     }
@@ -360,9 +377,11 @@ export function _buildLogCard(log, isDraftMode) {
     // 【⭐️ 核心修正：將刪除按鈕移入按鈕群組，並套用正確樣式 ⭐️】
     const btnDelete = document.createElement('button');
     // 1. 套用 .btn 和 .btn-danger class，使其與其他按鈕大小一致並顯示為紅色系。
+    btnDelete.type = 'button';
     btnDelete.className = 'btn btn-danger';
     btnDelete.textContent = '刪除';
     btnDelete.title = '刪除此日誌';
+    btnDelete.setAttribute('aria-label', '刪除此日誌');
     btnDelete.dataset.action = 'deleteLog';
     btnDelete.dataset.logId = log.LogID;
     // 2. 將刪除按鈕也加入到 buttonContainer 中，確保與其他按鈕在同一行。
@@ -393,12 +412,12 @@ export function renderPostCreator() {
       
       <div class="post-creator-actions">
         <div class="action-buttons">
-          <button class="action-btn" id="add-photo-to-post-btn">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5"><path fill-rule="evenodd" d="M15.621 4.379a3 3 0 0 0-4.242 0l-7 7a3 3 0 0 0 4.241 4.243h.001l.497-.5a.75.75 0 0 1 1.064 1.057l-.498.501-.002.002a4.5 4.5 0 0 1-6.364-6.364l7-7a4.5 4.5 0 0 1 6.368 6.36l-3.455 3.553A2.625 2.625 0 1 1 9.52 9.52l3.45-3.451a.75.75 0 1 1 1.061 1.06l-3.45 3.452a1.125 1.125 0 0 1-1.591 0z" clip-rule="evenodd" /></svg>
+          <button type="button" class="action-btn" id="add-photo-to-post-btn" aria-label="附加照片到日誌">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5" aria-hidden="true"><path fill-rule="evenodd" d="M15.621 4.379a3 3 0 0 0-4.242 0l-7 7a3 3 0 0 0 4.241 4.243h.001l.497-.5a.75.75 0 0 1 1.064 1.057l-.498.501-.002.002a4.5 4.5 0 0 1-6.364-6.364l7-7a4.5 4.5 0 0 1 6.368 6.36l-3.455 3.553A2.625 2.625 0 1 1 9.52 9.52l3.45-3.451a.75.75 0 1 1 1.061 1.06l-3.45 3.452a1.125 1.125 0 0 1-1.591 0z" clip-rule="evenodd" /></svg>
             <span>附加檔案</span>
           </button>
         </div>
-        <button id="submit-post-btn" class="btn btn-primary">發佈</button>
+        <button type="button" id="submit-post-btn" class="btn btn-primary" aria-label="發佈日誌">發佈</button>
       </div>
     </div>
   `;
