@@ -7,7 +7,6 @@
 export function resolveRoleFromLocation(loc = window.location) {
   const params = new URLSearchParams(loc.search);
   let role = (params.get('role') || '').trim();
-  const roleLower = role.toLowerCase();
   const path = (loc.pathname || '').toLowerCase();
   if (!role) {
     if (path.includes('paigong') || path.includes('dispatch')) role = 'paigong';
@@ -15,6 +14,8 @@ export function resolveRoleFromLocation(loc = window.location) {
     else if (path.includes('/ayong')) role = 'ayong';
   }
   if (!role) return 'hub';
+  // 必須在 pathname fallback 之後再算 lower，否則 /paigong 會變成 ops-paigong
+  const roleLower = role.toLowerCase();
   if (roleLower === 'paigong' || roleLower === 'dispatch' || roleLower === 'assistant') {
     return 'assistant';
   }

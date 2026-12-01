@@ -19,6 +19,15 @@ describe('resolveRoleFromLocation', () => {
     expect(resolveRoleFromLocation({ pathname: '/ende', search: '' })).toBe('ops-ende');
   });
 
+  it('maps /paigong pathname without role query to assistant', () => {
+    expect(
+      resolveRoleFromLocation({
+        pathname: '/modules/projects/employee-todo/paigong',
+        search: '',
+      }),
+    ).toBe('assistant');
+  });
+
   it('maps Chinese name role to ops-{name}', () => {
     expect(
       resolveRoleFromLocation({
