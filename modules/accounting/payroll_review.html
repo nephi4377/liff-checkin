@@ -16,6 +16,7 @@
   <script src="../../shared/js/accounting_boot.js?v=9"></script>
   <script src="../../shared/js/tax_withhold.js?v=1"></script>
   <script src="../../shared/js/payroll_bonus_categories.js?v=1"></script>
+  <script src="../../shared/js/payroll_multi_bonus.js?v=1"></script>
   <style>
     h2 { margin: 0 0 8px; }
     .sub { color: #555; font-size: 14px; line-height: 1.45; }
@@ -28,6 +29,7 @@
     .btn-primary { background: #1a73e8; color: #fff; }
     .btn-ok { background: #34a853; color: #fff; }
     .btn-warn { background: #ea4335; color: #fff; }
+    .btn-ghost { background: #f1f3f4; color: #202124; }
     .btn-block { width: 100%; margin-top: 10px; padding: 12px; }
     .item { border: 1px solid #e8eaed; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
     .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 6px; background: #e8f0fe; margin-right: 6px; }
@@ -35,12 +37,18 @@
     .amount { font-size: 20px; font-weight: 700; color: #1a73e8; margin: 4px 0; }
     .bank { font-size: 13px; color: #444; margin-top: 6px; }
     .review-panel { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #ddd; }
+    .bonus-multi { margin-top: 4px; }
+    .bonus-row { border: 1px solid #e8eaed; border-radius: 8px; padding: 8px; margin-top: 8px; background: #fafafa; }
+    .bonus-row-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .bonus-row-head .sub { margin: 0; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
     #msg { color: #c5221f; font-size: 14px; margin: 8px 0; }
     #ok { color: #137333; font-size: 14px; margin: 8px 0; }
     .hidden { display: none; }
     #listLive { margin-left: 8px; font-weight: 600; color: #1a73e8; }
     .nav { margin-bottom: 12px; font-size: 14px; }
     .nav a { color: #1a73e8; text-decoration: none; }
+    .multi-bonus-banner { background: #e8f0fe; border: 1px solid #aecbfa; border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 13px; color: #174ea6; }
   </style>
 </head>
 <body class="acct-page acct-page-form">
@@ -50,6 +58,7 @@
     <h2>薪資審核</h2>
     <p class="sub" id="userLine">—</p>
     <p class="sub">員工自審或主管代開審後會出現在這裡。核准後由財務在「薪資待匯款」決定薪轉與額外發放金額。</p>
+    <div id="multiBonusBanner" class="multi-bonus-banner hidden" role="status">測試參數已開多筆獎金（?multiBonus=1）：可「＋新增一筆獎金」；預設頁面仍為單筆。</div>
     <div id="msg" role="alert"></div>
     <div id="ok" aria-live="polite"></div>
 
@@ -84,10 +93,110 @@
       var lastRenderedCacheKey = '';
       /** 本頁已核准／退回的 id：擋住 SWR 背景重抓把卡片又刷回待審 */
       var dismissedPendingIds = Object.create(null);
+      var MULTI_BONUS = (typeof PayrollMultiBonus !== 'undefined') && PayrollMultiBonus.isEnabled();
       var ui = AccountingUi.feedback();
       function setMsg(t) { ui.setMsg(t); }
       function setOk(t) { ui.setOk(t); }
       function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+
+      (function showMultiBonusBanner() {
+        var el = document.getElementById('multiBonusBanner');
+        if (el && MULTI_BONUS) el.classList.remove('hidden');
+      })();
+
+      function bonusCatOptionsHtml(selected) {
+        if (typeof PayrollBonusCategories !== 'undefined') {
+          return PayrollBonusCategories.optionsHtml(selected || '', window.__payrollBonusCategories);
+        }
+        return '<option value="">選擇類別</option>';
+      }
+
+      function bonusLabelOf(code) {
+        if (typeof PayrollBonusCategories !== 'undefined') {
+          return PayrollBonusCategories.labelOf(code, window.__payrollBonusCategories) || code;
+        }
+        return code;
+      }
+
+      function collectMultiBonusRows(prId) {
+        var root = document.getElementById('pr-' + prId);
+        if (!root) return [];
+        var rows = [];
+        root.querySelectorAll('.bonus-row').forEach(function (rowEl) {
+          var cat = rowEl.querySelector('.bonus-cat');
+          var amt = rowEl.querySelector('.bonus-amt');
+          var note = rowEl.querySelector('.bonus-note');
+          rows.push({
+            category: cat ? String(cat.value || '').trim() : '',
+            amount: Number(amt && amt.value) || 0,
+            note: note ? String(note.value || '').trim() : ''
+          });
+        });
+        return rows;
+      }
+
+      function renumberBonusRows(prId) {
+        var root = document.getElementById('pr-' + prId);
+        if (!root) return;
+        var rows = root.querySelectorAll('.bonus-row');
+        rows.forEach(function (rowEl, idx) {
+          var head = rowEl.querySelector('.bonus-row-label');
+          if (head) head.textContent = '獎金 #' + (idx + 1);
+          var del = rowEl.querySelector('[data-del-bonus]');
+          if (del) del.disabled = rows.length <= 1;
+        });
+      }
+
+      function bonusRowHtml(prId, row, idx) {
+        var r = row || { category: '', amount: 0, note: '' };
+        return '<div class="bonus-row" data-bonus-idx="' + idx + '">' +
+          '<div class="bonus-row-head"><span class="sub bonus-row-label">獎金 #' + (idx + 1) + '</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-del-bonus="' + prId + '">刪除</button></div>' +
+          '<div class="row2">' +
+          '<div><label>獎金類別</label><select class="bonus-cat">' + bonusCatOptionsHtml(r.category) + '</select></div>' +
+          '<div><label>獎金（元）</label><input type="number" class="bonus-amt recalc-final" min="0" step="1" value="' +
+          (Number(r.amount) || 0) + '" /></div>' +
+          '</div>' +
+          '<div><label>獎金備註</label><input type="text" class="bonus-note" placeholder="選填（勿填專案報酬）" value="' +
+          esc(r.note || '') + '" /></div>' +
+          '</div>';
+      }
+
+      function multiBonusPanelHtml(prId, seedRow) {
+        var rows = (typeof PayrollMultiBonus !== 'undefined')
+          ? PayrollMultiBonus.rowsFromExisting(seedRow || {}, { alwaysAtLeastOne: true })
+          : [{ category: '', amount: 0, note: '' }];
+        var body = rows.map(function (r, i) { return bonusRowHtml(prId, r, i); }).join('');
+        return '<div class="bonus-multi" id="bonus-multi-' + prId + '">' + body +
+          '<button type="button" class="btn btn-ghost btn-sm" style="margin-top:8px" data-add-bonus="' + prId +
+          '">＋新增一筆獎金</button></div>';
+      }
+
+      function otherDeductionHtml(prId, deductionVal) {
+        return '<div><label>其他扣款（元）</label><input type="number" id="ded-' + prId +
+          '" class="recalc-final" min="0" step="1" value="' + (parseInt(deductionVal, 10) || 0) + '" /></div>';
+      }
+
+      function singleBonusPanelHtml(prId, deductionVal) {
+        return '<div class="row2">' +
+          '<div><label>獎金類別</label><select id="bcat-' + prId + '">' + bonusCatOptionsHtml('') + '</select></div>' +
+          '<div><label>獎金（元）</label><input type="number" id="bonus-' + prId + '" class="recalc-final" min="0" step="1" value="0" /></div>' +
+          '</div>' +
+          '<div class="row2">' +
+          otherDeductionHtml(prId, deductionVal) +
+          '<div><label>獎金備註</label><input type="text" id="bnote-' + prId + '" placeholder="選填（勿填專案報酬）" value="" /></div>' +
+          '</div>';
+      }
+
+      function reviewBonusFieldsHtml(prId, row) {
+        if (MULTI_BONUS) {
+          return multiBonusPanelHtml(prId, row) +
+            '<div class="row2" style="margin-top:8px">' +
+            otherDeductionHtml(prId, row && row.deduction) +
+            '<div></div></div>';
+        }
+        return singleBonusPanelHtml(prId, row && row.deduction);
+      }
 
       function bankLine(row) {
         if (row.bank_incomplete) return '<span class="tag warn">銀行帳戶不完整，請至員工資料維護</span>';
@@ -160,16 +269,23 @@
         return { bonusTax: bonusTax, nhi: nhi };
       }
 
+      function currentBonusSum(prId) {
+        if (MULTI_BONUS && typeof PayrollMultiBonus !== 'undefined') {
+          return PayrollMultiBonus.sumAmounts(collectMultiBonusRows(prId));
+        }
+        var bonusEl = document.getElementById('bonus-' + prId);
+        return Number(bonusEl && bonusEl.value) || 0;
+      }
+
       function recalcFinalAmount(prId) {
         var root = document.getElementById('pr-' + prId);
         if (!root) return;
         var est = parseInt(root.getAttribute('data-est'), 10) || 0;
-        var bonusEl = document.getElementById('bonus-' + prId);
         var dedEl = document.getElementById('ded-' + prId);
         var finalEl = document.getElementById('est-display-' + prId);
         var taxHint = document.getElementById('tax-hint-' + prId);
         if (!finalEl) return;
-        var bonus = Number(bonusEl && bonusEl.value) || 0;
+        var bonus = currentBonusSum(prId);
         var otherDed = Number(dedEl && dedEl.value) || 0;
         var delta = 0;
         root.querySelectorAll('.ded-line-input').forEach(function (inp) {
@@ -188,7 +304,17 @@
             taxHint.classList.add('hidden');
           }
         }
-        finalEl.textContent = Math.max(0, est + delta + bonus - otherDed - extra.bonusTax - extra.nhi).toLocaleString('zh-TW');
+        var finalAmt = (typeof PayrollMultiBonus !== 'undefined')
+          ? PayrollMultiBonus.calcFinalAmount({
+            estimatedNet: est,
+            deductionDelta: delta,
+            bonusSum: bonus,
+            otherDeduction: otherDed,
+            bonusTax: extra.bonusTax,
+            nhi: extra.nhi
+          })
+          : Math.max(0, est + delta + bonus - otherDed - extra.bonusTax - extra.nhi);
+        finalEl.textContent = finalAmt.toLocaleString('zh-TW');
       }
 
       function collectDeductionOverrides(prId) {
@@ -276,18 +402,7 @@
           projectRewardHtml(row) +
           '<div class="bank">' + bankLine(row) + '</div>' +
           '<div class="review-panel">' +
-          '<div class="row2">' +
-          '<div><label>獎金類別</label><select id="bcat-' + row.payroll_request_id + '">' +
-          ((typeof PayrollBonusCategories !== 'undefined')
-            ? PayrollBonusCategories.optionsHtml('', window.__payrollBonusCategories)
-            : '<option value="">選擇類別</option>') +
-          '</select></div>' +
-          '<div><label>獎金（元）</label><input type="number" id="bonus-' + row.payroll_request_id + '" class="recalc-final" min="0" step="1" value="0" /></div>' +
-          '</div>' +
-          '<div class="row2">' +
-          '<div><label>其他扣款（元）</label><input type="number" id="ded-' + row.payroll_request_id + '" class="recalc-final" min="0" step="1" value="' + (parseInt(row.deduction,10)||0) + '" /></div>' +
-          '<div><label>獎金備註</label><input type="text" id="bnote-' + row.payroll_request_id + '" placeholder="選填（勿填專案報酬）" value="" /></div>' +
-          '</div>' +
+          reviewBonusFieldsHtml(row.payroll_request_id, row) +
           '<p id="tax-hint-' + row.payroll_request_id + '" class="sub hidden" style="color:#8a5a00;margin:6px 0 0"></p>' +
           '<label>審核備註</label><input type="text" id="note-' + row.payroll_request_id + '" placeholder="減項有改請寫原因" value="' + esc(row.supplement_note || '') + '" />' +
           '<p class="sub" style="margin-top:8px">薪轉／額外金額請至「薪資待匯款」調整。非固定獎金另計所得稅 5%（未達起扣免扣）；超過投保 4 倍部分另扣二代健保補充保費 2.11%。</p>' +
@@ -295,7 +410,32 @@
           '<button type="button" class="btn btn-ok" data-approve="' + row.payroll_request_id + '">核准</button>' +
           '<button type="button" class="btn btn-warn" data-reject="' + row.payroll_request_id + '">退回</button>' +
           '</div></div>';
+        if (MULTI_BONUS) {
+          // 卡片掛上列表後：重編列號並立刻重算實發／稅提示（含讀回既有獎金）
+          setTimeout(function () {
+            var prId = row.payroll_request_id;
+            renumberBonusRows(prId);
+            recalcFinalAmount(prId);
+          }, 0);
+        }
         return div;
+      }
+
+      function readOnlyBonusHtml(row) {
+        var items = [];
+        if (typeof PayrollMultiBonus !== 'undefined') {
+          items = PayrollMultiBonus.rowsFromExisting(row || {}, { alwaysAtLeastOne: false });
+        }
+        if (items.length) {
+          var lis = items.map(function (it) {
+            var label = bonusLabelOf(it.category) || it.category || '獎金';
+            var note = it.note ? '（' + esc(it.note) + '）' : '';
+            return '<li>' + esc(label) + ' ' + (Number(it.amount) || 0).toLocaleString('zh-TW') + ' 元' + note + '</li>';
+          }).join('');
+          return '<div class="sub" style="margin-top:6px"><strong>獎金明細</strong><ul style="margin:4px 0;padding-left:18px">' +
+            lis + '</ul></div>';
+        }
+        return row.bonus_note ? '<p class="sub">備註：' + esc(row.bonus_note) + '</p>' : '';
       }
 
       function renderReadOnlyItem(row) {
@@ -307,7 +447,7 @@
           '<span class="tag">' + esc(row.review_status) + '</span></div>' +
           '<p class="amount">$' + amount.toLocaleString('zh-TW') + '</p>' +
           (row.reject_reason ? '<p class="sub">退回原因：' + esc(row.reject_reason) + '</p>' : '') +
-          (row.bonus_note ? '<p class="sub">備註：' + esc(row.bonus_note) + '</p>' : '');
+          readOnlyBonusHtml(row);
         return div;
       }
 
@@ -426,10 +566,21 @@
         var prId = null;
         if (t.classList && t.classList.contains('ded-line-input')) {
           prId = t.getAttribute('data-pr');
+        } else if (t.classList && t.classList.contains('bonus-amt')) {
+          var card = t.closest('.item');
+          prId = card && String(card.id || '').replace(/^pr-/, '');
         } else if (t.classList && t.classList.contains('recalc-final')) {
           var m = (t.id || '').match(/^(?:bonus|ded)-(.+)$/);
           prId = m && m[1];
         }
+        if (prId) recalcFinalAmount(prId);
+      });
+
+      document.getElementById('list').addEventListener('change', function (e) {
+        var t = e.target;
+        if (!t || !t.classList || !t.classList.contains('bonus-cat')) return;
+        var card = t.closest('.item');
+        var prId = card && String(card.id || '').replace(/^pr-/, '');
         if (prId) recalcFinalAmount(prId);
       });
 
@@ -461,6 +612,33 @@
       }
 
       document.getElementById('list').addEventListener('click', async function (e) {
+        var addId = e.target.getAttribute('data-add-bonus');
+        if (addId && MULTI_BONUS) {
+          var wrap = document.getElementById('bonus-multi-' + addId);
+          if (wrap) {
+            var idx = wrap.querySelectorAll('.bonus-row').length;
+            var addBtn = wrap.querySelector('[data-add-bonus="' + addId + '"]');
+            var html = bonusRowHtml(addId, { category: '', amount: 0, note: '' }, idx);
+            if (addBtn) addBtn.insertAdjacentHTML('beforebegin', html);
+            else wrap.insertAdjacentHTML('beforeend', html);
+            renumberBonusRows(addId);
+            recalcFinalAmount(addId);
+          }
+          return;
+        }
+        var delHost = e.target.closest ? e.target.closest('[data-del-bonus]') : null;
+        var delId = delHost ? delHost.getAttribute('data-del-bonus') : null;
+        if (delId && MULTI_BONUS) {
+          var rowEl = e.target.closest('.bonus-row');
+          var multi = document.getElementById('bonus-multi-' + delId);
+          if (rowEl && multi && multi.querySelectorAll('.bonus-row').length > 1) {
+            rowEl.remove();
+            renumberBonusRows(delId);
+            recalcFinalAmount(delId);
+          }
+          return;
+        }
+
         var approveId = e.target.getAttribute('data-approve');
         var rejectId = e.target.getAttribute('data-reject');
         if (!approveId && !rejectId) return;
@@ -500,22 +678,39 @@
                 noteVal = (noteVal ? noteVal + '；' : '') + '減項調整：' + adjLines;
               }
             }
-            var bonusAmt = Number(document.getElementById('bonus-' + id).value) || 0;
-            var bonusCatEl = document.getElementById('bcat-' + id);
-            var bonusCat = bonusCatEl ? String(bonusCatEl.value || '').trim() : '';
-            if (bonusAmt > 0 && !bonusCat) {
-              setMsg('有填獎金金額時請選擇獎金類別');
-              throw new Error('有填獎金金額時請選擇獎金類別');
-            }
-            var ap = await AccountingApi.payrollRequestApprove(session, {
+            var approvePayload = {
               payroll_request_id: id,
-              bonus_amount: bonusAmt,
-              bonus_category: bonusCat,
               deduction: Number(document.getElementById('ded-' + id).value) || 0,
-              bonus_note: document.getElementById('bnote-' + id).value.trim(),
               note: noteVal,
               deduction_overrides: overrides
-            });
+            };
+            if (MULTI_BONUS && typeof PayrollMultiBonus !== 'undefined') {
+              var multiRows = collectMultiBonusRows(id);
+              var vMsg = PayrollMultiBonus.validateRows(multiRows);
+              if (vMsg) {
+                setMsg(vMsg);
+                throw new Error(vMsg);
+              }
+              var fields = PayrollMultiBonus.buildApproveFields(multiRows, { labelOf: bonusLabelOf });
+              approvePayload.bonus_amount = fields.bonus_amount;
+              approvePayload.bonus_category = fields.bonus_category;
+              approvePayload.bonus_note = fields.bonus_note;
+              if (fields.bonus_items && fields.bonus_items.length) {
+                approvePayload.bonus_items = fields.bonus_items;
+              }
+            } else {
+              var bonusAmt = Number(document.getElementById('bonus-' + id).value) || 0;
+              var bonusCatEl = document.getElementById('bcat-' + id);
+              var bonusCat = bonusCatEl ? String(bonusCatEl.value || '').trim() : '';
+              if (bonusAmt > 0 && !bonusCat) {
+                setMsg('有填獎金金額時請選擇獎金類別');
+                throw new Error('有填獎金金額時請選擇獎金類別');
+              }
+              approvePayload.bonus_amount = bonusAmt;
+              approvePayload.bonus_category = bonusCat;
+              approvePayload.bonus_note = document.getElementById('bnote-' + id).value.trim();
+            }
+            var ap = await AccountingApi.payrollRequestApprove(session, approvePayload);
             // 舊版：success:false +「此筆已審核過」；新版：success + already_reviewed
             if (!ap.success && !isAlreadySettledReviewMsg_(ap.message)) {
               throw new Error(ap.message || '核准失敗');
