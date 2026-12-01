@@ -12,8 +12,10 @@ function draftReasonLabel(reason) {
 }
 
 function draftDedupeKey(d) {
-  if (d && d.vendor_id) return 'id:' + String(d.vendor_id);
-  return 'n:' + String((d && d.vendor_name) || '') + '|' + String((d && d.body) || '').slice(0, 120);
+  var who = (d && d.vendor_id)
+    ? ('id:' + String(d.vendor_id))
+    : ('n:' + String((d && d.vendor_name) || ''));
+  return who + '|' + String((d && d.body) || '');
 }
 
 function dedupeVendorEmailDrafts(drafts) {
@@ -187,6 +189,19 @@ var noVendorId = dedupeVendorEmailDrafts([
   { vendor_name: '無名冊ID', body: '不同內容' }
 ]);
 assert.strictEqual(noVendorId.length, 2, '無 vendor_id 時依名稱+內容去重');
+
+// 同廠多筆不同正文：不可只留第一筆（Codex P1）
+var sameVendorDiffBody = dedupeVendorEmailDrafts([
+  { vendor_id: 'V-CX', vendor_name: '承信', body: '第一筆 $1000', reason: 'unlinked' },
+  { vendor_id: 'V-CX', vendor_name: '承信', body: '第二筆 $2000', reason: 'unlinked' },
+  { vendor_id: 'V-CX', vendor_name: '承信', body: '第一筆 $1000', reason: 'unlinked' }
+]);
+assert.strictEqual(sameVendorDiffBody.length, 2, '同廠不同匯款正文各留一列');
+assert.ok(
+  sameVendorDiffBody.some(function (d) { return d.body.indexOf('第一筆') >= 0; }) &&
+  sameVendorDiffBody.some(function (d) { return d.body.indexOf('第二筆') >= 0; }),
+  '兩筆不同正文都保留'
+);
 
 var html = fs.readFileSync(path.join(__dirname, '..', 'vendor_payment_finance.html'), 'utf8');
 assert(html.indexOf('clearMarkResultPanels') >= 0, '標記前清結果面板');

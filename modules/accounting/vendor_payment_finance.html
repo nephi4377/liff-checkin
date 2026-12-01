@@ -708,8 +708,11 @@
       }
 
       function draftDedupeKey(d) {
-        if (d && d.vendor_id) return 'id:' + String(d.vendor_id);
-        return 'n:' + String((d && d.vendor_name) || '') + '|' + String((d && d.body) || '').slice(0, 120);
+        // 依廠商＋完整正文去重：三來源同稿併一列；同廠不同匯款內容各留一列（勿只壓成第一筆）
+        var who = (d && d.vendor_id)
+          ? ('id:' + String(d.vendor_id))
+          : ('n:' + String((d && d.vendor_name) || ''));
+        return who + '|' + String((d && d.body) || '');
       }
 
       function dedupeVendorEmailDrafts(drafts) {
