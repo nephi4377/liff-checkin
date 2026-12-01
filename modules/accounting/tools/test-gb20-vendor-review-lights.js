@@ -136,6 +136,31 @@ var ocrGray = L.normalizeEvidenceRows([
 ]);
 assert(ocrGray.length === 1 && ocrGray[0].severity === 'gray', 'OCR 未辨識案號 → gray');
 
+// —— Codex P2：灰燈-only 不因 fallback 仍當紅 ——
+var grayOnlyRaw = [{
+  id: 'E1', severity: 'red', field: '報價 · 案783', assistant: 'x',
+  evidence: '缺本機報價快取', evidence_kind: 'quote', note: '無法對客戶報價'
+}];
+assert(L.displayColor(grayOnlyRaw, 'red') === 'green', 'gray-only displayColor → green (not red fallback)');
+assert(L.countRed(grayOnlyRaw) === 0, 'gray-only countRed 0');
+var grayLabel = L.bannerLabelAfterNormalize({
+  origColor: 'red',
+  color: 'green',
+  label: '高風險，請核對紅列',
+  rows: L.normalizeEvidenceRows(grayOnlyRaw)
+});
+assert(/無法比對|無高風險/.test(grayLabel), 'gray-only banner label refreshed: ' + grayLabel);
+
+// —— Codex P2：降噪成黃時也要換標籤（不能留「請核對紅列」）——
+var yellowLabel = L.bannerLabelAfterNormalize({
+  origColor: 'red',
+  color: 'yellow',
+  label: '高風險，請核對紅列',
+  rows: norm
+});
+assert(/小差異|無高風險紅列/.test(yellowLabel), 'yellow banner label refreshed: ' + yellowLabel);
+assert(!/請核對紅列/.test(yellowLabel), 'old red label cleared when yellow');
+
 // —— 頁面接線煙測 ——
 var review = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
 assert(/accounting_ai_evidence_lights\.js/.test(review), 'ledger_review loads lights module');
@@ -143,5 +168,8 @@ assert(/AccountingAiEvidenceLights/.test(review), 'ledger_review uses Accounting
 assert(/normalizeEvidenceRows/.test(review), 'ledger_review normalizes evidence rows');
 assert(/pickRecentPaidRemits/.test(review), 'ledger_review uses sorted remits helper');
 assert(/sev-gray|is-gray|severity === 'gray'/.test(review), 'ledger_review renders gray severity');
+assert(/bannerLabelAfterNormalize/.test(review), 'banner uses shared label helper');
+assert(/aiDisplayColor\(item\)/.test(review) && /aiPreauditDisagrees/.test(review),
+  'disagree path shares aiDisplayColor');
 
 console.log('\nAll GB-20 vendor review lights checks passed.');

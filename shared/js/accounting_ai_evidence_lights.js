@@ -219,12 +219,35 @@ var AccountingAiEvidenceLights = (function () {
     }).length;
   }
 
+  /**
+   * 以降噪後列決定顯示色燈。有列時不以「後端偏紅」fallback，
+   * 避免灰燈-only 仍當紅（橫幅綠、核准卻問偏紅）。
+   */
   function displayColor(rows, fallback) {
-    var list = normalizeEvidenceRows(rows);
+    var list = normalizeEvidenceRows(rows || []);
+    if (!list.length) return fallback || '';
     if (list.some(function (r) { return r.severity === 'red'; })) return 'red';
     if (list.some(function (r) { return r.severity === 'yellow'; })) return 'yellow';
     if (list.some(function (r) { return r.severity === 'green'; })) return 'green';
-    return fallback || '';
+    // 僅灰／資訊列：系統讀不到≠高風險
+    return 'green';
+  }
+
+  /** 後端偏紅但降噪後非紅時，換成人話標籤（與色燈一致） */
+  function bannerLabelAfterNormalize(opts) {
+    opts = opts || {};
+    var origColor = String(opts.origColor || '');
+    var color = String(opts.color || '');
+    var label = String(opts.label || '');
+    var rows = opts.rows || [];
+    if (origColor !== 'red' || color === 'red') return label;
+    var hasYellow = rows.some(function (r) { return r && r.severity === 'yellow'; });
+    var hasGray = rows.some(function (r) { return r && r.severity === 'gray'; });
+    if (color === 'yellow' || hasYellow) {
+      return '有小差異可對照；無高風險紅列，可直接審';
+    }
+    if (hasGray) return '部分資料無法比對（灰列）；無高風險紅列，可直接審';
+    return '對照無高風險差異，可直接審';
   }
 
   return {
@@ -237,7 +260,8 @@ var AccountingAiEvidenceLights = (function () {
     pickRecentPaidRemits: pickRecentPaidRemits,
     normalizeEvidenceRows: normalizeEvidenceRows,
     countRed: countRed,
-    displayColor: displayColor
+    displayColor: displayColor,
+    bannerLabelAfterNormalize: bannerLabelAfterNormalize
   };
 })();
 

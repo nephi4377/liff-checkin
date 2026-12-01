@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=8" />
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/accounting_amount_formula.js?v=1"></script>
-  <script src="../../shared/js/accounting_ai_evidence_lights.js?v=1"></script>
+  <script src="../../shared/js/accounting_ai_evidence_lights.js?v=2"></script>
   <script src="../../shared/js/accounting_tax_mode.js?v=14"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
   <script src="../../shared/js/accounting_api.js?v=113"></script>
@@ -1115,7 +1115,9 @@
       function aiPreauditDisagrees(item, decision) {
         var ai = item && item.ai_preaudit;
         if (!ai || String(ai.status || '') !== 'done') return false;
-        var color = aiDisplayColor(item) || String(ai.color || '');
+        // 與橫幅同源：以降噪後色燈為準（勿再 || 回後端偏紅）
+        var color = aiDisplayColor(item);
+        if (!color) color = String(ai.color || '');
         if (decision === 'approve' && color === 'red') return true;
         if (decision === 'reject' && color === 'green') return true;
         return false;
@@ -1632,21 +1634,19 @@
         if (!isPaymentRequest(item)) return '';
         var ai = item.ai_preaudit || null;
         var st = ai && ai.status ? String(ai.status) : 'missing';
-        var color = aiDisplayColor(item);
+        var origColor = ai && ai.color ? String(ai.color) : '';
+        var color = aiDisplayColor(item) || origColor;
         var label = (ai && ai.label) || '預審尚未完成，可直接審';
-        // 後端色燈若因「缺報價快取」偏紅，前端以降噪後色燈為準
-        if (st === 'done' && color) {
-          var redN0 = aiRedCount(item);
-          var hasYellow = aiEvidenceRows(item).some(function (r) { return r && r.severity === 'yellow'; });
-          if (color === 'red' && redN0 === 0) {
-            color = hasYellow ? 'yellow' : 'green';
-            if (hasYellow) label = '有小差異可對照；無高風險紅列，可直接審';
-            else if (!aiEvidenceRows(item).some(function (r) { return r && r.severity === 'gray'; })) {
-              label = '對照無高風險差異，可直接審';
-            } else {
-              label = '部分資料無法比對（灰列）；無高風險紅列，可直接審';
-            }
-          }
+        var rows = aiEvidenceRows(item);
+        // 後端偏紅但前端降噪後非紅：色燈與標籤一併對齊（橫幅／核准覆寫同源）
+        if (st === 'done' && typeof AccountingAiEvidenceLights !== 'undefined' &&
+            AccountingAiEvidenceLights.bannerLabelAfterNormalize) {
+          label = AccountingAiEvidenceLights.bannerLabelAfterNormalize({
+            origColor: origColor,
+            color: color,
+            label: label,
+            rows: rows
+          });
         }
         var lampClass = 'lamp-pending';
         if (st === 'done') {
