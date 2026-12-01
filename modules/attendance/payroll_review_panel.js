@@ -851,16 +851,34 @@ export function initPayrollReviewPanel(ctx) {
         }
         els.statsBox.innerHTML = statsHtml;
 
+        const locked = !!existingReview;
+        const formInputs = [
+            els.overtimeHours, els.overtimeNote, els.remoteAmount, els.remoteNote, els.supplement
+        ].filter(Boolean);
+        formInputs.forEach((el) => {
+            el.readOnly = locked;
+            el.disabled = locked;
+            el.classList.toggle('bg-gray-100', locked);
+        });
+
+        if (existingReview) {
+            if (els.overtimeHours) els.overtimeHours.value = existingReview.overtimeHours || 0;
+            if (els.overtimeNote) els.overtimeNote.value = existingReview.overtimeNote || '';
+            if (els.remoteAmount) els.remoteAmount.value = existingReview.remoteAllowanceAmount || 0;
+            if (els.remoteNote) els.remoteNote.value = existingReview.remoteAllowanceNote || '';
+            if (els.supplement) {
+                els.supplement.value = existingReview.supplementNote || '';
+                els.supplement.dataset.userEdited = '1';
+            }
+        }
+
         const preview = buildPayrollBreakdown(settings, period.payType, snapshot, {
             remoteAllowanceAmount: Number(els.remoteAmount.value) || 0,
             overtimeHours: Number(els.overtimeHours.value) || 0
         }, contextData.insurancePreview, contextData.attendanceBonusPolicy, period, contextData.employerCostPreview);
         els.calcBox.innerHTML = renderBreakdownHtml(preview, disclaimer, settings, period.payType, esc);
-        if (els.supplement && !els.supplement.dataset.userEdited) {
-            const existingNote = existingReview ? String(existingReview.supplementNote || '').trim() : '';
-            if (existingNote) {
-                els.supplement.value = existingNote;
-            } else if (preview.autoRemark) {
+        if (!existingReview && els.supplement && !els.supplement.dataset.userEdited) {
+            if (preview.autoRemark) {
                 els.supplement.value = preview.autoRemark;
             }
         }
@@ -870,7 +888,10 @@ export function initPayrollReviewPanel(ctx) {
             const hint = (st === '已送會計' || st === '待審')
                 ? '（主管請至會計 → 薪資審核）'
                 : (st === '已審' ? '（財務請至會計 → 薪資待匯款）' : '');
-            els.statusBox.innerHTML = `<p class="text-amber-800 bg-amber-50 rounded p-2">此期別已有「${esc(st)}」申請（${esc(existingReview.submitTime?.slice(0, 10) || '')}）${esc(hint)}</p>`;
+            const noteLine = String(existingReview.supplementNote || '').trim()
+                ? `<p class="text-sm text-gray-700 mt-2"><strong>備註：</strong>${esc(existingReview.supplementNote)}</p>`
+                : '<p class="text-sm text-gray-500 mt-2">備註：（無）</p>';
+            els.statusBox.innerHTML = `<div class="text-amber-800 bg-amber-50 rounded p-2"><p>此期別已有「${esc(st)}」申請（${esc(existingReview.submitTime?.slice(0, 10) || '')}）${esc(hint)}</p>${noteLine}</div>`;
             els.submitBtn.disabled = true;
         } else {
             let statusHtml = renderMarginBonusDraftsHtml(marginBonusDrafts, esc);

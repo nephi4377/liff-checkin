@@ -269,9 +269,9 @@
           '<div><strong>' + esc(row.employee_name) + '</strong> <span class="tag">' + esc(row.period_label) + '</span> ' + selfTag + '</div>' +
           '<p class="amount">試算實發 <span id="est-display-' + row.payroll_request_id + '">' + est.toLocaleString('zh-TW') + '</span> 元</p>' +
           '<p class="sub">期間 ' + esc(row.period_start) + '～' + esc(row.period_end) + ' · 發薪日 ' + esc(row.pay_date) + '</p>' +
-          (ot > 0 ? '<p class="sub">加班 ' + ot + ' 小時</p>' : '') +
-          (remote > 0 ? '<p class="sub">遠程津貼 ' + remote.toLocaleString('zh-TW') + ' 元</p>' : '') +
-          (row.supplement_note ? '<p class="sub">補充／減項備註：' + esc(row.supplement_note) + '</p>' : '') +
+          (ot > 0 ? '<p class="sub">加班 ' + ot + ' 小時' + (row.overtime_note ? '（' + esc(row.overtime_note) + '）' : '') + '</p>' : '') +
+          (remote > 0 ? '<p class="sub">遠程津貼 ' + remote.toLocaleString('zh-TW') + ' 元' + (row.remote_allowance_note ? '（' + esc(row.remote_allowance_note) + '）' : '') + '</p>' : '') +
+          ((row.employee_note || row.supplement_note) ? '<p class="sub"><strong>員工備註：</strong>' + esc(row.employee_note || row.supplement_note) + '</p>' : '') +
           breakdownBlock +
           projectRewardHtml(row) +
           '<div class="bank">' + bankLine(row) + '</div>' +
