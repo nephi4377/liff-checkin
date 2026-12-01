@@ -132,6 +132,7 @@
         { id: 'ops-ende', name: '恩德' },
         { id: 'ops-ayong', name: '阿勇' },
         { id: 'ops-w-yifang', name: '宜芳' },
+        { id: 'ops-家穎', name: '家穎' },
       ],
       assigners: ['豪哥', '雯姐'],
       // 擋掉 Mantle 內建 seed，避免預覽混進舊示範單
@@ -495,13 +496,24 @@
 
   function clientRoleFromUrl() {
     try {
-      var role = new URLSearchParams(window.location.search).get('role') || '';
+      var role = (new URLSearchParams(window.location.search).get('role') || '').trim();
       if (role === 'paigong' || role === 'dispatch') return 'dispatch';
       if (role === 'ende' || role === 'ayong' || role.indexOf('ops-') === 0) return 'worker';
+      // ?role=家穎（名字）也算工務端
+      if (role && role !== 'hub' && role !== 'assistant') return 'worker';
       return '';
     } catch (e) {
       return '';
     }
+  }
+
+  function workerFingerprint(w) {
+    if (!w) return '';
+    return JSON.stringify({
+      id: w.id,
+      name: w.name,
+      archived: !!w.archived,
+    });
   }
 
   function postGas(body) {
@@ -630,6 +642,47 @@
           orders: orderItems,
         }).catch(function () {
           /* optional */
+        });
+      });
+    }
+
+    // 工務名單：先前只同步 tasks，新增工務刷新後會消失（家穎不同步根因之一）
+    var prevWorkers = {};
+    (prev.workers || []).forEach(function (w) {
+      if (w && w.id) prevWorkers[w.id] = w;
+    });
+    var workerUpserts = [];
+    (next.workers || []).forEach(function (w) {
+      if (!w || !w.id) return;
+      var p = prevWorkers[w.id];
+      if (!p || workerFingerprint(p) !== workerFingerprint(w)) {
+        workerUpserts.push({
+          id: w.id,
+          name: w.name || w.id,
+          archived: !!w.archived,
+        });
+      }
+    });
+    // 本地拿掉、遠端還在 → 封存（不硬刪，避免誤清）
+    Object.keys(prevWorkers).forEach(function (id) {
+      if (id === 'ops-ende' || id === 'ops-ayong') return;
+      var still = (next.workers || []).some(function (w) {
+        return w && w.id === id;
+      });
+      if (!still) {
+        workerUpserts.push({
+          id: id,
+          name: (prevWorkers[id] && prevWorkers[id].name) || id,
+          archived: true,
+        });
+      }
+    });
+    if (workerUpserts.length) {
+      chain = chain.then(function () {
+        return postGas({
+          action: 'todo_upsert_workers',
+          liff_id_token: token,
+          workers: workerUpserts,
         });
       });
     }
