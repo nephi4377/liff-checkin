@@ -695,15 +695,17 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     await expect(page.getByTestId('gantt-dep-cascade-off')).toHaveClass(/is-active/);
 
     // 丈量列（index 2；前面多了假日錨點）往左拖到木作區間附近
+    // 短條常貼在左欄邊緣：不 scrollIntoView 時 boundingBox 仍有值，但點擊會打到左欄
     const bar = page.getByTestId('gantt-bar').nth(2);
+    await bar.scrollIntoViewIfNeeded();
     const box = await bar.boundingBox();
     expect(box).toBeTruthy();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.move(box.x + box.width / 2 - 96, box.y + box.height / 2, { steps: 8 });
     await page.mouse.up();
 
-    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 3000 });
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('gantt-preview')).toContainText('不連動');
     await expect(page.locator('.overlap-item')).toHaveCount(0);
     await expect(page.locator('input[type="date"]')).toHaveCount(0);
