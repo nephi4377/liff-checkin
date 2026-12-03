@@ -1,0 +1,79 @@
+[
+  {
+    "id": 14009,
+    "name": "P0532 淨水器示範",
+    "type": "simple",
+    "permalink": "https://example.test/product/14009",
+    "short_description": "<table><tr><th>項目</th><th>尺寸</th></tr><tr><td>主機</td><td>250×180×90 mm</td></tr></table><p>商品說明段落。</p><iframe src=\"https://www.youtube.com/embed/dQw4w9WgXcQ\"></iframe>",
+    "description": "",
+    "prices": { "price": "1280000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+    "images": [
+      { "src": "https://placehold.co/400x400/EEE/333?text=IMG1", "thumbnail": "https://placehold.co/120x120/EEE/333?text=1" },
+      { "src": "https://placehold.co/400x400/CCD/333?text=IMG2", "thumbnail": "https://placehold.co/120x120/CCD/333?text=2" },
+      { "src": "https://placehold.co/400x400/ABC/333?text=IMG3", "thumbnail": "https://placehold.co/120x120/ABC/333?text=3" }
+    ],
+    "categories": [{ "id": 140 }],
+    "variations": []
+  },
+  {
+    "id": 14010,
+    "name": "無說明商品",
+    "type": "simple",
+    "permalink": "https://example.test/product/14010",
+    "short_description": "",
+    "description": "",
+    "prices": { "price": "500000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+    "images": [{ "src": "https://placehold.co/400x400/DDD/333?text=ONE", "thumbnail": "https://placehold.co/120x120/DDD/333?text=1" }],
+    "categories": [{ "id": 140 }],
+    "variations": []
+  },
+  {
+    "id": 14011,
+    "name": "多規格商品",
+    "type": "variable",
+    "permalink": "https://example.test/product/14011",
+    "short_description": "<p>規格 A 與 B 價格圖片不同。</p>",
+    "description": "",
+    "prices": { "price": "900000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+    "images": [{ "src": "https://placehold.co/400x400/111/fff?text=BASE", "thumbnail": "https://placehold.co/120x120/111/fff?text=B" }],
+    "categories": [{ "id": 140 }],
+    "variations": [
+      {
+        "id": 140111,
+        "attributes": [{ "name": "規格", "value": "A" }],
+        "prices": { "price": "800000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+        "image": { "src": "https://placehold.co/400x400/f00/fff?text=VAR-A" }
+      },
+      {
+        "id": 140112,
+        "attributes": [{ "name": "規格", "value": "B" }],
+        "prices": { "price": "1200000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+        "image": { "src": "https://placehold.co/400x400/00f/fff?text=VAR-B" }
+      }
+    ]
+  },
+  {
+    "id": 88801,
+    "name": "家具示範",
+    "type": "simple",
+    "permalink": "https://example.test/product/88801",
+    "short_description": "<p>沙發示意。</p><script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>",
+    "description": "",
+    "prices": { "price": "2500000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+    "images": [{ "src": "https://placehold.co/400x400/987/fff?text=SOFA", "thumbnail": "https://placehold.co/120x120/987/fff?text=S" }],
+    "categories": [{ "id": 205 }],
+    "variations": []
+  },
+  {
+    "id": 99001,
+    "name": "分頁外深連結",
+    "type": "simple",
+    "permalink": "https://example.test/product/99001",
+    "short_description": "<p>不在第一頁清單仍可開啟。</p>",
+    "description": "",
+    "prices": { "price": "100", "currency_minor_unit": 2, "currency_prefix": "NT$" },
+    "images": [],
+    "categories": [{ "id": 275 }],
+    "variations": []
+  }
+]

@@ -1,0 +1,1615 @@
+<style id="webcat-wp-chrome-hide">
+#wpadminbar, .woocommerce-store-notice, .demo_store { display:none !important; }
+html { margin-top:0 !important; }
+html.admin-bar { margin-top:0 !important; }
+/* webcat: keep Astra site header visible */
+body.page-template-default .site-content, #content, .ast-container, .entry-content,
+article.page, .ast-article-single, #primary, #main { max-width:none !important; width:100% !important; padding:0 !important; margin:0 !important; }
+.site-content > .ast-container { padding-left:0 !important; padding-right:0 !important; }
+body { background:#f5f3f0 !important; }
+#webcat-v2-real-root { margin:0; padding:0; width:100%; min-height:100vh; background:#f5f3f0; }
+</style>
+
+<style id="webcat-shop-page-extra-hide">
+body.woocommerce-shop .woocommerce-products-header,
+body.woocommerce ul.products,
+body.woocommerce .woocommerce-result-count,
+body.woocommerce .woocommerce-ordering,
+body.woocommerce nav.woocommerce-breadcrumb,
+.woocommerce-notices-wrapper { display:none !important; }
+</style>
+
+<div id="webcat-v2-real-root">
+<style>
+#webcat-v2-real-root, #webcat-v2-real-root * { box-sizing: border-box; }
+#webcat-v2-real-root {
+  font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  color:#1a1a1a; line-height:1.45;
+}
+#webcat-v2-real-root button {
+  color:#1a1a1a !important; -webkit-text-fill-color:#1a1a1a !important;
+  font-family:inherit !important; font-size:13px !important; opacity:1 !important;
+  text-indent:0 !important; letter-spacing:normal !important;
+}
+#webcat-v2-real-root .site-hd { display:none !important;
+  background:#fff; border-bottom:1px solid #e5e0d8; padding:14px 20px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  position:sticky; top:0; z-index:50;
+}
+#webcat-v2-real-root .site-hd .brand { font-weight:700; font-size:1.05rem; letter-spacing:0.04em; color:#1a1a1a; }
+#webcat-v2-real-root .site-hd .hd-right { display:flex; align-items:center; gap:14px; font-size:14px; }
+#webcat-v2-real-root .site-hd a.cart-link {
+  color:#1a1a1a !important; text-decoration:none; display:inline-flex; align-items:center; gap:6px;
+  padding:6px 12px; border:1px solid #d0cbc3; border-radius:20px; background:#faf8f5;
+}
+#webcat-v2-real-root .site-hd .cart-count {
+  min-width:1.4em; height:1.4em; padding:0 5px; border-radius:999px; background:#c62828; color:#fff !important;
+  -webkit-text-fill-color:#fff !important; font-size:12px; font-weight:700;
+  display:inline-flex; align-items:center; justify-content:center;
+}
+#webcat-v2-real-root .wrap { max-width:1180px; margin:0 auto; padding:18px 16px 56px; }
+#webcat-v2-real-root .cards { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:14px; }
+/* cards mobile moved to max-width:720px */
+#webcat-v2-real-root .card {
+  position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; border:2px solid transparent;
+  cursor:pointer; min-width:0; background:#d8d2c8; box-shadow:0 1px 3px rgba(0,0,0,.06);
+}
+#webcat-v2-real-root .card img {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block;
+}
+#webcat-v2-real-root .card:hover { border-color:#c5bba8; }
+#webcat-v2-real-root .card.active { border-color:#8b6914; box-shadow:0 0 0 1px #8b6914; }
+#webcat-v2-real-root .card .label {
+  position:absolute; left:8%; right:8%; bottom:8%; padding:8px 6px; z-index:1;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  background:rgba(255,255,255,.96); border-radius:6px; border:1px solid rgba(0,0,0,.06);
+}
+#webcat-v2-real-root .card .name { font-weight:700; font-size:14px; color:#1a1a1a; }
+#webcat-v2-real-root .card .count { font-size:12px; color:#555; margin-top:2px; }
+#webcat-v2-real-root .subnav {
+  display:none; margin:0 0 14px; padding:12px 14px; background:#fff;
+  border:1px solid #e8e2d8; border-radius:8px;
+}
+#webcat-v2-real-root .subnav.visible { display:block; }
+#webcat-v2-real-root .subnav .layer {
+  font-size:12px; color:#6b5420; font-weight:700; margin:0 0 8px; letter-spacing:0.02em;
+}
+#webcat-v2-real-root .row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }
+#webcat-v2-real-root .row:last-child { margin-bottom:0; }
+#webcat-v2-real-root .row .tag { font-size:12px; color:#666; margin-right:2px; font-weight:600; }
+#webcat-v2-real-root .row button,
+#webcat-v2-real-root .chips button {
+  border:1px solid #d0cbc3; background:#fff; padding:7px 12px; border-radius:999px;
+  cursor:pointer; color:#1a1a1a !important; -webkit-text-fill-color:#1a1a1a !important;
+  white-space:nowrap; max-width:100%;
+}
+#webcat-v2-real-root .row button.active,
+#webcat-v2-real-root .chips button.active {
+  border-color:#8b6914; background:#fff8e8; font-weight:700;
+  color:#4a3a12 !important; -webkit-text-fill-color:#4a3a12 !important;
+}
+#webcat-v2-real-root .chips {
+  display:flex; flex-wrap:wrap; gap:6px; max-height:148px; overflow-y:auto;
+  padding:2px 0 4px; align-content:flex-start;
+}
+#webcat-v2-real-root .chips button .cnt { color:#666 !important; -webkit-text-fill-color:#666 !important; font-weight:500; margin-left:4px; font-size:12px !important; }
+#webcat-v2-real-root .chips button.active .cnt { color:#6b5420 !important; -webkit-text-fill-color:#6b5420 !important; }
+#webcat-v2-real-root .toolbar {
+  display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px;
+}
+/* === search-ux-2026-11-03 === */
+#webcat-v2-real-root .search-wrap {
+  flex:1; min-width:200px; max-width:480px; display:flex; flex-direction:column; gap:6px;
+}
+#webcat-v2-real-root .search-box {
+  display:flex; align-items:stretch; border:1px solid #d0cbc3; border-radius:8px;
+  background:#fff; overflow:hidden;
+}
+#webcat-v2-real-root .search-box:focus-within { border-color:#8b6914; box-shadow:0 0 0 2px rgba(139,105,20,.18); }
+#webcat-v2-real-root .search {
+  flex:1; min-width:0; border:none; padding:10px 12px; font-family:inherit; font-size:14px;
+  background:transparent; color:#1a1a1a; outline:none; border-radius:0;
+}
+#webcat-v2-real-root .search-clear {
+  flex:0 0 auto; width:36px; border:none; background:transparent; color:#666;
+  font-size:20px; line-height:1; cursor:pointer; padding:0 !important;
+  -webkit-text-fill-color:#666;
+}
+#webcat-v2-real-root .search-clear[hidden] { display:none !important; }
+#webcat-v2-real-root .search-clear:hover { color:#1a1a1a; -webkit-text-fill-color:#1a1a1a; }
+#webcat-v2-real-root .search-go {
+  flex:0 0 auto; border:none; border-left:1px solid #e5e0d8; background:#8b6914;
+  color:#fff !important; -webkit-text-fill-color:#fff !important;
+  padding:0 14px !important; font-size:13px; font-weight:700; cursor:pointer; min-height:40px;
+}
+#webcat-v2-real-root .search-go:hover { background:#6b5420; }
+#webcat-v2-real-root .search-scope {
+  display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#555; cursor:pointer;
+  user-select:none; width:fit-content;
+}
+#webcat-v2-real-root .search-scope input { margin:0; accent-color:#8b6914; }
+#webcat-v2-real-root .search-meta {
+  font-size:12px; color:#666; min-height:1.2em;
+}
+#webcat-v2-real-root .search-meta.has-query { color:#3d3428; font-weight:600; }
+
+#webcat-v2-real-root .sort { display:flex; gap:6px; flex-wrap:wrap; }
+#webcat-v2-real-root .sort button {
+  padding:8px 14px !important; background:#fff !important; border:1px solid #d0cbc3 !important;
+  border-radius:6px !important; cursor:pointer; font-size:13px !important; font-weight:600 !important;
+  color:#1a1a1a !important; -webkit-text-fill-color:#1a1a1a !important; min-width:3.5em;
+}
+#webcat-v2-real-root .sort button.active {
+  background:#222 !important; color:#fff !important; -webkit-text-fill-color:#fff !important;
+  border-color:#222 !important;
+}
+#webcat-v2-real-root .empty {
+  display:none; padding:40px 24px; text-align:center; color:#555; background:#fff;
+  border-radius:8px; border:1px solid #ece7df;
+}
+#webcat-v2-real-root .empty.visible { display:block; }
+#webcat-v2-real-root .grid {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:14px;
+}
+@media (min-width:900px){ #webcat-v2-real-root .grid { grid-template-columns:repeat(5,1fr); } }
+#webcat-v2-real-root .product {
+  background:#fff; border:1px solid #e8e2d8; border-radius:8px; padding:0 0 12px;
+  font-size:13px; cursor:pointer; overflow:hidden;
+  transition:box-shadow .15s ease, border-color .15s ease;
+}
+#webcat-v2-real-root .product:hover { border-color:#c5bba8; box-shadow:0 4px 14px rgba(0,0,0,.07); }
+#webcat-v2-real-root .product.selected { outline:2px solid #8b6914; outline-offset:-1px; }
+#webcat-v2-real-root .product .ph {
+  aspect-ratio:1; background:#ece7df; margin-bottom:10px; overflow:hidden; position:relative;
+}
+#webcat-v2-real-root .product .ph img {
+  width:100%; height:100%; object-fit:cover; display:block; position:absolute; inset:0;
+}
+#webcat-v2-real-root .product .body { padding:0 12px; }
+#webcat-v2-real-root .product .title {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+  min-height:2.7em; line-height:1.35; color:#1a1a1a; margin-bottom:6px; word-break:break-word;
+}
+#webcat-v2-real-root .product .price { color:#b71c1c; font-weight:700; font-size:15px; }
+#webcat-v2-real-root .product .ship-note { font-size:11px; color:#666; margin-top:2px; }
+#webcat-v2-real-root .pager {
+  display:flex; gap:10px; align-items:center; justify-content:center; margin-top:18px; font-size:13px; color:#444;
+}
+#webcat-v2-real-root .pager button {
+  padding:8px 14px !important; border:1px solid #d0cbc3 !important; background:#fff !important;
+  cursor:pointer; border-radius:6px; color:#1a1a1a !important; -webkit-text-fill-color:#1a1a1a !important;
+}
+#webcat-v2-real-root .pager button:disabled { opacity:.4; cursor:default; }
+#webcat-v2-real-root .loading { padding:36px; text-align:center; color:#555; background:#fff; border-radius:8px; }
+/* === back-to-top-2026-11-04 === */
+#webcat-v2-real-root .back-to-top { display:none !important; visibility:hidden !important;
+  position:fixed; right:16px; bottom:20px; z-index:90000;
+  width:44px; height:44px; padding:0 !important;
+  border:1px solid #d0cbc3; border-radius:8px;
+  background:#fff; color:#3d3428 !important; -webkit-text-fill-color:#3d3428 !important;
+  font-family:inherit !important; font-size:12px !important; font-weight:700;
+  line-height:1.1; letter-spacing:0.02em;
+  box-shadow:0 2px 8px rgba(40,30,10,.08);
+  cursor:pointer; opacity:0; pointer-events:none;
+  transform:translateY(6px);
+  transition:opacity .2s ease, transform .2s ease, background .15s ease, border-color .15s ease;
+  display:inline-flex; align-items:center; justify-content:center; flex-direction:column; gap:1px;
+}
+#webcat-v2-real-root .back-to-top.is-visible {
+  opacity:1; pointer-events:auto; transform:translateY(0);
+}
+#webcat-v2-real-root .back-to-top:hover {
+  background:#faf8f4; border-color:#8b6914; color:#6b5420 !important;
+  -webkit-text-fill-color:#6b5420 !important;
+}
+#webcat-v2-real-root .back-to-top:focus-visible {
+  outline:2px solid #8b6914; outline-offset:2px;
+}
+#webcat-v2-real-root .back-to-top .btt-arrow {
+  font-size:14px; line-height:1; font-weight:700;
+}
+@media (max-width:720px){
+  #webcat-v2-real-root .back-to-top {
+    right:12px; bottom:16px; width:46px; height:46px; font-size:11px !important;
+  }
+}
+#webcat-v2-real-root .cart-toast {
+  position:fixed; right:16px; bottom:16px; background:#222; color:#fff; padding:12px 16px;
+  border-radius:8px; font-size:14px; z-index:100002; display:none; max-width:300px;
+  box-shadow:0 8px 24px rgba(0,0,0,.2);
+}
+#webcat-v2-real-root .cart-toast.visible { display:block; }
+#webcat-v2-real-root .modal-backdrop {
+  display:none; position:fixed; inset:0; z-index:100000; background:rgba(20,16,10,.55);
+  align-items:center; justify-content:center; padding:16px; overflow-y:auto;
+}
+#webcat-v2-real-root .modal-backdrop.visible { display:flex; }
+#webcat-v2-real-root .modal {
+  position:relative; width:min(920px,100%); max-height:min(92vh,900px); overflow:auto;
+  background:#fff; border-radius:12px; box-shadow:0 20px 60px rgba(0,0,0,.28);
+  padding:20px 22px 24px; margin:auto;
+}
+#webcat-v2-real-root .modal-close {
+  position:absolute; top:12px; right:12px; border:none; background:#f0eeeb !important;
+  border-radius:50%; width:36px; height:36px; cursor:pointer; font-size:22px !important;
+  line-height:1; color:#1a1a1a !important; -webkit-text-fill-color:#1a1a1a !important; z-index:2;
+}
+#webcat-v2-real-root .modal h3 {
+  margin:0 40px 14px 0; font-size:1.25rem; font-weight:700; color:#1a1a1a;
+  line-height:1.35; word-break:break-word;
+}
+#webcat-v2-real-root .modal-grid {
+  display:grid; grid-template-columns:minmax(220px,380px) 1fr; gap:22px;
+}
+@media (max-width:700px){ #webcat-v2-real-root .modal-grid { grid-template-columns:1fr; } }
+#webcat-v2-real-root .modal .gallery { max-height:420px; overflow-y:auto; }
+#webcat-v2-real-root .modal .gallery .ph {
+  width:100%; aspect-ratio:1; background:#ece7df; margin-bottom:8px; border-radius:8px; overflow:hidden; position:relative;
+}
+#webcat-v2-real-root .modal .gallery .ph img {
+  width:100%; height:100%; object-fit:contain; display:block; position:absolute; inset:0; background:#f7f5f1;
+}
+#webcat-v2-real-root .modal .spec { margin:14px 0; font-size:14px; color:#1a1a1a; }
+#webcat-v2-real-root .modal .spec select {
+  margin-left:8px; padding:8px 12px; border-radius:6px; border:1px solid #d0cbc3;
+  font-family:inherit; color:#1a1a1a; background:#fff; max-width:100%;
+}
+#webcat-v2-real-root .modal .meta { font-size:15px; color:#444; margin:10px 0 16px; }
+#webcat-v2-real-root .modal .meta strong { color:#b71c1c; font-size:1.3rem; }
+#webcat-v2-real-root .modal .cta {
+  display:inline-block; padding:12px 28px !important; background:#c62828 !important; color:#fff !important;
+  -webkit-text-fill-color:#fff !important; border:none !important; border-radius:6px;
+  font-size:15px !important; cursor:pointer; font-weight:700 !important;
+}
+#webcat-v2-real-root .modal .cta:disabled { opacity:.55; cursor:wait; }
+#webcat-v2-real-root .modal .line-note { margin-top:14px; font-size:13px; color:#555; line-height:1.5; }
+/* === webcat modal v3 (2026-12-03) === */
+#webcat-v2-real-root .modal-close {
+  display:flex !important; align-items:center !important; justify-content:center !important;
+  padding:0 !important; font-size:20px !important; line-height:1 !important;
+}
+#webcat-v2-real-root .modal-v3-grid {
+  display:grid; grid-template-columns:minmax(200px,380px) minmax(0,1fr); gap:20px;
+  align-items:start;
+}
+#webcat-v2-real-root .modal-col-info {
+  display:flex; flex-direction:column; min-height:0; max-height:min(72vh,680px);
+}
+#webcat-v2-real-root .modal-info-sticky { flex:0 0 auto; }
+#webcat-v2-real-root .modal .meta strong { display:block; }
+#webcat-v2-real-root .modal .meta .ship-inline { display:none !important; }
+#webcat-v2-real-root .modal .cta-row {
+  display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px; margin:12px 0 8px;
+}
+#webcat-v2-real-root .modal .line-note {
+  margin:0 !important; font-size:12px !important; color:#666 !important; flex:1 1 200px;
+  line-height:1.45 !important; max-width:100%;
+}
+#webcat-v2-real-root .modal .pickup-note { font-size:12px; color:#555; margin:4px 0 10px; }
+#webcat-v2-real-root .modal .line-inquire {
+  display:inline-block; padding:10px 16px !important; border:1px solid #06c755 !important;
+  background:#fff !important; color:#06c755 !important; -webkit-text-fill-color:#06c755 !important;
+  border-radius:6px; font-size:14px !important; font-weight:700 !important; text-decoration:none;
+}
+#webcat-v2-real-root .modal .line-inquire:hover { background:#f0fff4 !important; }
+#webcat-v2-real-root .gallery-main {
+  width:100%; aspect-ratio:1; background:#ece7df; border-radius:8px; overflow:hidden;
+  position:relative; touch-action:pan-y pinch-zoom;
+}
+#webcat-v2-real-root .gallery-main img {
+  width:100%; height:100%; object-fit:contain; display:block; background:#f7f5f1;
+  position:absolute; inset:0;
+}
+#webcat-v2-real-root .gallery-thumbs {
+  display:flex; gap:8px; margin-top:10px; overflow-x:auto; padding-bottom:4px;
+}
+#webcat-v2-real-root .gallery-thumbs button {
+  flex:0 0 56px; width:56px; height:56px; padding:0 !important; border:2px solid #e0d9ce;
+  border-radius:6px; overflow:hidden; cursor:pointer; background:#fff;
+}
+#webcat-v2-real-root .gallery-thumbs button.active { border-color:#8b6914; }
+#webcat-v2-real-root .gallery-thumbs img { width:100%; height:100%; object-fit:cover; display:block; }
+#webcat-v2-real-root .gallery-lightbox {
+  position:fixed; inset:0; z-index:100001; background:rgba(0,0,0,.88);
+  display:none; align-items:center; justify-content:center; padding:24px;
+}
+#webcat-v2-real-root .gallery-lightbox.open { display:flex; }
+#webcat-v2-real-root .gallery-lightbox img {
+  max-width:min(96vw,900px); max-height:90vh; object-fit:contain;
+}
+#webcat-v2-real-root .detail-desc-wrap {
+  flex:1 1 auto; min-height:0; margin-top:14px; border-top:1px solid #ece7df; padding-top:12px;
+  display:flex; flex-direction:column;
+}
+#webcat-v2-real-root .detail-desc-wrap[hidden] { display:none !important; }
+#webcat-v2-real-root .detail-tabs {
+  display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; flex:0 0 auto;
+}
+#webcat-v2-real-root .detail-tabs button {
+  padding:6px 12px !important; border:1px solid #d0cbc3 !important; background:#fff !important;
+  border-radius:999px; font-size:12px !important; cursor:pointer;
+}
+#webcat-v2-real-root .detail-tabs button.active {
+  border-color:#8b6914 !important; background:#fff8e8 !important; font-weight:700 !important;
+}
+#webcat-v2-real-root .detail-desc-scroll {
+  overflow-y:auto; flex:1 1 auto; min-height:120px; max-height:min(42vh,420px);
+  font-size:14px; line-height:1.55; color:#333;
+}
+#webcat-v2-real-root .detail-desc-scroll img { max-width:100%; height:auto; border-radius:4px; }
+#webcat-v2-real-root .detail-desc-scroll table {
+  width:100%; border-collapse:collapse; font-size:13px; margin:8px 0;
+}
+#webcat-v2-real-root .detail-desc-scroll th,
+#webcat-v2-real-root .detail-desc-scroll td {
+  border:1px solid #e0d9ce; padding:6px 8px; text-align:left;
+}
+#webcat-v2-real-root .detail-yt-slot { margin:12px 0; aspect-ratio:16/9; background:#111; border-radius:8px; overflow:hidden; }
+#webcat-v2-real-root .detail-yt-slot iframe { width:100%; height:100%; border:0; display:block; }
+#webcat-v2-real-root .related-products { margin-top:16px; padding-top:12px; border-top:1px dashed #e0d9ce; }
+#webcat-v2-real-root .related-products h4 { margin:0 0 10px; font-size:13px; color:#666; font-weight:700; }
+#webcat-v2-real-root .related-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+#webcat-v2-real-root .related-card {
+  border:1px solid #e8e2d8; border-radius:8px; padding:8px; cursor:pointer; background:#faf8f5;
+  display:flex; gap:8px; align-items:center;
+}
+#webcat-v2-real-root .related-card img { width:48px; height:48px; object-fit:cover; border-radius:4px; flex:0 0 48px; }
+#webcat-v2-real-root .related-card .r-title { font-size:12px; line-height:1.3; flex:1; }
+#webcat-v2-real-root .related-card .r-price { font-size:12px; color:#b71c1c; font-weight:700; }
+#webcat-v2-real-root .official-link-wrap { margin-top:12px; }
+#webcat-v2-real-root .official-link-wrap a {
+  font-size:13px; color:#1565c0; font-weight:600;
+}
+#webcat-v2-real-root .official-pending-badge { font-size:11px; color:#8b6914; margin-left:6px; }
+#webcat-v2-real-root .modal-error { padding:24px; text-align:center; color:#555; }
+#webcat-v2-real-root.webcat-v3-off .modal-v3-only { display:none !important; }
+@media (max-width:700px){
+  #webcat-v2-real-root .modal-backdrop { padding:0; align-items:stretch; }
+  #webcat-v2-real-root .modal {
+    width:100%; max-width:100%; height:100%; max-height:100%; border-radius:0;
+    padding:14px 14px 120px; overflow-y:auto;
+  }
+  #webcat-v2-real-root .modal-v3-grid { grid-template-columns:1fr; gap:14px; }
+  #webcat-v2-real-root .modal-col-info { max-height:none; }
+  #webcat-v2-real-root .detail-desc-scroll { max-height:none; }
+  #webcat-v2-real-root .modal-mobile-bar {
+    position:fixed; left:0; right:0; bottom:0; z-index:100003;
+    background:#fff; border-top:1px solid #e0d9ce; padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+    box-shadow:0 -4px 16px rgba(0,0,0,.08);
+  }
+  #webcat-v2-real-root .modal-mobile-bar .cta { width:100%; margin-bottom:6px; }
+  #webcat-v2-real-root .modal-mobile-bar .line-note { font-size:11px !important; margin-bottom:6px !important; }
+  #webcat-v2-real-root .modal-mobile-bar .pickup-note { margin:0 0 8px; font-size:11px; }
+  #webcat-v2-real-root .modal-mobile-bar .line-inquire { width:100%; text-align:center; box-sizing:border-box; }
+  #webcat-v2-real-root .modal .cta-row .cta,
+  #webcat-v2-real-root .modal .cta-row .line-note,
+  #webcat-v2-real-root .modal .pickup-note,
+  #webcat-v2-real-root .modal .line-inquire.modal-v3-desktop-cta { display:none !important; }
+}
+@media (min-width:701px){
+  #webcat-v2-real-root .modal-mobile-bar { display:none !important; }
+}
+body.webcat-modal-open { overflow:hidden !important; }
+
+/* === mobile category + storefront polish (2026-11-03) === */
+@media (max-width:720px){
+  #webcat-v2-real-root .site-hd { padding:10px 12px; }
+  #webcat-v2-real-root .site-hd .brand { font-size:0.95rem; }
+  #webcat-v2-real-root .wrap { padding:12px 12px 48px; overflow-x:hidden; }
+
+  /* First-layer cats: compact horizontal scroll, not 5 stacked/full-bleed */
+  #webcat-v2-real-root .cards {
+    display:flex !important;
+    flex-wrap:nowrap !important;
+    gap:8px;
+    overflow-x:auto;
+    overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;
+    scroll-snap-type:x proximity;
+    padding:2px 1px 8px;
+    margin-bottom:8px;
+    grid-template-columns:none !important;
+    scrollbar-width:none;
+  }
+  #webcat-v2-real-root .cards::-webkit-scrollbar { display:none; height:0; }
+  /* thumb + short name under (not huge overlay eating the tile) */
+  #webcat-v2-real-root .card {
+    flex:0 0 72px;
+    width:72px;
+    min-width:72px;
+    aspect-ratio:auto;
+    height:auto;
+    scroll-snap-align:start;
+    border-radius:0;
+    border:none !important;
+    background:transparent;
+    box-shadow:none !important;
+    overflow:visible;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:4px;
+  }
+  #webcat-v2-real-root .card img {
+    position:relative !important;
+    inset:auto !important;
+    width:56px;
+    height:56px;
+    border-radius:10px;
+    border:2px solid #e0d9ce;
+    box-sizing:border-box;
+  }
+  #webcat-v2-real-root .card.active img {
+    border-color:#8b6914;
+    box-shadow:0 0 0 2px rgba(139,105,20,.3);
+  }
+  #webcat-v2-real-root .card .label {
+    position:static !important;
+    left:auto; right:auto; bottom:auto;
+    padding:0;
+    background:transparent !important;
+    border:none !important;
+    border-radius:0;
+    width:100%;
+  }
+  #webcat-v2-real-root .card .name {
+    font-size:12px !important;
+    line-height:1.15;
+    font-weight:700;
+  }
+  #webcat-v2-real-root .card.active .name { color:#6b5420; }
+  #webcat-v2-real-root .card .count {
+    font-size:10px;
+    margin-top:0;
+    line-height:1.1;
+    color:#777;
+  }
+
+  /* Subnav + fine chips: single-row horizontal scroll */
+  #webcat-v2-real-root .subnav { padding:10px 10px 8px; margin-bottom:10px; }
+  #webcat-v2-real-root .subnav .layer { margin-bottom:6px; }
+  #webcat-v2-real-root .chips {
+    display:flex !important;
+    flex-wrap:nowrap !important;
+    gap:8px;
+    max-height:none !important;
+    overflow-x:auto !important;
+    overflow-y:hidden !important;
+    -webkit-overflow-scrolling:touch;
+    padding:2px 0 6px;
+    align-content:center;
+    scrollbar-width:none;
+  }
+  #webcat-v2-real-root .chips::-webkit-scrollbar { display:none; height:0; }
+  #webcat-v2-real-root .chips button,
+  #webcat-v2-real-root .row button {
+    flex:0 0 auto;
+    max-width:none;
+    padding:8px 12px !important;
+    min-height:36px;
+    font-size:12px !important;
+  }
+  #webcat-v2-real-root .chips button.active {
+    border-color:#8b6914;
+    background:#8b6914 !important;
+    color:#fff !important;
+    -webkit-text-fill-color:#fff !important;
+  }
+  #webcat-v2-real-root .chips button.active .cnt {
+    color:rgba(255,255,255,.85) !important;
+    -webkit-text-fill-color:rgba(255,255,255,.85) !important;
+  }
+  #webcat-v2-real-root .row {
+    flex-wrap:nowrap;
+    overflow-x:auto;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-width:none;
+  }
+  #webcat-v2-real-root .row::-webkit-scrollbar { display:none; }
+
+  /* Toolbar stacks cleanly */
+  #webcat-v2-real-root .toolbar {
+    flex-direction:column;
+    align-items:stretch;
+    gap:8px;
+    margin-bottom:10px;
+  }
+  #webcat-v2-real-root .search-wrap {
+    min-width:0; max-width:none; width:100%;
+  }
+  #webcat-v2-real-root .search {
+    min-width:0; max-width:none; width:100%;
+    font-size:16px; /* avoid iOS zoom */
+  }
+  #webcat-v2-real-root .search-go { min-height:44px; padding:0 16px !important; }
+  #webcat-v2-real-root .search-clear { width:40px; font-size:22px; }
+
+  #webcat-v2-real-root .sort { width:100%; }
+  #webcat-v2-real-root .sort button {
+    flex:1 1 0;
+    min-width:0;
+    min-height:40px;
+    padding:8px 10px !important;
+  }
+
+  /* Product grid: 2 columns */
+  #webcat-v2-real-root .grid {
+    grid-template-columns:repeat(2, minmax(0, 1fr)) !important;
+    gap:10px;
+  }
+  #webcat-v2-real-root .product { border-radius:8px; padding-bottom:10px; }
+  #webcat-v2-real-root .product .ph { margin-bottom:8px; }
+  #webcat-v2-real-root .product .body { padding:0 8px; }
+  #webcat-v2-real-root .product .title {
+    font-size:12px;
+    min-height:2.5em;
+    margin-bottom:4px;
+  }
+  #webcat-v2-real-root .product .price { font-size:14px; }
+  #webcat-v2-real-root .product .ship-note { font-size:10px; }
+
+  /* Modal fits viewport */
+  #webcat-v2-real-root .modal-backdrop {
+    padding:8px;
+    align-items:flex-end;
+  }
+  #webcat-v2-real-root .modal {
+    width:100%;
+    max-height:min(92vh, 100%);
+    overflow:auto;
+    -webkit-overflow-scrolling:touch;
+    padding:16px 14px 20px;
+    border-radius:14px 14px 10px 10px;
+  }
+  #webcat-v2-real-root .modal h3 { font-size:1.05rem; margin-right:44px; }
+  #webcat-v2-real-root .modal-close {
+    width:40px; height:40px; top:8px; right:8px;
+  }
+  #webcat-v2-real-root .modal .gallery { max-height:38vh; }
+  #webcat-v2-real-root .modal .cta {
+    width:100%;
+    text-align:center;
+    min-height:44px;
+    padding:12px 16px !important;
+  }
+  #webcat-v2-real-root .modal .spec select {
+    display:block; margin:8px 0 0; width:100%; max-width:100%;
+    min-height:40px; font-size:16px;
+  }
+  #webcat-v2-real-root .pager button { min-height:40px; }
+}
+
+</style>
+  <!-- webcat: use Astra site header; custom site-hd removed -->
+<div class="wrap">
+    <div class="cards" id="main-cats" aria-label="商品分類"></div>
+    <div class="subnav" id="subnav"></div>
+    <div class="toolbar">
+      <div class="search-wrap">
+        <div class="search-box">
+          <input class="search" id="search" type="search" placeholder="搜尋名稱或型號" aria-label="搜尋商品" autocomplete="off" />
+          <button type="button" class="search-clear" id="search-clear" aria-label="清除搜尋" hidden>&#215;</button>
+          <button type="button" class="search-go" id="search-go">搜尋</button>
+        </div>
+        <label class="search-scope"><input type="checkbox" id="search-scope" /> 全站搜尋</label>
+        <div class="search-meta" id="search-count" aria-live="polite"></div>
+      </div>
+      <div class="sort" id="sort" role="group" aria-label="排序">
+        <button type="button" class="active" data-sort="date">最新</button>
+        <button type="button" data-sort="price">價格</button>
+        <button type="button" data-sort="title">名稱</button>
+      </div>
+    </div>
+    <div class="loading" id="loading">載入中…</div>
+    <div class="grid" id="products"></div>
+    <div class="empty" id="empty">找不到相關商品</div>
+    <div class="pager" id="pager">
+      <button type="button" id="prev-page">上一頁</button>
+      <span id="page-info"></span>
+      <button type="button" id="next-page">下一頁</button>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="modal-backdrop" aria-hidden="true">
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
+      <button type="button" class="modal-close" id="detail-close" aria-label="關閉">×</button>
+      <h3 id="detail-title"></h3>
+      <div class="modal-grid modal-v3-grid">
+        <div class="modal-col-gallery modal-v3-only">
+          <div class="gallery" id="gallery" hidden aria-hidden="true"></div>
+          <div class="gallery-main" id="gallery-main"></div>
+          <div class="gallery-thumbs" id="gallery-thumbs"></div>
+          <div class="gallery-lightbox" id="gallery-lightbox" aria-hidden="true"><img alt="" /></div>
+        </div>
+        <div class="modal-col-info">
+          <div class="modal-info-sticky">
+            <div class="spec" id="spec-wrap"><label for="spec">規格</label><select id="spec"></select></div>
+            <p class="meta"><strong id="detail-price"></strong><span class="ship-inline"> · 運費另計</span></p>
+            <div class="cta-row modal-v3-only">
+              <button type="button" class="cta modal-v3-desktop-cta" id="add-cart">加入購物車</button>
+              <p class="line-note modal-v3-desktop-cta">運費另計。下單後將以 LINE 告知運費、付款與寄送方式。</p>
+            </div>
+            <p class="pickup-note modal-v3-desktop-cta modal-v3-only"></p>
+            <a class="line-inquire modal-v3-desktop-cta modal-v3-only" href="https://line.me/R/ti/p/@uis9604v" target="_blank" rel="noopener">LINE 詢問這個商品</a>
+          </div>
+          <div class="detail-desc-wrap modal-v3-only" id="detail-desc-wrap" hidden></div>
+        </div>
+      </div>
+      <div class="modal-mobile-bar modal-v3-only" id="modal-mobile-bar">
+        <button type="button" class="cta" id="add-cart-mobile">加入購物車</button>
+        <p class="line-note">運費另計。下單後將以 LINE 告知運費、付款與寄送方式。</p>
+        <p class="pickup-note"></p>
+        <a class="line-inquire" href="https://line.me/R/ti/p/@uis9604v" target="_blank" rel="noopener">LINE 詢問這個商品</a>
+      </div>
+    </div>
+  </div>
+  <div class="cart-toast" id="cart-toast"></div>
+  <!-- webcat back-to-top removed; keep Astra #ast-scroll-top -->
+</div>
+<script>
+function __webcatCartEl(id){ return document.getElementById(id); }
+
+(function () {
+  const API = "https://tanxin.space/wp-json/wc/store/v1";
+  const TOP = [
+    { key: "wujin", name: "五金", id: 275 },
+    { key: "jiaju", name: "家具", id: 205 },
+    { key: "chuju", name: "廚具", id: 139 },
+    { key: "jingshui", name: "淨水器", id: 140 },
+    { key: "weiyu", name: "衛浴", id: 138 }
+  ];
+  const SPACES = [
+    { key: "all", label: "不限" },
+    { key: "bedroom", label: "臥室", words: ["床", "床頭", "化妝", "衣櫃"] },
+    { key: "living", label: "客廳", words: ["沙發", "茶几", "電視"] },
+    { key: "study", label: "書房", words: ["書", "辦公", "書桌"] }
+  ];
+  const PER_PAGE = 20;
+  const root = document.getElementById("webcat-v2-real-root");
+  if (!root) return;
+
+  let allCats = [];
+  let byParent = {};
+  let currentKey = "wujin";
+  let jiajuSpace = "all";
+  let chipCatId = null;
+  let query = "";
+  let searchAll = false;
+  let sort = "date";
+  let page = 1;
+  let totalPages = 1;
+  let totalItems = 0;
+  let openId = null;
+  let catalog = {};
+  let cartToken = null;
+  let cartNonce = null;
+  let loadSeq = 0;
+/* Insert inside webcat IIFE after `let loadSeq = 0;` — built into deliverable by build-deliverable.mjs */
+  const WEBCAT_MODAL_V3 = typeof window.WEBCAT_MODAL_V3 === "boolean" ? window.WEBCAT_MODAL_V3 : true;
+  const WEBCAT_OFFICIAL_MODE = window.WEBCAT_OFFICIAL_MODE || "formal";
+  const LINE_INQUIRE_URL = "https://line.me/R/ti/p/@uis9604v";
+  const OFFICIAL_JSON_URL = window.WEBCAT_OFFICIAL_JSON || "";
+  const SHIPPING_NOTE = "運費另計。下單後將以 LINE 告知運費、付款與寄送方式。";
+  const PICKUP_NOTE = "台南店、高雄店可自取";
+  let officialPages = [];
+  let detailCache = {};
+  let modalHistoryPushed = false;
+  let galleryUrls = [];
+  let galleryIndex = 0;
+  let lightboxOpen = false;
+  let currentVariation = null;
+  let ytFrameHost = null;
+
+  if (WEBCAT_MODAL_V3) root.classList.remove("webcat-v3-off");
+  else root.classList.add("webcat-v3-off");
+
+  async function loadOfficialPages() {
+    if (!OFFICIAL_JSON_URL) return;
+    try {
+      const res = await fetch(OFFICIAL_JSON_URL, { credentials: "same-origin" });
+      if (res.ok) officialPages = await res.json();
+    } catch (e) { officialPages = []; }
+  }
+  loadOfficialPages();
+
+  function stripScripts(html) {
+    const d = document.createElement("div");
+    d.innerHTML = String(html || "");
+    d.querySelectorAll("script").forEach(n => n.remove());
+    d.querySelectorAll("*").forEach(el => {
+      [...el.attributes].forEach(attr => {
+        if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+        if (attr.name === "href" && /^javascript:/i.test(attr.value)) el.removeAttribute("href");
+        if (attr.name === "src" && /^javascript:/i.test(attr.value)) el.removeAttribute("src");
+      });
+    });
+    d.querySelectorAll("iframe").forEach(iframe => {
+      const src = (iframe.getAttribute("src") || "").toLowerCase();
+      const ok = src.includes("youtube.com") || src.includes("youtu.be") || src.includes("youtube-nocookie.com");
+      if (!ok) iframe.remove();
+    });
+  return d.innerHTML;
+  }
+
+  function visibleHtml(html) {
+    const t = stripScripts(html).replace(/<[^>]+>/g, "").replace(/\s+/g, "").trim();
+    return t.length > 0 || /<(img|table|iframe)\b/i.test(html);
+  }
+
+  function youtubeIdsFromHtml(html) {
+    const ids = [];
+    const re = /(?:youtube\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{6,})/g;
+    let m;
+    const s = String(html || "");
+    while ((m = re.exec(s))) {
+      if (!ids.includes(m[1])) ids.push(m[1]);
+    }
+    return ids;
+  }
+
+  function classifySections(shortH, longH) {
+    const parts = { desc: "", size: "", install: "" };
+    const blocks = [];
+    if (shortH && visibleHtml(shortH)) blocks.push({ key: "short", html: stripScripts(shortH) });
+    if (longH && visibleHtml(longH)) {
+      const clean = stripScripts(longH);
+      if (!shortH || clean !== stripScripts(shortH)) blocks.push({ key: "long", html: clean });
+    }
+    blocks.forEach(b => {
+      const lower = b.html.replace(/<[^>]+>/g, " ").toLowerCase();
+      const isSize = /尺寸|規格|mm|公分|w×d×h|寬.*深.*高/.test(lower) || /<table/i.test(b.html);
+      const isInst = /安裝|保固|注意|維修/.test(lower);
+      if (isSize && !parts.size) parts.size = b.html;
+      else if (isInst && !parts.install) parts.install = b.html;
+      else parts.desc += b.html;
+    });
+    if (!parts.desc && blocks.length === 1) parts.desc = blocks[0].html;
+    return parts;
+  }
+
+  function imagesFromHtml(html) {
+    const urls = [];
+    const d = document.createElement("div");
+    d.innerHTML = String(html || "");
+    d.querySelectorAll("img[src]").forEach(img => {
+      const src = img.getAttribute("src");
+      if (src && /^https:/i.test(src) && !urls.includes(src)) urls.push(src);
+    });
+    return urls;
+  }
+
+  function unloadYoutube() {
+    const slot = document.getElementById("detail-yt-slot");
+    if (slot) slot.innerHTML = "";
+    ytFrameHost = null;
+  }
+
+  function mountYoutube(ids) {
+    unloadYoutube();
+    if (!ids || !ids.length) return;
+    const slot = document.getElementById("detail-yt-slot");
+    if (!slot) return;
+    const id = ids[0];
+    const src = "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) +
+      "?autoplay=1&mute=1&playsinline=1&rel=0";
+    slot.innerHTML = '<iframe title="商品影片" src="' + escAttr(src) + '" allow="autoplay; encrypted-media" allowfullscreen></iframe>';
+    ytFrameHost = slot.querySelector("iframe");
+  }
+
+  function setLightbox(open) {
+    const lb = document.getElementById("gallery-lightbox");
+    if (!lb) return;
+    lightboxOpen = !!open;
+    lb.classList.toggle("open", lightboxOpen);
+    const img = lb.querySelector("img");
+    if (lightboxOpen && galleryUrls[galleryIndex]) {
+      img.src = galleryUrls[galleryIndex];
+      img.alt = "";
+    }
+  }
+
+  function renderGallery(urls) {
+    galleryUrls = (urls || []).filter(Boolean);
+    if (!galleryUrls.length) galleryUrls = [""];
+    galleryIndex = 0;
+    const main = document.getElementById("gallery-main");
+    const thumbs = document.getElementById("gallery-thumbs");
+    const legacy = document.getElementById("gallery");
+    if (legacy) legacy.innerHTML = "";
+    if (!main) return;
+    const src = galleryUrls[galleryIndex] || "";
+    main.innerHTML = src
+      ? '<img src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async" />'
+      : "";
+    main.style.cursor = src ? "zoom-in" : "default";
+    if (thumbs) {
+      if (galleryUrls.filter(Boolean).length <= 1) {
+        thumbs.innerHTML = "";
+        thumbs.style.display = "none";
+      } else {
+        thumbs.style.display = "flex";
+        thumbs.innerHTML = galleryUrls.filter(Boolean).map((u, i) =>
+          '<button type="button" class="' + (i === galleryIndex ? "active" : "") + '" data-idx="' + i + '">' +
+          '<img src="' + escAttr(u) + '" alt="" /></button>'
+        ).join("");
+      }
+    }
+  }
+
+  function setGalleryIndex(i) {
+    if (!galleryUrls.length) return;
+    galleryIndex = Math.max(0, Math.min(i, galleryUrls.length - 1));
+    const main = document.getElementById("gallery-main");
+    const src = galleryUrls[galleryIndex] || "";
+    if (main) {
+      main.innerHTML = src ? '<img src="' + escAttr(src) + '" alt="" />' : "";
+    }
+    const thumbs = document.getElementById("gallery-thumbs");
+    if (thumbs) {
+      thumbs.querySelectorAll("button").forEach((btn, idx) => {
+        btn.classList.toggle("active", idx === galleryIndex);
+      });
+    }
+  }
+
+  function renderDescription(p) {
+    const wrap = document.getElementById("detail-desc-wrap");
+    if (!wrap) return;
+    const shortH = p.short_description || "";
+    const longH = p.description || "";
+    if (!visibleHtml(shortH) && !visibleHtml(longH)) {
+      wrap.setAttribute("hidden", "");
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.removeAttribute("hidden");
+    const sections = classifySections(shortH, longH);
+    const tabs = [];
+    if (sections.desc) tabs.push({ id: "desc", label: "商品說明", html: sections.desc });
+    if (sections.size) tabs.push({ id: "size", label: "尺寸規格", html: sections.size });
+    if (sections.install) tabs.push({ id: "install", label: "安裝與保固", html: sections.install });
+    if (!tabs.length) {
+      wrap.setAttribute("hidden", "");
+      return;
+    }
+  const multi = tabs.length > 1;
+    let tabHtml = multi ? '<div class="detail-tabs" role="tablist">' +
+      tabs.map((t, i) => '<button type="button" role="tab" class="' + (i === 0 ? "active" : "") + '" data-tab="' + t.id + '">' + t.label + '</button>').join("") +
+      "</div>" : "";
+    const first = tabs[0].html;
+    wrap.innerHTML = tabHtml +
+      '<div class="detail-yt-slot" id="detail-yt-slot"></div>' +
+      '<div class="detail-desc-scroll" id="detail-desc-scroll" role="tabpanel">' + first + "</div>" +
+      '<div class="related-products" id="related-products"></div>' +
+      '<div class="official-link-wrap" id="official-link-wrap"></div>';
+    if (multi) {
+      wrap.querySelector(".detail-tabs").addEventListener("click", e => {
+        const b = e.target.closest("button[data-tab]");
+        if (!b) return;
+        const tab = tabs.find(t => t.id === b.dataset.tab);
+        if (!tab) return;
+        wrap.querySelectorAll(".detail-tabs button").forEach(x => x.classList.toggle("active", x === b));
+        document.getElementById("detail-desc-scroll").innerHTML = tab.html;
+      });
+    }
+    const ytIds = youtubeIdsFromHtml(shortH + longH);
+    mountYoutube(ytIds);
+  }
+
+  function renderOfficialLink(p) {
+    const el = document.getElementById("official-link-wrap");
+    if (!el) return;
+    el.innerHTML = "";
+    const row = officialPages.find(x => Number(x.product_id) === Number(p.id));
+    if (!row || !row.official_url) return;
+    if (WEBCAT_OFFICIAL_MODE === "formal" && row.status !== "approved") return;
+    const badge = row.status === "pending_review"
+      ? '<span class="official-pending-badge">預覽：待老闆核准</span>' : "";
+    el.innerHTML = '<a href="' + escAttr(row.official_url) + '" target="_blank" rel="noopener noreferrer">查看原廠商品頁</a>' + badge;
+  }
+
+  function renderRelated(p) {
+    const box = document.getElementById("related-products");
+    if (!box) return;
+    const sameCat = Object.values(catalog).filter(x =>
+      x.id !== p.id && (x.categories || []).some(c => (p.categories || []).some(pc => pc.id === c.id))
+    ).slice(0, 4);
+    if (!sameCat.length) {
+      box.innerHTML = "";
+      return;
+    }
+    box.innerHTML = '<h4>同分類商品</h4><div class="related-grid">' + sameCat.map(r => {
+      const img = (r.images && r.images[0] && (r.images[0].thumbnail || r.images[0].src)) || "";
+      return '<div class="related-card" data-id="' + r.id + '" role="button" tabindex="0">' +
+        (img ? '<img src="' + escAttr(img) + '" alt="" loading="lazy" />' : "") +
+        '<div><div class="r-title">' + decodeName(r.name) + '</div><div class="r-price">' + fmtPrice(r) + "</div></div></div>";
+    }).join("") + "</div>";
+    box.querySelectorAll(".related-card").forEach(card => {
+      card.addEventListener("click", () => showDetail(Number(card.dataset.id)));
+    });
+  }
+
+  async function ensureProductDetail(id) {
+    let p = catalog[id] || detailCache[id];
+    if (!p) {
+      try {
+        p = await api("/products/" + id);
+        detailCache[id] = p;
+        catalog[id] = p;
+      } catch (e) {
+        return null;
+      }
+    }
+    const needsMore = !visibleHtml(p.short_description) && !visibleHtml(p.description);
+    if (needsMore && !detailCache[id]) {
+      try {
+        const full = await api("/products/" + id);
+        detailCache[id] = full;
+        Object.assign(p, full);
+        catalog[id] = p;
+      } catch (e) { /* keep list row */ }
+    }
+    return p;
+  }
+
+  function applyVariation(p, varId) {
+    currentVariation = null;
+    if (p.variations && p.variations.length) {
+      currentVariation = p.variations.find(v => Number(v.id) === Number(varId)) || p.variations[0];
+    }
+    const priceEl = document.getElementById("detail-price");
+    if (priceEl) {
+      priceEl.textContent = currentVariation && currentVariation.prices
+        ? fmtPrice(currentVariation)
+        : fmtPrice(p);
+    }
+    let imgs = (p.images && p.images.length) ? p.images.map(i => i.src || i.thumbnail) : [];
+    if (currentVariation && currentVariation.image && currentVariation.image.src) {
+      imgs = [currentVariation.image.src].concat(imgs.filter(u => u !== currentVariation.image.src));
+    }
+    const fromDesc = imagesFromHtml((p.short_description || "") + (p.description || ""));
+    fromDesc.forEach(u => { if (!imgs.includes(u)) imgs.push(u); });
+    renderGallery(imgs.filter(Boolean));
+  }
+
+  function showDetailLegacy(id, keepIfSame) {
+    const p = catalog[id];
+    if (!p) return;
+    if (!keepIfSame && openId === id && document.getElementById("modal-backdrop").classList.contains("visible")) {
+      hideDetail();
+      return;
+    }
+    openId = id;
+    root.querySelectorAll(".product").forEach(el => el.classList.toggle("selected", String(el.dataset.id) === String(id)));
+    document.getElementById("detail-title").textContent = decodeName(p.name);
+    document.getElementById("detail-price").textContent = fmtPrice(p);
+    const gal = document.getElementById("gallery");
+    const imgs = (p.images && p.images.length) ? p.images : [];
+    gal.innerHTML = (imgs.length ? imgs : [{ src: "" }]).map(im => {
+      const src = im.src || im.thumbnail || "";
+      const imgHtml = src ? '<img src="' + escAttr(src) + '" alt="" loading="lazy" decoding="async" />' : "";
+      return '<div class="ph">' + imgHtml + "</div>";
+    }).join("");
+    const sel = document.getElementById("spec");
+    const wrap = document.getElementById("spec-wrap");
+    if (p.variations && p.variations.length) {
+      wrap.style.display = "";
+      sel.innerHTML = p.variations.map(v => {
+        const label = (v.attributes || []).map(a => decodeName(a.value || a.name || "")).join(" / ") || ("#" + v.id);
+        return '<option value="' + v.id + '">' + label + "</option>";
+      }).join("");
+    } else {
+      wrap.style.display = "";
+      sel.innerHTML = "<option>標準</option>";
+    }
+    const bd = document.getElementById("modal-backdrop");
+    bd.classList.add("visible");
+    bd.setAttribute("aria-hidden", "false");
+    document.body.classList.add("webcat-modal-open");
+    updateUrl();
+    try { document.getElementById("modal").focus(); } catch (e) {}
+  }
+  async function showDetail(id, keepIfSame) {
+    if (!WEBCAT_MODAL_V3) {
+      showDetailLegacy(id, keepIfSame);
+      return;
+    }
+    const bd = document.getElementById("modal-backdrop");
+    if (!keepIfSame && openId === id && bd.classList.contains("visible")) {
+      hideDetail();
+      return;
+    }
+    const p = await ensureProductDetail(id);
+    if (!p) {
+      openId = id;
+      bd.classList.add("visible");
+      bd.setAttribute("aria-hidden", "false");
+      document.body.classList.add("webcat-modal-open");
+      document.getElementById("detail-title").textContent = "找不到這個商品";
+      document.getElementById("detail-price").textContent = "";
+      const dw = document.getElementById("detail-desc-wrap");
+      if (dw) { dw.removeAttribute("hidden"); dw.innerHTML = '<p class="modal-error">找不到這個商品，請關閉後再試。</p>'; }
+      return;
+    }
+    openId = id;
+    root.querySelectorAll(".product").forEach(el => el.classList.toggle("selected", String(el.dataset.id) === String(id)));
+    document.getElementById("detail-title").textContent = decodeName(p.name);
+    const noteEl = document.querySelector("#modal .line-note");
+    if (noteEl) noteEl.textContent = SHIPPING_NOTE;
+    const pickupEls = document.querySelectorAll("#modal .pickup-note");
+    pickupEls.forEach(el => { el.textContent = PICKUP_NOTE; });
+    const lineBtns = document.querySelectorAll("#modal .line-inquire");
+    lineBtns.forEach(a => {
+      a.href = LINE_INQUIRE_URL;
+      a.target = "_blank";
+      a.rel = "noopener";
+    });
+    const sel = document.getElementById("spec");
+    const wrap = document.getElementById("spec-wrap");
+    if (p.variations && p.variations.length) {
+      wrap.style.display = "";
+      sel.innerHTML = p.variations.map(v => {
+        const label = (v.attributes || []).map(a => decodeName(a.value || a.name || "")).join(" / ") || ("#" + v.id);
+        return '<option value="' + v.id + '">' + label + "</option>";
+      }).join("");
+      applyVariation(p, sel.value);
+    } else {
+      wrap.style.display = p.type === "simple" ? "none" : "";
+      sel.innerHTML = "<option>標準</option>";
+      applyVariation(p, null);
+    }
+    renderDescription(p);
+    renderRelated(p);
+    renderOfficialLink(p);
+    bd.classList.add("visible");
+    bd.setAttribute("aria-hidden", "false");
+    document.body.classList.add("webcat-modal-open");
+    pushModalHistory();
+    try { document.getElementById("modal").focus(); } catch (e) {}
+  }
+
+  function pushModalHistory() {
+    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    const url = location.pathname + location.search + hash;
+    try {
+      if (!modalHistoryPushed) {
+        history.pushState({ webcatModal: true, openId: openId }, "", url);
+        modalHistoryPushed = true;
+      } else {
+        history.replaceState({ webcatModal: true, openId: openId }, "", url);
+      }
+    } catch (e) {}
+  }
+
+  function updateUrl() {
+    if (WEBCAT_MODAL_V3 && modalHistoryPushed) return;
+    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+  }
+
+  function hideDetail(clearUrl) {
+    openId = null;
+    modalHistoryPushed = false;
+    root.querySelectorAll(".product").forEach(el => el.classList.remove("selected"));
+    const bd = document.getElementById("modal-backdrop");
+    bd.classList.remove("visible");
+    bd.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("webcat-modal-open");
+    unloadYoutube();
+    setLightbox(false);
+    if (WEBCAT_MODAL_V3) {
+      if (clearUrl !== false) {
+        const hash = "#cat=" + currentKey;
+        try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+      }
+    } else if (clearUrl !== false) {
+      updateUrl();
+    }
+  }
+
+  async function openProductFromUrl(productId) {
+    if (!productId) return;
+    if (!catalog[productId]) {
+      await ensureProductDetail(productId);
+    }
+    if (catalog[productId] || detailCache[productId]) {
+      await showDetail(Number(productId), true);
+    } else {
+      await showDetail(Number(productId), true);
+    }
+  }
+
+  function parseProductFromLocation() {
+    const h = String(location.hash || "");
+    let m = h.match(/product=(\d+)/);
+    if (m) return Number(m[1]);
+    const q = new URLSearchParams(location.search);
+    if (q.get("product")) return Number(q.get("product"));
+    return null;
+  }
+
+  function bindModalV3Ui() {
+    if (!WEBCAT_MODAL_V3) return;
+    const main = document.getElementById("gallery-main");
+    if (main) {
+      main.addEventListener("click", () => {
+        if (galleryUrls[galleryIndex]) setLightbox(true);
+      });
+    }
+    const thumbs = document.getElementById("gallery-thumbs");
+    if (thumbs) {
+      thumbs.addEventListener("click", e => {
+        const btn = e.target.closest("button[data-idx]");
+        if (btn) setGalleryIndex(Number(btn.dataset.idx));
+      });
+    }
+    const lb = document.getElementById("gallery-lightbox");
+    if (lb) {
+      lb.addEventListener("click", () => setLightbox(false));
+    }
+    const spec = document.getElementById("spec");
+    if (spec) {
+      spec.addEventListener("change", () => {
+        const p = catalog[openId];
+        if (p) applyVariation(p, spec.value);
+      });
+    }
+    let touchX = 0;
+    if (main) {
+      main.addEventListener("touchstart", e => { touchX = e.changedTouches[0].clientX; }, { passive: true });
+      main.addEventListener("touchend", e => {
+        const dx = e.changedTouches[0].clientX - touchX;
+        if (Math.abs(dx) > 40) setGalleryIndex(galleryIndex + (dx < 0 ? 1 : -1));
+      }, { passive: true });
+    }
+    window.addEventListener("popstate", () => {
+      if (lightboxOpen) { setLightbox(false); return; }
+      if (document.getElementById("modal-backdrop").classList.contains("visible")) {
+        modalHistoryPushed = false;
+        hideDetail(false);
+      }
+    });
+    const mcart = document.getElementById("add-cart-mobile");
+    if (mcart) mcart.addEventListener("click", addToCart);
+    window.addEventListener("hashchange", function () {
+      const pid = parseProductFromLocation();
+      if (pid) openProductFromUrl(pid);
+      else if (document.getElementById("modal-backdrop").classList.contains("visible")) hideDetail();
+    });
+  }
+
+  function decodeName(s) {
+    const d = document.createElement("textarea");
+    d.innerHTML = String(s || "");
+    return d.value;
+  }
+  function escAttr(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
+  }
+  function fmtPrice(p) {
+    if (!p || !p.prices) return "—";
+    const minor = p.prices.currency_minor_unit || 0;
+    const n = Number(p.prices.price) / Math.pow(10, minor);
+    return (p.prices.currency_prefix || "NT$") + n.toLocaleString("zh-Hant");
+  }
+  function childrenOf(id) {
+    return (byParent[id] || []).slice().sort((a, b) => decodeName(a.name).localeCompare(decodeName(b.name), "zh-Hant"));
+  }
+  function deepestLeaves(topId) {
+    const brands = childrenOf(topId);
+    let leaves = [];
+    brands.forEach(b => {
+      const kids = childrenOf(b.id);
+      if (kids.length) leaves = leaves.concat(kids);
+      else leaves.push(b);
+    });
+    return leaves.filter(c => Number(c.count) > 0);
+  }
+  function furnitureGroups() {
+    const groups = {};
+    deepestLeaves(205).forEach(c => {
+      const n = decodeName(c.name);
+      if (!n || n === "未分類") return;
+      if (!groups[n]) groups[n] = { name: n, ids: [], count: 0 };
+      groups[n].ids.push(c.id);
+      groups[n].count += Number(c.count) || 0;
+    });
+    return Object.keys(groups).sort((a, b) => a.localeCompare(b, "zh-Hant")).map(k => groups[k]);
+  }
+  function toast(msg) {
+    const t = document.getElementById("cart-toast");
+    t.textContent = msg;
+    t.classList.add("visible");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove("visible"), 2800);
+  }
+  function setCartCount(n) {
+    const el = document.getElementById("cart-count");
+    if (el) el.textContent = String(n || 0);
+  }
+  async function api(path, opts) {
+    const headers = Object.assign({ "Accept": "application/json" }, (opts && opts.headers) || {});
+    if (cartToken) headers["Cart-Token"] = cartToken;
+    if (cartNonce) headers["Nonce"] = cartNonce;
+    const res = await fetch(API + path, Object.assign({}, opts, { headers, credentials: "same-origin" }));
+    const tok = res.headers.get("Cart-Token") || res.headers.get("cart-token");
+    const non = res.headers.get("Nonce") || res.headers.get("nonce");
+    if (tok) cartToken = tok;
+    if (non) cartNonce = non;
+    if (!res.ok) {
+      let body = "";
+      try { body = await res.text(); } catch (e) {}
+      throw new Error("API " + res.status + " " + body.slice(0, 180));
+    }
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("json")) return res.json();
+    return null;
+  }
+  async function refreshCart() {
+    try {
+      const cart = await api("/cart");
+      const items = (cart && cart.items) || [];
+      const n = items.reduce((s, it) => s + (it.quantity || 0), 0);
+      setCartCount(n);
+      return cart;
+    } catch (e) {
+      return null;
+    }
+  }
+  function renderCards() {
+    const box = document.getElementById("main-cats");
+    box.innerHTML = TOP.map(t => {
+      const cat = allCats.find(c => c.id === t.id);
+      const img = cat && cat.image && cat.image.src ? cat.image.src : "";
+      const count = cat ? cat.count : 0;
+      const active = t.key === currentKey ? " active" : "";
+      const imgHtml = img
+        ? '<img src="' + escAttr(img) + '" alt="" loading="lazy" decoding="async" />'
+        : "";
+      return '<div class="card' + active + '" data-cat="' + t.key + '" tabindex="0">' + imgHtml +
+        '<div class="label"><div class="name">' + t.name + '</div><div class="count">' +
+        Number(count).toLocaleString("zh-Hant") + ' 項</div></div></div>';
+    }).join("");
+  }
+  function chipBtn(ids, label, count, active) {
+    const cnt = (count != null && count !== "")
+      ? '<span class="cnt">(' + Number(count).toLocaleString("zh-Hant") + ")</span>"
+      : "";
+    return '<button type="button" data-ids="' + escAttr(ids) + '"' +
+      (active ? ' class="active"' : "") + ">" + label + cnt + "</button>";
+  }
+  function renderSubnav() {
+    const t = TOP.find(x => x.key === currentKey);
+    const nav = document.getElementById("subnav");
+    if (!t) return;
+    let html = "";
+    if (t.key === "jiaju") {
+      const top = allCats.find(c => c.id === 205);
+      html += '<p class="layer">第二層 · 家具細分類</p>';
+      html += '<div class="row optional" id="jiaju-space"><span class="tag">空間（選用）</span>' +
+        SPACES.map(s =>
+          '<button type="button" data-space="' + s.key + '"' +
+          (s.key === jiajuSpace ? ' class="active"' : "") + ">" + s.label + "</button>"
+        ).join("") + "</div>";
+      const groups = furnitureGroups();
+      html += '<div class="chips" id="tier2-chips">';
+      html += chipBtn(String(t.id), "全部", top ? top.count : null, !chipCatId);
+      groups.forEach(g => {
+        const ids = g.ids.join(",");
+        const active = chipCatId && String(chipCatId) === ids;
+        html += chipBtn(ids, g.name, g.count, active);
+      });
+      html += "</div>";
+    } else {
+      const top = allCats.find(c => c.id === t.id);
+      const leaves = deepestLeaves(t.id);
+      html += '<p class="layer">第二層 · ' + t.name + "細分類</p>";
+      html += '<div class="chips" id="tier2-chips">';
+      html += chipBtn(String(t.id), "全部", top ? top.count : null, !chipCatId || String(chipCatId) === String(t.id));
+      leaves.forEach(c => {
+        const active = String(chipCatId) === String(c.id);
+        html += chipBtn(String(c.id), decodeName(c.name), c.count, active);
+      });
+      html += "</div>";
+    }
+    nav.innerHTML = html;
+    nav.classList.add("visible");
+  }
+  function categoryParam() {
+    const t = TOP.find(x => x.key === currentKey);
+    if (!t) return null;
+    if (chipCatId) return String(chipCatId);
+    return String(t.id);
+  }
+  async function loadProducts() {
+    const seq = ++loadSeq;
+    const loading = document.getElementById("loading");
+    const empty = document.getElementById("empty");
+    const grid = document.getElementById("products");
+    const countEl = document.getElementById("search-count");
+    loading.style.display = "block";
+    empty.classList.remove("visible");
+    grid.innerHTML = "";
+    if (countEl) { countEl.textContent = ""; countEl.classList.remove("has-query"); }
+    const q = (query || "").trim();
+    const useAll = searchAll && q.length > 0;
+    const cat = useAll ? null : categoryParam();
+    let path = "/products?per_page=" + PER_PAGE + "&page=" + page;
+    if (sort === "date") path += "&orderby=date&order=desc";
+    else if (sort === "price") path += "&orderby=price&order=asc";
+    else path += "&orderby=title&order=asc";
+    if (cat) path += "&category=" + encodeURIComponent(cat);
+    if (q) path += "&search=" + encodeURIComponent(q);
+    try {
+      const res = await fetch(API + path, { headers: { Accept: "application/json" }, credentials: "same-origin" });
+      if (seq !== loadSeq) return;
+      const totalPagesHdr = Number(res.headers.get("X-WP-TotalPages") || res.headers.get("x-wp-totalpages") || "1");
+      const totalItemsHdr = Number(res.headers.get("X-WP-Total") || res.headers.get("x-wp-total") || "0");
+      totalPages = Math.max(1, totalPagesHdr || 1);
+      totalItems = Math.max(0, totalItemsHdr || 0);
+      const list = await res.json();
+      let items = Array.isArray(list) ? list : [];
+      if (!useAll && currentKey === "jiaju" && jiajuSpace !== "all") {
+        const sp = SPACES.find(s => s.key === jiajuSpace);
+        if (sp && sp.words) {
+          const soft = items.filter(p => sp.words.some(w => decodeName(p.name).includes(w)));
+          if (soft.length) items = soft;
+        }
+      }
+      catalog = {};
+      items.forEach(p => { catalog[p.id] = p; });
+      loading.style.display = "none";
+      const top = TOP.find(x => x.key === currentKey);
+      const scopeLabel = useAll ? "全站" : ((top && top.name) || "本分類");
+      if (countEl) {
+        if (q) {
+          countEl.classList.add("has-query");
+          countEl.textContent = "「" + q + "」在" + scopeLabel + "找到 " + totalItems + " 件";
+        } else {
+          countEl.textContent = scopeLabel + "共 " + totalItems + " 件";
+        }
+      }
+      if (items.length === 0) {
+        empty.classList.add("visible");
+        if (q) {
+          empty.textContent = useAll
+            ? ("找不到「" + q + "」相關商品，換個關鍵字試試")
+            : ("在" + scopeLabel + "找不到「" + q + "」，可勾選「全站搜尋」再試");
+        } else {
+          empty.textContent = "此分類暫無商品";
+        }
+      } else {
+        empty.classList.remove("visible");
+      }
+      grid.innerHTML = items.map(p => {
+        const img = (p.images && p.images[0] && (p.images[0].thumbnail || p.images[0].src)) || "";
+        const imgHtml = img
+          ? '<img src="' + escAttr(img) + '" alt="" loading="lazy" decoding="async" />'
+          : "";
+        return '<div class="product" data-id="' + p.id + '"><div class="ph">' + imgHtml +
+          '</div><div class="body"><div class="title">' + decodeName(p.name) +
+          '</div><div class="price">' + fmtPrice(p) +
+          '</div><div class="ship-note">運費另計</div></div></div>';
+      }).join("");
+      document.getElementById("page-info").textContent = page + " / " + totalPages;
+      document.getElementById("prev-page").disabled = page <= 1;
+      document.getElementById("next-page").disabled = page >= totalPages;
+      if (openId && catalog[openId]) showDetail(openId, true);
+      else if (openId) hideDetail(false);
+      updateUrl();
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      loading.style.display = "none";
+      empty.classList.add("visible");
+      empty.textContent = "暫時無法載入商品，請稍後再試";
+      if (countEl) countEl.textContent = "";
+    }
+  }
+  function syncSearchClear() {
+    const inp = document.getElementById("search");
+    const btn = document.getElementById("search-clear");
+    if (!inp || !btn) return;
+    if ((inp.value || "").length) btn.removeAttribute("hidden");
+    else btn.setAttribute("hidden", "");
+  }
+  function clearSearch() {
+    const inp = document.getElementById("search");
+    if (!inp) return;
+    inp.value = "";
+    query = "";
+    page = 1;
+    syncSearchClear();
+    clearTimeout(inp._t);
+    loadProducts();
+    inp.focus();
+  }
+  function runSearchNow() {
+    const inp = document.getElementById("search");
+    if (!inp) return;
+    query = inp.value;
+    page = 1;
+    syncSearchClear();
+    clearTimeout(inp._t);
+    loadProducts();
+  }
+  function selectCat(key) {
+    currentKey = key;
+    chipCatId = null;
+    page = 1;
+    hideDetail(false);
+    renderCards();
+    renderSubnav();
+    loadProducts();
+  }
+  async function addToCart() {
+    const p = catalog[openId];
+    if (!p) return;
+    const btn = document.getElementById("add-cart");
+    btn.disabled = true;
+    try {
+      await refreshCart();
+      let body = { id: p.id, quantity: 1 };
+      if (p.type === "variable" && p.variations && p.variations.length) {
+        const sel = document.getElementById("spec");
+        const vid = Number(sel.value);
+        body = { id: vid || p.variations[0].id, quantity: 1 };
+      }
+      await api("/cart/add-item", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      await refreshCart();
+      toast("已加入購物車");
+    } catch (err) {
+      toast("無法加入，改開啟商品頁");
+      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById("main-cats").addEventListener("click", e => {
+    const card = e.target.closest(".card");
+    if (card) selectCat(card.dataset.cat);
+  });
+  document.getElementById("products").addEventListener("click", e => {
+    const card = e.target.closest(".product");
+    if (card) showDetail(Number(card.dataset.id));
+  });
+  document.getElementById("detail-close").addEventListener("click", e => {
+    e.stopPropagation();
+    hideDetail();
+  });
+  document.getElementById("modal").addEventListener("click", e => e.stopPropagation());
+  document.getElementById("modal-backdrop").addEventListener("click", () => hideDetail());
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      if (lightboxOpen) { setLightbox(false); e.preventDefault(); return; }
+      if (document.getElementById("modal-backdrop").classList.contains("visible")) {
+        hideDetail();
+        return;
+      }
+      const inp = document.getElementById("search");
+      if (inp && (inp.value || "").length) {
+        e.preventDefault();
+        clearSearch();
+      }
+    }
+  });
+  document.getElementById("search").addEventListener("input", e => {
+    query = e.target.value;
+    page = 1;
+    syncSearchClear();
+    clearTimeout(e.target._t);
+    e.target._t = setTimeout(loadProducts, 350);
+  });
+  document.getElementById("search").addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runSearchNow();
+    }
+  });
+  document.getElementById("search-clear").addEventListener("click", () => { clearSearch(); });
+  document.getElementById("search-go").addEventListener("click", () => { runSearchNow(); });
+  document.getElementById("search-scope").addEventListener("change", e => {
+    searchAll = !!e.target.checked;
+    page = 1;
+    loadProducts();
+  });
+  syncSearchClear();
+  document.getElementById("sort").addEventListener("click", e => {
+    const b = e.target.closest("button[data-sort]");
+    if (!b) return;
+    sort = b.dataset.sort;
+    root.querySelectorAll("#sort button").forEach(x => x.classList.toggle("active", x === b));
+    page = 1;
+    loadProducts();
+  });
+  document.getElementById("subnav").addEventListener("click", e => {
+    const spaceBtn = e.target.closest("#jiaju-space button[data-space]");
+    if (spaceBtn) {
+      jiajuSpace = spaceBtn.dataset.space;
+      page = 1;
+      renderSubnav();
+      loadProducts();
+      return;
+    }
+    const chip = e.target.closest("#tier2-chips button[data-ids]");
+    if (chip) {
+      const ids = chip.dataset.ids;
+      const t = TOP.find(x => x.key === currentKey);
+      if (!ids || (t && ids === String(t.id))) chipCatId = null;
+      else chipCatId = ids;
+      page = 1;
+      renderSubnav();
+      loadProducts();
+    }
+  });
+  document.getElementById("prev-page").addEventListener("click", () => { if (page > 1) { page--; loadProducts(); } });
+  document.getElementById("next-page").addEventListener("click", () => { if (page < totalPages) { page++; loadProducts(); } });
+  document.getElementById("add-cart").addEventListener("click", addToCart);
+  bindModalV3Ui();
+
+  const DEFAULT_CAT = "wujin";
+  function readCatFromHash() {
+    const h = String(location.hash || "");
+    const m = h.match(/cat=([a-z]+)/);
+    if (!m) return null;
+    if (!TOP.some(function(t){ return t.key === m[1]; })) return null;
+    return m[1];
+  }
+  function applyDefaultCat() {
+    const fromHash = readCatFromHash();
+    currentKey = fromHash ? fromHash : DEFAULT_CAT;
+    if (!fromHash) {
+      try {
+        history.replaceState(null, "", location.pathname + location.search + "#cat=" + DEFAULT_CAT);
+      } catch (e) {}
+    }
+  }
+  /* === back-to-top-2026-11-04 === */
+  const btt = document.getElementById("back-to-top");
+  function syncBackToTop() {
+    if (!btt) return;
+    const show = window.scrollY > Math.max(window.innerHeight * 0.85, 480);
+    btt.classList.toggle("is-visible", show);
+    if (show) btt.removeAttribute("hidden");
+    else btt.setAttribute("hidden", "");
+  }
+  if (btt) {
+    btt.addEventListener("click", function () {
+      try {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (e) {
+        window.scrollTo(0, 0);
+      }
+    });
+    window.addEventListener("scroll", syncBackToTop, { passive: true });
+    window.addEventListener("resize", syncBackToTop, { passive: true });
+    syncBackToTop();
+  }
+
+  (async function init() {
+    try {
+      applyDefaultCat();
+      renderCards();
+      renderSubnav();
+      allCats = await api("/products/categories?per_page=100");
+      byParent = {};
+      allCats.forEach(function(c) {
+        if (!byParent[c.parent]) byParent[c.parent] = [];
+        byParent[c.parent].push(c);
+      });
+      applyDefaultCat();
+      renderCards();
+      renderSubnav();
+      await refreshCart();
+      const pendingDeepProduct = parseProductFromLocation();
+      await loadProducts();
+      if (pendingDeepProduct) await openProductFromUrl(pendingDeepProduct);
+    } catch (err) {
+      document.getElementById("loading").textContent = "暫時無法載入，請稍後再試";
+    }
+  })();
+})();
+</script>
