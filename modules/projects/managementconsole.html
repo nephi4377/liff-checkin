@@ -145,17 +145,25 @@
       <!-- [優化] 使用 form 標籤包裝，語意更清晰 -->
       <form>
         <h2 id="photo-modal-title" class="text-xl font-semibold mb-4">管理照片</h2>
+        <p class="muted text-sm mb-2">可勾選單張搬到別案；刪除會二次確認後進回收（非永久刪）。</p>
         <div id="modal-photo-grid-container" class="modal-photo-grid mb-4"></div>
         <!-- [優化] 將按鈕群組放在 footer 中 -->
-        <footer class="text-right space-x-2 mt-4">
+        <footer class="photo-modal-footer mt-4">
           <input type="file" id="photo-file-input" multiple accept="image/*" style="display:none;">
-          <!-- 【⭐️ 核心修正：移除行內樣式，改用 CSS class 統一管理顏色 ⭐️】 -->
-          <button id="add-photos-button" type="button" class="btn btn-green"
-            data-action="triggerPhotoUpload" aria-label="新增照片到此日誌">新增照片</button>
-          <button id="modal-cancel-btn" type="button" class="btn btn-secondary"
-            data-action="closePhotoModal" aria-label="取消並關閉照片管理">取消</button>
-          <button id="save-photos-button" type="button" class="btn btn-primary" data-action="savePhotos"
-            aria-label="儲存照片變更">儲存變更</button>
+          <div class="photo-modal-footer-row">
+            <button id="add-photos-button" type="button" class="btn btn-green"
+              data-action="triggerPhotoUpload" aria-label="新增照片到此日誌">新增照片</button>
+            <button id="move-selected-photos-button" type="button" class="btn btn-primary"
+              data-action="moveSelectedPhotos" aria-label="將勾選照片搬到別案">搬到別案</button>
+            <button id="reassign-log-project-button" type="button" class="btn btn-primary"
+              data-action="reassignLogProject" aria-label="整則日誌改案號">整則改案號</button>
+          </div>
+          <div class="photo-modal-footer-row text-right">
+            <button id="modal-cancel-btn" type="button" class="btn btn-secondary"
+              data-action="closePhotoModal" aria-label="取消並關閉照片管理">取消</button>
+            <button id="save-photos-button" type="button" class="btn btn-primary" data-action="savePhotos"
+              aria-label="儲存照片變更">儲存變更</button>
+          </div>
         </footer>
       </form>
     </div>

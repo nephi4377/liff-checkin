@@ -357,6 +357,15 @@ export function _buildLogCard(log, isDraftMode) {
     btnManagePhotos.setAttribute('aria-label', '管理此則日誌的相片');
     btnManagePhotos.dataset.action = 'openPhotoModal'; btnManagePhotos.dataset.logId = log.LogID; btnManagePhotos.dataset.photoLinks = log.PhotoLinks; buttonContainer.appendChild(btnManagePhotos);
 
+    const btnReassign = document.createElement('button');
+    btnReassign.type = 'button';
+    btnReassign.textContent = '改案號';
+    btnReassign.className = 'btn btn-primary';
+    btnReassign.setAttribute('aria-label', '將此則日誌整則改到其他案號');
+    btnReassign.dataset.action = 'reassignLogProject';
+    btnReassign.dataset.logId = log.LogID;
+    buttonContainer.appendChild(btnReassign);
+
     const btnEditText = document.createElement('button');
     btnEditText.type = 'button';
     btnEditText.textContent = '✏️ 編輯文字';

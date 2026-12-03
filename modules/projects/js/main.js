@@ -1346,9 +1346,15 @@ document.addEventListener('click', (e) => {
       const card = document.getElementById(`log-${logId}`);
       const timestampText = card ? card.querySelector('.log-card-header small')?.textContent : `Log ID: ${logId}`;
 
-      if (confirm(`您確定要永久刪除這篇於「${timestampText}」發佈的日誌嗎？`)) {
+      if (confirm(`確定將這篇於「${timestampText}」的日誌移入回收？\n（照片進回收夾／垃圾桶，不是直接永久刪除）`)) {
         LogActions.handleDeleteLog(logId); // Call the handler only after confirmation.
       }
+      break;
+    case 'reassignLogProject':
+      LogActions.handleReassignLogProject(logId);
+      break;
+    case 'moveSelectedPhotos':
+      LogActions.handleMoveSelectedPhotos();
       break;
     case 'markAiReviewed':
       LogActions.handleMarkAiReviewed(logId, target.dataset?.verdict);

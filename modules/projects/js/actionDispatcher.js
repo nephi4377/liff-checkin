@@ -28,10 +28,12 @@ const ACTION_HANDLERS = {
     'deleteLog': (target) => {
         const card = document.getElementById(`log-${target.dataset.logId}`);
         const timestampText = card ? card.querySelector('.log-card-header small')?.textContent : `Log ID: ${target.dataset.logId}`;
-        if (confirm(`您確定要永久刪除這篇於「${timestampText}」發佈的日誌嗎？`)) {
+        if (confirm(`確定將這篇於「${timestampText}」的日誌移入回收？\n（照片進回收夾／垃圾桶，不是直接永久刪除）`)) {
             LogActions.handleDeleteLog(target.dataset.logId);
         }
     },
+    'reassignLogProject': (target) => LogActions.handleReassignLogProject(target.dataset.logId),
+    'moveSelectedPhotos': () => LogActions.handleMoveSelectedPhotos(),
     'markAiReviewed': (target) => LogActions.handleMarkAiReviewed(target.dataset.logId, target.dataset.verdict),
     'markAiFeedback': (target) => LogActions.handleMarkAiReviewed(target.dataset.logId, target.dataset.feedback),
     'triggerPhotoUpload': LogActions.triggerPhotoUpload,

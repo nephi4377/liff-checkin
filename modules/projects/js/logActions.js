@@ -102,19 +102,38 @@ export function openPhotoModal(logId, photoLinksCsv) {
     const links = photoLinksCsv ? photoLinksCsv.split(',').map(v => v.trim()).filter(Boolean) : [];
     if (links.length) {
         links.forEach(link => {
-            const item = document.createElement('div'); item.className = 'modal-photo-item'; item.dataset.link = link;            
-            const img = document.createElement('img'); 
+            const item = document.createElement('div'); item.className = 'modal-photo-item'; item.dataset.link = link;
+            const img = document.createElement('img');
             const id = extractDriveFileId(link); // [v407.0 修正] 改為呼叫新的函式
-            img.src = id ? (`https://drive.google.com/thumbnail?id=${id}&sz=w300`) : link; 
+            img.src = id ? (`https://drive.google.com/thumbnail?id=${id}&sz=w300`) : link;
             img.loading = 'lazy';
-            const del = document.createElement('button'); 
+            const select = document.createElement('input');
+            select.type = 'checkbox';
+            select.className = 'modal-photo-select';
+            select.title = '勾選後可搬到別案';
+            select.setAttribute('aria-label', '勾選此照片以便搬到別案');
+            select.addEventListener('change', () => {
+                item.classList.toggle('selected', select.checked);
+            });
+            const del = document.createElement('button');
             del.type = 'button'; // [問題1 修正] 避免觸發 form submit 導致頁面重整
             del.className = 'delete-photo-btn';
             del.innerHTML = '&times;';
-            del.title = '標記刪除';
-            del.setAttribute('aria-label', '標記刪除此照片');
-            del.onclick = () => { item.style.opacity = '.3'; item.classList.add('deleted'); };
-            item.appendChild(img); item.appendChild(del); grid.appendChild(item);
+            del.title = '標記刪除（進回收）';
+            del.setAttribute('aria-label', '標記刪除此照片（進回收）');
+            del.onclick = () => {
+                if (item.classList.contains('deleted')) {
+                    item.style.opacity = '1';
+                    item.classList.remove('deleted');
+                    return;
+                }
+                if (!confirm('確定將此照片移入回收？\n（Drive 垃圾桶／Dropbox 回收夾，不是永久刪除）')) return;
+                item.style.opacity = '.3';
+                item.classList.add('deleted');
+                select.checked = false;
+                item.classList.remove('selected');
+            };
+            item.appendChild(select); item.appendChild(img); item.appendChild(del); grid.appendChild(item);
         });
     } else {
         grid.innerHTML = '<p class="muted">目前沒有照片可供管理。</p>';
@@ -194,10 +213,10 @@ export function handleSavePhotos() {
         };
     }).filter(Boolean); // 過濾掉解析失敗的 null
 
-    // [v588.0 新增] 3. 收集要刪除的舊照片的 File ID
-    const deleteIds = Array.from(grid.querySelectorAll('.modal-photo-item.deleted:not(.new-upload)'))
-        .map(item => extractDriveFileId(item.dataset.link))
-        .filter(Boolean); // 過濾掉無法解析 ID 的連結
+    // GB-29：標記刪除的舊照片改走回收 API（二次確認已在標記時做）
+    const recycleLinks = Array.from(grid.querySelectorAll('.modal-photo-item.deleted:not(.new-upload)'))
+        .map(item => item.dataset.link)
+        .filter(Boolean);
 
     // 3. 取得當前正在編輯的日誌 ID
     const logIdToUpdate = state.currentEditingLogId; // [v359.0 核心修正] 修正屬性名稱，應為 state.currentEditingLogId
@@ -229,34 +248,66 @@ export function handleSavePhotos() {
         cardToUpdate.style.opacity = '0.7'; // 讓卡片半透明，表示正在處理中
     }
 
-    apiRequest({
+    const refreshCard = (result) => {
+        const data = result && result.data;
+        if (data && cardToUpdate && cardToUpdate.parentNode) {
+            const finalCard = _buildLogCard(data, false);
+            cardToUpdate.parentNode.replaceChild(finalCard, cardToUpdate);
+        } else if (cardToUpdate) {
+            cardToUpdate.style.opacity = '1';
+        }
+    };
+
+    const runUploadOrKeep = () => apiRequest({
         // [核心修正] 回歸正確的 "更新" 模型，不再改變 LogID。
         action: 'updateLogPhotosWithUploads',
         payload: {
             logId: logIdToUpdate, // 明確指定要更新的 LogID
             existingLinksCsv: keepLinks.join(','), // 要保留的舊連結
             photos: newUploads, // [v603.0] 使用新的 key 'photos' 並傳遞物件陣列
-            fileIdsToDelete: deleteIds, // [v588.0 新增] 將待刪除的 ID 列表加入 payload
+            fileIdsToDelete: [], // 刪除改走 recycleLogPhotos
             projectId: state.projectId,
             projectName: state.overview.siteName || state.overview['案場名稱'] || '',
             userId: state.currentUserId,
             userName: state.currentUserName
         }
-    })
+    });
+
+    const chain = recycleLinks.length
+        ? apiRequest({
+            action: 'recycleLogPhotos',
+            payload: {
+                logId: logIdToUpdate,
+                photoLinksCsv: recycleLinks.join(','),
+                confirmDelete: true,
+                userId: state.currentUserId,
+                userName: state.currentUserName
+            }
+        }).then((recycleResult) => {
+            if (!recycleResult.success) {
+                throw new Error(recycleResult.error || recycleResult.message || '回收失敗');
+            }
+            if (!newUploads.length) {
+                return recycleResult;
+            }
+            return runUploadOrKeep();
+        })
+        : runUploadOrKeep();
+
+    chain
     .then(result => {
         if (result.success) {
             showGlobalNotification(result.message || '照片已成功更新！', 3000, 'success');
-            // [v362.0] 使用後端回傳的最終資料，替換掉整張卡片，確保連結正確。
-            // 由於我們沒有建立臨時卡片，而是直接修改原卡片，這裡的 "replace" 實際上是 "update"。
-            const finalCard = _buildLogCard(result.data, false);
-            if (cardToUpdate) {
-                cardToUpdate.parentNode.replaceChild(finalCard, cardToUpdate);
-            }
+            refreshCard(result);
         } else {
-            showGlobalNotification(`照片更新失敗: ${result.error || '未知錯誤'}`, 8000, 'error');
+            showGlobalNotification(`照片更新失敗: ${result.error || result.message || '未知錯誤'}`, 8000, 'error');
+            if (cardToUpdate) cardToUpdate.style.opacity = '1';
         }
     })
-    .catch(error => showGlobalNotification(`請求失敗: ${error.message}`, 8000, 'error'));
+    .catch(error => {
+        showGlobalNotification(`請求失敗: ${error.message}`, 8000, 'error');
+        if (cardToUpdate) cardToUpdate.style.opacity = '1';
+    });
 }
 
 /** 發布日誌 */
@@ -312,26 +363,144 @@ export function handleDeleteLog(logId) {
         }
     }
 
-    // 2. 在背景執行真正的刪除操作
-    // [架構重構 v5.0] 統一呼叫 postTask
-    apiRequest({ // [v317.0 API化] 改為使用統一請求函式
+    // 2. 在背景執行真正的刪除／回收操作（GB-29：confirmDelete → Dropbox 回收後再刪列）
+    apiRequest({
         action: 'deleteLog',
-        payload: { id: logId, userId: state.currentUserId, userName: state.currentUserName }
+        payload: {
+            id: logId,
+            logId: logId,
+            confirmDelete: true,
+            userId: state.currentUserId,
+            userName: state.currentUserName
+        }
     })
         .then(result => {
             if (result.success) {
-                // 3a. 後端成功，顯示成功訊息
-                showGlobalNotification(result.message || `日誌 ${logId} 已成功刪除。`, 5000, 'success');
-                logToPage(`✅ 後端成功刪除日誌 ${logId}。`);
+                showGlobalNotification(result.message || `日誌 ${logId} 已移入回收。`, 5000, 'success');
+                logToPage(`✅ 後端已回收／刪除日誌 ${logId}。`);
             } else {
-                // 3b. 後端失敗，顯示錯誤訊息並提示使用者刷新
                 console.error(`❌ 後端刪除日誌 ${logId} 失敗:`, result.error || '未知錯誤');
                 showGlobalNotification(`刪除失敗: ${result.error || '未知錯誤'}，請刷新頁面。`, 8000, 'error');
                 logToPage(`❌ 後端刪除日誌 ${logId} 失敗。`, 'error');
-                // (未來可在此處實作更複雜的回滾邏輯，例如將卡片加回畫面)
             }
         })
         .catch(error => logToPage(`❌ 刪除 LogID ${logId} 時發生錯誤: ${error.message}`, 'error'));
+}
+
+/** GB-29：整則日誌改案號 */
+export function handleReassignLogProject(logId) {
+    const targetLogId = logId || state.currentEditingLogId;
+    if (!targetLogId) {
+        showGlobalNotification('找不到要改案號的日誌。', 5000, 'error');
+        return;
+    }
+    const toProjectId = prompt('請輸入要改歸的目標案號（例如 790）：', '');
+    if (toProjectId == null) return;
+    const trimmed = String(toProjectId).trim();
+    if (!/^\d{1,4}$/.test(trimmed)) {
+        showGlobalNotification('案號格式不正確（請輸入 1～4 位數字）。', 5000, 'error');
+        return;
+    }
+    if (String(state.projectId || '').trim() === trimmed) {
+        showGlobalNotification('目標案與目前案相同。', 5000, 'error');
+        return;
+    }
+    if (!confirm(`確定將此則日誌從 #${state.projectId} 整則改到 #${trimmed}？\n（試算表＋Dropbox 施工照＋Drive 暫存會一併改歸）`)) {
+        return;
+    }
+    closePhotoModal();
+    const card = document.getElementById('log-' + targetLogId);
+    if (card) card.style.opacity = '0.7';
+    apiRequest({
+        action: 'reassignLogProject',
+        payload: {
+            logId: targetLogId,
+            toProjectId: trimmed,
+            toProjectName: trimmed,
+            userId: state.currentUserId,
+            userName: state.currentUserName
+        }
+    }).then((result) => {
+        if (result.success) {
+            showGlobalNotification(result.message || `已改歸 #${trimmed}`, 5000, 'success');
+            if (card) {
+                card.style.transition = 'opacity 0.4s';
+                card.style.opacity = '0';
+                setTimeout(() => card.remove(), 400);
+            }
+            const CACHE_KEY = `project_data_${state.projectId}_${state.currentUserId}`;
+            const cachedItem = localStorage.getItem(CACHE_KEY);
+            if (cachedItem) {
+                const cacheData = JSON.parse(cachedItem);
+                cacheData.data.dailyLogs = (cacheData.data.dailyLogs || []).filter((log) => log.LogID !== targetLogId);
+                localStorage.setItem(CACHE_KEY, JSON.stringify(cacheData));
+            }
+        } else {
+            showGlobalNotification(`改案號失敗: ${result.error || result.message || '未知錯誤'}`, 8000, 'error');
+            if (card) card.style.opacity = '1';
+        }
+    }).catch((error) => {
+        showGlobalNotification(`請求失敗: ${error.message}`, 8000, 'error');
+        if (card) card.style.opacity = '1';
+    });
+}
+
+/** GB-29：勾選單張搬到別案 */
+export function handleMoveSelectedPhotos() {
+    const logId = state.currentEditingLogId;
+    if (!logId) {
+        showGlobalNotification('請先開啟要管理的日誌。', 5000, 'error');
+        return;
+    }
+    const grid = document.getElementById('modal-photo-grid-container');
+    if (!grid) return;
+    const selected = Array.from(grid.querySelectorAll('.modal-photo-item:not(.new-upload):not(.deleted)'))
+        .filter((item) => item.querySelector('.modal-photo-select')?.checked)
+        .map((item) => item.dataset.link)
+        .filter(Boolean);
+    if (!selected.length) {
+        showGlobalNotification('請先勾選要搬走的照片。', 4000, 'error');
+        return;
+    }
+    const toProjectId = prompt(`已勾選 ${selected.length} 張。請輸入目標案號：`, '');
+    if (toProjectId == null) return;
+    const trimmed = String(toProjectId).trim();
+    if (!/^\d{1,4}$/.test(trimmed)) {
+        showGlobalNotification('案號格式不正確（請輸入 1～4 位數字）。', 5000, 'error');
+        return;
+    }
+    if (!confirm(`確定將 ${selected.length} 張照片從 #${state.projectId} 搬到 #${trimmed}？`)) return;
+
+    closePhotoModal();
+    const card = document.getElementById('log-' + logId);
+    if (card) card.style.opacity = '0.7';
+    apiRequest({
+        action: 'moveLogPhotosToProject',
+        payload: {
+            logId,
+            toProjectId: trimmed,
+            toProjectName: trimmed,
+            photoLinksCsv: selected.join(','),
+            userId: state.currentUserId,
+            userName: state.currentUserName
+        }
+    }).then((result) => {
+        if (result.success) {
+            showGlobalNotification(result.message || '照片已搬到別案', 5000, 'success');
+            if (result.data && card && card.parentNode) {
+                const updated = _buildLogCard(result.data, false);
+                card.parentNode.replaceChild(updated, card);
+            } else if (card) {
+                card.style.opacity = '1';
+            }
+        } else {
+            showGlobalNotification(`搬移失敗: ${result.error || result.message || '未知錯誤'}`, 8000, 'error');
+            if (card) card.style.opacity = '1';
+        }
+    }).catch((error) => {
+        showGlobalNotification(`請求失敗: ${error.message}`, 8000, 'error');
+        if (card) card.style.opacity = '1';
+    });
 }
 
 /** 標記施工回報 AI 已人工覆核 */
