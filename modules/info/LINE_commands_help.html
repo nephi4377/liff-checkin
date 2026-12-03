@@ -81,19 +81,19 @@
 
     <!-- 照片 -->
     <section id="section-photos" class="bg-white rounded-xl border border-slate-200 shadow-sm p-5 mb-6">
-      <h2 class="text-xl font-bold text-slate-900 mb-2">二、照片怎麼傳（5 分鐘內）</h2>
-      <p class="text-slate-600 mb-4 leading-relaxed"><strong>先傳圖或先打案號都可以</strong>，系統會在 <strong>5 分鐘</strong> 內把照片併進日誌。</p>
+      <h2 class="text-xl font-bold text-slate-900 mb-2">二、照片怎麼傳（5 分／15 分）</h2>
+      <p class="text-slate-600 mb-4 leading-relaxed"><strong>先傳圖或先打案號都可以</strong>，但時窗不一樣：<strong>先打案號後傳圖＝5 分鐘</strong>；<strong>先傳圖後打案號＝15 分鐘</strong>。同一人同一群才會併。</p>
 
       <div class="grid gap-4 md:grid-cols-2 mb-4">
         <div class="border border-blue-100 bg-blue-50/50 rounded-lg p-4">
-          <h3 class="font-semibold text-blue-900 mb-2">先傳圖 → 再打案號</h3>
+          <h3 class="font-semibold text-blue-900 mb-2">先傳圖 → 再打案號（15 分鐘）</h3>
           <p class="text-sm text-slate-600 mb-2">照片會併入<strong>第一個案</strong>（同則訊息裡最上面的 # 案號區塊）。</p>
           <pre class="example text-sm">（先傳 1～多張照片）
 #752
 （可只打案號，或加文字）</pre>
         </div>
         <div class="border border-emerald-100 bg-emerald-50/50 rounded-lg p-4">
-          <h3 class="font-semibold text-emerald-900 mb-2">先打案號 → 再傳圖</h3>
+          <h3 class="font-semibold text-emerald-900 mb-2">先打案號 → 再傳圖（5 分鐘）</h3>
           <p class="text-sm text-slate-600 mb-2">照片會併入<strong>最後一個案</strong>（同則訊息裡最後一個 # 案號區塊）。</p>
           <pre class="example text-sm">#752
 泥作收工
@@ -115,8 +115,16 @@
 （之後再傳的照片 → 併 880 案）</pre>
       </div>
 
+      <div class="border-l-4 border-violet-400 bg-violet-50 p-4 rounded-r-lg mb-4">
+        <p class="font-semibold text-violet-900 mb-1">打錯案號要改？</p>
+        <p class="text-sm text-violet-900/90 leading-relaxed">
+          照片已併進前案後，<strong>15 分鐘內</strong>再打<strong>新的</strong> <code class="bg-white px-1 rounded">#案號</code>，這批會<strong>改歸新案</strong>（從前案拿掉，不會留在兩案）。超過 15 分鐘就留在前案。
+        </p>
+      </div>
+
       <ul class="text-slate-600 space-y-2 text-sm leading-relaxed list-disc pl-5">
-        <li>超過 5 分鐘的照片<strong>不會</strong>自動併入上一則；請<strong>再打一次案號</strong>，或改為<strong>先傳圖再打案號</strong>。</li>
+        <li>先打案號後，超過 <strong>5 分鐘</strong>再傳的圖<strong>不會</strong>併進上一則；可再打案號，或改為先傳圖（15 分鐘內打案號）。</li>
+        <li>先傳圖後超過 <strong>15 分鐘</strong>才打案號 → 不會自動併；前後都沒案號也不會亂併、也不會另推通知。</li>
         <li>照片<strong>不會跨人</strong>：A 傳的圖不會併進 B 打的案號。</li>
         <li>只有文字、完全沒照片時，同日同案可能併成同一則日誌；<strong>有照片一律新開一則</strong>。</li>
       </ul>
@@ -228,7 +236,7 @@
         </div>
         <div>
           <p class="font-semibold text-slate-800">Q：照片沒併進去？</p>
-          <p class="mt-1">是否超過 5 分鐘？請重打案號或先傳圖。多案同則時，確認照片是「先傳（第一案）」還是「後傳（最後一案）」。</p>
+          <p class="mt-1">先打案號後傳圖看是否超過 <strong>5 分鐘</strong>；先傳圖後打案號看是否超過 <strong>15 分鐘</strong>。打錯案可在 15 分鐘內補打新案號改歸。多案同則時，確認是「先傳（第一案）」還是「後傳（最後一案）」。</p>
         </div>
         <div>
           <p class="font-semibold text-slate-800">Q：空區塊沒寫入？</p>
