@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node tools/build-deliverable.mjs && node tools/build-test-harness.mjs",
+    "lookup-official": "node tools/lookup-official-pages.mjs",
     "test": "node tools/scan-forbidden.mjs && playwright test",
     "serve": "npx --yes serve@14 -l 9323 test-harness"
   },

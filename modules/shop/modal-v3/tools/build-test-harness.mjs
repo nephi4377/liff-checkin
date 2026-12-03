@@ -21,9 +21,9 @@ function safeJsonInHtml(jsonText) {
 const mock = `<script type="application/json" id="webcat-fixtures">${safeJsonInHtml(products.trim())}</script>
 <script type="application/json" id="webcat-categories">${safeJsonInHtml(cats)}</script>
 <script>
-window.WEBCAT_MODAL_V3 = true;
+window.WEBCAT_MODAL_V3 = (new URLSearchParams(location.search).get("legacy") === "1" ? false : true);
 window.WEBCAT_OFFICIAL_MODE = "preview";
-window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.json";
+window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.fixture.json";
 (function () {
   const FIXTURES = JSON.parse(document.getElementById("webcat-fixtures").textContent);
   const CATEGORIES = JSON.parse(document.getElementById("webcat-categories").textContent);
@@ -49,7 +49,11 @@ window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.json";
       return Promise.resolve(jsonResponse(list));
     }
     if (u.includes("/cart")) {
-      if (opts && opts.method === "POST") return Promise.resolve(jsonResponse({ items: [{ quantity: 1 }] }));
+      if (opts && opts.method === "POST") {
+        return new Promise((resolve) => {
+          setTimeout(() => resolve(jsonResponse({ items: [{ quantity: 1 }] })), 700);
+        });
+      }
       return Promise.resolve(jsonResponse({ items: [] }));
     }
     return jsonResponse([]);
@@ -71,8 +75,5 @@ ${fragment}
 </body>
 </html>`;
 
-const fixturesOfficial = path.join(root, "deliverables/official-pages.json");
-const harnessOfficial = path.join(root, "test-harness/fixtures/official-pages.json");
-fs.copyFileSync(fixturesOfficial, harnessOfficial);
 fs.writeFileSync(path.join(root, "test-harness/index.html"), html);
 console.log("Wrote test-harness/index.html");

@@ -59,7 +59,7 @@ test.describe("商城小視窗 v3", () => {
     await expect(iframe).toHaveAttribute("src", /mute=1/);
     await expect(iframe).toHaveAttribute("src", /autoplay=1/);
     await page.locator("#detail-close").click();
-    await expect(page.locator("#detail-yt-slot iframe")).toHaveCount(0);
+    await expect(page.locator("#modal-backdrop.visible iframe[src*='youtube']")).toHaveCount(0);
   });
 
   test("LINE、自取、深連結", async ({ page }) => {
@@ -81,10 +81,42 @@ test.describe("商城小視窗 v3", () => {
     expect(p1).not.toBe(p2);
   });
 
-  test("手機底欄固定", async ({ page }) => {
+  test("手機底欄固定與自取", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openProduct(page, 14009);
     await expect(page.locator("#modal-mobile-bar")).toBeVisible();
     await expect(page.locator("#modal-mobile-bar #add-cart-mobile")).toBeVisible();
+    await expect(page.locator("#modal-mobile-bar .pickup-note")).toHaveText("台南店、高雄店可自取");
+  });
+
+  test("iframe srcdoc 會被拿掉", async ({ page }) => {
+    let alerted = false;
+    page.on("dialog", async (d) => { alerted = true; await d.dismiss(); });
+    await openProduct(page, 14009);
+    const iframe = page.locator("#detail-desc-scroll iframe").first();
+    await expect(iframe).toHaveAttribute("src", /youtube-nocookie/);
+    await expect(iframe).not.toHaveAttribute("srcdoc", /.+/);
+    expect(alerted).toBeFalsy();
+  });
+
+  test("WEBCAT_MODAL_V3 關閉時舊版圖庫與加購可見", async ({ page }) => {
+    await page.addInitScript(() => { window.WEBCAT_MODAL_V3 = false; });
+    await page.goto("/?legacy=1#cat=jingshui&product=14010", { waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await expect(page.locator("#gallery .ph")).toBeVisible();
+    await expect(page.locator("#gallery-main")).toBeHidden();
+    await expect(page.locator("#add-cart")).toBeVisible();
+    await expect(page.locator("#detail-desc-wrap")).toBeHidden();
+  });
+
+  test("手機加購防連點", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openProduct(page, 14010);
+    const mobile = page.locator("#add-cart-mobile");
+  await mobile.click();
+    await expect(mobile).toBeDisabled();
+    await mobile.click({ force: true, timeout: 500 }).catch(() => {});
+    const toast = page.locator("#cart-toast.visible");
+    await expect(toast).toHaveCount(1);
   });
 });

@@ -13,13 +13,16 @@
 #webcat-v2-real-root .modal-info-sticky { flex:0 0 auto; }
 #webcat-v2-real-root .modal .meta strong { display:block; }
 #webcat-v2-real-root .modal .meta .ship-inline { display:none !important; }
-#webcat-v2-real-root .modal .cta-row {
-  display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px; margin:12px 0 8px;
+#webcat-v2-real-root .modal-buy-wrap { margin:12px 0 8px; }
+#webcat-v2-real-root:not(.webcat-v3-off) .modal-buy-wrap {
+  display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px;
 }
-#webcat-v2-real-root .modal .line-note {
+#webcat-v2-real-root .modal .line-note,
+#webcat-v2-real-root .modal .modal-ship-note {
   margin:0 !important; font-size:12px !important; color:#666 !important; flex:1 1 200px;
   line-height:1.45 !important; max-width:100%;
 }
+#webcat-v2-real-root.webcat-v3-off .modal-ship-note { margin-top:14px !important; font-size:13px !important; display:block !important; }
 #webcat-v2-real-root .modal .pickup-note { font-size:12px; color:#555; margin:4px 0 10px; }
 #webcat-v2-real-root .modal .line-inquire {
   display:inline-block; padding:10px 16px !important; border:1px solid #06c755 !important;
@@ -98,6 +101,8 @@
 #webcat-v2-real-root .official-pending-badge { font-size:11px; color:#8b6914; margin-left:6px; }
 #webcat-v2-real-root .modal-error { padding:24px; text-align:center; color:#555; }
 #webcat-v2-real-root.webcat-v3-off .modal-v3-only { display:none !important; }
+#webcat-v2-real-root.webcat-v3-off #gallery { display:block !important; max-height:420px; overflow-y:auto; }
+#webcat-v2-real-root.webcat-v3-off #gallery[hidden] { display:block !important; }
 @media (max-width:700px){
   #webcat-v2-real-root .modal-backdrop { padding:0; align-items:stretch; }
   #webcat-v2-real-root .modal {
@@ -116,9 +121,8 @@
   #webcat-v2-real-root .modal-mobile-bar .line-note { font-size:11px !important; margin-bottom:6px !important; }
   #webcat-v2-real-root .modal-mobile-bar .pickup-note { margin:0 0 8px; font-size:11px; }
   #webcat-v2-real-root .modal-mobile-bar .line-inquire { width:100%; text-align:center; box-sizing:border-box; }
-  #webcat-v2-real-root .modal .cta-row .cta,
-  #webcat-v2-real-root .modal .cta-row .line-note,
-  #webcat-v2-real-root .modal .pickup-note,
+  #webcat-v2-real-root .modal-buy-wrap,
+  #webcat-v2-real-root .modal .pickup-note.modal-v3-desktop-cta,
   #webcat-v2-real-root .modal .line-inquire.modal-v3-desktop-cta { display:none !important; }
 }
 @media (min-width:701px){

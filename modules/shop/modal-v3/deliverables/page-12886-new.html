@@ -278,13 +278,16 @@ body.woocommerce nav.woocommerce-breadcrumb,
 #webcat-v2-real-root .modal-info-sticky { flex:0 0 auto; }
 #webcat-v2-real-root .modal .meta strong { display:block; }
 #webcat-v2-real-root .modal .meta .ship-inline { display:none !important; }
-#webcat-v2-real-root .modal .cta-row {
-  display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px; margin:12px 0 8px;
+#webcat-v2-real-root .modal-buy-wrap { margin:12px 0 8px; }
+#webcat-v2-real-root:not(.webcat-v3-off) .modal-buy-wrap {
+  display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 14px;
 }
-#webcat-v2-real-root .modal .line-note {
+#webcat-v2-real-root .modal .line-note,
+#webcat-v2-real-root .modal .modal-ship-note {
   margin:0 !important; font-size:12px !important; color:#666 !important; flex:1 1 200px;
   line-height:1.45 !important; max-width:100%;
 }
+#webcat-v2-real-root.webcat-v3-off .modal-ship-note { margin-top:14px !important; font-size:13px !important; display:block !important; }
 #webcat-v2-real-root .modal .pickup-note { font-size:12px; color:#555; margin:4px 0 10px; }
 #webcat-v2-real-root .modal .line-inquire {
   display:inline-block; padding:10px 16px !important; border:1px solid #06c755 !important;
@@ -363,6 +366,8 @@ body.woocommerce nav.woocommerce-breadcrumb,
 #webcat-v2-real-root .official-pending-badge { font-size:11px; color:#8b6914; margin-left:6px; }
 #webcat-v2-real-root .modal-error { padding:24px; text-align:center; color:#555; }
 #webcat-v2-real-root.webcat-v3-off .modal-v3-only { display:none !important; }
+#webcat-v2-real-root.webcat-v3-off #gallery { display:block !important; max-height:420px; overflow-y:auto; }
+#webcat-v2-real-root.webcat-v3-off #gallery[hidden] { display:block !important; }
 @media (max-width:700px){
   #webcat-v2-real-root .modal-backdrop { padding:0; align-items:stretch; }
   #webcat-v2-real-root .modal {
@@ -381,9 +386,8 @@ body.woocommerce nav.woocommerce-breadcrumb,
   #webcat-v2-real-root .modal-mobile-bar .line-note { font-size:11px !important; margin-bottom:6px !important; }
   #webcat-v2-real-root .modal-mobile-bar .pickup-note { margin:0 0 8px; font-size:11px; }
   #webcat-v2-real-root .modal-mobile-bar .line-inquire { width:100%; text-align:center; box-sizing:border-box; }
-  #webcat-v2-real-root .modal .cta-row .cta,
-  #webcat-v2-real-root .modal .cta-row .line-note,
-  #webcat-v2-real-root .modal .pickup-note,
+  #webcat-v2-real-root .modal-buy-wrap,
+  #webcat-v2-real-root .modal .pickup-note.modal-v3-desktop-cta,
   #webcat-v2-real-root .modal .line-inquire.modal-v3-desktop-cta { display:none !important; }
 }
 @media (min-width:701px){
@@ -614,19 +618,21 @@ body.webcat-modal-open { overflow:hidden !important; }
       <button type="button" class="modal-close" id="detail-close" aria-label="關閉">×</button>
       <h3 id="detail-title"></h3>
       <div class="modal-grid modal-v3-grid">
-        <div class="modal-col-gallery modal-v3-only">
+        <div class="modal-col-gallery">
           <div class="gallery" id="gallery" hidden aria-hidden="true"></div>
-          <div class="gallery-main" id="gallery-main"></div>
-          <div class="gallery-thumbs" id="gallery-thumbs"></div>
-          <div class="gallery-lightbox" id="gallery-lightbox" aria-hidden="true"><img alt="" /></div>
+          <div class="modal-v3-only">
+            <div class="gallery-main" id="gallery-main"></div>
+            <div class="gallery-thumbs" id="gallery-thumbs"></div>
+            <div class="gallery-lightbox" id="gallery-lightbox" aria-hidden="true"><img alt="" /></div>
+          </div>
         </div>
         <div class="modal-col-info">
           <div class="modal-info-sticky">
             <div class="spec" id="spec-wrap"><label for="spec">規格</label><select id="spec"></select></div>
             <p class="meta"><strong id="detail-price"></strong><span class="ship-inline"> · 運費另計</span></p>
-            <div class="cta-row modal-v3-only">
-              <button type="button" class="cta modal-v3-desktop-cta" id="add-cart">加入購物車</button>
-              <p class="line-note modal-v3-desktop-cta">運費另計。下單後將以 LINE 告知運費、付款與寄送方式。</p>
+            <div class="modal-buy-wrap">
+              <button type="button" class="cta" id="add-cart">加入購物車</button>
+              <p class="line-note modal-ship-note">運費另計。下單後將以 LINE 告知運費、付款與寄送方式。</p>
             </div>
             <p class="pickup-note modal-v3-desktop-cta modal-v3-only"></p>
             <a class="line-inquire modal-v3-desktop-cta modal-v3-only" href="https://line.me/R/ti/p/@uis9604v" target="_blank" rel="noopener">LINE 詢問這個商品</a>
@@ -711,6 +717,20 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   }
   loadOfficialPages();
 
+  const YT_IFRAME_HOSTS = new Set([
+    "www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "youtu.be"
+  ]);
+
+  function isAllowedYoutubeIframeSrc(src) {
+    if (!src || !/^https:/i.test(src)) return false;
+    try {
+      const host = new URL(src).hostname.toLowerCase();
+      return YT_IFRAME_HOSTS.has(host);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function stripScripts(html) {
     const d = document.createElement("div");
     d.innerHTML = String(html || "");
@@ -723,11 +743,11 @@ function __webcatCartEl(id){ return document.getElementById(id); }
       });
     });
     d.querySelectorAll("iframe").forEach(iframe => {
-      const src = (iframe.getAttribute("src") || "").toLowerCase();
-      const ok = src.includes("youtube.com") || src.includes("youtu.be") || src.includes("youtube-nocookie.com");
-      if (!ok) iframe.remove();
+      iframe.removeAttribute("srcdoc");
+      const src = iframe.getAttribute("src") || "";
+      if (!isAllowedYoutubeIframeSrc(src)) iframe.remove();
     });
-  return d.innerHTML;
+    return d.innerHTML;
   }
 
   function visibleHtml(html) {
@@ -737,7 +757,7 @@ function __webcatCartEl(id){ return document.getElementById(id); }
 
   function youtubeIdsFromHtml(html) {
     const ids = [];
-    const re = /(?:youtube\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{6,})/g;
+    const re = /(?:youtube-nocookie\.com\/embed\/|youtube\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{6,})/g;
     let m;
     const s = String(html || "");
     while ((m = re.exec(s))) {
@@ -983,6 +1003,8 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     document.getElementById("detail-title").textContent = decodeName(p.name);
     document.getElementById("detail-price").textContent = fmtPrice(p);
     const gal = document.getElementById("gallery");
+    gal.removeAttribute("hidden");
+    gal.setAttribute("aria-hidden", "false");
     const imgs = (p.images && p.images.length) ? p.images : [];
     gal.innerHTML = (imgs.length ? imgs : [{ src: "" }]).map(im => {
       const src = im.src || im.thumbnail || "";
@@ -1095,6 +1117,8 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     bd.setAttribute("aria-hidden", "true");
     document.body.classList.remove("webcat-modal-open");
     unloadYoutube();
+    const descScroll = document.getElementById("detail-desc-scroll");
+    if (descScroll) descScroll.querySelectorAll("iframe").forEach((n) => n.remove());
     setLightbox(false);
     if (WEBCAT_MODAL_V3) {
       if (clearUrl !== false) {
@@ -1175,6 +1199,38 @@ function __webcatCartEl(id){ return document.getElementById(id); }
       if (pid) openProductFromUrl(pid);
       else if (document.getElementById("modal-backdrop").classList.contains("visible")) hideDetail();
     });
+  }
+  async function addToCart() {
+    const p = catalog[openId];
+    if (!p || addToCart._busy) return;
+    addToCart._busy = true;
+    const btn = document.getElementById("add-cart");
+    const btnM = document.getElementById("add-cart-mobile");
+    if (btn) btn.disabled = true;
+    if (btnM) btnM.disabled = true;
+    try {
+      await refreshCart();
+      let body = { id: p.id, quantity: 1 };
+      if (p.type === "variable" && p.variations && p.variations.length) {
+        const sel = document.getElementById("spec");
+        const vid = Number(sel.value);
+        body = { id: vid || p.variations[0].id, quantity: 1 };
+      }
+      await api("/cart/add-item", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      await refreshCart();
+      toast("已加入購物車");
+    } catch (err) {
+      toast("無法加入，改開啟商品頁");
+      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
+    } finally {
+      addToCart._busy = false;
+      if (btn) btn.disabled = false;
+      if (btnM) btnM.disabled = false;
+    }
   }
 
   function decodeName(s) {
@@ -1439,33 +1495,6 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     renderCards();
     renderSubnav();
     loadProducts();
-  }
-  async function addToCart() {
-    const p = catalog[openId];
-    if (!p) return;
-    const btn = document.getElementById("add-cart");
-    btn.disabled = true;
-    try {
-      await refreshCart();
-      let body = { id: p.id, quantity: 1 };
-      if (p.type === "variable" && p.variations && p.variations.length) {
-        const sel = document.getElementById("spec");
-        const vid = Number(sel.value);
-        body = { id: vid || p.variations[0].id, quantity: 1 };
-      }
-      await api("/cart/add-item", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
-      await refreshCart();
-      toast("已加入購物車");
-    } catch (err) {
-      toast("無法加入，改開啟商品頁");
-      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
-    } finally {
-      btn.disabled = false;
-    }
   }
 
   document.getElementById("main-cats").addEventListener("click", e => {

@@ -1,0 +1,30 @@
+{
+  "queried": 630,
+  "found": 62,
+  "byBrand": {
+    "kb": {
+      "total": 145,
+      "found": 0
+    },
+    "other": {
+      "total": 130,
+      "found": 0
+    },
+    "sakura": {
+      "total": 233,
+      "found": 62
+    },
+    "z": {
+      "total": 73,
+      "found": 0
+    },
+    "panasonic": {
+      "total": 3,
+      "found": 0
+    },
+    "itai": {
+      "total": 46,
+      "found": 0
+    }
+  }
+}

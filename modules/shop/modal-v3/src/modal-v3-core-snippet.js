@@ -26,6 +26,20 @@
   }
   loadOfficialPages();
 
+  const YT_IFRAME_HOSTS = new Set([
+    "www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "youtu.be"
+  ]);
+
+  function isAllowedYoutubeIframeSrc(src) {
+    if (!src || !/^https:/i.test(src)) return false;
+    try {
+      const host = new URL(src).hostname.toLowerCase();
+      return YT_IFRAME_HOSTS.has(host);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function stripScripts(html) {
     const d = document.createElement("div");
     d.innerHTML = String(html || "");
@@ -38,11 +52,11 @@
       });
     });
     d.querySelectorAll("iframe").forEach(iframe => {
-      const src = (iframe.getAttribute("src") || "").toLowerCase();
-      const ok = src.includes("youtube.com") || src.includes("youtu.be") || src.includes("youtube-nocookie.com");
-      if (!ok) iframe.remove();
+      iframe.removeAttribute("srcdoc");
+      const src = iframe.getAttribute("src") || "";
+      if (!isAllowedYoutubeIframeSrc(src)) iframe.remove();
     });
-  return d.innerHTML;
+    return d.innerHTML;
   }
 
   function visibleHtml(html) {
@@ -52,7 +66,7 @@
 
   function youtubeIdsFromHtml(html) {
     const ids = [];
-    const re = /(?:youtube\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{6,})/g;
+    const re = /(?:youtube-nocookie\.com\/embed\/|youtube\.com\/embed\/|youtu\.be\/|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{6,})/g;
     let m;
     const s = String(html || "");
     while ((m = re.exec(s))) {
@@ -298,6 +312,8 @@
     document.getElementById("detail-title").textContent = decodeName(p.name);
     document.getElementById("detail-price").textContent = fmtPrice(p);
     const gal = document.getElementById("gallery");
+    gal.removeAttribute("hidden");
+    gal.setAttribute("aria-hidden", "false");
     const imgs = (p.images && p.images.length) ? p.images : [];
     gal.innerHTML = (imgs.length ? imgs : [{ src: "" }]).map(im => {
       const src = im.src || im.thumbnail || "";

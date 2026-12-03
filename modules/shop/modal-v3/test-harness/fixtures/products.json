@@ -4,7 +4,7 @@
     "name": "P0532 淨水器示範",
     "type": "simple",
     "permalink": "https://example.test/product/14009",
-    "short_description": "<table><tr><th>項目</th><th>尺寸</th></tr><tr><td>主機</td><td>250×180×90 mm</td></tr></table><p>商品說明段落。</p><iframe src=\"https://www.youtube.com/embed/dQw4w9WgXcQ\"></iframe>",
+    "short_description": "<table><tr><th>項目</th><th>尺寸</th></tr><tr><td>主機</td><td>250×180×90 mm</td></tr></table><p>商品說明段落。</p><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ\" srcdoc=\"<script>alert(9)</script>\"></iframe>",
     "description": "",
     "prices": { "price": "1280000", "currency_minor_unit": 2, "currency_prefix": "NT$" },
     "images": [

@@ -85,6 +85,8 @@
     bd.setAttribute("aria-hidden", "true");
     document.body.classList.remove("webcat-modal-open");
     unloadYoutube();
+    const descScroll = document.getElementById("detail-desc-scroll");
+    if (descScroll) descScroll.querySelectorAll("iframe").forEach((n) => n.remove());
     setLightbox(false);
     if (WEBCAT_MODAL_V3) {
       if (clearUrl !== false) {
