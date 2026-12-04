@@ -1,0 +1,29 @@
+[
+  {
+    "product_id": 14009,
+    "sku": "P0532",
+    "name": "櫻花淨水器示範型號",
+    "official_url": "https://www.sakura.com.tw/",
+    "match": "exact_model",
+    "evidence": "樣本：型號 P0532 與櫻花官網產品頁標題一致（待老闆複查正式頁）",
+    "status": "pending_review"
+  },
+  {
+    "product_id": 99901,
+    "sku": "DEMO-APPROVED",
+    "name": "測試用已核准電器",
+    "official_url": "https://www.sakura.com.tw/product/example",
+    "match": "exact_model",
+    "evidence": "測試台用：模擬已核准原廠連結",
+    "status": "approved"
+  },
+  {
+    "product_id": 88801,
+    "sku": "SOFA-DEMO",
+    "name": "測試用家具",
+    "official_url": "",
+    "match": "no_official_page",
+    "evidence": "家具類無官方商品頁",
+    "status": "no_official_page"
+  }
+]
