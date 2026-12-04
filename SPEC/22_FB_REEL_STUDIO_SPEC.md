@@ -1,104 +1,76 @@
-# FB 短影音工作室 — 送單＋本機助手規格（可選第 6 步）
+# FB 短影音（人怎麼走）
 
-> **狀態**：實拍短影音已收斂為「網頁送單 → 本機助手處理」；照片合成 S1 保留
-> **掛載**：`CODING/tools/fb-post-studio/` 精靈第 6 步（可跳過）  
-> **詳見**：[`21_FB_POST_STUDIO_SPEC.md`](21_FB_POST_STUDIO_SPEC.md)  
-> **本機工作流**：`TanxinTools/short-video-workflow/`
+最後對照程式：2026-12-02（Asia/Taipei）
 
----
+一句話：實拍影片不進瀏覽器。網頁只記檔名與路徑，下載一張工單。已採用的照片仍可在瀏覽器合成直式短影音。
 
-## 一句話
+掛在發文工作室第 5 步，可跳過。人怎麼走到第 4 步見 [`21_FB_POST_STUDIO_SPEC.md`](21_FB_POST_STUDIO_SPEC.md)。本機助手不在這兩個倉庫，本輪只對到網頁送出的工單，沒有對到助手程式。
 
-實拍影片不進瀏覽器：網頁只列檔名／路徑並下載 JSON 工單，本機助手讀 Dropbox 已同步影片、產生試看檔並回寫狀態。已採用照片仍可在瀏覽器合成 9:16 短影音。
+## 人怎麼走
 
----
-
-## 流程（白話）
+1. 沒有照片也能直接進第 5 步。
+2. 回步驟①把類型改成影片，載入後只看到檔名。勾選後按匯入，路徑加入這張工單，不會下載影片。
+3. 或在第 5 步選本機影片。畫面只確認檔名，不讀內容。還要把從磁碟代號開始的完整路徑貼上，每行一支。
+4. 可填想保留的片段。沒填，工單裡這欄是空的。
+5. 按下載工單。處理中按鈕不能再按。下載後請人把檔案放進本機收單資料夾。
+6. 若要的是照片短影音：用圖庫裡已採用或最新的圖，至少 2 張、最多用 10 張，在瀏覽器合成。可選曲庫、即時氛圍或自己的音檔，也可不要音樂。
 
 ```mermaid
-flowchart TB
-  Start["① 依案號勾選影片檔名，或準備本機完整路徑"] --> Order["⑥ 下載一張小型工單"]
-  Order --> Move["把工單放進固定收單資料夾"]
-  Move --> Helper["本機助手讀已同步的原影片"]
-  Helper --> Result{"處理結果"}
-  Result -->|成功| Done["到原影片旁拿試看檔"]
-  Result -->|失敗| Fix["看工單原因，修正路徑後重送"]
-  Start -.-> Photo["若來源是照片，可留在網頁合成"]
+flowchart TD
+  A[進短影音步] --> B{素材是實拍還是照片}
+  B -- 實拍 --> C[只留下檔名與路徑]
+  C --> D[下載一張工單]
+  D --> E[人把工單交給本機助手]
+  B -- 照片 --> F[用已採用的圖在瀏覽器合成]
+  F --> G{引擎載入成功?}
+  G -- 成功 --> H[得到可下載的影片]
+  G -- 失敗 --> I[改另一種格式並講出來]
 ```
-
-實拍工單四態：**pending 等待 → processing 處理中 → completed 完成／failed 失敗**。照片合成仍顯示「載入引擎 → 拼片／渲染 → 編碼 → 完成」。
 
 ### 程式對照表
 
-| 白話（圖上） | 程式對照 |
-|---|---|
-| 依案號勾選影片檔名 | `list_project_completion_media` 使用 `media_type=video`、`include_preview=false`；只存 `name/path` |
-| 準備本機完整路徑 | `#input-local-video` 只顯示檔名；`#local-video-paths` 收完整路徑；不讀影片內容 |
-| 下載一張小型工單 | `makeWorkOrder()`；`#btn-download-work-order`；按下後立即 disabled 防連點 |
-| 把工單放進固定收單資料夾 | `TanxinTools/short-video-workflow/queue/` |
-| 本機助手讀原影片 | `Watch-Queue.ps1` 解析 `local_path`／`dropbox_relative`，再呼叫 `New-ShortPreview.ps1` |
-| 成功拿試看檔 | 工單 `status=completed`、`results[].output_dir`；預設為原影片旁 `短影音試看/` |
-| 失敗後修正重送 | 工單 `status=failed`、`results[].message` |
-| 照片留在網頁合成 | `getReelSourcePhotos()` → `reel.js` → `FbPostReel.composeReel`；MP4 失敗降級 WebM |
+| 白話（圖上寫的） | 程式對照 |
+|------------------|----------|
+| 進短影音步 | 步驟 5；沒有圖也能進 |
+| 只留下檔名與路徑 | 清單 `media_type=video` 且不附預覽；`state.siteVideos` |
+| 貼完整路徑 | `#local-video-paths`；須是磁碟代號開頭、指定副檔名 |
+| 下載一張工單 | `makeWorkOrder()`、`handleDownloadWorkOrder()`；處理中不能連按 |
+| 人把工單交給本機助手 | 下載 JSON。助手程式本輪未對到 |
+| 用已採用的圖合成 | `getReelSourcePhotos()` → `reel.js` 的合成 |
+| 改另一種格式並講出來 | 引擎失敗改 WebM，進度與成功句會講降級 |
 
----
+## 工單裡有什麼
 
-## 工單格式
+網頁下載的 JSON 含：版號、工作編號、案號、影片清單、選填片段、建立時間、狀態「等待」、一句等待說明、來源標記。
 
-```json
-{
-  "schema_version": 1,
-  "job_id": "fb-reel-20260725150000-ab12",
-  "case_id": "734",
-  "videos": [
-    {
-      "filename": "xxx.mov",
-      "source_type": "dropbox_relative",
-      "path": "添心設計/設計圖/734 案場/1160722完工照/xxx.mov"
-    }
-  ],
-  "segs": "0.8:5.2,16:6",
-  "created_at": "2026-07-25T07:00:00.000Z",
-  "status": "pending"
-}
-```
+每支影片有檔名、來源種類、路徑。案場影片的路徑會拿掉開頭的斜線，種類是雲端相對路徑。本機影片保留完整路徑。
 
-`segs` 可為空；助手會使用 `0:25`。一張工單可有多支影片。
+片段沒填就是空值，不是一段預設秒數。助手若自己補秒數，不在本檔當成已核對的行為。
 
----
+## 照片合成的限制
 
-## 限制（務必遵守）
-
-| 項目 | 值／說明 |
-|------|----------|
-| 實拍影片傳輸 | 不經 GAS 取檔、不經瀏覽器預覽／下載；list API 只列目錄 |
-| 案場來源 | 工單存 Dropbox 相對路徑；本機預設接到 `D:\Dropbox\` |
-| 本機來源 | 瀏覽器不能取得完整路徑，使用者需貼完整路徑 |
-| 原檔安全 | 助手只讀，不搬移、不改名、不覆寫 |
-| 照片合成 | 2～10 張、720×1280、總長約 ≤28 秒；ffmpeg.wasm 仍走 CDN |
-
----
-
-## 驗收
-
-1. 沒有照片也可直接進第 6 步，貼本機完整路徑送單；第 6 步仍可跳過
-2. 案號影片只列檔名／路徑；不呼叫 `fetch_project_completion_media`，不建立影片 object URL
-3. 無影片是空態；建立中是處理中；缺路徑是錯誤；下載後是成功；送單按鈕防連點
-4. JSON 含案號、來源類型、路徑、選填 `segs`、建立時間與 `pending`
-5. `Watch-Queue.ps1 -Once` 能處理工單並回寫 processing／completed／failed 與結果資料夾
-6. 照片合成、音樂（曲庫／AI 氛圍／上傳＋試播）、文案複製與 MP4→WebM 降級仍可用
-
----
-
-## 檔案
-
-| 路徑 | 用途 |
+| 項目 | 現行 |
 |------|------|
-| `tools/fb-post-studio/reel.js` | 合成／CDN ffmpeg／降級 |
-| `tools/fb-post-studio/config.js` → `REEL` | 尺寸、CDN URL、BGM 曲庫（`assets/bgm/`）、AI 氛圍作曲 |
-| `tools/fb-post-studio/index.html` | 步驟 6 UI |
-| `tools/fb-post-studio/studio.js` | 影片清單只記路徑、產生與下載工單 |
-| `tools/fb-post-studio/assets/README.md` | CDN／不進 git 說明 |
-| `TanxinTools/short-video-workflow/Watch-Queue.ps1` | 本機收單、呼叫既有試看腳本、回寫狀態 |
-| `TanxinTools/short-video-workflow/New-ShortPreview.ps1` | 產生試看影片、字幕與語音稿 |
-| `TanxinTools/short-video-workflow/README.md` | 使用者白話操作 |
+| 張數 | 至少 2 張；送出超過 10 張只取前 10 張 |
+| 畫面 | 直式。每張約 1.2～4 秒，總長有上限 |
+| 音樂 | 同站曲庫、瀏覽器即時氛圍，或自己上傳。可關掉 |
+| 失敗 | 引擎或連線失敗會改另一種影片並寫在畫面上，不會假裝仍是原本格式 |
+
+## 風險與等待
+
+- 照片合成要先從網路上載引擎，可能很久。進度有階段文字，沒有到時停止。
+- 實拍工單很小，下載本身不快。真正剪片在本機，網頁看不到進度。
+- 載入案場影片清單仍會先找整個設計圖根目錄，和照片清單一樣可能要等。見發文工作室已知問題。
+
+## 已知問題
+
+不要把下面當成正確規格。與發文工作室共用的列清單、取檔、密鑰問題，寫在 [`21_FB_POST_STUDIO_SPEC.md`](21_FB_POST_STUDIO_SPEC.md)，這裡不重複當正確行為。
+
+1. 後端取檔仍接受影片。網頁用副檔名擋住常見實拍，不代表這條路已關閉。
+2. 照片合成沒有到時停止。引擎卡住時只能重整。
+
+## 可改進
+
+- 取檔後端直接拒絕影片。
+- 合成加到時停止與再試。
+- 本機助手的四種狀態等對到助手程式後，再寫進規格，不要沿用未核對的舊句。
