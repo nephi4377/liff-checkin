@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>協助綁定待審</title>
+  <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=9" />
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="../../shared/js/accounting_master_data.js?v=19"></script>
+  <script src="../../shared/js/operator_context.js?v=4"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261205-gb31-bind"></script>
+  <script src="../../shared/js/accounting_cache.js?v=35"></script>
+  <script src="../../shared/js/accounting_ui.js?v=33"></script>
+  <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
+  <style>
+    .req { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin: 10px 0; background: #fff; }
+    .req h3 { margin: 0 0 6px; font-size: 16px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; color: #64748b; word-break: break-all; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+    .row-actions input { flex: 1; min-width: 100px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .filters select { padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; }
+    .hint { font-size: 13px; color: #64748b; line-height: 1.5; }
+  </style>
+</head>
+<body class="acct-page">
+  <div id="loading">載入中…</div>
+  <div id="app" class="hidden acct-main">
+    <p class="nav">
+      <a href="index.html">← 會計功能選單</a> ·
+      <a href="designer-customer-finance.html">追加減與收款</a>
+    </p>
+    <h2>協助綁定待審</h2>
+    <p class="sub" id="userLine">—</p>
+    <div id="msg"></div>
+    <div id="ok"></div>
+
+    <div class="card">
+      <p class="hint">核對客人填的姓名／電話／建案後，在內部確認<strong>正確案號</strong>再核准。系統只會 reply 該客人，不會 push 給其他人。<br>
+      操作說明：見專案文件「助理審核指令」或本頁下方。</p>
+      <div class="filters">
+        <label>狀態
+          <select id="statusFilter">
+            <option value="pending" selected>待審</option>
+            <option value="approved_menu_pending">選單待同步</option>
+            <option value="approved">已核准</option>
+            <option value="rejected">已退回</option>
+            <option value="all">全部</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-secondary" id="btnReload">重新載入</button>
+      </div>
+      <div id="list">載入中…</div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">助理審核指令（摘要）</h3>
+      <ol class="hint" style="padding-left:1.2em;margin:0">
+        <li>打開本頁待審清單，核對姓名、電話、建案／地址（與可選案號）。</li>
+        <li>在內部資料確認對應正確案號（不可只憑客人自稱）。</li>
+        <li>核准：填案號 →「核准並綁定」→ 看是否綁定成功且六格已掛。</li>
+        <li>退回：對不上時按退回，可填一句給客人看的原因。</li>
+        <li>核准／退回後請客人回「綁定頁」查看狀態（不 Push、不經會計 LINE 回覆）。</li>
+        <li>選單沒掛上時可到「追加減與收款」該案「客戶綁定」重試同步，勿重複亂建綁定。</li>
+        <li>測試資料用完要清；不要用真實客戶亂綁。</li>
+      </ol>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var session = null;
+      function $(id) { return document.getElementById(id); }
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function setMsg(t, ok) {
+        $('msg').textContent = ok ? '' : (t || '');
+        $('ok').textContent = ok ? (t || '') : '';
+      }
+
+      function render(list) {
+        var box = $('list');
+        if (!list || !list.length) {
+          box.innerHTML = '<p class="sub">目前沒有資料</p>';
+          return;
+        }
+        box.innerHTML = list.map(function (r) {
+          var pending = String(r.status) === 'pending';
+          var menuPending = String(r.status) === 'approved_menu_pending';
+          var pnoDefault = esc(r.bound_project_no || r.suggested_project_no || '');
+          return '<div class="req" data-id="' + esc(r.request_id) + '" data-status="' + esc(r.status) + '">' +
+            '<h3>' + esc(r.applicant_name || '（無姓名）') + ' · ' + esc(r.applicant_phone || '') + '</h3>' +
+            '<div>建案／地址：' + esc(r.site_or_address || '') + '</div>' +
+            '<div>客人填的案號：' + esc(r.suggested_project_no || '（未填）') + '</div>' +
+            '<div class="mono">LINE：' + esc(r.customer_display_name || '') + ' ' + esc(r.customer_line_user_id || '') + '</div>' +
+            '<div class="mono">申請：' + esc(r.created_at || '') + ' · 狀態：' + esc(r.status) +
+              (r.bound_project_no ? ' · 已綁 ' + esc(r.bound_project_no) : '') +
+              (r.review_note ? ' · 備註 ' + esc(r.review_note) : '') + '</div>' +
+            (pending
+              ? '<div class="row-actions">' +
+                '<input type="text" data-pno placeholder="核准案號（必填）" inputmode="numeric" value="' + pnoDefault + '">' +
+                '<input type="text" data-note placeholder="退回原因／備註（可選）">' +
+                '<button type="button" class="btn btn-primary btn-sm" data-approve>核准並綁定</button>' +
+                '<button type="button" class="btn btn-danger btn-sm" data-reject>退回</button>' +
+                '</div>'
+              : '') +
+            (menuPending
+              ? '<div class="row-actions">' +
+                '<input type="text" data-pno placeholder="已記錄案號" inputmode="numeric" value="' + esc(r.bound_project_no || '') + '" readonly>' +
+                '<button type="button" class="btn btn-primary btn-sm" data-approve>重試選單同步</button>' +
+                '</div>'
+              : '') +
+            '</div>';
+        }).join('');
+
+        function netFailHint(e) {
+          return ((e && e.message) || '連線失敗') +
+            '。請重新整理頁面並核對該筆狀態（可能已寫入或尚未寫入）。';
+        }
+
+        box.querySelectorAll('[data-approve]').forEach(function (btn) {
+          btn.onclick = function () {
+            var root = btn.closest('.req');
+            var id = root.getAttribute('data-id');
+            var st = root.getAttribute('data-status');
+            var pnoEl = root.querySelector('[data-pno]');
+            var noteEl = root.querySelector('[data-note]');
+            var pno = pnoEl ? pnoEl.value.trim() : '';
+            var note = noteEl ? noteEl.value.trim() : '';
+            if (!pno) { setMsg('請填核准案號'); return; }
+            var confirmMsg = st === 'approved_menu_pending'
+              ? '確定重試案號 ' + pno + ' 的選單同步？（不另建綁定）'
+              : '確定核准並綁到案號 ' + pno + '？';
+            if (!confirm(confirmMsg)) return;
+            CustomerFinanceUi.runBtnAsync(btn, function () {
+              return AccountingApi.cfAssistBindApprove(session, {
+                request_id: id,
+                project_no: pno,
+                review_note: note
+              }).then(function (res) {
+                if (!res.success) setMsg(res.message || '核准失敗');
+                else {
+                  setMsg(res.message || '已核准', true);
+                  return load();
+                }
+              }).catch(function (e) {
+                setMsg(netFailHint(e));
+              });
+            }, { busyLabel: '處理中…' });
+          };
+        });
+        box.querySelectorAll('[data-reject]').forEach(function (btn) {
+          btn.onclick = function () {
+            var root = btn.closest('.req');
+            var id = root.getAttribute('data-id');
+            var note = root.querySelector('[data-note]').value.trim();
+            if (!confirm('確定退回此申請？')) return;
+            CustomerFinanceUi.runBtnAsync(btn, function () {
+              return AccountingApi.cfAssistBindReject(session, {
+                request_id: id,
+                review_note: note
+              }).then(function (res) {
+                if (!res.success) setMsg(res.message || '退回失敗');
+                else {
+                  setMsg(res.message || '已退回', true);
+                  return load();
+                }
+              }).catch(function (e) {
+                setMsg(netFailHint(e));
+              });
+            }, { busyLabel: '處理中…' });
+          };
+        });
+      }
+
+      function load() {
+        setMsg('');
+        $('list').textContent = '載入中…';
+        return AccountingApi.cfAssistBindList(session, { status: $('statusFilter').value })
+          .then(function (res) {
+            if (!res.success) {
+              $('list').textContent = res.message || '讀取失敗';
+              return;
+            }
+            render(res.requests || []);
+          })
+          .catch(function (e) {
+            $('list').textContent = (e && e.message) || '讀取失敗';
+          });
+      }
+
+      $('btnReload').onclick = load;
+      $('statusFilter').onchange = load;
+
+      (async function boot() {
+        try {
+          session = await AccountingApi.initCustomerFinanceSession({ minPermission: 2 });
+          if (!session) {
+            $('loading').textContent = '請用員工身分登入（權限 ≥ 2）';
+            return;
+          }
+          $('loading').classList.add('hidden');
+          $('app').classList.remove('hidden');
+          $('userLine').textContent = (session.display_name || session.user_id || '') +
+            ' · 權限 ' + (session.permission != null ? session.permission : '—');
+          await load();
+        } catch (e) {
+          $('loading').textContent = (e && e.message) || '登入失敗';
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

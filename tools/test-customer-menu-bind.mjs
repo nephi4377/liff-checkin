@@ -26,6 +26,7 @@ async function submit(response) {
   let pending;
   const context = vm.createContext({
     $: element, staffPreview: false, session: {},
+    bindUiMode: 'legacy',
     showBindMsg: (...args) => messages.push(args), portalMockMode: () => '',
     CustomerFinanceUi: {runBtnAsync(button, fn) {pending = fn();}},
     AccountingApi: {

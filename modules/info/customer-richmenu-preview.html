@@ -313,12 +313,12 @@
 
     <section>
       <h2>未綁定客戶｜四格（2×2）</h2>
-      <p class="hint">上排：申請綁定專案｜了解添心　／　下排：作品集｜Facebook</p>
+      <p class="hint">上排：綁定專案｜了解添心（官網首頁外開）　／　下排：作品集｜Facebook</p>
       <div class="richmenu guest" id="guestMenu">
         <div class="cell c-sand" data-key="bind">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="8" width="10" height="10" rx="2"/><rect x="11" y="4" width="10" height="10" rx="2"/></svg></span>
-          <span class="title">申請綁定專案</span>
-          <span class="sub">把案子跟您連在一起</span>
+          <span class="title">綁定專案</span>
+          <span class="sub">自己綁或請設計師協助</span>
           <a class="preview-btn" href="#" target="_blank" rel="noopener">打開客人畫面</a>
         </div>
         <div class="cell c-sage" data-key="landing">
@@ -399,7 +399,7 @@
       var PATH = {
         portal: '../accounting/customer-finance-portal.html',
         designer: '../projects/designer-material-selection.html',
-        landing: 'LandingPage.html',
+        landing: 'https://tanxin.space/?openExternalBrowser=1',
         portfolio: 'https://info.tanxin.space/modules/info/portfolio-open.html?openExternalBrowser=1',
         fb: 'https://www.facebook.com/TainanTanXin?openExternalBrowser=1'
       };
@@ -426,8 +426,8 @@
       }
 
       var TARGETS = {
-        bind: function () { return abs(PATH.landing) + '#bind-placeholder'; },
-        landing: function () { return abs(PATH.landing); },
+        bind: function () { return portalPreview('bind=1'); },
+        landing: function () { return PATH.landing; },
         portfolio: function () { return PATH.portfolio; },
         fb: function () { return PATH.fb; },
         receipt: function () { return portalPreview(''); },
