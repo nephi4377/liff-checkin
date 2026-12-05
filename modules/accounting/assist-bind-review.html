@@ -42,6 +42,7 @@
         <label>狀態
           <select id="statusFilter">
             <option value="pending" selected>待審</option>
+            <option value="approved_menu_pending">選單待同步</option>
             <option value="approved">已核准</option>
             <option value="rejected">已退回</option>
             <option value="all">全部</option>
@@ -88,7 +89,9 @@
         }
         box.innerHTML = list.map(function (r) {
           var pending = String(r.status) === 'pending';
-          return '<div class="req" data-id="' + esc(r.request_id) + '">' +
+          var menuPending = String(r.status) === 'approved_menu_pending';
+          var pnoDefault = esc(r.bound_project_no || r.suggested_project_no || '');
+          return '<div class="req" data-id="' + esc(r.request_id) + '" data-status="' + esc(r.status) + '">' +
             '<h3>' + esc(r.applicant_name || '（無姓名）') + ' · ' + esc(r.applicant_phone || '') + '</h3>' +
             '<div>建案／地址：' + esc(r.site_or_address || '') + '</div>' +
             '<div>客人填的案號：' + esc(r.suggested_project_no || '（未填）') + '</div>' +
@@ -98,23 +101,40 @@
               (r.review_note ? ' · 備註 ' + esc(r.review_note) : '') + '</div>' +
             (pending
               ? '<div class="row-actions">' +
-                '<input type="text" data-pno placeholder="核准案號（必填）" inputmode="numeric">' +
+                '<input type="text" data-pno placeholder="核准案號（必填）" inputmode="numeric" value="' + pnoDefault + '">' +
                 '<input type="text" data-note placeholder="退回原因／備註（可選）">' +
                 '<button type="button" class="btn btn-primary btn-sm" data-approve>核准並綁定</button>' +
                 '<button type="button" class="btn btn-danger btn-sm" data-reject>退回</button>' +
                 '</div>'
               : '') +
+            (menuPending
+              ? '<div class="row-actions">' +
+                '<input type="text" data-pno placeholder="已記錄案號" inputmode="numeric" value="' + esc(r.bound_project_no || '') + '" readonly>' +
+                '<button type="button" class="btn btn-primary btn-sm" data-approve>重試選單同步</button>' +
+                '</div>'
+              : '') +
             '</div>';
         }).join('');
+
+        function netFailHint(e) {
+          return ((e && e.message) || '連線失敗') +
+            '。請重新整理頁面並核對該筆狀態（可能已寫入或尚未寫入）。';
+        }
 
         box.querySelectorAll('[data-approve]').forEach(function (btn) {
           btn.onclick = function () {
             var root = btn.closest('.req');
             var id = root.getAttribute('data-id');
-            var pno = root.querySelector('[data-pno]').value.trim();
-            var note = root.querySelector('[data-note]').value.trim();
+            var st = root.getAttribute('data-status');
+            var pnoEl = root.querySelector('[data-pno]');
+            var noteEl = root.querySelector('[data-note]');
+            var pno = pnoEl ? pnoEl.value.trim() : '';
+            var note = noteEl ? noteEl.value.trim() : '';
             if (!pno) { setMsg('請填核准案號'); return; }
-            if (!confirm('確定核准並綁到案號 ' + pno + '？')) return;
+            var confirmMsg = st === 'approved_menu_pending'
+              ? '確定重試案號 ' + pno + ' 的選單同步？（不另建綁定）'
+              : '確定核准並綁到案號 ' + pno + '？';
+            if (!confirm(confirmMsg)) return;
             CustomerFinanceUi.runBtnAsync(btn, function () {
               return AccountingApi.cfAssistBindApprove(session, {
                 request_id: id,
@@ -126,6 +146,8 @@
                   setMsg(res.message || '已核准', true);
                   return load();
                 }
+              }).catch(function (e) {
+                setMsg(netFailHint(e));
               });
             }, { busyLabel: '處理中…' });
           };
@@ -146,6 +168,8 @@
                   setMsg(res.message || '已退回', true);
                   return load();
                 }
+              }).catch(function (e) {
+                setMsg(netFailHint(e));
               });
             }, { busyLabel: '處理中…' });
           };
