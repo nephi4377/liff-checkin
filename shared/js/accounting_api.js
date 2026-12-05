@@ -1978,6 +1978,10 @@ var AccountingApi = (function () {
     cfAssistBindSubmit: function (sessionOrToken, payload) {
       return post(Object.assign({ action: 'client_portal_assist_bind_submit', auth: resolveAuth(sessionOrToken) }, payload || {}));
     },
+    /** GB-31：客人查自己的協助綁定審核狀態（綁定頁顯示；不 Push） */
+    cfAssistBindMyStatus: function (sessionOrToken) {
+      return post({ action: 'client_portal_assist_bind_my_status', auth: resolveAuth(sessionOrToken) });
+    },
     /** GB-31：協助綁定待審列表（管理權限） */
     cfAssistBindList: function (sessionOrToken, opts) {
       opts = opts || {};

@@ -151,11 +151,15 @@
       <div id="bindTestBanner" class="warn-box hidden" role="note">測試深鏈：可直達表單。正式選單入口為「綁定專案」→ 本頁選擇兩種方式。</div>
       <h2 id="bindTitle">綁定專案</h2>
       <p class="sub" id="bindStatus">請選擇要怎麼把案子連到您的 LINE。</p>
+      <div id="assistStatusCard" class="card hidden" role="status">
+        <p id="assistStatusText" class="sub" style="margin:0 0 12px">—</p>
+        <button type="button" class="btn btn-secondary" id="btnAssistStatusRefresh">重新整理審核狀態</button>
+      </div>
       <div id="bindChoiceCard" class="card">
         <button type="button" class="btn btn-primary" id="btnChooseSelfBind">自己綁定（案號＋手機末四碼）</button>
         <p class="sub" style="margin:8px 0 0">合約案號與手機末四碼對上就立刻綁定。</p>
         <button type="button" class="btn btn-secondary" id="btnChooseAssistBind" style="margin-top:16px">請設計師協助綁定</button>
-        <p class="sub" style="margin:8px 0 0">填姓名、電話、建案或地址；助理核對後再綁定。</p>
+        <p class="sub" style="margin:8px 0 0">填姓名、電話、建案或地址；助理核對後再綁定。結果請回本頁查看。</p>
         <button type="button" class="btn btn-secondary hidden" id="btnLiffReloginChoice" style="margin-top:16px">重新登入 LINE</button>
       </div>
       <div id="bindFormCard" class="card hidden">
@@ -206,6 +210,7 @@
       <div id="bindDoneCard" class="card hidden">
         <h3 style="margin:0 0 8px" id="bindDoneHeading">綁定完成</h3>
         <p id="bindDoneText" class="sub">這一戶已經連上您的 LINE。請關掉本頁回到聊天室，下方選單會換成會員功能（收款確認、我的案場）。</p>
+        <button type="button" class="btn btn-secondary hidden" id="btnAssistStatusRefreshDone" style="margin-bottom:12px">重新整理審核狀態</button>
         <button type="button" class="btn btn-primary" id="btnBindEnter">進入我的案件</button>
       </div>
     </div>
@@ -683,6 +688,40 @@
       return 'choose';
     }
 
+    function renderAssistStatusCard(st, opts) {
+      opts = opts || {};
+      var card = $('assistStatusCard');
+      var textEl = $('assistStatusText');
+      var refreshDone = $('btnAssistStatusRefreshDone');
+      if (!card || !textEl) return;
+      if (!st || st.success !== true || !st.has_request) {
+        if (!opts.forceShow) card.classList.add('hidden');
+        return;
+      }
+      textEl.textContent = st.status_text || '—';
+      card.classList.remove('hidden');
+      var latestSt = st.latest && String(st.latest.status || '');
+      if (opts.onDoneCard && refreshDone) {
+        refreshDone.classList.remove('hidden');
+      }
+      if (latestSt === 'approved' && $('btnBindEnter')) {
+        $('btnBindEnter').classList.remove('hidden');
+      }
+    }
+
+    function refreshAssistBindStatus(opts) {
+      opts = opts || {};
+      if (staffPreview || !session) {
+        return Promise.resolve(null);
+      }
+      return AccountingApi.cfAssistBindMyStatus(session).then(function (st) {
+        renderAssistStatusCard(st, opts);
+        return st;
+      }).catch(function () {
+        return null;
+      });
+    }
+
     function applyBindModeUi() {
       var mode = bindUiMode;
       var hasProjects = !!bindHasProjects;
@@ -690,6 +729,7 @@
       $('bindChoiceCard').classList.toggle('hidden', !choosing);
       $('bindFormCard').classList.toggle('hidden', choosing);
       $('bindDoneCard').classList.add('hidden');
+      if ($('btnAssistStatusRefreshDone')) $('btnAssistStatusRefreshDone').classList.add('hidden');
       showBindMsg('');
       $('bindFieldsLegacy').classList.toggle('hidden', mode !== 'legacy');
       $('bindFieldsSimple').classList.toggle('hidden', mode !== 'simple');
@@ -700,20 +740,24 @@
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '綁定專案';
         $('bindStatus').textContent = '請選擇要怎麼把案子連到您的 LINE。';
         $('btnBindBack').classList.add('hidden');
+        refreshAssistBindStatus();
         return;
       }
       if (mode === 'assist') {
         $('bindTitle').textContent = '請設計師協助綁定';
-        $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審，助理核准才綁定。';
+        $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審；審核結果請回本頁查看。';
         $('btnBindSubmit').textContent = '送出申請';
+        refreshAssistBindStatus();
       } else if (mode === 'simple') {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
         $('bindStatus').textContent = '請填合約案號與手機末四碼。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
+        if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
       } else {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
         $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
+        if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
       }
       $('btnBindBack').classList.toggle('hidden', !bindFromChooser && !hasProjects);
       if (bindFromChooser) $('btnBindBack').textContent = '返回選擇';
@@ -742,6 +786,26 @@
 
     $('btnChooseSelfBind').onclick = function () { enterBindMode('simple'); };
     $('btnChooseAssistBind').onclick = function () { enterBindMode('assist'); };
+    function onAssistStatusRefreshClick() {
+      CustomerFinanceUi.runBtnAsync($('btnAssistStatusRefresh') || $('btnAssistStatusRefreshDone'), async function () {
+        var st = await refreshAssistBindStatus({ forceShow: true, onDoneCard: !$('bindDoneCard').classList.contains('hidden') });
+        if (st && st.status_text) {
+          showBindMsg(st.status_text, st.latest && String(st.latest.status) === 'rejected' ? 'err' : '');
+        }
+        if (st && st.latest && String(st.latest.status) === 'approved') {
+          try {
+            var portal = await AccountingApi.cfPortalAuth(session);
+            if (portal && portal.success && (portal.projects || []).length) {
+              session.portal = portal;
+              fillProjects(portal.projects || []);
+              if ($('btnBindEnter')) $('btnBindEnter').classList.remove('hidden');
+            }
+          } catch (eAuth) { /* ignore */ }
+        }
+      }, { busyLabel: '查詢中…' });
+    }
+    if ($('btnAssistStatusRefresh')) $('btnAssistStatusRefresh').onclick = onAssistStatusRefreshClick;
+    if ($('btnAssistStatusRefreshDone')) $('btnAssistStatusRefreshDone').onclick = onAssistStatusRefreshClick;
     $('btnBindBack').onclick = function () {
       if (bindFromChooser) {
         bindUiMode = 'choose';
@@ -799,8 +863,13 @@
             $('bindDoneCard').classList.remove('hidden');
             $('bindDoneHeading').textContent = '已送出申請';
             $('bindDoneText').textContent = aRes.message ||
-              '已送出，請等候助理審核。審核結果會以官方 LINE 回覆您。';
+              '已送出，請等候助理審核。審核結果請回本綁定頁查看（不會另外推播）。';
             if ($('btnBindEnter')) $('btnBindEnter').classList.add('hidden');
+            if ($('btnAssistStatusRefreshDone')) $('btnAssistStatusRefreshDone').classList.remove('hidden');
+            if ($('assistStatusText')) {
+              $('assistStatusText').textContent = aRes.status_text || aRes.message || '審核中';
+            }
+            if ($('assistStatusCard')) $('assistStatusCard').classList.remove('hidden');
           } catch (eAssist) {
             showBindMsg(humanBindFail(eAssist), 'err');
           }
