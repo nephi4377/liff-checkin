@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>添心作品集</title>
+  <style>
+    :root {
+      --ink: #1c1a17;
+      --muted: #5c564c;
+      --accent: #8b5a2b;
+      --bg: #f7f3ec;
+      --card: #fffdf8;
+      --line: #e4d9c8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(1200px 600px at 10% -10%, #efe4d3 0%, transparent 55%),
+        radial-gradient(900px 500px at 100% 0%, #e7eee8 0%, transparent 50%),
+        var(--bg);
+    }
+    .card {
+      width: min(420px, 100%);
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 28px 24px 24px;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(40, 30, 10, 0.06);
+    }
+    .brand {
+      letter-spacing: 0.14em;
+      font-size: 12px;
+      color: var(--accent);
+      margin: 0 0 10px;
+      font-weight: 600;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+    }
+    p {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    a.btn {
+      display: inline-block;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: var(--ink);
+      color: #fff;
+      text-decoration: none;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    a.btn:active { transform: translateY(1px); }
+    .hint {
+      margin-top: 14px;
+      font-size: 12px;
+      color: #8a8276;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <p class="brand">TANXIN INTERIOR DESIGN</p>
+    <h1>作品集</h1>
+    <p id="msg">即將開啟官網作品集。若沒有自動跳轉，請點下方按鈕。</p>
+    <a
+      id="openBtn"
+      class="btn"
+      href="https://tanxin.space/portfolio/?openExternalBrowser=1"
+      rel="noopener"
+    >開啟作品集</a>
+    <p class="hint" id="hint">建議用系統瀏覽器開啟，版面較穩定。</p>
+  </main>
+  <script>
+    (function () {
+      var PORTFOLIO = 'https://tanxin.space/portfolio/';
+      var PORTFOLIO_EXTERNAL = PORTFOLIO + '?openExternalBrowser=1';
+      var ua = String(navigator.userAgent || '');
+      var inLine = /Line\//i.test(ua);
+      var btn = document.getElementById('openBtn');
+      var msg = document.getElementById('msg');
+      var hint = document.getElementById('hint');
+
+      btn.setAttribute('href', PORTFOLIO_EXTERNAL);
+
+      if (!inLine) {
+        // 已在系統瀏覽器：直接進作品集（不再帶 LINE 參數）
+        msg.textContent = '正在開啟官網作品集…';
+        hint.textContent = '若沒有跳轉，請點上方按鈕。';
+        btn.setAttribute('href', PORTFOLIO);
+        window.setTimeout(function () {
+          window.location.replace(PORTFOLIO);
+        }, 80);
+        return;
+      }
+
+      // 仍在 LINE 內建瀏覽器：不要自動撞 Cloudflare；請使用者點一次外開
+      msg.textContent = '請點下方按鈕，用手機瀏覽器開啟作品集（不要卡在 LINE 裡）。';
+      hint.textContent = '若按鈕無效，可改用右上選單「以瀏覽器開啟」。';
+    })();
+  </script>
+</body>
+</html>
