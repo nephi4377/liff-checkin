@@ -16,9 +16,9 @@
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
   <!-- 客戶專用 LIFF（與員工會計 policy.liffId 分開）。LINE Developers Endpoint URL：
        https://info.tanxin.space/modules/accounting/customer-finance-portal.html
-       申請綁定：?bind=1（現線舊版）。測試：?bind_simple=1（案號＋末四碼）、?assist_bind=1（請設計師協助）。
-       尚未綁定時即使沒帶參數也會看到申請畫面（現線舊版表單）。
-       開發測試（略過登入）同樣列出全部案件。 -->
+       綁定入口：?bind=1 → 選擇頁（自助／請設計師協助）。
+       深鏈：?bind_simple=1（案號＋末四碼）、?assist_bind=1（協助）、?bind_legacy=1（舊版四欄，備援）。
+       尚未綁定且無參數時也進選擇頁。開發測試（略過登入）同樣列出全部案件。 -->
   <script>
     var CUSTOMER_FINANCE_LIFF_ID = '2007974938-d2y1uA1G';
     (function setCustomerPortalTitle_() {
@@ -148,11 +148,18 @@
     </div>
 
     <div id="bindView" class="hidden">
-      <div id="bindTestBanner" class="warn-box hidden" role="note">測試模式：不覆蓋現線選單入口。正式選單仍走舊版綁定欄位。</div>
-      <h2 id="bindTitle">申請綁定專案</h2>
-      <p class="sub" id="bindStatus">請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。</p>
-      <div id="bindFormCard" class="card">
-        <div id="bindFieldsLegacy">
+      <div id="bindTestBanner" class="warn-box hidden" role="note">測試深鏈：可直達表單。正式選單入口為「綁定專案」→ 本頁選擇兩種方式。</div>
+      <h2 id="bindTitle">綁定專案</h2>
+      <p class="sub" id="bindStatus">請選擇要怎麼把案子連到您的 LINE。</p>
+      <div id="bindChoiceCard" class="card">
+        <button type="button" class="btn btn-primary" id="btnChooseSelfBind">自己綁定（案號＋手機末四碼）</button>
+        <p class="sub" style="margin:8px 0 0">合約案號與手機末四碼對上就立刻綁定。</p>
+        <button type="button" class="btn btn-secondary" id="btnChooseAssistBind" style="margin-top:16px">請設計師協助綁定</button>
+        <p class="sub" style="margin:8px 0 0">填姓名、電話、建案或地址；助理核對後再綁定。</p>
+        <button type="button" class="btn btn-secondary hidden" id="btnLiffReloginChoice" style="margin-top:16px">重新登入 LINE</button>
+      </div>
+      <div id="bindFormCard" class="card hidden">
+        <div id="bindFieldsLegacy" class="hidden">
           <label class="bind-field">案號
             <input id="bindProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
           </label>
@@ -165,7 +172,7 @@
           <label class="bind-field">手機末四碼
             <input id="bindLast4" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="例如 5678">
           </label>
-          <p class="sub" id="bindHintLegacy" style="margin-top:12px">姓名或末四碼填一項即可。對不上時請設計師在內部協助綁定。</p>
+          <p class="sub" id="bindHintLegacy" style="margin-top:12px">姓名或末四碼填一項即可。對不上時請改走「請設計師協助綁定」。</p>
         </div>
         <div id="bindFieldsSimple" class="hidden">
           <label class="bind-field">案號
@@ -174,7 +181,7 @@
           <label class="bind-field">手機末四碼
             <input id="bindSimpleLast4" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="例如 5678">
           </label>
-          <p class="sub" style="margin-top:12px">對不上請改走「請設計師協助綁定」測試連結（?assist_bind=1）。</p>
+          <p class="sub" style="margin-top:12px">對不上請返回選擇「請設計師協助綁定」。</p>
         </div>
         <div id="bindFieldsAssist" class="hidden">
           <label class="bind-field">姓名
@@ -194,7 +201,7 @@
         <p id="bindMsg" role="status"></p>
         <button type="button" class="btn btn-primary" id="btnBindSubmit">送出綁定</button>
         <button type="button" class="btn btn-secondary hidden" id="btnLiffRelogin">重新登入 LINE</button>
-        <button type="button" class="btn btn-secondary hidden" id="btnBindBack">回選材</button>
+        <button type="button" class="btn btn-secondary hidden" id="btnBindBack">返回</button>
       </div>
       <div id="bindDoneCard" class="card hidden">
         <h3 style="margin:0 0 8px" id="bindDoneHeading">綁定完成</h3>
@@ -298,10 +305,12 @@
       var bindRaw = params.get('bind') || hashParams.get('bind') || '';
       var bindSimpleRaw = params.get('bind_simple') || hashParams.get('bind_simple') || '';
       var assistBindRaw = params.get('assist_bind') || hashParams.get('assist_bind') || '';
+      var bindLegacyRaw = params.get('bind_legacy') || hashParams.get('bind_legacy') || '';
       var isStaffPreview = previewRaw === '1' || previewRaw === 'true' || previewRaw === 'yes';
       var wantBind = bindRaw === '1' || bindRaw === 'true' || bindRaw === 'yes';
       var wantBindSimple = bindSimpleRaw === '1' || bindSimpleRaw === 'true' || bindSimpleRaw === 'yes';
       var wantAssistBind = assistBindRaw === '1' || assistBindRaw === 'true' || assistBindRaw === 'yes';
+      var wantBindLegacy = bindLegacyRaw === '1' || bindLegacyRaw === 'true' || bindLegacyRaw === 'yes';
       var liffState = params.get('liff.state');
       if (liffState) {
         var inner = liffState.charAt(0) === '?' ? liffState.slice(1) : liffState;
@@ -326,17 +335,26 @@
             var ab2 = innerParams.get('assist_bind') || '';
             wantAssistBind = ab2 === '1' || ab2 === 'true' || ab2 === 'yes';
           }
+          if (!wantBindLegacy) {
+            var bl2 = innerParams.get('bind_legacy') || '';
+            wantBindLegacy = bl2 === '1' || bl2 === 'true' || bl2 === 'yes';
+          }
         } catch (e) {}
       }
-      if (wantBindSimple || wantAssistBind) wantBind = true;
+      if (wantBindSimple || wantAssistBind || wantBindLegacy) wantBind = true;
       return {
         projectNo: projectNo, entity: entity, entityId: entityId,
         staffPreview: isStaffPreview, bind: wantBind,
-        bindSimple: wantBindSimple, assistBind: wantAssistBind
+        bindSimple: wantBindSimple, assistBind: wantAssistBind,
+        bindLegacy: wantBindLegacy
       };
     }
 
     var deepLink = parsePortalDeepLink();
+    /** choose｜simple｜assist｜legacy — 選擇頁或表單模式 */
+    var bindUiMode = 'choose';
+    var bindFromChooser = false;
+    var bindHasProjects = false;
     staffPreview = !!deepLink.staffPreview;
     document.title = '我的裝修案';
 
@@ -653,28 +671,43 @@
 
     function showBindMsg(text, kind) {
       var el = $('bindMsg');
+      if (!el) return;
       el.textContent = text || '';
       el.className = kind ? kind : '';
     }
 
-    function showBindView(hasProjects) {
-      document.title = '我的裝修案';
-      $('bindView').classList.remove('hidden');
-      $('portalView').classList.add('hidden');
-      $('bindFormCard').classList.remove('hidden');
+    function initialBindModeFromDeepLink() {
+      if (deepLink.assistBind) return 'assist';
+      if (deepLink.bindSimple) return 'simple';
+      if (deepLink.bindLegacy) return 'legacy';
+      return 'choose';
+    }
+
+    function applyBindModeUi() {
+      var mode = bindUiMode;
+      var hasProjects = !!bindHasProjects;
+      var choosing = mode === 'choose';
+      $('bindChoiceCard').classList.toggle('hidden', !choosing);
+      $('bindFormCard').classList.toggle('hidden', choosing);
       $('bindDoneCard').classList.add('hidden');
       showBindMsg('');
-      var mode = deepLink.assistBind ? 'assist' : (deepLink.bindSimple ? 'simple' : 'legacy');
       $('bindFieldsLegacy').classList.toggle('hidden', mode !== 'legacy');
       $('bindFieldsSimple').classList.toggle('hidden', mode !== 'simple');
       $('bindFieldsAssist').classList.toggle('hidden', mode !== 'assist');
-      $('bindTestBanner').classList.toggle('hidden', mode === 'legacy');
+      var deepTest = !!(deepLink.bindSimple || deepLink.assistBind);
+      $('bindTestBanner').classList.toggle('hidden', !deepTest);
+      if (choosing) {
+        $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '綁定專案';
+        $('bindStatus').textContent = '請選擇要怎麼把案子連到您的 LINE。';
+        $('btnBindBack').classList.add('hidden');
+        return;
+      }
       if (mode === 'assist') {
         $('bindTitle').textContent = '請設計師協助綁定';
         $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審，助理核准才綁定。';
         $('btnBindSubmit').textContent = '送出申請';
       } else if (mode === 'simple') {
-        $('bindTitle').textContent = hasProjects ? '綁定其他專案（測試）' : '申請綁定專案（測試）';
+        $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
         $('bindStatus').textContent = '請填合約案號與手機末四碼。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
       } else {
@@ -682,16 +715,44 @@
         $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
       }
-      $('btnBindBack').classList.add('hidden');
+      $('btnBindBack').classList.toggle('hidden', !bindFromChooser && !hasProjects);
+      if (bindFromChooser) $('btnBindBack').textContent = '返回選擇';
+      else if (hasProjects) $('btnBindBack').textContent = '回我的案件';
+    }
+
+    function showBindView(hasProjects) {
+      document.title = '我的裝修案';
+      bindHasProjects = !!hasProjects;
+      bindUiMode = initialBindModeFromDeepLink();
+      bindFromChooser = false;
+      $('bindView').classList.remove('hidden');
+      $('portalView').classList.add('hidden');
+      applyBindModeUi();
+    }
+
+    function enterBindMode(mode) {
+      bindUiMode = mode;
+      bindFromChooser = true;
+      applyBindModeUi();
     }
 
     function showPortalView() {
       showPortalByMenuKey();
     }
 
-    $('btnBindBack').onclick = showPortalView;
+    $('btnChooseSelfBind').onclick = function () { enterBindMode('simple'); };
+    $('btnChooseAssistBind').onclick = function () { enterBindMode('assist'); };
+    $('btnBindBack').onclick = function () {
+      if (bindFromChooser) {
+        bindUiMode = 'choose';
+        bindFromChooser = false;
+        applyBindModeUi();
+        return;
+      }
+      showPortalView();
+    };
     $('btnBindEnter').onclick = showPortalView;
-    $('btnLiffRelogin').onclick = function () {
+    function doLiffRelogin() {
       try { sessionStorage.removeItem('cf_portal_liff_relogin_once'); } catch (eClr) {}
       if (typeof liff === 'undefined') {
         showBindMsg('請從官方 LINE 打開此頁', 'err');
@@ -699,14 +760,20 @@
       }
       try { liff.logout(); } catch (eOut) {}
       liff.login({ redirectUri: window.location.href });
-    };
+    }
+    $('btnLiffRelogin').onclick = doLiffRelogin;
+    $('btnLiffReloginChoice').onclick = doLiffRelogin;
 
     $('btnBindSubmit').onclick = function () {
       if (staffPreview) {
         showBindMsg('員工預覽不能代客人綁定。請客人用自己的 LINE 打開。', 'err');
         return;
       }
-      var mode = deepLink.assistBind ? 'assist' : (deepLink.bindSimple ? 'simple' : 'legacy');
+      var mode = bindUiMode || 'choose';
+      if (mode === 'choose') {
+        showBindMsg('請先選擇綁定方式', 'err');
+        return;
+      }
       if (mode === 'assist') {
         var aName = $('assistName').value.trim();
         var aPhone = $('assistPhone').value.trim();
@@ -1147,7 +1214,9 @@
         $('app').classList.remove('hidden');
         showBindView(false);
         $('btnBindSubmit').disabled = true;
-        $('bindStatus').textContent = '請稍候，正在確認您的 LINE…';
+        if (bindUiMode !== 'choose') {
+          $('bindStatus').textContent = '請稍候，正在確認您的 LINE…';
+        }
       }
       try {
         if (mock === 'bindfail') {
@@ -1155,6 +1224,7 @@
           $('loading').classList.add('hidden');
           $('app').classList.remove('hidden');
           showBindView(false);
+          enterBindMode('simple');
           $('btnBindSubmit').disabled = false;
           $('bindStatus').textContent = '（本機模擬）送出會假裝連線失敗，用來確認不會停在「處理中」。';
           return;
@@ -1176,6 +1246,7 @@
         if (!session) {
           $('bindStatus').textContent = '正在轉往 LINE 登入；若畫面沒有跳轉，請按「重新登入 LINE」。';
           $('btnLiffRelogin').classList.remove('hidden');
+          $('btnLiffReloginChoice').classList.remove('hidden');
           return;
         }
         if (session && session.staffPreview) staffPreview = true;
@@ -1194,7 +1265,6 @@
         if (openBind) {
           showBindView(projects.length > 0);
           $('btnBindSubmit').disabled = false;
-          $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
         } else {
           showPortalView();
         }
@@ -1232,7 +1302,10 @@
           $('bindStatus').textContent = '尚未確認 LINE 身分，請重新登入後再送出。';
           $('btnBindSubmit').disabled = true;
           $('btnLiffRelogin').classList.remove('hidden');
-          showBindMsg((e.message || '載入失敗') + '。請按「重新登入 LINE」，或用手機官方 LINE 打開。', 'err');
+          $('btnLiffReloginChoice').classList.remove('hidden');
+          if (bindUiMode !== 'choose') {
+            showBindMsg((e.message || '載入失敗') + '。請按「重新登入 LINE」，或用手機官方 LINE 打開。', 'err');
+          }
         } else if (deepLink.entity === 'material') {
           showMaterialBootFail(e);
         } else {
