@@ -1969,6 +1969,33 @@ var AccountingApi = (function () {
       var body = Object.assign({ action: 'client_portal_self_bind', auth: resolveAuth(sessionOrToken) }, payload || {});
       return post(body);
     },
+    /** GB-31 測試：案號＋手機末四碼自助綁定（不覆蓋現線 client_portal_self_bind） */
+    cfPortalSelfBindSimple: function (sessionOrToken, payload) {
+      var body = Object.assign({ action: 'client_portal_self_bind_simple', auth: resolveAuth(sessionOrToken) }, payload || {});
+      return post(body);
+    },
+    /** GB-31：請設計師協助綁定 — 客人送出待審 */
+    cfAssistBindSubmit: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_assist_bind_submit', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
+    /** GB-31：協助綁定待審列表（管理權限） */
+    cfAssistBindList: function (sessionOrToken, opts) {
+      opts = opts || {};
+      return post({
+        action: 'client_portal_assist_bind_list',
+        auth: resolveAuth(sessionOrToken),
+        status: opts.status || 'pending',
+        limit: opts.limit || 100
+      });
+    },
+    /** GB-31：核准並綁到案號 */
+    cfAssistBindApprove: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_assist_bind_approve', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
+    /** GB-31：退回協助綁定申請 */
+    cfAssistBindReject: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_assist_bind_reject', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
     cfPortalRevoke: function (sessionOrToken, bindingId) {
       return post({ action: 'client_portal_revoke', auth: resolveAuth(sessionOrToken), binding_id: bindingId });
     },

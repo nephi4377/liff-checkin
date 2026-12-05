@@ -10,13 +10,14 @@
   <script src="../../shared/js/liff_state_route.js?v=1"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=20261016-customer-menu"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261205-gb31-bind"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
   <!-- 客戶專用 LIFF（與員工會計 policy.liffId 分開）。LINE Developers Endpoint URL：
        https://info.tanxin.space/modules/accounting/customer-finance-portal.html
-       申請綁定：?bind=1。尚未綁定時即使沒帶參數也會看到申請畫面。
+       申請綁定：?bind=1（現線舊版）。測試：?bind_simple=1（案號＋末四碼）、?assist_bind=1（請設計師協助）。
+       尚未綁定時即使沒帶參數也會看到申請畫面（現線舊版表單）。
        開發測試（略過登入）同樣列出全部案件。 -->
   <script>
     var CUSTOMER_FINANCE_LIFF_ID = '2007974938-d2y1uA1G';
@@ -54,6 +55,7 @@
       margin: 0;
       font-size: 15px;
     }
+    .preview-banner {
       background: #e8f0fe;
       border: 1px solid #aecbfa;
       border-radius: 8px;
@@ -146,29 +148,56 @@
     </div>
 
     <div id="bindView" class="hidden">
+      <div id="bindTestBanner" class="warn-box hidden" role="note">測試模式：不覆蓋現線選單入口。正式選單仍走舊版綁定欄位。</div>
       <h2 id="bindTitle">申請綁定專案</h2>
       <p class="sub" id="bindStatus">請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。</p>
       <div id="bindFormCard" class="card">
-        <label class="bind-field">案號
-          <input id="bindProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
-        </label>
-        <label class="bind-field">施工地址
-          <input id="bindAddress" type="text" autocomplete="street-address" placeholder="路名與門牌即可，例如 中華東路一段88號">
-        </label>
-        <label class="bind-field">業主姓名
-          <input id="bindOwnerName" type="text" autocomplete="name" placeholder="合約上的屋主姓名">
-        </label>
-        <label class="bind-field">手機末四碼
-          <input id="bindLast4" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="例如 5678">
-        </label>
-        <p class="sub" style="margin-top:12px">姓名或末四碼填一項即可。對不上時請設計師在內部協助綁定。</p>
+        <div id="bindFieldsLegacy">
+          <label class="bind-field">案號
+            <input id="bindProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
+          </label>
+          <label class="bind-field">施工地址
+            <input id="bindAddress" type="text" autocomplete="street-address" placeholder="路名與門牌即可，例如 中華東路一段88號">
+          </label>
+          <label class="bind-field">業主姓名
+            <input id="bindOwnerName" type="text" autocomplete="name" placeholder="合約上的屋主姓名">
+          </label>
+          <label class="bind-field">手機末四碼
+            <input id="bindLast4" type="tel" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="例如 5678">
+          </label>
+          <p class="sub" id="bindHintLegacy" style="margin-top:12px">姓名或末四碼填一項即可。對不上時請設計師在內部協助綁定。</p>
+        </div>
+        <div id="bindFieldsSimple" class="hidden">
+          <label class="bind-field">案號
+            <input id="bindSimpleProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
+          </label>
+          <label class="bind-field">手機末四碼
+            <input id="bindSimpleLast4" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="例如 5678">
+          </label>
+          <p class="sub" style="margin-top:12px">對不上請改走「請設計師協助綁定」測試連結（?assist_bind=1）。</p>
+        </div>
+        <div id="bindFieldsAssist" class="hidden">
+          <label class="bind-field">姓名
+            <input id="assistName" type="text" autocomplete="name" placeholder="您的姓名">
+          </label>
+          <label class="bind-field">聯絡電話
+            <input id="assistPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="09xxxxxxxx">
+          </label>
+          <label class="bind-field">建案名稱或地址
+            <input id="assistSite" type="text" autocomplete="street-address" placeholder="建案名或地址">
+          </label>
+          <label class="bind-field">案號（可選）
+            <input id="assistProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="若知道可填">
+          </label>
+          <p class="sub" style="margin-top:12px">送出後進待審；助理核准後才綁定。不會自動發 LINE 給其他人。</p>
+        </div>
         <p id="bindMsg" role="status"></p>
         <button type="button" class="btn btn-primary" id="btnBindSubmit">送出綁定</button>
         <button type="button" class="btn btn-secondary hidden" id="btnLiffRelogin">重新登入 LINE</button>
         <button type="button" class="btn btn-secondary hidden" id="btnBindBack">回選材</button>
       </div>
       <div id="bindDoneCard" class="card hidden">
-        <h3 style="margin:0 0 8px">綁定完成</h3>
+        <h3 style="margin:0 0 8px" id="bindDoneHeading">綁定完成</h3>
         <p id="bindDoneText" class="sub">這一戶已經連上您的 LINE。請關掉本頁回到聊天室，下方選單會換成會員功能（收款確認、我的案場）。</p>
         <button type="button" class="btn btn-primary" id="btnBindEnter">進入我的案件</button>
       </div>
@@ -267,8 +296,12 @@
       var previewRaw = params.get('staff_preview') || params.get('preview') ||
         hashParams.get('staff_preview') || hashParams.get('preview') || '';
       var bindRaw = params.get('bind') || hashParams.get('bind') || '';
+      var bindSimpleRaw = params.get('bind_simple') || hashParams.get('bind_simple') || '';
+      var assistBindRaw = params.get('assist_bind') || hashParams.get('assist_bind') || '';
       var isStaffPreview = previewRaw === '1' || previewRaw === 'true' || previewRaw === 'yes';
       var wantBind = bindRaw === '1' || bindRaw === 'true' || bindRaw === 'yes';
+      var wantBindSimple = bindSimpleRaw === '1' || bindSimpleRaw === 'true' || bindSimpleRaw === 'yes';
+      var wantAssistBind = assistBindRaw === '1' || assistBindRaw === 'true' || assistBindRaw === 'yes';
       var liffState = params.get('liff.state');
       if (liffState) {
         var inner = liffState.charAt(0) === '?' ? liffState.slice(1) : liffState;
@@ -285,9 +318,22 @@
             var b2 = innerParams.get('bind') || '';
             wantBind = b2 === '1' || b2 === 'true' || b2 === 'yes';
           }
+          if (!wantBindSimple) {
+            var bs2 = innerParams.get('bind_simple') || '';
+            wantBindSimple = bs2 === '1' || bs2 === 'true' || bs2 === 'yes';
+          }
+          if (!wantAssistBind) {
+            var ab2 = innerParams.get('assist_bind') || '';
+            wantAssistBind = ab2 === '1' || ab2 === 'true' || ab2 === 'yes';
+          }
         } catch (e) {}
       }
-      return { projectNo: projectNo, entity: entity, entityId: entityId, staffPreview: isStaffPreview, bind: wantBind };
+      if (wantBindSimple || wantAssistBind) wantBind = true;
+      return {
+        projectNo: projectNo, entity: entity, entityId: entityId,
+        staffPreview: isStaffPreview, bind: wantBind,
+        bindSimple: wantBindSimple, assistBind: wantAssistBind
+      };
     }
 
     var deepLink = parsePortalDeepLink();
@@ -618,7 +664,24 @@
       $('bindFormCard').classList.remove('hidden');
       $('bindDoneCard').classList.add('hidden');
       showBindMsg('');
-      $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
+      var mode = deepLink.assistBind ? 'assist' : (deepLink.bindSimple ? 'simple' : 'legacy');
+      $('bindFieldsLegacy').classList.toggle('hidden', mode !== 'legacy');
+      $('bindFieldsSimple').classList.toggle('hidden', mode !== 'simple');
+      $('bindFieldsAssist').classList.toggle('hidden', mode !== 'assist');
+      $('bindTestBanner').classList.toggle('hidden', mode === 'legacy');
+      if (mode === 'assist') {
+        $('bindTitle').textContent = '請設計師協助綁定';
+        $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審，助理核准才綁定。';
+        $('btnBindSubmit').textContent = '送出申請';
+      } else if (mode === 'simple') {
+        $('bindTitle').textContent = hasProjects ? '綁定其他專案（測試）' : '申請綁定專案（測試）';
+        $('bindStatus').textContent = '請填合約案號與手機末四碼。對上就會立刻綁定。';
+        $('btnBindSubmit').textContent = '送出綁定';
+      } else {
+        $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
+        $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
+        $('btnBindSubmit').textContent = '送出綁定';
+      }
       $('btnBindBack').classList.add('hidden');
     }
 
@@ -643,19 +706,63 @@
         showBindMsg('員工預覽不能代客人綁定。請客人用自己的 LINE 打開。', 'err');
         return;
       }
-      var projectNo = $('bindProjectNo').value.trim();
-      var address = $('bindAddress').value.trim();
-      var ownerName = $('bindOwnerName').value.trim();
-      var last4 = $('bindLast4').value.trim();
+      var mode = deepLink.assistBind ? 'assist' : (deepLink.bindSimple ? 'simple' : 'legacy');
+      if (mode === 'assist') {
+        var aName = $('assistName').value.trim();
+        var aPhone = $('assistPhone').value.trim();
+        var aSite = $('assistSite').value.trim();
+        var aPno = $('assistProjectNo').value.trim();
+        if (!aName) { showBindMsg('請填寫姓名', 'err'); return; }
+        if (!aPhone) { showBindMsg('請填寫聯絡電話', 'err'); return; }
+        if (!aSite) { showBindMsg('請填寫建案名稱或地址', 'err'); return; }
+        CustomerFinanceUi.runBtnAsync($('btnBindSubmit'), async function () {
+          showBindMsg('送出中，請稍候…', '');
+          try {
+            var aRes = await AccountingApi.cfAssistBindSubmit(session, {
+              applicant_name: aName,
+              applicant_phone: aPhone,
+              site_or_address: aSite,
+              suggested_project_no: aPno
+            });
+            if (!aRes || aRes.success !== true) {
+              showBindMsg((aRes && aRes.message) || '送出失敗，請稍後再試', 'err');
+              return;
+            }
+            $('bindFormCard').classList.add('hidden');
+            $('bindDoneCard').classList.remove('hidden');
+            $('bindDoneHeading').textContent = '已送出申請';
+            $('bindDoneText').textContent = aRes.message ||
+              '已送出，請等候助理審核。審核結果會以官方 LINE 回覆您。';
+            if ($('btnBindEnter')) $('btnBindEnter').classList.add('hidden');
+          } catch (eAssist) {
+            showBindMsg(humanBindFail(eAssist), 'err');
+          }
+        }, { busyLabel: '送出中…', lockRoot: $('bindFormCard') });
+        return;
+      }
+
+      var projectNo = mode === 'simple' ? $('bindSimpleProjectNo').value.trim() : $('bindProjectNo').value.trim();
+      var address = mode === 'simple' ? '' : $('bindAddress').value.trim();
+      var ownerName = mode === 'simple' ? '' : $('bindOwnerName').value.trim();
+      var last4 = mode === 'simple' ? $('bindSimpleLast4').value.trim() : $('bindLast4').value.trim();
       if (!projectNo) { showBindMsg('請填寫案號', 'err'); return; }
-      if (!address) { showBindMsg('請填寫施工地址（路名與門牌即可）', 'err'); return; }
-      if (!ownerName && !last4) { showBindMsg('請填寫業主姓名或手機末四碼，其中一項即可', 'err'); return; }
+      if (mode === 'legacy') {
+        if (!address) { showBindMsg('請填寫施工地址（路名與門牌即可）', 'err'); return; }
+        if (!ownerName && !last4) { showBindMsg('請填寫業主姓名或手機末四碼，其中一項即可', 'err'); return; }
+      } else if (!last4 || String(last4).replace(/\D/g, '').slice(-4).length !== 4) {
+        showBindMsg('請填寫手機末四碼', 'err'); return;
+      }
       CustomerFinanceUi.runBtnAsync($('btnBindSubmit'), async function () {
         showBindMsg('處理中，請稍候…', '');
         try {
           var res;
           if (portalMockMode() === 'bindfail') {
             throw new Error('Failed to fetch');
+          } else if (mode === 'simple') {
+            res = await AccountingApi.cfPortalSelfBindSimple(session, {
+              project_no: projectNo,
+              phone_last4: last4
+            });
           } else {
             res = await AccountingApi.cfPortalSelfBind(session, {
               project_no: projectNo,
@@ -680,6 +787,7 @@
           }
           $('bindFormCard').classList.add('hidden');
           $('bindDoneCard').classList.remove('hidden');
+          $('bindDoneHeading').textContent = '綁定完成';
           var extra = res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。';
           $('bindDoneText').textContent = extra +
             '會員選單已掛載並確認。請關掉本頁回到聊天室，查看收款確認、我的案場等功能。';
