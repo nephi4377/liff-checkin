@@ -16,9 +16,9 @@
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
   <!-- 客戶專用 LIFF（與員工會計 policy.liffId 分開）。LINE Developers Endpoint URL：
        https://info.tanxin.space/modules/accounting/customer-finance-portal.html
-       綁定入口：?bind=1 → 選擇頁（自助／請設計師協助）。
-       深鏈：?bind_simple=1（案號＋末四碼）、?assist_bind=1（協助）、?bind_legacy=1（舊版四欄，備援）。
-       尚未綁定且無參數時也進選擇頁。開發測試（略過登入）同樣列出全部案件。 -->
+       GB-33 正式綁定入口：?bind=1／未綁自動開 → 問答自助（案號＋兩題）。
+       深鏈：?bind_simple=1（同問答）、?assist_bind=1（協助）、?bind_legacy=1（舊版四欄，備援）。
+       回退：initialBindModeFromDeepLink 對 bind／未綁改回 return 'choose'（選擇頁）。 -->
   <script>
     var CUSTOMER_FINANCE_LIFF_ID = '2007974938-d2y1uA1G';
     (function setCustomerPortalTitle_() {
@@ -148,7 +148,7 @@
     </div>
 
     <div id="bindView" class="hidden">
-      <div id="bindTestBanner" class="warn-box hidden" role="note">測試深鏈：可直達表單。正式選單入口為「綁定專案」→ 本頁選擇兩種方式。</div>
+      <div id="bindTestBanner" class="warn-box hidden" role="note">測試深鏈：可直達表單。正式選單／未綁入口已直開問答自助。</div>
       <h2 id="bindTitle">綁定專案</h2>
       <p class="sub" id="bindStatus">請選擇要怎麼把案子連到您的 LINE。</p>
       <div id="assistStatusCard" class="card hidden" role="status">
@@ -184,6 +184,7 @@
               <input id="bindSimpleProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 999">
             </label>
             <p class="sub" style="margin-top:12px">送出後會出現兩題案場核對。對不上可再試或請設計師協助。</p>
+            <button type="button" class="btn btn-secondary" id="btnQuizGotoAssist" style="margin-top:14px">改走請設計師協助綁定</button>
           </div>
           <div id="bindQuizStepQuestions" class="hidden">
             <p class="sub" id="bindQuizHint">請回答下列問題。</p>
@@ -755,9 +756,11 @@
 
     function initialBindModeFromDeepLink() {
       if (deepLink.assistBind) return 'assist';
-      if (deepLink.bindSimple) return 'simple';
       if (deepLink.bindLegacy) return 'legacy';
-      return 'choose';
+      // GB-33 cutover：正式選單 ?bind=1、?bind_simple=1、未綁自動開 → 問答自助
+      // 回退：改回 return 'choose'（保留選擇頁 UI；舊 simple／legacy API 未刪）
+      if (deepLink.bindSimple || deepLink.bind) return 'simple';
+      return 'simple';
     }
 
     function renderAssistStatusCard(st, opts) {
@@ -827,7 +830,8 @@
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
         $('bindStatus').textContent = '請填合約案號，接著回答兩題案場資料。全對就會立刻綁定。';
         $('btnBindSubmit').textContent = '開始核對';
-        if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
+        // GB-33：預設已直開問答；仍要抓取／顯示既有協助申請狀態（待審／被拒），不必先點協助
+        refreshAssistBindStatus();
         resetQuizBindUi_();
       } else {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
@@ -863,6 +867,9 @@
 
     $('btnChooseSelfBind').onclick = function () { enterBindMode('simple'); };
     $('btnChooseAssistBind').onclick = function () { enterBindMode('assist'); };
+    if ($('btnQuizGotoAssist')) {
+      $('btnQuizGotoAssist').onclick = function () { enterBindMode('assist'); };
+    }
     function onAssistStatusRefreshClick() {
       CustomerFinanceUi.runBtnAsync($('btnAssistStatusRefresh') || $('btnAssistStatusRefreshDone'), async function () {
         var st = await refreshAssistBindStatus({ forceShow: true, onDoneCard: !$('bindDoneCard').classList.contains('hidden') });
