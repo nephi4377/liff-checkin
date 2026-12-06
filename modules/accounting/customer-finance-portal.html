@@ -830,7 +830,8 @@
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
         $('bindStatus').textContent = '請填合約案號，接著回答兩題案場資料。全對就會立刻綁定。';
         $('btnBindSubmit').textContent = '開始核對';
-        if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
+        // GB-33：預設已直開問答；仍要抓取／顯示既有協助申請狀態（待審／被拒），不必先點協助
+        refreshAssistBindStatus();
         resetQuizBindUi_();
       } else {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';

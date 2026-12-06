@@ -5,6 +5,7 @@
   - `initialBindModeFromDeepLink`：`?bind=1`／未綁自動開 → 直開問答（`simple`）
   - 案號步驟加「改走請設計師協助綁定」
   - 選擇頁／legacy／assist 深鏈保留
+  - Codex P2：`simple` 預設仍 `refreshAssistBindStatus()`，不硬藏 `assistStatusCard`
 
 ## 回退
 `initialBindModeFromDeepLink` 對 `bind`／預設改回 `return 'choose'`。
