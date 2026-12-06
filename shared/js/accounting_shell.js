@@ -28,6 +28,7 @@ var AccountingShell = (function () {
     'attachments.html': '單據附件',
     'project_margin.html': '案件毛利',
     'designer-customer-finance.html': '追加減與收款',
+    'assist-bind-review.html': '協助綁定待審',
     'customer-finance-portal.html': '客戶案件紀錄',
     'vendor_register.html': '廠商自填',
     'vendor_docs.html': '單據與存檔'

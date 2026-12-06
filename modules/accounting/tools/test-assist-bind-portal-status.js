@@ -18,5 +18,7 @@ assert.match(portal, /審核結果請回本/);
 assert.doesNotMatch(portal, /審核結果會以官方 LINE 回覆您/);
 assert.match(review, /回「綁定頁」查看狀態/);
 assert.doesNotMatch(review, /系統會 reply 該客人/);
+assert.match(review, /請從主控台開啟/);
+assert.match(review, /AccountingBoot\.run/);
 
 console.log('ok: assist-bind portal status contract');
