@@ -1974,6 +1974,18 @@ var AccountingApi = (function () {
       var body = Object.assign({ action: 'client_portal_self_bind_simple', auth: resolveAuth(sessionOrToken) }, payload || {});
       return post(body);
     },
+    /** GB-33：問答自助綁定 — 開始出題（正解不回前端） */
+    cfPortalSelfBindQuizStart: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_self_bind_quiz_start', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
+    /** GB-33：問答自助綁定 — 提交答案 */
+    cfPortalSelfBindQuizSubmit: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_self_bind_quiz_submit', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
+    /** GB-33：問答失敗後請設計師協助（建待審＋內部 reply 佇列） */
+    cfPortalSelfBindQuizAssist: function (sessionOrToken, payload) {
+      return post(Object.assign({ action: 'client_portal_self_bind_quiz_assist', auth: resolveAuth(sessionOrToken) }, payload || {}));
+    },
     /** GB-31：請設計師協助綁定 — 客人送出待審 */
     cfAssistBindSubmit: function (sessionOrToken, payload) {
       return post(Object.assign({ action: 'client_portal_assist_bind_submit', auth: resolveAuth(sessionOrToken) }, payload || {}));
