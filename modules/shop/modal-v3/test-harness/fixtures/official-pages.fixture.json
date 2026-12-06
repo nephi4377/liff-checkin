@@ -1,0 +1,29 @@
+[
+  {
+    "product_id": 14009,
+    "sku": "P0532",
+    "name": "廚下RO淨熱飲 P0532",
+    "official_url": "https://www.sakura.com.tw/Product/Content/8271",
+    "match": "exact_model",
+    "evidence": "測試台用：模擬待審原廠連結",
+    "status": "pending_review"
+  },
+  {
+    "product_id": 14011,
+    "sku": "VAR-DEMO",
+    "name": "多規格商品",
+    "official_url": "https://www.sakura.com.tw/Product/Content/7459",
+    "match": "exact_model",
+    "evidence": "測試台用：已核准原廠連結",
+    "status": "approved"
+  },
+  {
+    "product_id": 88801,
+    "sku": "SOFA-DEMO",
+    "name": "家具示範",
+    "official_url": "",
+    "match": "no_official_page",
+    "evidence": "測試台：無原廠頁",
+    "status": "no_official_page"
+  }
+]
