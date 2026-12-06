@@ -3,15 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>申請綁定（測試）</title>
+  <title>申請綁定（問答測試）</title>
   <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=5" />
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=20261205-gb31-bind"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261206-gb33-quiz"></script>
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
-  <!-- 測試入口：不覆蓋現線 customer-finance-portal.html?bind=1
-       正式站：https://info.tanxin.space/modules/accounting/customer-bind-simple-test.html
-       LIFF：沿用客戶專用 2007974938-d2y1uA1G（Endpoint 需另加此頁或先用外開＋登入） -->
+  <!-- 測試入口：GB-33 問答綁定。正式站：customer-finance-portal.html?bind=1 -->
   <script>var CUSTOMER_FINANCE_LIFF_ID = '2007974938-d2y1uA1G';</script>
   <style>
     body { max-width: 480px; margin: 0 auto; padding: 16px; font-family: "Noto Sans TC", system-ui, sans-serif; background: linear-gradient(180deg, #f0fdf4 0%, #f8fafc 40%); min-height: 100vh; }
@@ -20,8 +18,8 @@
     .banner { background: #fff7ed; border: 1px solid #fdba74; border-radius: 12px; padding: 12px; margin-bottom: 14px; color: #9a3412; font-size: 13px; line-height: 1.5; }
     .card { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 1px 3px rgba(15,23,42,.08); }
     label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin: 12px 0 6px; }
-    input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 16px; }
-    .btn { display: block; width: 100%; padding: 13px; border: none; border-radius: 10px; font-weight: 700; font-size: 15px; margin-top: 14px; cursor: pointer; }
+    input, select { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 16px; background: #fff; }
+    .btn { display: block; width: 100%; padding: 13px; border: none; border-radius: 10px; font-weight: 700; font-size: 15px; margin-top: 14px; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box; }
     .btn-primary { background: #16a34a; color: #fff; }
     .btn-secondary { background: #e2e8f0; color: #1e293b; }
     .msg { margin-top: 12px; font-size: 14px; line-height: 1.45; min-height: 1.2em; }
@@ -29,28 +27,37 @@
     .msg.ok { color: #166534; }
     .hidden { display: none !important; }
     #loading { text-align: center; padding: 48px 12px; color: #64748b; }
+    .q-block { margin-top: 14px; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+    .q-block:first-child { border-top: none; padding-top: 0; }
   </style>
 </head>
 <body>
   <div id="loading">正在確認您的 LINE…</div>
   <div id="app" class="hidden">
-    <div class="banner"><strong>測試深鏈頁</strong><br>只填案號與手機末四碼。正式入口請用客人頁 <code>?bind=1</code> 選擇「自己綁定」。</div>
+    <div class="banner"><strong>測試深鏈頁（GB-33 問答）</strong><br>先填案號，再答兩題。請只用測試案號 999。</div>
     <h1>申請綁定專案</h1>
     <p class="sub" id="userLine">—</p>
 
-    <div id="formCard" class="card">
+    <div id="projectCard" class="card">
       <label for="projectNo">案號</label>
-      <input id="projectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
-      <label for="last4">手機末四碼</label>
-      <input id="last4" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="例如 5678">
-      <p class="sub" style="margin-top:10px">對不上時請改走「請設計師協助綁定」。</p>
-      <p id="msg" class="msg" role="status"></p>
-      <button type="button" class="btn btn-primary" id="btnSubmit">送出綁定</button>
-      <a class="btn btn-secondary" style="text-align:center;text-decoration:none;box-sizing:border-box" href="customer-assist-bind-test.html">改走請設計師協助綁定</a>
+      <input id="projectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 999">
+      <p id="msgProject" class="msg" role="status"></p>
+      <button type="button" class="btn btn-primary" id="btnStart">開始核對</button>
+      <a class="btn btn-secondary" href="customer-assist-bind-test.html">改走請設計師協助綁定</a>
+    </div>
+
+    <div id="quizCard" class="card hidden">
+      <p class="sub" id="quizHint">請依案場資料回答下列問題。</p>
+      <div id="quizFields"></div>
+      <p id="msgQuiz" class="msg" role="status"></p>
+      <button type="button" class="btn btn-primary" id="btnSubmitQuiz">送出答案</button>
+      <button type="button" class="btn btn-secondary hidden" id="btnRetry">再試一次</button>
+      <button type="button" class="btn btn-secondary hidden" id="btnAssist">請設計師協助</button>
+      <button type="button" class="btn btn-secondary" id="btnBackProject">返回改案號</button>
     </div>
 
     <div id="doneCard" class="card hidden">
-      <h2 style="margin:0 0 8px;font-size:18px">綁定完成</h2>
+      <h2 style="margin:0 0 8px;font-size:18px" id="doneHeading">綁定完成</h2>
       <p id="doneText" class="sub">會員選單已掛上。請關掉本頁回到聊天室查看。</p>
     </div>
   </div>
@@ -58,57 +65,209 @@
   <script>
     (function () {
       var session = null;
+      var challengeId = '';
+      var projectNo = '';
+      var questions = [];
+      var lastWrong = null;
+      var assistOnly = false;
+
       function $(id) { return document.getElementById(id); }
-      function showMsg(t, kind) {
-        var el = $('msg');
+      function showMsg(el, t, kind) {
         el.textContent = t || '';
         el.className = 'msg' + (kind ? ' ' + kind : '');
       }
+      function show(id) { $(id).classList.remove('hidden'); }
+      function hide(id) { $(id).classList.add('hidden'); }
 
-      $('btnSubmit').onclick = function () {
-        var pno = $('projectNo').value.trim();
-        var last4 = $('last4').value.trim();
-        if (!pno) { showMsg('請填寫案號', 'err'); return; }
-        if (!/^\d{4}$/.test(last4.replace(/\D/g, '').slice(-4)) && last4.replace(/\D/g, '').length < 4) {
-          showMsg('請填寫手機末四碼', 'err'); return;
-        }
-        CustomerFinanceUi.runBtnAsync($('btnSubmit'), async function () {
-          showMsg('處理中，請稍候…', '');
-          try {
-            var res = await AccountingApi.cfPortalSelfBindSimple(session, {
-              project_no: pno,
-              phone_last4: last4
+      function renderQuestions(list) {
+        var box = $('quizFields');
+        box.innerHTML = '';
+        list.forEach(function (q, i) {
+          var wrap = document.createElement('div');
+          wrap.className = 'q-block';
+          var lab = document.createElement('label');
+          lab.textContent = (i + 1) + '. ' + (q.prompt || q.type);
+          lab.setAttribute('for', 'ans_' + q.type);
+          wrap.appendChild(lab);
+          if (q.input === 'choice' && q.choices && q.choices.length) {
+            var sel = document.createElement('select');
+            sel.id = 'ans_' + q.type;
+            sel.dataset.type = q.type;
+            var opt0 = document.createElement('option');
+            opt0.value = '';
+            opt0.textContent = '請選擇';
+            sel.appendChild(opt0);
+            q.choices.forEach(function (c) {
+              var o = document.createElement('option');
+              o.value = c;
+              o.textContent = c;
+              sel.appendChild(o);
             });
-            if (!res || res.success !== true || !res.rich_menu_sync ||
-                res.rich_menu_sync.success !== true || res.rich_menu_sync.verified !== true ||
-                !res.rich_menu_sync.richMenuId) {
-              showMsg((res && res.message) || '尚未完成，請稍後再試', 'err');
+            wrap.appendChild(sel);
+          } else {
+            var inp = document.createElement('input');
+            inp.id = 'ans_' + q.type;
+            inp.dataset.type = q.type;
+            inp.type = 'text';
+            inp.autocomplete = 'off';
+            inp.placeholder = '請輸入答案';
+            wrap.appendChild(inp);
+          }
+          box.appendChild(wrap);
+        });
+      }
+
+      function collectAnswers() {
+        var answers = {};
+        questions.forEach(function (q) {
+          var el = $('ans_' + q.type);
+          answers[q.type] = el ? String(el.value || '').trim() : '';
+        });
+        return answers;
+      }
+
+      function showFailActions(res) {
+        assistOnly = !!(res && res.assist_only);
+        if (assistOnly) {
+          hide('btnRetry');
+          hide('btnSubmitQuiz');
+        } else {
+          show('btnRetry');
+          hide('btnSubmitQuiz');
+        }
+        show('btnAssist');
+      }
+
+      $('btnStart').onclick = function () {
+        projectNo = $('projectNo').value.trim();
+        if (!projectNo) { showMsg($('msgProject'), '請填寫案號', 'err'); return; }
+        CustomerFinanceUi.runBtnAsync($('btnStart'), async function () {
+          showMsg($('msgProject'), '準備題目…', '');
+          try {
+            var res = await AccountingApi.cfPortalSelfBindQuizStart(session, { project_no: projectNo });
+            if (res && res.assist_only) {
+              hide('projectCard');
+              show('quizCard');
+              $('quizFields').innerHTML = '';
+              $('quizHint').textContent = res.message || '請改走設計師協助。';
+              challengeId = '';
+              questions = [];
+              lastWrong = null;
+              showFailActions(res);
+              showMsg($('msgQuiz'), res.message || '', 'err');
               return;
             }
-            $('formCard').classList.add('hidden');
-            $('doneCard').classList.remove('hidden');
-            $('doneText').textContent = (res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。') +
-              '會員選單已掛載並確認。請關掉本頁回到聊天室。';
+            if (!res || res.success !== true || !res.questions || res.questions.length < 2) {
+              showMsg($('msgProject'), (res && res.message) || '無法出題，請改走協助綁定', 'err');
+              if (res && res.need_assist) {
+                hide('projectCard');
+                show('quizCard');
+                $('quizFields').innerHTML = '';
+                $('quizHint').textContent = res.message || '';
+                show('btnAssist');
+                hide('btnRetry');
+                hide('btnSubmitQuiz');
+              }
+              return;
+            }
+            challengeId = res.challenge_id;
+            questions = res.questions;
+            lastWrong = null;
+            assistOnly = false;
+            hide('projectCard');
+            show('quizCard');
+            hide('btnRetry');
+            hide('btnAssist');
+            show('btnSubmitQuiz');
+            $('quizHint').textContent = '請依您知道的案場資料回答（共 ' + questions.length + ' 題）。';
+            renderQuestions(questions);
+            showMsg($('msgQuiz'), '', '');
           } catch (e) {
-            showMsg((e && e.message) || '這次沒送到，請再按一次', 'err');
+            showMsg($('msgProject'), (e && e.message) || '這次沒送到，請再按一次', 'err');
           }
-        }, { busyLabel: '處理中…', lockRoot: $('formCard') });
+        }, { busyLabel: '準備中…', lockRoot: $('projectCard') });
+      };
+
+      $('btnSubmitQuiz').onclick = function () {
+        var answers = collectAnswers();
+        var missing = questions.some(function (q) { return !answers[q.type]; });
+        if (missing) { showMsg($('msgQuiz'), '請答完兩題', 'err'); return; }
+        CustomerFinanceUi.runBtnAsync($('btnSubmitQuiz'), async function () {
+          showMsg($('msgQuiz'), '核對中…', '');
+          try {
+            var res = await AccountingApi.cfPortalSelfBindQuizSubmit(session, {
+              project_no: projectNo,
+              challenge_id: challengeId,
+              answers: answers
+            });
+            if (res && res.success === true && res.rich_menu_sync &&
+                res.rich_menu_sync.success === true && res.rich_menu_sync.verified === true &&
+                res.rich_menu_sync.richMenuId) {
+              hide('quizCard');
+              show('doneCard');
+              $('doneHeading').textContent = '綁定完成';
+              $('doneText').textContent = (res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。') +
+                '會員選單已掛載並確認。請關掉本頁回到聊天室。';
+              return;
+            }
+            lastWrong = (res && res.wrong_answers) || answers;
+            showMsg($('msgQuiz'), (res && res.message) || '尚未完成，請稍後再試', 'err');
+            showFailActions(res || { assist_only: false });
+          } catch (e) {
+            showMsg($('msgQuiz'), (e && e.message) || '這次沒送到，請再按一次', 'err');
+          }
+        }, { busyLabel: '核對中…', lockRoot: $('quizCard') });
+      };
+
+      $('btnRetry').onclick = function () {
+        hide('btnRetry');
+        hide('btnAssist');
+        show('btnSubmitQuiz');
+        showMsg($('msgQuiz'), '', '');
+        $('btnStart').onclick();
+      };
+
+      $('btnAssist').onclick = function () {
+        CustomerFinanceUi.runBtnAsync($('btnAssist'), async function () {
+          showMsg($('msgQuiz'), '送出協助申請…', '');
+          try {
+            var res = await AccountingApi.cfPortalSelfBindQuizAssist(session, {
+              project_no: projectNo,
+              wrong_answers: lastWrong || {}
+            });
+            if (!res || res.success !== true) {
+              showMsg($('msgQuiz'), (res && res.message) || '送出失敗', 'err');
+              return;
+            }
+            hide('quizCard');
+            show('doneCard');
+            $('doneHeading').textContent = '已送出協助申請';
+            $('doneText').textContent = res.message || '已送出，請等候助理審核。審核結果請回綁定頁查看。';
+          } catch (e) {
+            showMsg($('msgQuiz'), (e && e.message) || '這次沒送到，請再按一次', 'err');
+          }
+        }, { busyLabel: '送出中…', lockRoot: $('quizCard') });
+      };
+
+      $('btnBackProject').onclick = function () {
+        hide('quizCard');
+        show('projectCard');
+        showMsg($('msgProject'), '', '');
+        challengeId = '';
+        questions = [];
+        lastWrong = null;
       };
 
       (async function boot() {
         try {
           session = await AccountingApi.initCustomerPortalSession({
-            liffId: CUSTOMER_FINANCE_LIFF_ID,
-            includeData: false
+            liffId: CUSTOMER_FINANCE_LIFF_ID
           });
-          if (!session) return;
-          $('loading').classList.add('hidden');
-          $('app').classList.remove('hidden');
-          var name = (session.portal && session.portal.display_name) ||
-            (session.profile && session.profile.displayName) || '已登入';
-          $('userLine').textContent = name;
+          $('userLine').textContent = '已登入：' + (session.display_name || session.user_id || '客人');
+          hide('loading');
+          show('app');
         } catch (e) {
-          $('loading').textContent = (e && e.message) || '無法登入，請從官方 LINE 打開';
+          $('loading').textContent = (e && e.message) || '請用官方 LINE 打開此頁';
         }
       })();
     })();

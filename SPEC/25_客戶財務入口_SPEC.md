@@ -51,6 +51,7 @@ flowchart TD
 | 從官方帳號打開 | `modules/accounting/customer-finance-portal.html`；`AccountingApi.initCustomerPortalSession` |
 | 申請綁定 | 網址帶綁定標記，或一個案子都還沒有；`showBindView` |
 | 填案號、地址和姓名或末四碼 | `client_portal_self_bind` |
+| 問答自助：案號→抽兩題→全對綁定 | `client_portal_self_bind_quiz_start`／`submit`／`assist` |
 | 對上且選單已掛好 | 要同時看到成功、選單已核對、選單編號才顯示完成卡 |
 | 說明原因，可再試 | 對不上用後端那句；連線失敗用人話，按鈕恢復 |
 | 只列出已綁的案 | `margin_customer_finance_portal_auth` 的案件清單 |

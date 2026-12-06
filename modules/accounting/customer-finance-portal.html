@@ -10,7 +10,7 @@
   <script src="../../shared/js/liff_state_route.js?v=1"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=20261205-gb31-bind"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261206-gb33-quiz"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
@@ -156,8 +156,8 @@
         <button type="button" class="btn btn-secondary" id="btnAssistStatusRefresh">重新整理審核狀態</button>
       </div>
       <div id="bindChoiceCard" class="card">
-        <button type="button" class="btn btn-primary" id="btnChooseSelfBind">自己綁定（案號＋手機末四碼）</button>
-        <p class="sub" style="margin:8px 0 0">合約案號與手機末四碼對上就立刻綁定。</p>
+        <button type="button" class="btn btn-primary" id="btnChooseSelfBind">自己綁定（案號＋兩題核對）</button>
+        <p class="sub" style="margin:8px 0 0">填案號後回答兩題案場資料，全對就立刻綁定。</p>
         <button type="button" class="btn btn-secondary" id="btnChooseAssistBind" style="margin-top:16px">請設計師協助綁定</button>
         <p class="sub" style="margin:8px 0 0">填姓名、電話、建案或地址；助理核對後再綁定。結果請回本頁查看。</p>
         <button type="button" class="btn btn-secondary hidden" id="btnLiffReloginChoice" style="margin-top:16px">重新登入 LINE</button>
@@ -179,13 +179,20 @@
           <p class="sub" id="bindHintLegacy" style="margin-top:12px">姓名或末四碼填一項即可。對不上時請改走「請設計師協助綁定」。</p>
         </div>
         <div id="bindFieldsSimple" class="hidden">
-          <label class="bind-field">案號
-            <input id="bindSimpleProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 725">
-          </label>
-          <label class="bind-field">手機末四碼
-            <input id="bindSimpleLast4" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="例如 5678">
-          </label>
-          <p class="sub" style="margin-top:12px">對不上請返回選擇「請設計師協助綁定」。</p>
+          <div id="bindQuizStepProject">
+            <label class="bind-field">案號
+              <input id="bindSimpleProjectNo" type="text" inputmode="numeric" autocomplete="off" placeholder="例如 999">
+            </label>
+            <p class="sub" style="margin-top:12px">送出後會出現兩題案場核對。對不上可再試或請設計師協助。</p>
+          </div>
+          <div id="bindQuizStepQuestions" class="hidden">
+            <p class="sub" id="bindQuizHint">請回答下列問題。</p>
+            <div id="bindQuizFields"></div>
+          </div>
+          <div id="bindQuizFailActions" class="hidden" style="margin-top:12px">
+            <button type="button" class="btn btn-secondary" id="btnQuizRetry">再試一次</button>
+            <button type="button" class="btn btn-secondary" id="btnQuizAssist" style="margin-top:10px">請設計師協助</button>
+          </div>
         </div>
         <div id="bindFieldsAssist" class="hidden">
           <label class="bind-field">姓名
@@ -356,6 +363,71 @@
     }
 
     var deepLink = parsePortalDeepLink();
+    var quizBindState = { challengeId: '', questions: [], projectNo: '', lastWrong: null, step: 'project' };
+    function resetQuizBindUi_() {
+      quizBindState = { challengeId: '', questions: [], projectNo: '', lastWrong: null, step: 'project' };
+      if ($('bindQuizStepProject')) $('bindQuizStepProject').classList.remove('hidden');
+      if ($('bindQuizStepQuestions')) $('bindQuizStepQuestions').classList.add('hidden');
+      if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
+      if ($('bindQuizFields')) $('bindQuizFields').innerHTML = '';
+      if ($('btnBindSubmit')) {
+        $('btnBindSubmit').classList.remove('hidden');
+        $('btnBindSubmit').textContent = '開始核對';
+      }
+    }
+    function renderQuizQuestions_(list) {
+      var box = $('bindQuizFields');
+      if (!box) return;
+      box.innerHTML = '';
+      (list || []).forEach(function (q, i) {
+        var wrap = document.createElement('div');
+        wrap.className = 'bind-field';
+        var lab = document.createElement('label');
+        lab.textContent = (i + 1) + '. ' + (q.prompt || q.type);
+        lab.setAttribute('for', 'bindQuiz_' + q.type);
+        wrap.appendChild(lab);
+        if (q.input === 'choice' && q.choices && q.choices.length) {
+          var sel = document.createElement('select');
+          sel.id = 'bindQuiz_' + q.type;
+          sel.dataset.type = q.type;
+          sel.style.width = '100%';
+          sel.style.marginTop = '6px';
+          var opt0 = document.createElement('option');
+          opt0.value = '';
+          opt0.textContent = '請選擇';
+          sel.appendChild(opt0);
+          q.choices.forEach(function (c) {
+            var o = document.createElement('option');
+            o.value = c;
+            o.textContent = c;
+            sel.appendChild(o);
+          });
+          wrap.appendChild(sel);
+        } else {
+          var inp = document.createElement('input');
+          inp.id = 'bindQuiz_' + q.type;
+          inp.dataset.type = q.type;
+          inp.type = 'text';
+          inp.autocomplete = 'off';
+          inp.placeholder = '請輸入答案';
+          wrap.appendChild(inp);
+        }
+        box.appendChild(wrap);
+      });
+    }
+    function collectQuizAnswers_() {
+      var answers = {};
+      (quizBindState.questions || []).forEach(function (q) {
+        var el = $('bindQuiz_' + q.type);
+        answers[q.type] = el ? String(el.value || '').trim() : '';
+      });
+      return answers;
+    }
+    function showQuizFailActions_(assistOnly) {
+      if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.remove('hidden');
+      if ($('btnQuizRetry')) $('btnQuizRetry').classList.toggle('hidden', !!assistOnly);
+      if ($('btnBindSubmit')) $('btnBindSubmit').classList.add('hidden');
+    }
     /** choose｜simple｜assist｜legacy — 選擇頁或表單模式 */
     var bindUiMode = 'choose';
     var bindFromChooser = false;
@@ -743,20 +815,25 @@
         refreshAssistBindStatus();
         return;
       }
+      // 問答失敗會藏共用送出鈕；切到協助／舊模式／重新問答時必須恢復可見
+      if ($('btnBindSubmit')) $('btnBindSubmit').classList.remove('hidden');
       if (mode === 'assist') {
         $('bindTitle').textContent = '請設計師協助綁定';
         $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審；審核結果請回本頁查看。';
         $('btnBindSubmit').textContent = '送出申請';
+        if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
         refreshAssistBindStatus();
       } else if (mode === 'simple') {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
-        $('bindStatus').textContent = '請填合約案號與手機末四碼。對上就會立刻綁定。';
-        $('btnBindSubmit').textContent = '送出綁定';
+        $('bindStatus').textContent = '請填合約案號，接著回答兩題案場資料。全對就會立刻綁定。';
+        $('btnBindSubmit').textContent = '開始核對';
         if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
+        resetQuizBindUi_();
       } else {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
         $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
+        if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
         if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
       }
       $('btnBindBack').classList.toggle('hidden', !bindFromChooser && !hasProjects);
@@ -877,28 +954,95 @@
         return;
       }
 
-      var projectNo = mode === 'simple' ? $('bindSimpleProjectNo').value.trim() : $('bindProjectNo').value.trim();
-      var address = mode === 'simple' ? '' : $('bindAddress').value.trim();
-      var ownerName = mode === 'simple' ? '' : $('bindOwnerName').value.trim();
-      var last4 = mode === 'simple' ? $('bindSimpleLast4').value.trim() : $('bindLast4').value.trim();
-      if (!projectNo) { showBindMsg('請填寫案號', 'err'); return; }
-      if (mode === 'legacy') {
-        if (!address) { showBindMsg('請填寫施工地址（路名與門牌即可）', 'err'); return; }
-        if (!ownerName && !last4) { showBindMsg('請填寫業主姓名或手機末四碼，其中一項即可', 'err'); return; }
-      } else if (!last4 || String(last4).replace(/\D/g, '').slice(-4).length !== 4) {
-        showBindMsg('請填寫手機末四碼', 'err'); return;
+      if (mode === 'simple') {
+        CustomerFinanceUi.runBtnAsync($('btnBindSubmit'), async function () {
+          try {
+            if (quizBindState.step === 'project') {
+              var pnoStart = $('bindSimpleProjectNo').value.trim();
+              if (!pnoStart) { showBindMsg('請填寫案號', 'err'); return; }
+              showBindMsg('準備題目…', '');
+              var start = await AccountingApi.cfPortalSelfBindQuizStart(session, { project_no: pnoStart });
+              if (start && (start.assist_only || start.need_assist)) {
+                quizBindState.projectNo = pnoStart;
+                quizBindState.step = 'fail';
+                showBindMsg(start.message || '請改走設計師協助', 'err');
+                showQuizFailActions_(!!start.assist_only || !!start.need_assist);
+                return;
+              }
+              if (!start || start.success !== true || !start.questions || start.questions.length < 2) {
+                showBindMsg((start && start.message) || '無法出題，請改走協助綁定', 'err');
+                return;
+              }
+              quizBindState.challengeId = start.challenge_id;
+              quizBindState.questions = start.questions;
+              quizBindState.projectNo = pnoStart;
+              quizBindState.step = 'quiz';
+              quizBindState.lastWrong = null;
+              $('bindQuizStepProject').classList.add('hidden');
+              $('bindQuizStepQuestions').classList.remove('hidden');
+              if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
+              $('bindQuizHint').textContent = '請依案場資料回答（共 ' + start.questions.length + ' 題）。';
+              renderQuizQuestions_(start.questions);
+              $('btnBindSubmit').textContent = '送出答案';
+              showBindMsg('', '');
+              return;
+            }
+            var answers = collectQuizAnswers_();
+            if (quizBindState.questions.some(function (q) { return !answers[q.type]; })) {
+              showBindMsg('請答完兩題', 'err'); return;
+            }
+            showBindMsg('核對中…', '');
+            var res = await AccountingApi.cfPortalSelfBindQuizSubmit(session, {
+              project_no: quizBindState.projectNo,
+              challenge_id: quizBindState.challengeId,
+              answers: answers
+            });
+            if (res && res.success === true && res.rich_menu_sync &&
+                res.rich_menu_sync.success === true && res.rich_menu_sync.verified === true &&
+                res.rich_menu_sync.richMenuId) {
+              try {
+                var portalQ = await AccountingApi.cfPortalAuth(session);
+                if (portalQ && portalQ.success) {
+                  session.portal = portalQ;
+                  fillProjects(portalQ.projects || []);
+                  if (res.project_no) $('projectSelect').value = res.project_no;
+                }
+              } catch (eAuthQ) {}
+              $('bindFormCard').classList.add('hidden');
+              $('bindDoneCard').classList.remove('hidden');
+              $('bindDoneHeading').textContent = '綁定完成';
+              $('bindDoneText').textContent = (res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。') +
+                '會員選單已掛載並確認。請關掉本頁回到聊天室，查看收款確認、我的案場等功能。';
+              if ($('btnBindEnter')) {
+                var hasNowQ = (session.portal && session.portal.projects && session.portal.projects.length);
+                $('btnBindEnter').classList.toggle('hidden', !hasNowQ);
+              }
+              return;
+            }
+            quizBindState.lastWrong = (res && res.wrong_answers) || answers;
+            quizBindState.step = 'fail';
+            showBindMsg((res && res.message) || '核對未通過', 'err');
+            showQuizFailActions_(!!(res && res.assist_only));
+          } catch (eQuiz) {
+            showBindMsg(humanBindFail(eQuiz), 'err');
+          }
+        }, { busyLabel: '處理中…', lockRoot: $('bindFormCard') });
+        return;
       }
+
+      var projectNo = $('bindProjectNo').value.trim();
+      var address = $('bindAddress').value.trim();
+      var ownerName = $('bindOwnerName').value.trim();
+      var last4 = $('bindLast4').value.trim();
+      if (!projectNo) { showBindMsg('請填寫案號', 'err'); return; }
+      if (!address) { showBindMsg('請填寫施工地址（路名與門牌即可）', 'err'); return; }
+      if (!ownerName && !last4) { showBindMsg('請填寫業主姓名或手機末四碼，其中一項即可', 'err'); return; }
       CustomerFinanceUi.runBtnAsync($('btnBindSubmit'), async function () {
         showBindMsg('處理中，請稍候…', '');
         try {
           var res;
           if (portalMockMode() === 'bindfail') {
             throw new Error('Failed to fetch');
-          } else if (mode === 'simple') {
-            res = await AccountingApi.cfPortalSelfBindSimple(session, {
-              project_no: projectNo,
-              phone_last4: last4
-            });
           } else {
             res = await AccountingApi.cfPortalSelfBind(session, {
               project_no: projectNo,
@@ -936,6 +1080,39 @@
         }
       }, { busyLabel: '處理中…', lockRoot: $('bindFormCard') });
     };
+
+    if ($('btnQuizRetry')) {
+      $('btnQuizRetry').onclick = function () {
+        resetQuizBindUi_();
+        showBindMsg('', '');
+        $('btnBindSubmit').click();
+      };
+    }
+    if ($('btnQuizAssist')) {
+      $('btnQuizAssist').onclick = function () {
+        CustomerFinanceUi.runBtnAsync($('btnQuizAssist'), async function () {
+          showBindMsg('送出協助申請…', '');
+          try {
+            var aRes = await AccountingApi.cfPortalSelfBindQuizAssist(session, {
+              project_no: quizBindState.projectNo || $('bindSimpleProjectNo').value.trim(),
+              wrong_answers: quizBindState.lastWrong || {}
+            });
+            if (!aRes || aRes.success !== true) {
+              showBindMsg((aRes && aRes.message) || '送出失敗，請稍後再試', 'err');
+              return;
+            }
+            $('bindFormCard').classList.add('hidden');
+            $('bindDoneCard').classList.remove('hidden');
+            $('bindDoneHeading').textContent = '已送出申請';
+            $('bindDoneText').textContent = aRes.message || '已送出，請等候助理審核。審核結果請回本綁定頁查看。';
+            if ($('btnBindEnter')) $('btnBindEnter').classList.add('hidden');
+            if ($('btnAssistStatusRefreshDone')) $('btnAssistStatusRefreshDone').classList.remove('hidden');
+          } catch (eAssistQuiz) {
+            showBindMsg(humanBindFail(eAssistQuiz), 'err');
+          }
+        }, { busyLabel: '送出中…', lockRoot: $('bindFormCard') });
+      };
+    }
 
     function fmtPortalDate(v) {
       var s = String(v || '').trim();
