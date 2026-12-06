@@ -359,6 +359,7 @@ const App = {
             '#/accounting/vendor-docs': { name: 'iframe', src: 'modules/accounting/index.html?v=26.11.04.3', title: '單據與存檔', params: '&route=quick_review.html&tab=archive' },
             '#/accounting/quick-review': { name: 'iframe', src: 'modules/accounting/index.html?v=26.11.04.3', title: '單據與存檔', params: '&route=quick_review.html' },
             '#/accounting/customer-finance': { name: 'iframe', src: 'modules/accounting/index.html', title: '追加減與收款', params: '&route=designer-customer-finance.html' },
+            '#/accounting/assist-bind-review': { name: 'iframe', src: 'modules/accounting/index.html', title: '協助綁定待審', params: '&route=assist-bind-review.html' },
             // 新檔名 orders-line.html：縮圖改 data URL proxy（LINE 擋跨網域 img）
             '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html', title: '官網商店訂單' },
             '#/help': { name: 'iframe', src: 'modules/help/index.html', title: '使用教學' },

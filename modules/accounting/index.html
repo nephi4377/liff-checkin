@@ -258,9 +258,13 @@
         if (perm < staffMin || isVendor) {
           document.getElementById('linkIngest').classList.add('hidden');
           document.getElementById('linkCustomerFinance').classList.add('hidden');
+          var linkAssistHide = document.getElementById('linkAssistBindReview');
+          if (linkAssistHide) linkAssistHide.classList.add('hidden');
         } else {
           document.getElementById('linkIngest').classList.remove('hidden');
           document.getElementById('linkCustomerFinance').classList.remove('hidden');
+          var linkAssistShow = document.getElementById('linkAssistBindReview');
+          if (linkAssistShow) linkAssistShow.classList.remove('hidden');
         }
 
         // 歷史記帳：≥1 看自己（送出紀錄改由請款／收支／歷史記帳頁內導覽進入，hub 不顯示卡）

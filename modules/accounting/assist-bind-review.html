@@ -8,9 +8,10 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/accounting_master_data.js?v=19"></script>
   <script src="../../shared/js/operator_context.js?v=4"></script>
-  <script src="../../shared/js/accounting_api.js?v=20261205-gb31-bind"></script>
+  <script src="../../shared/js/accounting_api.js?v=20261206-gb31-hub"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/accounting_ui.js?v=33"></script>
+  <script src="../../shared/js/accounting_boot.js?v=11"></script>
   <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
   <style>
     .req { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin: 10px 0; background: #fff; }
@@ -36,7 +37,7 @@
     <div id="ok"></div>
 
     <div class="card">
-      <p class="hint">核對客人填的姓名／電話／建案後，在內部確認<strong>正確案號</strong>再核准。系統只會 reply 該客人，不會 push 給其他人。<br>
+      <p class="hint">請從主控台（會計系統）開啟本頁。核對客人填的姓名／電話／建案後，在內部確認<strong>正確案號</strong>再核准；結果請客人回綁定頁查看（不 Push）。<br>
       操作說明：見專案文件「助理審核指令」或本頁下方。</p>
       <div class="filters">
         <label>狀態
@@ -195,22 +196,66 @@
       $('btnReload').onclick = load;
       $('statusFilter').onchange = load;
 
-      (async function boot() {
+      var OPEN_FROM_HUB_MSG = '請從主控台開啟（會計系統 → 協助綁定待審）';
+
+      function readHubOperator_() {
         try {
-          session = await AccountingApi.initCustomerFinanceSession({ minPermission: 2 });
-          if (!session) {
-            $('loading').textContent = '請用員工身分登入（權限 ≥ 2）';
-            return;
-          }
-          $('loading').classList.add('hidden');
-          $('app').classList.remove('hidden');
-          $('userLine').textContent = (session.display_name || session.user_id || '') +
-            ' · 權限 ' + (session.permission != null ? session.permission : '—');
-          await load();
+          if (typeof OperatorContext === 'undefined') return null;
+          if (typeof OperatorContext.mergeFromUrl === 'function') OperatorContext.mergeFromUrl();
+          if (typeof OperatorContext.readPreferUrl === 'function') return OperatorContext.readPreferUrl();
+          return typeof OperatorContext.read === 'function' ? OperatorContext.read() : null;
         } catch (e) {
-          $('loading').textContent = (e && e.message) || '登入失敗';
+          return null;
         }
-      })();
+      }
+
+      function hasHubIdentity_() {
+        var op = readHubOperator_();
+        if (op && String(op.userId || '').trim()) return true;
+        try {
+          var q = new URLSearchParams(location.search);
+          if (q.get('uid') || q.get('user_id') || q.get('hub_liff_id')) return true;
+        } catch (eQ) {}
+        return false;
+      }
+
+      function inHubFrame_() {
+        try {
+          if (window.parent && window.parent !== window) return true;
+        } catch (e) {
+          return true;
+        }
+        try {
+          if (window.top && window.top !== window) return true;
+        } catch (e2) {
+          return true;
+        }
+        return false;
+      }
+
+      /** 本頁網址未登記 LINE Login callback；直開勿走 liff.login（會 400） */
+      function shouldBlockLineLogin_() {
+        if (hasHubIdentity_()) return false;
+        if (inHubFrame_()) return false;
+        return true;
+      }
+
+      AccountingBoot.run({
+        minPermission: 2,
+        deniedMsg: (AccountingApi && AccountingApi.CUSTOMER_FINANCE_DENIED_MSG) ||
+          '權限不足（協助綁定待審需權限 ≥ 2）',
+        initSession: function (opts) {
+          if (shouldBlockLineLogin_()) {
+            $('loading').textContent = OPEN_FROM_HUB_MSG;
+            return Promise.resolve(null);
+          }
+          return AccountingApi.initCustomerFinanceSession(opts);
+        },
+        onReady: async function (sess) {
+          session = sess;
+          await load();
+        }
+      });
     })();
   </script>
 </body>
