@@ -815,10 +815,13 @@
         refreshAssistBindStatus();
         return;
       }
+      // 問答失敗會藏共用送出鈕；切到協助／舊模式／重新問答時必須恢復可見
+      if ($('btnBindSubmit')) $('btnBindSubmit').classList.remove('hidden');
       if (mode === 'assist') {
         $('bindTitle').textContent = '請設計師協助綁定';
         $('bindStatus').textContent = '請填姓名、聯絡電話、建案或地址；案號可選。送出後進待審；審核結果請回本頁查看。';
         $('btnBindSubmit').textContent = '送出申請';
+        if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
         refreshAssistBindStatus();
       } else if (mode === 'simple') {
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '自己綁定';
@@ -830,6 +833,7 @@
         $('bindTitle').textContent = hasProjects ? '綁定其他專案' : '申請綁定專案';
         $('bindStatus').textContent = '請填合約上的案號、地址，再填業主姓名或手機末四碼（擇一）。對上就會立刻綁定。';
         $('btnBindSubmit').textContent = '送出綁定';
+        if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
         if ($('assistStatusCard')) $('assistStatusCard').classList.add('hidden');
       }
       $('btnBindBack').classList.toggle('hidden', !bindFromChooser && !hasProjects);
