@@ -1064,6 +1064,10 @@
                 '案場已記錄，但選單尚未確認完成。請再按一次開始核對（不會重複綁定）。', 'err');
               resetQuizBindUi_();
               if (pnoKeep && $('bindSimpleProjectNo')) $('bindSimpleProjectNo').value = pnoKeep;
+              // runBtnAsync finally 會還原 busy 前文字；改成「開始核對」避免仍顯示「送出答案」
+              if (CustomerFinanceUi.setBusyRestoreText) {
+                CustomerFinanceUi.setBusyRestoreText($('btnBindSubmit'), '開始核對');
+              }
               return;
             }
             if (res && (res.locked === true || res.assist_only === true)) {

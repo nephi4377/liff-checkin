@@ -115,10 +115,18 @@ async function runSimpleSubmit(opts) {
     },
     CustomerFinanceUi: {
       setBusyRestoreText(btn, text) {
-        if (btn) btn.textContent = text;
+        if (btn) {
+          btn.__restoreText = text;
+          btn.textContent = text;
+        }
       },
       runBtnAsync(button, fn) {
-        pending = Promise.resolve().then(fn);
+        if (button) button.__restoreText = button.textContent;
+        pending = Promise.resolve()
+          .then(fn)
+          .finally(function () {
+            if (button && button.__restoreText != null) button.textContent = button.__restoreText;
+          });
         return pending;
       }
     },
@@ -220,6 +228,7 @@ test('GB-33-FIX1 選單未確認但已寫入：不當答錯，並回到案號可
   assert.equal(f.quizBindState.step, 'project');
   assert.equal(f.element('bindSimpleProjectNo').value, '800');
   assert.equal(f.element('btnBindSubmit').classList.contains('hidden'), false);
+  assert.equal(f.element('btnBindSubmit').textContent, '開始核對');
   assert.match(f.messages.at(-1)[0], /選單尚未確認|案場已記錄|案場資料已記錄/);
 });
 
