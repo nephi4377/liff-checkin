@@ -40,6 +40,17 @@ var CustomerFinanceUi = (function () {
     }
   }
 
+  /** 處理中途改「結束後要還原的按鈕文字」（例：出題成功後改成「送出答案」） */
+  function setBusyRestoreText(btn, text) {
+    if (!btn) return;
+    var prev = busyMap.get(btn);
+    if (prev) {
+      prev.text = String(text || prev.text || '');
+      return;
+    }
+    btn.textContent = String(text || btn.textContent || '');
+  }
+
   function deferAfterPaint(fn) {
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(function () {
@@ -85,6 +96,7 @@ var CustomerFinanceUi = (function () {
   return {
     runBtnAsync: runBtnAsync,
     applyBtnBusy: applyBtnBusy,
+    setBusyRestoreText: setBusyRestoreText,
     humanCustomerFail: humanCustomerFail
   };
 })();

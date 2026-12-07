@@ -4,6 +4,10 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
 const html = readFileSync(new URL('../modules/accounting/customer-finance-portal.html', import.meta.url), 'utf8');
+const helperStart = html.indexOf('function showQuizFailActions_');
+const helperEnd = html.indexOf("var bindUiMode = 'choose'");
+assert.ok(helperStart >= 0 && helperEnd > helperStart);
+const helpers = html.slice(helperStart, helperEnd);
 const start = html.indexOf("    $('btnBindSubmit').onclick = function () {");
 const end = html.indexOf('    function fmtPortalDate', start);
 assert.ok(start >= 0 && end > start);
@@ -15,18 +19,23 @@ async function submit(response) {
   function element(id) {
     if (!elements[id]) {
       const classes = new Set(id === 'bindDoneCard' ? ['hidden'] : []);
-      elements[id] = {value: '123', classList: {
-        add: name => classes.add(name), remove: name => classes.delete(name),
-        toggle(name, value) {if (value) classes.add(name); else classes.delete(name);},
-        contains: name => classes.has(name)
-      }};
+      elements[id] = {
+        value: '123',
+        textContent: '',
+        classList: {
+          add: name => classes.add(name), remove: name => classes.delete(name),
+          toggle(name, value) {if (value) classes.add(name); else classes.delete(name);},
+          contains: name => classes.has(name)
+        }
+      };
     }
     return elements[id];
   }
   let pending;
   const context = vm.createContext({
-    $: element, staffPreview: false, session: {},
+    $: element, staffPreview: false, session: {portal: {projects: []}},
     bindUiMode: 'legacy',
+    quizBindState: {challengeId: '', questions: [], projectNo: '', lastWrong: null, step: 'project'},
     showBindMsg: (...args) => messages.push(args), portalMockMode: () => '',
     CustomerFinanceUi: {runBtnAsync(button, fn) {pending = fn();}},
     AccountingApi: {
@@ -35,7 +44,7 @@ async function submit(response) {
     },
     fillProjects() {}, humanBindFail: () => '連線失敗'
   });
-  vm.runInContext(handler, context);
+  vm.runInContext(helpers + '\n' + handler, context);
   element('btnBindSubmit').onclick();
   await pending;
   return {element, messages};
@@ -55,9 +64,10 @@ test('success flag without a verified menu never opens the completion card', asy
 });
 
 test('verified six opens completion card, partial binding shows retry message', async () => {
-  const complete = await submit({success: true, rich_menu_sync: {success: true, verified: true, richMenuId: 'member'}});
+  const complete = await submit({success: true, project_no: '123', rich_menu_sync: {success: true, verified: true, richMenuId: 'member'}});
   assert.equal(complete.element('bindDoneCard').classList.contains('hidden'), false);
   assert.match(complete.element('bindDoneText').textContent, /已掛載並確認/);
+  assert.match(complete.element('bindDoneHeading').textContent, /綁定成功/);
   const partial = await submit({success: false, binding_saved: true, message: '選單尚未完成，請重試'});
   assert.equal(partial.element('bindDoneCard').classList.contains('hidden'), true);
   assert.equal(partial.messages.at(-1)[0], '選單尚未完成，請重試');
