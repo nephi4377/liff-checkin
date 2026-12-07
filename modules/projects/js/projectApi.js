@@ -57,6 +57,56 @@ function getClientTrace() {
 }
 
 /**
+ * GB-39：解析主控台員工 LIFF id_token（本頁 LIFF 或向 Hub 父層索取）。
+ * 取不到回空字串；audit 模式不擋寫入。
+ */
+function resolveConsoleLiffIdToken_() {
+    try {
+        if (typeof liff !== 'undefined' && liff.getIDToken) {
+            const t = liff.getIDToken() || '';
+            if (t) return t;
+        }
+    } catch (e) { /* ignore */ }
+    return '';
+}
+
+/** 向父層 Hub 要 token（與 accounting_api／hub_gate_ticket 相同約定） */
+function requestHubLiffToken_(timeoutMs) {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = (tok) => {
+            if (done) return;
+            done = true;
+            try { window.removeEventListener('message', onMsg); } catch (e) { /* ignore */ }
+            resolve(tok || '');
+        };
+        const onMsg = (e) => {
+            if (!e || !e.data || e.data.type !== 'hub_liff_token') return;
+            finish(e.data.token || '');
+        };
+        try {
+            window.addEventListener('message', onMsg);
+            const target = window.parent && window.parent !== window ? window.parent : null;
+            if (!target || typeof target.postMessage !== 'function') {
+                finish('');
+                return;
+            }
+            target.postMessage({ type: 'request_hub_liff_token' }, '*');
+            setTimeout(() => finish(''), timeoutMs || 1200);
+        } catch (e) {
+            finish('');
+        }
+    });
+}
+
+async function ensureConsoleLiffIdToken_() {
+    let tok = resolveConsoleLiffIdToken_();
+    if (tok) return tok;
+    tok = await requestHubLiffToken_(1200);
+    return tok || '';
+}
+
+/**
  * 統一的 API 請求函式，作為所有後端請求的唯一入口。
  * @param {object} options - 請求選項
  * @param {string} options.action - 後端要執行的動作 (對應後端的 'page' 或 'action' 參數)。
@@ -76,6 +126,12 @@ export async function request({ action, payload = {} }) {
 
     try {
         let result;
+
+        // GB-39：寫入／Hub 閘道相關 POST 附 liff_id_token（取不到仍送出，後端 audit 只記 log）
+        if (WRITE_ACTIONS.has(action) && !payload.liff_id_token) {
+            const tok = await ensureConsoleLiffIdToken_();
+            if (tok) payload.liff_id_token = tok;
+        }
 
         if (READ_ACTIONS.has(action)) {
             // --- 處理讀取型請求 (GET) ---
@@ -211,6 +267,9 @@ async function _uploadChunks(jobId, largeDataArray) {
             totalChunks,
             chunkData
         };
+        // GB-39 audit：chunk 也盡量帶 token（取不到不擋）
+        const tok = resolveConsoleLiffIdToken_();
+        if (tok) chunkPayload.liff_id_token = tok;
         postToGas(chunkPayload); // 發後不理，不關心單一 chunk 的回傳
     }
 }

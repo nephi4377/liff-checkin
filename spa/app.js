@@ -862,6 +862,9 @@ const App = {
                     url.searchParams.append('page', 'get_hub_projects_data');
                     url.searchParams.append('userId', userProfile.value.userId);
                     url.searchParams.append('userProfile', JSON.stringify(user));
+                    // GB-39：主控台 LIFF audit 需要可觀測 token（缺也不擋）
+                    const hubTok = refreshHubIdToken() || '';
+                    if (hubTok) url.searchParams.append('liff_id_token', hubTok);
                     const response = await fetch(url); // 移除手動設定的 header
                     const text = await response.text();
                     const trimmed = (text || '').trim();
