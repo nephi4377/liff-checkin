@@ -17,7 +17,8 @@ assert.match(html, /refreshPortalAfterBind_/);
 assert.match(html, /binding_saved === true/);
 assert.match(html, /先亮成功卡，再背景刷新/);
 assert.match(uiSrc, /setBusyRestoreText/);
-assert.match(uiSrc, /連線逾時，請再試一次/);
+assert.match(html, /連線逾時，請再試一次/);
+assert.match(html, /resetQuizBindUi_\(\);\s*\n\s*if \(pnoKeep/);
 
 const helperStart = html.indexOf('function showQuizFailActions_');
 const helperEnd = html.indexOf("var bindUiMode = 'choose'");
@@ -92,7 +93,18 @@ async function runSimpleSubmit(opts) {
       element('btnQuizRetry').classList.toggle('hidden', !!assistOnly);
       element('btnBindSubmit').classList.add('hidden');
     },
-    resetQuizBindUi_() {},
+    resetQuizBindUi_() {
+      quizBindState.challengeId = '';
+      quizBindState.questions = [];
+      quizBindState.projectNo = '';
+      quizBindState.lastWrong = null;
+      quizBindState.step = 'project';
+      element('bindQuizStepProject').classList.remove('hidden');
+      element('bindQuizStepQuestions').classList.add('hidden');
+      element('bindQuizFailActions').classList.add('hidden');
+      element('btnBindSubmit').classList.remove('hidden');
+      element('btnBindSubmit').textContent = '開始核對';
+    },
     fillProjects() {},
     humanBindFail(err) {
       const msg = (err && err.message) || String(err || '');
@@ -194,17 +206,21 @@ test('GB-33-FIX1 逾時：明確提示且不開成功卡', async () => {
   assert.match(f.messages.at(-1)[0], /逾時/);
 });
 
-test('GB-33-FIX1 選單未確認但已寫入：不當答錯', async () => {
+test('GB-33-FIX1 選單未確認但已寫入：不當答錯，並回到案號可重開', async () => {
   const f = await runSimpleSubmit({
     submitRes: {
       success: false,
       binding_saved: true,
+      project_no: '800',
       message: '案場資料已記錄，但 LINE 選單尚未確認完成。請重試，不會重複綁定。'
     }
   });
   assert.equal(f.element('bindDoneCard').classList.contains('hidden'), true);
   assert.equal(f.element('bindQuizFailActions').classList.contains('hidden'), true);
-  assert.match(f.messages.at(-1)[0], /選單尚未確認|案場已記錄/);
+  assert.equal(f.quizBindState.step, 'project');
+  assert.equal(f.element('bindSimpleProjectNo').value, '800');
+  assert.equal(f.element('btnBindSubmit').classList.contains('hidden'), false);
+  assert.match(f.messages.at(-1)[0], /選單尚未確認|案場已記錄|案場資料已記錄/);
 });
 
 test('GB-33-FIX1 出題步驟會把按鈕改成送出答案', async () => {

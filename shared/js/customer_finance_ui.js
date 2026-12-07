@@ -70,9 +70,6 @@ var CustomerFinanceUi = (function () {
     if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(failMsg)) {
       return fallbackText;
     }
-    if (/abort|逾時|timeout/i.test(failMsg)) {
-      return '連線逾時，請再試一次。若已答對，可關掉本頁重開綁定頁確認是否已綁上。';
-    }
     return failMsg;
   }
 

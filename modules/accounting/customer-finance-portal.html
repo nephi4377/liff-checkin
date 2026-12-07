@@ -294,10 +294,16 @@
     }
     function humanBindFail(errOrMsg) {
       var fallback = '綁定暫時送不出去，請再試一次。這不代表沒綁成功，只是這次沒送到。';
+      var raw = '';
+      if (typeof errOrMsg === 'string') raw = errOrMsg;
+      else if (errOrMsg && errOrMsg.message) raw = String(errOrMsg.message);
+      if (/abort|逾時|timeout/i.test(raw)) {
+        return '連線逾時，請再試一次。若已答對，可關掉本頁重開綁定頁確認是否已綁上。';
+      }
       if (typeof CustomerFinanceUi !== 'undefined' && CustomerFinanceUi.humanCustomerFail) {
         return CustomerFinanceUi.humanCustomerFail(errOrMsg, fallback);
       }
-      return fallback;
+      return raw || fallback;
     }
     function humanMatBootFail(errOrMsg) {
       var fallback = '選材暫時打不開，請再試一次。這不代表沒有選材資料。';
@@ -1051,9 +1057,13 @@
               showBindSuccessCard_(res, { projectNo: quizBindState.projectNo });
               return;
             }
-            // 案場已寫入但選單未確認：不是答錯，勿進問答失敗態
+            // 案場已寫入但選單未確認：不是答錯；題目已作廢，需回到案號重開一輪
             if (res && (res.binding_saved === true || res.already_bound === true)) {
-              showBindMsg((res && res.message) || '案場已記錄，但選單尚未確認完成，請稍後再試（不會重複綁定）', 'err');
+              var pnoKeep = String((res && res.project_no) || quizBindState.projectNo || '').trim();
+              showBindMsg((res && res.message) ||
+                '案場已記錄，但選單尚未確認完成。請再按一次開始核對（不會重複綁定）。', 'err');
+              resetQuizBindUi_();
+              if (pnoKeep && $('bindSimpleProjectNo')) $('bindSimpleProjectNo').value = pnoKeep;
               return;
             }
             if (res && (res.locked === true || res.assist_only === true)) {
