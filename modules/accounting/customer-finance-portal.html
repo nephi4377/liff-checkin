@@ -13,7 +13,7 @@
   <script src="../../shared/js/accounting_api.js?v=20261206-gb33-quiz"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
-  <script src="../../shared/js/customer_finance_ui.js?v=3"></script>
+  <script src="../../shared/js/customer_finance_ui.js?v=20261207-gb33-fix1"></script>
   <!-- 客戶專用 LIFF（與員工會計 policy.liffId 分開）。LINE Developers Endpoint URL：
        https://info.tanxin.space/modules/accounting/customer-finance-portal.html
        GB-33 正式綁定入口：?bind=1／未綁自動開 → 問答自助（案號＋兩題）。
@@ -428,6 +428,45 @@
       if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.remove('hidden');
       if ($('btnQuizRetry')) $('btnQuizRetry').classList.toggle('hidden', !!assistOnly);
       if ($('btnBindSubmit')) $('btnBindSubmit').classList.add('hidden');
+    }
+    function isVerifiedMenuSync_(res) {
+      return !!(res && res.rich_menu_sync && res.rich_menu_sync.success === true &&
+        res.rich_menu_sync.verified === true && res.rich_menu_sync.richMenuId);
+    }
+    function refreshPortalAfterBind_(preferredProjectNo) {
+      return Promise.resolve()
+        .then(function () {
+          return AccountingApi.cfPortalAuth(session);
+        })
+        .then(function (portal) {
+          if (!(portal && portal.success)) return;
+          session.portal = portal;
+          fillProjects(portal.projects || []);
+          if (preferredProjectNo) $('projectSelect').value = preferredProjectNo;
+          if ($('btnBindEnter')) {
+            var hasNow = (session.portal && session.portal.projects && session.portal.projects.length);
+            $('btnBindEnter').classList.toggle('hidden', !hasNow);
+          }
+        })
+        .catch(function () { /* 綁定已成功；刷新案號失敗仍保留完成卡 */ });
+    }
+    function showBindSuccessCard_(res, opts) {
+      opts = opts || {};
+      var pno = String((res && res.project_no) || opts.projectNo || quizBindState.projectNo || '').trim();
+      $('bindFormCard').classList.add('hidden');
+      $('bindDoneCard').classList.remove('hidden');
+      $('bindDoneHeading').textContent = '綁定成功';
+      var lead = (res && res.already_bound)
+        ? ('這一戶本來就已綁定' + (pno ? ('（案件 ' + pno + '）') : '') + '。')
+        : ('綁定成功' + (pno ? ('，案件 ' + pno) : '') + '。');
+      $('bindDoneText').textContent = lead +
+        '會員選單已掛載並確認。請關掉本頁回到聊天室，查看收款確認、我的案場等功能。';
+      if ($('btnBindEnter')) {
+        var hasNow = (session.portal && session.portal.projects && session.portal.projects.length);
+        $('btnBindEnter').classList.toggle('hidden', !hasNow);
+      }
+      // 先亮成功卡，再背景刷新案件列表（避免卡在「處理中」）
+      refreshPortalAfterBind_(pno);
     }
     /** choose｜simple｜assist｜legacy — 選擇頁或表單模式 */
     var bindUiMode = 'choose';
@@ -990,6 +1029,9 @@
               if ($('bindQuizFailActions')) $('bindQuizFailActions').classList.add('hidden');
               $('bindQuizHint').textContent = '請依案場資料回答（共 ' + start.questions.length + ' 題）。';
               renderQuizQuestions_(start.questions);
+              if (CustomerFinanceUi.setBusyRestoreText) {
+                CustomerFinanceUi.setBusyRestoreText($('btnBindSubmit'), '送出答案');
+              }
               $('btnBindSubmit').textContent = '送出答案';
               showBindMsg('', '');
               return;
@@ -1004,26 +1046,20 @@
               challenge_id: quizBindState.challengeId,
               answers: answers
             });
-            if (res && res.success === true && res.rich_menu_sync &&
-                res.rich_menu_sync.success === true && res.rich_menu_sync.verified === true &&
-                res.rich_menu_sync.richMenuId) {
-              try {
-                var portalQ = await AccountingApi.cfPortalAuth(session);
-                if (portalQ && portalQ.success) {
-                  session.portal = portalQ;
-                  fillProjects(portalQ.projects || []);
-                  if (res.project_no) $('projectSelect').value = res.project_no;
-                }
-              } catch (eAuthQ) {}
-              $('bindFormCard').classList.add('hidden');
-              $('bindDoneCard').classList.remove('hidden');
-              $('bindDoneHeading').textContent = '綁定完成';
-              $('bindDoneText').textContent = (res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。') +
-                '會員選單已掛載並確認。請關掉本頁回到聊天室，查看收款確認、我的案場等功能。';
-              if ($('btnBindEnter')) {
-                var hasNowQ = (session.portal && session.portal.projects && session.portal.projects.length);
-                $('btnBindEnter').classList.toggle('hidden', !hasNowQ);
-              }
+            if (res && res.success === true && isVerifiedMenuSync_(res)) {
+              showBindMsg('', '');
+              showBindSuccessCard_(res, { projectNo: quizBindState.projectNo });
+              return;
+            }
+            // 案場已寫入但選單未確認：不是答錯，勿進問答失敗態
+            if (res && (res.binding_saved === true || res.already_bound === true)) {
+              showBindMsg((res && res.message) || '案場已記錄，但選單尚未確認完成，請稍後再試（不會重複綁定）', 'err');
+              return;
+            }
+            if (res && (res.locked === true || res.assist_only === true)) {
+              quizBindState.step = 'fail';
+              showBindMsg((res && res.message) || '請改走設計師協助', 'err');
+              showQuizFailActions_(true);
               return;
             }
             quizBindState.lastWrong = (res && res.wrong_answers) || answers;
@@ -1058,30 +1094,12 @@
               phone_last4: last4
             });
           }
-          if (!res || res.success !== true || !res.rich_menu_sync || res.rich_menu_sync.success !== true || res.rich_menu_sync.verified !== true || !res.rich_menu_sync.richMenuId) {
-            showBindMsg((res && res.message) || '選單尚未確認完成，請稍後再試', 'err');
+          if (res && res.success === true && isVerifiedMenuSync_(res)) {
+            showBindMsg('', '');
+            showBindSuccessCard_(res, { projectNo: projectNo });
             return;
           }
-          try {
-            var portal = await AccountingApi.cfPortalAuth(session);
-            if (portal && portal.success) {
-              session.portal = portal;
-              fillProjects(portal.projects || []);
-              if (res.project_no) $('projectSelect').value = res.project_no;
-            }
-          } catch (eAuth) {
-            /* 綁定已成功；刷新案號失敗仍顯示完成卡 */
-          }
-          $('bindFormCard').classList.add('hidden');
-          $('bindDoneCard').classList.remove('hidden');
-          $('bindDoneHeading').textContent = '綁定完成';
-          var extra = res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。';
-          $('bindDoneText').textContent = extra +
-            '會員選單已掛載並確認。請關掉本頁回到聊天室，查看收款確認、我的案場等功能。';
-          if ($('btnBindEnter')) {
-            var hasNow = (session.portal && session.portal.projects && session.portal.projects.length);
-            $('btnBindEnter').classList.toggle('hidden', !hasNow);
-          }
+          showBindMsg((res && res.message) || '選單尚未確認完成，請稍後再試', 'err');
         } catch (eBind) {
           showBindMsg(humanBindFail(eBind), 'err');
         }

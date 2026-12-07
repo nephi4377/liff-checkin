@@ -205,16 +205,27 @@
                 res.rich_menu_sync.richMenuId) {
               hide('quizCard');
               show('doneCard');
-              $('doneHeading').textContent = '綁定完成';
-              $('doneText').textContent = (res.already_bound ? '這一戶本來就已綁定。' : '這一戶已經連上您的 LINE。') +
+              var pnoDone = String(res.project_no || projectNo || '').trim();
+              $('doneHeading').textContent = '綁定成功';
+              $('doneText').textContent = (res.already_bound
+                ? ('這一戶本來就已綁定' + (pnoDone ? ('（案件 ' + pnoDone + '）') : '') + '。')
+                : ('綁定成功' + (pnoDone ? ('，案件 ' + pnoDone) : '') + '。')) +
                 '會員選單已掛載並確認。請關掉本頁回到聊天室。';
+              return;
+            }
+            if (res && (res.binding_saved === true || res.already_bound === true)) {
+              showMsg($('msgQuiz'), (res && res.message) || '案場已記錄，但選單尚未確認完成，請稍後再試', 'err');
               return;
             }
             lastWrong = (res && res.wrong_answers) || answers;
             showMsg($('msgQuiz'), (res && res.message) || '尚未完成，請稍後再試', 'err');
             showFailActions(res || { assist_only: false });
           } catch (e) {
-            showMsg($('msgQuiz'), (e && e.message) || '這次沒送到，請再按一次', 'err');
+            var fail = (e && e.message) || '這次沒送到，請再按一次';
+            if (/abort|逾時|timeout/i.test(fail)) {
+              fail = '連線逾時，請再試一次。若已答對，可關掉重開綁定頁確認是否已綁上。';
+            }
+            showMsg($('msgQuiz'), fail, 'err');
           }
         }, { busyLabel: '核對中…', lockRoot: $('quizCard') });
       };

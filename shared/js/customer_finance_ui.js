@@ -40,6 +40,17 @@ var CustomerFinanceUi = (function () {
     }
   }
 
+  /** 處理中途改「結束後要還原的按鈕文字」（例：出題成功後改成「送出答案」） */
+  function setBusyRestoreText(btn, text) {
+    if (!btn) return;
+    var prev = busyMap.get(btn);
+    if (prev) {
+      prev.text = String(text || prev.text || '');
+      return;
+    }
+    btn.textContent = String(text || btn.textContent || '');
+  }
+
   function deferAfterPaint(fn) {
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(function () {
@@ -58,6 +69,9 @@ var CustomerFinanceUi = (function () {
     failMsg = failMsg || fallbackText;
     if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(failMsg)) {
       return fallbackText;
+    }
+    if (/abort|逾時|timeout/i.test(failMsg)) {
+      return '連線逾時，請再試一次。若已答對，可關掉本頁重開綁定頁確認是否已綁上。';
     }
     return failMsg;
   }
@@ -85,6 +99,7 @@ var CustomerFinanceUi = (function () {
   return {
     runBtnAsync: runBtnAsync,
     applyBtnBusy: applyBtnBusy,
+    setBusyRestoreText: setBusyRestoreText,
     humanCustomerFail: humanCustomerFail
   };
 })();
