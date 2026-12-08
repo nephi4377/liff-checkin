@@ -63,10 +63,16 @@
     });
   }
 
-  function renderSuggestions(list) {
+  function renderSuggestions(list, opts) {
+    opts = opts || {};
     lastSuggestions = list || [];
     var box = $('aiSuggestBox');
     if (!box) return;
+    if (opts.raw_text && !lastSuggestions.length) {
+      box.innerHTML = '<p class="hint">模型輸出格式無法解析，僅顯示原文（不會寫入草稿）：</p>' +
+        '<pre class="ai-raw">' + escapeHtml(opts.raw_text) + '</pre>';
+      return;
+    }
     if (!lastSuggestions.length) {
       box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
       return;
@@ -82,6 +88,26 @@
         (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
         '</span></label>';
     }).join('');
+  }
+
+  function applyJobResult(res, fallbackMsg) {
+    if (!res) return;
+    var parseOk = res.parse_ok !== false && !(res.job && res.job.parse_ok === false);
+    var suggestions = res.suggestions || [];
+    if (!parseOk || (!suggestions.length && res.raw_text)) {
+      lastSuggestions = [];
+      renderSuggestions([], { raw_text: res.raw_text || '' });
+      setAiStatus('輸出格式無法解析，已顯示原文（未寫入）', 'err');
+      return;
+    }
+    renderSuggestions(suggestions);
+    setAiStatus(
+      fallbackMsg ||
+      ((res.job && res.job.fallback_used) || res.fallback_used
+        ? '已用備援完成。請勾選後確認寫入草稿。'
+        : '建議已就緒。請勾選後確認寫入草稿。'),
+      'ok'
+    );
   }
 
   function selectedItems() {
@@ -148,12 +174,7 @@
         if (st === 'done') {
           stopPoll();
           if (!isCurrentJob(jobId)) return;
-          renderSuggestions(res.suggestions || []);
-          setAiStatus(
-            (res.job.fallback_used ? '已用 Gemini 備援完成。' : '建議已就緒。') +
-            '請勾選後確認寫入草稿。',
-            'ok'
-          );
+          applyJobResult(res);
         } else if (st === 'failed') {
           stopPoll();
           if (!isCurrentJob(jobId)) return;
@@ -231,14 +252,11 @@
           if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
           if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
           currentJobId = res.job_id || '';
-          if (res.status === 'done' && res.suggestions) {
+          if (res.status === 'done' && (res.suggestions || res.raw_text)) {
             stopPoll();
-            renderSuggestions(res.suggestions);
-            setAiStatus(
-              (res.fallback_used ? '中繼離線，已用 Gemini 備援。' : '建議已就緒。') +
-              '請勾選後確認寫入草稿。',
-              'ok'
-            );
+            applyJobResult(res, res.fallback_used
+              ? '中繼離線，已用備援。請勾選後確認寫入草稿。'
+              : '');
           } else {
             setAiStatus(res.message || '已送出，等候中繼…');
             if (currentJobId) pollJob(api, session, projectNo, currentJobId);

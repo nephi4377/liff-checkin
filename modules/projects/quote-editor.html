@@ -56,6 +56,7 @@
     .ai-thumb button { width: 100%; margin-top: 0.2rem; font-size: 0.72rem; padding: 0.2rem; }
     .ai-suggest-row { display: flex; gap: 0.45rem; align-items: flex-start; padding: 0.45rem 0; border-bottom: 1px solid var(--line); font-size: 0.86rem; }
     .ai-suggest-main { flex: 1; }
+    .ai-raw { white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; background: #f7f7f5; border: 1px solid var(--line); padding: 0.55rem 0.65rem; margin: 0.35rem 0 0; max-height: 14rem; overflow: auto; }
     #aiPrompt { width: 100%; min-height: 4.5rem; }
     #aiEngine:disabled, #aiEngine option:disabled { color: #999; }
     .card {
@@ -230,6 +231,7 @@
           <select id="aiEngine">
             <option value="gemini">Gemini</option>
             <option value="chatgpt">ChatGPT</option>
+            <option value="local">TX34 本地 AI</option>
             <option value="grok" disabled>小五郎（尚未開放）</option>
           </select>
         </div>
