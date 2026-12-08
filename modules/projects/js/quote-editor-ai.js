@@ -90,10 +90,17 @@
     }).join('');
   }
 
+  function pickSuggestions(res) {
+    if (!res) return [];
+    if (res.suggestions && res.suggestions.length) return res.suggestions;
+    if (res.result && res.result.suggestions) return res.result.suggestions;
+    return [];
+  }
+
   function applyJobResult(res, fallbackMsg) {
     if (!res) return;
     var parseOk = res.parse_ok !== false && !(res.job && res.job.parse_ok === false);
-    var suggestions = res.suggestions || [];
+    var suggestions = pickSuggestions(res);
     if (!parseOk || (!suggestions.length && res.raw_text)) {
       lastSuggestions = [];
       renderSuggestions([], { raw_text: res.raw_text || '' });
@@ -159,7 +166,7 @@
         return;
       }
       try {
-        var res = await api.quoteAiStatus(session, {
+        var res = await (api.aiGatewayStatus || api.quoteAiStatus).call(api, session, {
           project_no: projectNo,
           job_id: jobId,
           try_fallback: true
@@ -170,7 +177,7 @@
           setAiStatus((res && res.message) || '查詢失敗', 'err');
           return;
         }
-        var st = res.job && res.job.status;
+        var st = res.status || (res.job && res.job.status);
         if (st === 'done') {
           stopPoll();
           if (!isCurrentJob(jobId)) return;
@@ -178,7 +185,7 @@
         } else if (st === 'failed') {
           stopPoll();
           if (!isCurrentJob(jobId)) return;
-          setAiStatus((res.job && res.job.error_message) || '處理失敗', 'err');
+          setAiStatus((res.error || (res.job && res.job.error_message)) || '處理失敗', 'err');
         } else if (st === 'offline_waiting') {
           setAiStatus('中繼站離線，已排隊等候…', 'err');
         } else {
@@ -199,7 +206,7 @@
     var getDraftRevision = ctx.getDraftRevision || function () { return 1; };
     var onImported = ctx.onImported || function () {};
     var api = root.AccountingApi;
-    if (!api || !api.quoteAiSubmit) return;
+    if (!api || !(api.aiGatewaySubmit || api.quoteAiSubmit)) return;
 
     var fileInput = $('aiFiles');
     if (fileInput) {
@@ -240,7 +247,10 @@
         currentJobId = '';
         setAiStatus('送出中…');
         try {
-          var res = await api.quoteAiSubmit(session, {
+          var submitFn = api.aiGatewaySubmit || api.quoteAiSubmit;
+          var res = await submitFn.call(api, session, {
+            task_action: 'quote.suggest',
+            provider: engine,
             project_no: projectNo,
             engine: engine,
             prompt: prompt,
@@ -252,7 +262,7 @@
           if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
           if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
           currentJobId = res.job_id || '';
-          if (res.status === 'done' && (res.suggestions || res.raw_text)) {
+          if (res.status === 'done' && (pickSuggestions(res).length || res.raw_text)) {
             stopPoll();
             applyJobResult(res, res.fallback_used
               ? '中繼離線，已用備援。請勾選後確認寫入草稿。'
@@ -317,7 +327,8 @@
     }
 
     // 初次探心跳
-    api.quoteAiStatus(getSession(), { project_no: getProjectNo() }).then(function (res) {
+    var statusFn = api.aiGatewayStatus || api.quoteAiStatus;
+    statusFn.call(api, getSession(), { project_no: getProjectNo() }).then(function (res) {
       if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
     }).catch(function () {
       setRelayBadge(false);

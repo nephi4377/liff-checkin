@@ -2312,29 +2312,42 @@ var AccountingApi = (function () {
       }
       return postMaterial(body);
     },
-    /** GB-35 報價 AI：送出圖文建議任務 */
-    quoteAiSubmit: function (sessionOrToken, payload) {
+    /** GB-35 AI Gateway：送出（報價第一條線 quote.suggest） */
+    aiGatewaySubmit: function (sessionOrToken, payload) {
       payload = payload || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'quote_ai_submit',
-        project_no: payload.project_no,
-        engine: payload.engine,
-        prompt: payload.prompt,
-        images: payload.images || [],
-        draft_revision: payload.draft_revision,
-        zone_hint: payload.zone_hint || '',
+        action: 'ai_gateway_submit',
+        task_action: payload.task_action || 'quote.suggest',
+        provider: payload.provider || payload.engine || 'auto',
+        payload: payload.payload || {
+          project_no: payload.project_no,
+          prompt: payload.prompt,
+          images: payload.images || [],
+          draft_revision: payload.draft_revision,
+          zone_hint: payload.zone_hint || ''
+        },
+        callback_url: payload.callback_url || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
-    quoteAiStatus: function (sessionOrToken, payload) {
+    aiGatewayStatus: function (sessionOrToken, payload) {
       payload = payload || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'quote_ai_status',
-        project_no: payload.project_no,
+        action: 'ai_gateway_status',
         job_id: payload.job_id || '',
         try_fallback: payload.try_fallback ? '1' : '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
+    },
+    /** 相容舊名 → Gateway */
+    quoteAiSubmit: function (sessionOrToken, payload) {
+      return this.aiGatewaySubmit(sessionOrToken, Object.assign({}, payload, {
+        task_action: 'quote.suggest',
+        provider: (payload && (payload.provider || payload.engine)) || 'auto'
+      }));
+    },
+    quoteAiStatus: function (sessionOrToken, payload) {
+      return this.aiGatewayStatus(sessionOrToken, payload);
     },
     quoteAiImport: function (sessionOrToken, payload) {
       payload = payload || {};
