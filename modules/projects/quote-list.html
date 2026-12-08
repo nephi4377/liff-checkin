@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>線上報價單｜選案件</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="/shared/js/operator_context.js?v=3"></script>
+  <script src="/shared/js/hub_ref_cache.js?v=2"></script>
+  <script src="/shared/js/accounting_context.js?v=1"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-list-gb40-1"></script>
+  <script src="/modules/projects/js/hub-project-picker.js?v=gb40-1"></script>
+  <style>
+    :root {
+      --ink: #1c2430;
+      --muted: #5b6675;
+      --line: #d7dde6;
+      --bg: #eef2f6;
+      --card: #ffffff;
+      --accent: #2f6f7e;
+      --ok: #2f6b46;
+      --warn: #8a6d1d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans TC", "PingFang TC", "Hiragino Sans GB", "WenQuanYi Micro Hei", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse 110% 70% at 100% -10%, rgba(47, 111, 126, 0.12), transparent 55%),
+        linear-gradient(165deg, #eef2f6 0%, #e7edf3 55%, #e2e9f0 100%);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    h1 { font-size: 1.3rem; margin: 0 0 0.25rem; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      padding: 0.85rem 1rem;
+      margin: 0 0 0.75rem;
+    }
+    .search {
+      width: 100%;
+      font: inherit;
+      padding: 0.55rem 0.7rem;
+      border: 1px solid var(--line);
+      border-radius: 0.5rem;
+      margin: 0 0 0.85rem;
+    }
+    .row {
+      display: flex;
+      gap: 0.75rem;
+      align-items: flex-start;
+      justify-content: space-between;
+      width: 100%;
+      text-align: left;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 0.65rem;
+      padding: 0.75rem 0.85rem;
+      margin: 0 0 0.55rem;
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+    }
+    .row:hover { border-color: var(--accent); background: #f5fafb; }
+    .row .no { font-weight: 700; font-size: 1rem; }
+    .row .name { color: var(--muted); font-size: 0.9rem; margin-top: 0.15rem; }
+    .row .meta { text-align: right; flex-shrink: 0; }
+    .badge {
+      display: inline-block;
+      font-size: 0.78rem;
+      padding: 0.2rem 0.45rem;
+      border-radius: 999px;
+      background: #e8eef1;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .badge.sent, .badge.confirmed { background: #e5f3ea; color: var(--ok); }
+    .badge.pending_approval { background: #f7f0d8; color: var(--warn); }
+    .badge.empty { background: #eef1f4; color: var(--muted); }
+    .updated { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
+    .status { min-height: 1.3rem; font-size: 0.9rem; color: var(--muted); margin: 0 0 0.75rem; }
+    .status.err { color: #a33b32; }
+    .back {
+      display: inline-block;
+      margin: 0 0 0.85rem;
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    .empty { color: var(--muted); font-size: 0.92rem; padding: 0.75rem 0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="#/dashboard" id="backHub">← 回主控台</a>
+    <h1 id="pageTitle">線上報價單</h1>
+    <p class="sub" id="pageSub">選擇案件後進入編輯。清單來自主控台已載入的案件。</p>
+    <p class="status" id="statusLine">載入中…</p>
+    <input class="search" id="searchBox" type="search" placeholder="搜尋案號或案名" autocomplete="off" />
+    <div id="listHost"></div>
+  </div>
+  <script>
+(function () {
+  var Picker = window.HubProjectPicker;
+  var purpose = 'quote';
+  try {
+    var q = new URLSearchParams(window.location.search || '');
+    purpose = String(q.get('purpose') || 'quote').trim().toLowerCase() || 'quote';
+  } catch (e) {}
+
+  var elStatus = document.getElementById('statusLine');
+  var elHost = document.getElementById('listHost');
+  var elSearch = document.getElementById('searchBox');
+  var elTitle = document.getElementById('pageTitle');
+  var elSub = document.getElementById('pageSub');
+  var elBack = document.getElementById('backHub');
+
+  var allRows = [];
+  var showStatusCol = purpose !== 'esign';
+
+  if (purpose === 'esign') {
+    elTitle.textContent = '線上合約｜選案件';
+    elSub.textContent = '選擇案件後開啟簽約單。清單來自主控台已載入的案件。';
+  }
+
+  elBack.addEventListener('click', function (ev) {
+    ev.preventDefault();
+    navigateParent('#/dashboard');
+  });
+
+  function setStatus(msg, isErr) {
+    elStatus.textContent = msg || '';
+    elStatus.className = 'status' + (isErr ? ' err' : '');
+  }
+
+  function navigateParent(hash) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.location.hash = hash;
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    window.location.hash = hash;
+  }
+
+  function readHubProjects() {
+    if (typeof AccountingContext !== 'undefined' && AccountingContext.load) {
+      var packed = AccountingContext.load();
+      if (packed && packed.projects && packed.projects.length) {
+        return packed.projects.map(function (p) {
+          return { id: p.id, name: p.name || p.siteName || '' };
+        });
+      }
+    }
+    if (typeof HubRefCache !== 'undefined') {
+      var via = HubRefCache.read('projects');
+      if (via && via.length) return via;
+    }
+    try {
+      if (window.parent && window.parent.spaAllProjects) {
+        return window.parent.spaAllProjects;
+      }
+    } catch (e2) { /* ignore */ }
+    return [];
+  }
+
+  function badgeClass(status) {
+    var st = String(status || '').trim();
+    if (!st) return 'empty';
+    if (st === 'sent' || st === 'confirmed' || st === 'pending_approval' || st === 'draft') return st;
+    return '';
+  }
+
+  function render(list) {
+    elHost.innerHTML = '';
+    if (!list.length) {
+      elHost.innerHTML = '<p class="empty">沒有符合的案件。可回主控台確認案件清單是否已載入。</p>';
+      return;
+    }
+    list.forEach(function (row) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'row';
+      btn.setAttribute('data-project-no', row.project_no);
+      var left = document.createElement('div');
+      left.innerHTML =
+        '<div class="no">#' + escapeHtml(row.project_no) + '</div>' +
+        '<div class="name">' + escapeHtml(row.name || '（未填案名）') + '</div>';
+      var right = document.createElement('div');
+      right.className = 'meta';
+      if (showStatusCol) {
+        right.innerHTML =
+          '<span class="badge ' + badgeClass(row.status) + '">' +
+          escapeHtml(row.status_label || '尚未建立') +
+          '</span>' +
+          (row.updated_at
+            ? '<div class="updated">' + escapeHtml(String(row.updated_at).slice(0, 16).replace('T', ' ')) + '</div>'
+            : '');
+      } else {
+        right.innerHTML = '<span class="badge">開啟</span>';
+      }
+      btn.appendChild(left);
+      btn.appendChild(right);
+      btn.addEventListener('click', function () {
+        var hash = purpose === 'esign'
+          ? Picker.esignHashForProject(row.project_no)
+          : Picker.editorHashForProject(row.project_no);
+        navigateParent(hash);
+      });
+      elHost.appendChild(btn);
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function applySearch() {
+    render(Picker.filterProjects(allRows, elSearch.value));
+  }
+
+  elSearch.addEventListener('input', applySearch);
+
+  async function boot() {
+    if (!Picker) {
+      setStatus('選案元件載入失敗', true);
+      return;
+    }
+    var hubProjects = readHubProjects();
+    if (!hubProjects.length) {
+      setStatus('主控台尚未載入案件清單，請先回主控台再進來。', true);
+      allRows = [];
+      render([]);
+      return;
+    }
+
+    var statusRows = [];
+    if (showStatusCol && window.AccountingApi && AccountingApi.initSession) {
+      try {
+        var session = await AccountingApi.initSession({ minPermission: 2 });
+        var res = await AccountingApi.quoteEditorListProjects(session);
+        if (res && res.success && Array.isArray(res.projects)) {
+          statusRows = res.projects;
+        } else if (res && res.success === false) {
+          setStatus(res.message || '報價狀態讀取失敗（仍可選案件）', true);
+        }
+      } catch (err) {
+        setStatus((err && err.message) || '報價狀態讀取失敗（仍可選案件）', true);
+      }
+    }
+
+    allRows = Picker.mergeProjectsWithQuoteStatus(hubProjects, statusRows);
+    if (!elStatus.className.includes('err')) {
+      setStatus(
+        showStatusCol
+          ? ('共 ' + allRows.length + ' 案（狀態為最新一版；尚未建立表示還沒有報價草稿）')
+          : ('共 ' + allRows.length + ' 案，點一下開啟簽約單')
+      );
+    }
+    applySearch();
+  }
+
+  boot();
+})();
+  </script>
+</body>
+</html>

@@ -20,6 +20,9 @@ const localJs = readFileSync(join(root, 'modules/projects/js/quote-editor-local.
 const accountingApi = readFileSync(join(root, 'shared/js/accounting_api.js'), 'utf8');
 const QuoteEditorLocal = require(join(root, 'modules/projects/js/quote-editor-local.js'));
 const QuoteEditorEntry = require(join(root, 'modules/projects/js/quote-editor-entry.js'));
+const HubProjectPicker = require(join(root, 'modules/projects/js/hub-project-picker.js'));
+const dashJs = readFileSync(join(root, 'spa/Dashboard.js'), 'utf8');
+const appJs = readFileSync(join(root, 'spa/app.js'), 'utf8');
 
 function resolveBackendQuoteJs() {
   const candidates = [
@@ -437,4 +440,90 @@ test('line app or hub frame still reaches shared login without a stored operator
   const hubSession = await hub.AccountingApi.initSession({});
   assert.equal(hubCalls, 1);
   assert.equal(hubSession.fromHub, true);
+});
+
+test('Hub quote card visible by permission only (no project_no required)', () => {
+  assert.equal(HubProjectPicker.staffCardVisible(2), true);
+  assert.equal(HubProjectPicker.staffCardVisible(5), true);
+  assert.equal(HubProjectPicker.staffCardVisible(1), false);
+  assert.equal(HubProjectPicker.staffCardVisible(0), false);
+  assert.equal(HubProjectPicker.staffCardVisible(null), false);
+  // 有案號／沒案號都不影響「能不能看到按鈕」
+  assert.equal(HubProjectPicker.quoteEntryHash('715').startsWith('#/quote-editor'), true);
+  assert.equal(HubProjectPicker.quoteEntryHash(''), '#/quote-list');
+  assert.equal(HubProjectPicker.quoteEntryHash('  '), '#/quote-list');
+  assert.equal(HubProjectPicker.quoteEntryHash('abc'), '#/quote-list');
+});
+
+test('Hub quote entry with project_no opens editor; without opens quote-list', () => {
+  assert.equal(
+    HubProjectPicker.quoteEntryHash('715'),
+    '#/quote-editor?project_no=715'
+  );
+  assert.equal(HubProjectPicker.quoteEntryHash(''), '#/quote-list');
+  assert.equal(
+    HubProjectPicker.esignEntryHash('715'),
+    '#/esign-contract?project_no=715&tab=esignc'
+  );
+  assert.equal(HubProjectPicker.esignEntryHash(''), '#/quote-list?purpose=esign');
+});
+
+test('Dashboard wires 線上報價單 card for permission ≥2 without requiring project id', () => {
+  assert.match(dashJs, /quoteEditorCardVisible/);
+  assert.match(dashJs, />線上報價單</);
+  assert.match(dashJs, /HubProjectPicker|staffCardVisible|permission.*>=?\s*2|p < 2/);
+  // 可見條件不再要求案號框有數字
+  const visStart = dashJs.indexOf('const quoteEditorCardVisible');
+  assert.ok(visStart > 0);
+  const visBlock = dashJs.slice(visStart, visStart + 280);
+  assert.doesNotMatch(visBlock, /projectIdInput\.value/);
+  assert.match(visBlock, /p < 2|permission.*< 2|staffCardVisible/);
+  assert.match(dashJs, /#\/quote-list/);
+  assert.match(dashJs, /#\/quote-editor\?project_no=/);
+});
+
+test('Dashboard 線上合約 always visible for permission ≥2 and falls back to quote-list', () => {
+  const visStart = dashJs.indexOf('const esignContractCardVisible');
+  assert.ok(visStart > 0);
+  const visBlock = dashJs.slice(visStart, visStart + 280);
+  assert.doesNotMatch(visBlock, /projectIdInput\.value/);
+  assert.match(dashJs, /purpose=esign|#\/quote-list\?purpose=esign/);
+});
+
+test('app.js registers quote-list route', () => {
+  assert.match(appJs, /'#\/quote-list':\s*\{/);
+  assert.match(appJs, /quote-list\.html/);
+});
+
+test('quote-list page merges hub projects with status and supports search', () => {
+  const listHtmlPath = join(root, 'modules/projects/quote-list.html');
+  assert.equal(existsSync(listHtmlPath), true, 'quote-list.html missing');
+  const listHtml = readFileSync(listHtmlPath, 'utf8');
+  assert.match(listHtml, /hub-project-picker\.js/);
+  assert.match(listHtml, /quoteEditorListProjects|quote_editor_list_projects/);
+  assert.match(listHtml, /HubRefCache|AccountingContext|spaAllProjects|get_hub_projects_data/);
+  const merged = HubProjectPicker.mergeProjectsWithQuoteStatus(
+    [{ 案號: '710', 案場名稱: '甲案' }, { id: '715', name: '乙案' }, { 案號: '710', 案場名稱: '重複' }],
+    [
+      { project_no: '710', status: 'sent', status_label: '已核准（客人可見）', updated_at: '2026-12-01', version: 2 },
+    ]
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].project_no, '710');
+  assert.equal(merged[0].status_label, '已核准（客人可見）');
+  assert.equal(merged[1].project_no, '715');
+  assert.equal(merged[1].status_label, '尚未建立');
+  const filtered = HubProjectPicker.filterProjects(merged, '乙');
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].project_no, '715');
+  assert.equal(HubProjectPicker.statusLabel('draft'), '草稿');
+  assert.equal(HubProjectPicker.statusLabel('pending_approval'), '待核准');
+  assert.equal(HubProjectPicker.statusLabel('sent'), '已核准（客人可見）');
+  assert.equal(HubProjectPicker.statusLabel('confirmed'), '客人已確認');
+  assert.equal(HubProjectPicker.statusLabel(''), '尚未建立');
+});
+
+test('accounting_api exposes quoteEditorListProjects', () => {
+  assert.match(accountingApi, /quoteEditorListProjects/);
+  assert.match(accountingApi, /quote_editor_list_projects/);
 });

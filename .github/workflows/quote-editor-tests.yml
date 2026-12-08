@@ -4,8 +4,12 @@ on:
   pull_request:
     paths:
       - 'modules/projects/quote-editor.html'
+      - 'modules/projects/quote-list.html'
       - 'modules/projects/quote-view.html'
       - 'modules/projects/js/quote-editor-*.js'
+      - 'modules/projects/js/hub-project-picker.js'
+      - 'spa/Dashboard.js'
+      - 'spa/app.js'
       - 'modules/accounting/designer-customer-finance.html'
       - 'shared/js/accounting_api.js'
       - 'tools/test-quote-editor.mjs'

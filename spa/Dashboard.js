@@ -37,46 +37,42 @@ export default {
             window.location.hash = `#/project-console?id=${projectId}`;
         };
 
+        /** GB-40：權限≥2 一律顯示；有案號直進編輯，沒案號先選案 */
         const openQuoteEditor = () => {
-            const projectId = projectIdInput.value.trim();
-            if (!projectId || !/^\d+$/.test(projectId)) {
-                alert('請先在上方輸入案號！');
-                return;
-            }
             if (!props.userProfile?.userId) {
                 alert('無法取得您的使用者資訊，請重新載入頁面。');
                 return;
             }
-            window.location.hash = `#/quote-editor?project_no=${encodeURIComponent(projectId)}`;
+            const projectId = projectIdInput.value.trim();
+            if (projectId && /^\d+$/.test(projectId)) {
+                window.location.hash = `#/quote-editor?project_no=${encodeURIComponent(projectId)}`;
+                return;
+            }
+            window.location.hash = '#/quote-list';
         };
 
-        /** Batch 2A：任意數字案號＋權限≥2 即可開報價編輯（後端未設開關＝全案開放） */
         const quoteEditorCardVisible = computed(() => {
             const p = Number(props.currentUser?.permission || 0);
-            if (p < 2) return false;
-            const id = projectIdInput.value.trim();
-            return !!id && /^\d+$/.test(id);
+            return !(p < 2);
         });
 
-        /** 線上合約（簽約單）：Hub 入口；任意數字案號＋權限 ≥2（Batch2B 開放全案） */
+        /** 線上合約：權限≥2 一律顯示；有案號直進，沒案號共用選案頁 */
         const openEsignContract = () => {
-            const projectId = projectIdInput.value.trim();
-            if (!projectId || !/^\d+$/.test(projectId)) {
-                alert('請先在上方輸入案號！');
-                return;
-            }
             if (!props.userProfile?.userId) {
                 alert('無法取得您的使用者資訊，請重新載入頁面。');
                 return;
             }
-            window.location.hash = `#/esign-contract?project_no=${encodeURIComponent(projectId)}&tab=esignc`;
+            const projectId = projectIdInput.value.trim();
+            if (projectId && /^\d+$/.test(projectId)) {
+                window.location.hash = `#/esign-contract?project_no=${encodeURIComponent(projectId)}&tab=esignc`;
+                return;
+            }
+            window.location.hash = '#/quote-list?purpose=esign';
         };
 
         const esignContractCardVisible = computed(() => {
             const p = Number(props.currentUser?.permission || 0);
-            if (p < 2) return false;
-            const id = projectIdInput.value.trim();
-            return !!id && /^\d+$/.test(id);
+            return !(p < 2);
         });
 
         // [v426.0 SPA化] 統一所有內部連結為 hash 路由
@@ -754,13 +750,13 @@ export default {
                             <p class="text-xs text-gray-500 mt-1 leading-snug">上傳 Excel 並自動解析工項分區。</p>
                         </div>
                     </a>
-                    <a v-if="quoteEditorCardVisible" href="#"
+                    <a v-if="quoteEditorCardVisible" href="#" data-testid="hub-quote-list-entry"
                         @click.prevent="openQuoteEditor"
                         class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-emerald-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
                         <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">📋</div>
                         <div class="min-w-0 flex-1">
-                            <h2 class="text-base font-bold text-gray-800 leading-tight">報價編輯</h2>
-                            <p class="text-xs text-gray-500 mt-1 leading-snug">依上方案號編輯線上報價單（Hub 同分頁；全案號開放）。</p>
+                            <h2 class="text-base font-bold text-gray-800 leading-tight">線上報價單</h2>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">有填案號直接編輯；沒填則先選案件與看報價狀態。</p>
                         </div>
                     </a>
                     <a v-if="esignContractCardVisible" href="#" data-testid="hub-esign-contract-entry"
@@ -769,7 +765,7 @@ export default {
                         <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-xl">✍️</div>
                         <div class="min-w-0 flex-1">
                             <h2 class="text-base font-bold text-gray-800 leading-tight">線上合約</h2>
-                            <p class="text-xs text-gray-500 mt-1 leading-snug">依上方案號開簽約單（狀態、付款表、複製連結、重發）；會計分頁仍可用。</p>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">有填案號直接開簽約單；沒填則先選案件（與報價共用選案）。</p>
                         </div>
                     </a>
                 </div>

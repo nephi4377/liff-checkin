@@ -2246,6 +2246,13 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
+    /** Hub 選案：各案最新報價狀態（只讀；不建草稿） */
+    quoteEditorListProjects: function (sessionOrToken) {
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_list_projects',
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
     quoteEditorSend: function (sessionOrToken, projectNo, opts) {
       opts = opts || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
