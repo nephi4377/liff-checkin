@@ -858,11 +858,20 @@ const App = {
             hubProjectsInflight = (async () => {
                 try {
                     const user = currentUser.value || { userId: userProfile.value.userId, userName: userProfile.value.displayName, permission: 1, group: '未分類' };
-                    const url = new URL(CONFIG.GAS_WEB_APP_URL);
-                    url.searchParams.append('page', 'get_hub_projects_data');
-                    url.searchParams.append('userId', userProfile.value.userId);
-                    url.searchParams.append('userProfile', JSON.stringify(user));
-                    const response = await fetch(url); // 移除手動設定的 header
+                    // GB-39：token 改放 POST body（禁止放 GET query）；取不到仍可送（後端 audit 只記 log）
+                    const body = {
+                        action: 'get_hub_projects_data',
+                        userId: userProfile.value.userId,
+                        userProfile: user
+                    };
+                    const hubTok = refreshHubIdToken() || '';
+                    if (hubTok) body.liff_id_token = hubTok;
+                    const formData = new FormData();
+                    formData.append('payload', JSON.stringify(body));
+                    const response = await fetch(CONFIG.GAS_WEB_APP_URL, {
+                        method: 'POST',
+                        body: formData
+                    });
                     const text = await response.text();
                     const trimmed = (text || '').trim();
                     if (!trimmed || trimmed.charAt(0) === '<') {
