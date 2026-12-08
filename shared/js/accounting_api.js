@@ -2312,6 +2312,41 @@ var AccountingApi = (function () {
       }
       return postMaterial(body);
     },
+    /** GB-35 報價 AI：送出圖文建議任務 */
+    quoteAiSubmit: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_ai_submit',
+        project_no: payload.project_no,
+        engine: payload.engine,
+        prompt: payload.prompt,
+        images: payload.images || [],
+        draft_revision: payload.draft_revision,
+        zone_hint: payload.zone_hint || '',
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteAiStatus: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_ai_status',
+        project_no: payload.project_no,
+        job_id: payload.job_id || '',
+        try_fallback: payload.try_fallback ? '1' : '',
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteAiImport: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_ai_import',
+        project_no: payload.project_no,
+        zone_id: payload.zone_id,
+        draft_revision: payload.draft_revision,
+        items: payload.items || [],
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
     /** 選材 — 客戶唯讀（project-console） */
     materialPortalList: function (sessionOrToken, projectNo, opts) {
       opts = opts || {};

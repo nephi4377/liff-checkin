@@ -1,0 +1,299 @@
+/**
+ * GB-35：報價編輯頁右側 AI 助理欄（訂閱中繼／建議勾選匯入）
+ */
+(function (root) {
+  var pollTimer = null;
+  var pendingImages = [];
+  var lastSuggestions = [];
+  var currentJobId = '';
+
+  function $(id) { return document.getElementById(id); }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function setAiStatus(msg, kind) {
+    var el = $('aiStatus');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = 'ai-status' + (kind ? ' ' + kind : '');
+  }
+
+  function setRelayBadge(online) {
+    var el = $('aiRelayBadge');
+    if (!el) return;
+    if (online) {
+      el.textContent = '中繼站在線';
+      el.className = 'ai-relay ok';
+    } else {
+      el.textContent = '中繼站離線';
+      el.className = 'ai-relay offline';
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('讀圖失敗')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderThumbs() {
+    var box = $('aiThumbs');
+    if (!box) return;
+    if (!pendingImages.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = pendingImages.map(function (im, i) {
+      return '<div class="ai-thumb"><img alt="上傳預覽" src="' + escapeHtml(im.data) +
+        '" /><button type="button" data-i="' + i + '" class="ghost ai-thumb-x">移除</button></div>';
+    }).join('');
+    box.querySelectorAll('.ai-thumb-x').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var i = Number(btn.getAttribute('data-i'));
+        pendingImages.splice(i, 1);
+        renderThumbs();
+      });
+    });
+  }
+
+  function renderSuggestions(list) {
+    lastSuggestions = list || [];
+    var box = $('aiSuggestBox');
+    if (!box) return;
+    if (!lastSuggestions.length) {
+      box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
+      return;
+    }
+    box.innerHTML = lastSuggestions.map(function (it, i) {
+      return '<label class="ai-suggest-row">' +
+        '<input type="checkbox" checked data-i="' + i + '" />' +
+        '<span class="ai-suggest-main">' +
+        '<strong>' + escapeHtml(it.tab || '') + '</strong> ' +
+        escapeHtml(it.item || '') +
+        '　' + escapeHtml(String(it.qty)) + escapeHtml(it.unit || '') +
+        '　單價 ' + escapeHtml(String(it.unit_price || 0)) +
+        (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
+        '</span></label>';
+    }).join('');
+  }
+
+  function selectedItems() {
+    var box = $('aiSuggestBox');
+    if (!box) return [];
+    var out = [];
+    box.querySelectorAll('input[type="checkbox"][data-i]').forEach(function (cb) {
+      if (!cb.checked) return;
+      var i = Number(cb.getAttribute('data-i'));
+      if (lastSuggestions[i]) out.push(lastSuggestions[i]);
+    });
+    return out;
+  }
+
+  function zoneOptions(staffView) {
+    var sel = $('aiZoneSelect');
+    if (!sel) return;
+    var zones = (staffView && staffView.quote && staffView.quote.zones) || [];
+    var prev = sel.value;
+    sel.innerHTML = zones.map(function (z) {
+      return '<option value="' + escapeHtml(z.zone_id) + '">' + escapeHtml(z.name || z.zone_id) + '</option>';
+    }).join('') || '<option value=\"\">尚無空間</option>';
+    if (prev) sel.value = prev;
+  }
+
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  async function pollJob(api, session, projectNo, jobId) {
+    stopPoll();
+    var tries = 0;
+    pollTimer = setInterval(async function () {
+      tries += 1;
+      if (tries > 90) {
+        stopPoll();
+        setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
+        return;
+      }
+      try {
+        var res = await api.quoteAiStatus(session, {
+          project_no: projectNo,
+          job_id: jobId,
+          try_fallback: true
+        });
+        if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
+        if (!res || !res.success) {
+          setAiStatus((res && res.message) || '查詢失敗', 'err');
+          return;
+        }
+        var st = res.job && res.job.status;
+        if (st === 'done') {
+          stopPoll();
+          renderSuggestions(res.suggestions || []);
+          setAiStatus(
+            (res.job.fallback_used ? '已用 Gemini 備援完成。' : '建議已就緒。') +
+            '請勾選後確認寫入草稿。',
+            'ok'
+          );
+        } else if (st === 'failed') {
+          stopPoll();
+          setAiStatus((res.job && res.job.error_message) || '處理失敗', 'err');
+        } else if (st === 'offline_waiting') {
+          setAiStatus('中繼站離線，已排隊等候…', 'err');
+        } else {
+          setAiStatus('處理中（' + (st || 'queued') + '）…');
+        }
+      } catch (e) {
+        setAiStatus((e && e.message) || '輪詢失敗', 'err');
+      }
+    }, 4000);
+  }
+
+  function bind(ctx) {
+    ctx = ctx || {};
+    var getSession = ctx.getSession || function () { return null; };
+    var getProjectNo = ctx.getProjectNo || function () { return ''; };
+    var getStaffView = ctx.getStaffView || function () { return null; };
+    var getDraftRevision = ctx.getDraftRevision || function () { return 1; };
+    var onImported = ctx.onImported || function () {};
+    var api = root.AccountingApi;
+    if (!api || !api.quoteAiSubmit) return;
+
+    var fileInput = $('aiFiles');
+    if (fileInput) {
+      fileInput.addEventListener('change', async function () {
+        var files = Array.prototype.slice.call(fileInput.files || []);
+        for (var i = 0; i < files.length && pendingImages.length < 5; i++) {
+          var f = files[i];
+          if (!/^image\//.test(f.type || '')) continue;
+          if (f.size > 4 * 1024 * 1024) {
+            setAiStatus('單張請小於 4MB', 'err');
+            continue;
+          }
+          var data = await readFileAsDataUrl(f);
+          pendingImages.push({ mime_type: f.type || 'image/jpeg', data: data });
+        }
+        fileInput.value = '';
+        renderThumbs();
+      });
+    }
+
+    var btnSend = $('aiBtnSend');
+    if (btnSend) {
+      btnSend.addEventListener('click', async function () {
+        var session = getSession();
+        var projectNo = getProjectNo();
+        var engine = ($('aiEngine') && $('aiEngine').value) || 'gemini';
+        if (engine === 'grok') {
+          setAiStatus('小五郎尚未開放', 'err');
+          return;
+        }
+        var prompt = ($('aiPrompt') && $('aiPrompt').value || '').trim();
+        if (!prompt && !pendingImages.length) {
+          setAiStatus('請先打說明或上傳圖片', 'err');
+          return;
+        }
+        btnSend.disabled = true;
+        setAiStatus('送出中…');
+        try {
+          var res = await api.quoteAiSubmit(session, {
+            project_no: projectNo,
+            engine: engine,
+            prompt: prompt,
+            images: pendingImages,
+            draft_revision: getDraftRevision(),
+            zone_hint: ($('aiZoneSelect') && $('aiZoneSelect').selectedOptions[0]
+              ? $('aiZoneSelect').selectedOptions[0].textContent : '')
+          });
+          if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
+          if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
+          currentJobId = res.job_id || '';
+          if (res.status === 'done' && res.suggestions) {
+            renderSuggestions(res.suggestions);
+            setAiStatus(
+              (res.fallback_used ? '中繼離線，已用 Gemini 備援。' : '建議已就緒。') +
+              '請勾選後確認寫入草稿。',
+              'ok'
+            );
+          } else {
+            setAiStatus(res.message || '已送出，等候中繼…');
+            if (currentJobId) pollJob(api, session, projectNo, currentJobId);
+          }
+        } catch (e) {
+          setAiStatus((e && e.message) || '送出失敗', 'err');
+        } finally {
+          btnSend.disabled = false;
+        }
+      });
+    }
+
+    var btnImport = $('aiBtnImport');
+    if (btnImport) {
+      btnImport.addEventListener('click', async function () {
+        var items = selectedItems();
+        if (!items.length) {
+          setAiStatus('請至少勾選一項', 'err');
+          return;
+        }
+        var zoneId = ($('aiZoneSelect') && $('aiZoneSelect').value) || '';
+        if (!zoneId) {
+          setAiStatus('請先選擇要寫入的空間（或先在左側加空間）', 'err');
+          return;
+        }
+        btnImport.disabled = true;
+        setAiStatus('寫入草稿中…');
+        try {
+          var res = await api.quoteAiImport(getSession(), {
+            project_no: getProjectNo(),
+            zone_id: zoneId,
+            draft_revision: getDraftRevision(),
+            items: items
+          });
+          if (!res || !res.success) {
+            if (res && res.conflict) throw new Error((res.message || '版本衝突') + '（請重新載入）');
+            throw new Error((res && res.message) || '寫入失敗');
+          }
+          setAiStatus(res.message || '已寫入草稿', 'ok');
+          onImported(res);
+        } catch (e) {
+          setAiStatus((e && e.message) || '寫入失敗', 'err');
+        } finally {
+          btnImport.disabled = false;
+        }
+      });
+    }
+
+    var btnDiscard = $('aiBtnDiscard');
+    if (btnDiscard) {
+      btnDiscard.addEventListener('click', function () {
+        stopPoll();
+        lastSuggestions = [];
+        renderSuggestions([]);
+        setAiStatus('已丟棄建議');
+      });
+    }
+
+    // 初次探心跳
+    api.quoteAiStatus(getSession(), { project_no: getProjectNo() }).then(function (res) {
+      if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
+    }).catch(function () {
+      setRelayBadge(false);
+    });
+
+    return {
+      syncZones: function () { zoneOptions(getStaffView()); },
+      stop: stopPoll
+    };
+  }
+
+  root.QuoteEditorAi = { bind: bind };
+})(typeof window !== 'undefined' ? window : globalThis);

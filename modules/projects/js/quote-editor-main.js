@@ -11,6 +11,7 @@
   var PENDING_ZONE_ID = '__qe_pending_zone__';
   var DEFAULT_ZONE_NAME = '未分區';
   var ensureZoneInflight = null;
+  var quoteAiApi = null;
 
   function $(id) { return document.getElementById(id); }
   function qs(name) {
@@ -507,6 +508,7 @@
       '｜' + statusLabel(q.status) + '｜' + flag;
     var btnAp = $('btnApprove');
     if (btnAp) btnAp.hidden = !(staffView && staffView.can_approve);
+    if (quoteAiApi && quoteAiApi.syncZones) quoteAiApi.syncZones();
     setStatus(okMsg || '已更新', 'ok');
   }
 
@@ -1023,6 +1025,18 @@
         session = await AccountingApi.initSession({ minPermission: 2 });
       }
       if (!session) return;
+      if (window.QuoteEditorAi && QuoteEditorAi.bind) {
+        quoteAiApi = QuoteEditorAi.bind({
+          getSession: function () { return session; },
+          getProjectNo: function () { return projectNo; },
+          getStaffView: function () { return staffView; },
+          getDraftRevision: function () { return draftRevision_(); },
+          onImported: function (res) {
+            if (res && res.staff) applyStaff(res, res.message || '已寫入草稿');
+            else refresh();
+          }
+        });
+      }
       await refresh();
     } catch (e) {
       setStatus((e && e.message) || '登入失敗', 'err');
