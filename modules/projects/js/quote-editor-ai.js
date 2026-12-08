@@ -114,14 +114,22 @@
     }
   }
 
+  function isCurrentJob(jobId) {
+    return !!jobId && jobId === currentJobId;
+  }
+
   async function pollJob(api, session, projectNo, jobId) {
     stopPoll();
     var tries = 0;
     pollTimer = setInterval(async function () {
+      if (!isCurrentJob(jobId)) {
+        stopPoll();
+        return;
+      }
       tries += 1;
       if (tries > 90) {
         stopPoll();
-        setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
+        if (isCurrentJob(jobId)) setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
         return;
       }
       try {
@@ -130,6 +138,7 @@
           job_id: jobId,
           try_fallback: true
         });
+        if (!isCurrentJob(jobId)) return;
         if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
         if (!res || !res.success) {
           setAiStatus((res && res.message) || '查詢失敗', 'err');
@@ -138,6 +147,7 @@
         var st = res.job && res.job.status;
         if (st === 'done') {
           stopPoll();
+          if (!isCurrentJob(jobId)) return;
           renderSuggestions(res.suggestions || []);
           setAiStatus(
             (res.job.fallback_used ? '已用 Gemini 備援完成。' : '建議已就緒。') +
@@ -146,6 +156,7 @@
           );
         } else if (st === 'failed') {
           stopPoll();
+          if (!isCurrentJob(jobId)) return;
           setAiStatus((res.job && res.job.error_message) || '處理失敗', 'err');
         } else if (st === 'offline_waiting') {
           setAiStatus('中繼站離線，已排隊等候…', 'err');
@@ -153,6 +164,7 @@
           setAiStatus('處理中（' + (st || 'queued') + '）…');
         }
       } catch (e) {
+        if (!isCurrentJob(jobId)) return;
         setAiStatus((e && e.message) || '輪詢失敗', 'err');
       }
     }, 4000);
@@ -203,6 +215,8 @@
           return;
         }
         btnSend.disabled = true;
+        stopPoll();
+        currentJobId = '';
         setAiStatus('送出中…');
         try {
           var res = await api.quoteAiSubmit(session, {
@@ -218,6 +232,7 @@
           if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
           currentJobId = res.job_id || '';
           if (res.status === 'done' && res.suggestions) {
+            stopPoll();
             renderSuggestions(res.suggestions);
             setAiStatus(
               (res.fallback_used ? '中繼離線，已用 Gemini 備援。' : '建議已就緒。') +
@@ -276,6 +291,7 @@
     if (btnDiscard) {
       btnDiscard.addEventListener('click', function () {
         stopPoll();
+        currentJobId = '';
         lastSuggestions = [];
         renderSuggestions([]);
         setAiStatus('已丟棄建議');

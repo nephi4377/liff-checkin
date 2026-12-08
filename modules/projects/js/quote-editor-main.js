@@ -494,9 +494,13 @@
       '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
   }
 
-  function applyStaff(res, okMsg) {
-    var preserve = window.QuoteEditorGridUi && QuoteEditorGridUi.peekUnifiedRows
-      ? QuoteEditorGridUi.peekUnifiedRows() : null;
+  function applyStaff(res, okMsg, opts) {
+    opts = opts || {};
+    // forceServer：匯入後以伺服器列為準（仍會與本地未存草稿合併），避免舊畫面把新列蓋掉
+    var preserve = opts.forceServer
+      ? null
+      : (window.QuoteEditorGridUi && QuoteEditorGridUi.peekUnifiedRows
+        ? QuoteEditorGridUi.peekUnifiedRows() : null);
     staffView = res.staff;
     renderZones(preserve);
     fillFeesFromStaff();
@@ -1032,7 +1036,7 @@
           getStaffView: function () { return staffView; },
           getDraftRevision: function () { return draftRevision_(); },
           onImported: function (res) {
-            if (res && res.staff) applyStaff(res, res.message || '已寫入草稿');
+            if (res && res.staff) applyStaff(res, res.message || '已寫入草稿', { forceServer: true });
             else refresh();
           }
         });
