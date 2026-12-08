@@ -6,8 +6,20 @@
   var pendingImages = [];
   var lastSuggestions = [];
   var currentJobId = '';
+  /** 請求序號：丟棄／重送後遞增，擋掉晚到結果 */
+  var requestSeq = 0;
+  var lastPollStatus = '';
 
   function $(id) { return document.getElementById(id); }
+
+  function bumpRequestSeq() {
+    requestSeq += 1;
+    return requestSeq;
+  }
+
+  function isCurrentRequest(jobId, seq) {
+    return !!jobId && jobId === currentJobId && seq === requestSeq;
+  }
 
   function escapeHtml(s) {
     return String(s == null ? '' : s)
@@ -77,9 +89,10 @@
       box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
       return;
     }
+    // 建議預設不打勾，避免誤匯入
     box.innerHTML = lastSuggestions.map(function (it, i) {
       return '<label class="ai-suggest-row">' +
-        '<input type="checkbox" checked data-i="' + i + '" />' +
+        '<input type="checkbox" data-i="' + i + '" />' +
         '<span class="ai-suggest-main">' +
         '<strong>' + escapeHtml(it.tab || '') + '</strong> ' +
         escapeHtml(it.item || '') +
@@ -88,6 +101,24 @@
         (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
         '</span></label>';
     }).join('');
+  }
+
+  function removeImportedSuggestions(imported) {
+    imported = imported || [];
+    if (!imported.length) {
+      lastSuggestions = [];
+      renderSuggestions([]);
+      return;
+    }
+    lastSuggestions = lastSuggestions.filter(function (s) {
+      return !imported.some(function (it) {
+        return String(it.tab || '') === String(s.tab || '') &&
+          String(it.item || '') === String(s.item || '') &&
+          Number(it.qty) === Number(s.qty) &&
+          Number(it.unit_price) === Number(s.unit_price);
+      });
+    });
+    renderSuggestions(lastSuggestions);
   }
 
   function pickSuggestions(res) {
@@ -147,44 +178,44 @@
     }
   }
 
-  function isCurrentJob(jobId) {
-    return !!jobId && jobId === currentJobId;
-  }
-
-  async function pollJob(api, session, projectNo, jobId) {
+  async function pollJob(api, session, projectNo, jobId, seq) {
     stopPoll();
     var tries = 0;
+    lastPollStatus = '';
     pollTimer = setInterval(async function () {
-      if (!isCurrentJob(jobId)) {
+      if (!isCurrentRequest(jobId, seq)) {
         stopPoll();
         return;
       }
       tries += 1;
       if (tries > 90) {
         stopPoll();
-        if (isCurrentJob(jobId)) setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
+        if (isCurrentRequest(jobId, seq)) setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
         return;
       }
       try {
+        // running 期間不可觸發付費備援；僅 queued／failed／offline_waiting 才 try_fallback
+        var allowFallback = lastPollStatus !== 'running';
         var res = await (api.aiGatewayStatus || api.quoteAiStatus).call(api, session, {
           project_no: projectNo,
           job_id: jobId,
-          try_fallback: true
+          try_fallback: allowFallback
         });
-        if (!isCurrentJob(jobId)) return;
+        if (!isCurrentRequest(jobId, seq)) return;
         if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
         if (!res || !res.success) {
           setAiStatus((res && res.message) || '查詢失敗', 'err');
           return;
         }
-        var st = res.status || (res.job && res.job.status);
+        var st = res.status || (res.job && res.job.status) || '';
+        lastPollStatus = st;
         if (st === 'done') {
           stopPoll();
-          if (!isCurrentJob(jobId)) return;
+          if (!isCurrentRequest(jobId, seq)) return;
           applyJobResult(res);
         } else if (st === 'failed') {
           stopPoll();
-          if (!isCurrentJob(jobId)) return;
+          if (!isCurrentRequest(jobId, seq)) return;
           setAiStatus((res.error || (res.job && res.job.error_message)) || '處理失敗', 'err');
         } else if (st === 'offline_waiting') {
           setAiStatus('中繼站離線，已排隊等候…', 'err');
@@ -192,7 +223,7 @@
           setAiStatus('處理中（' + (st || 'queued') + '）…');
         }
       } catch (e) {
-        if (!isCurrentJob(jobId)) return;
+        if (!isCurrentRequest(jobId, seq)) return;
         setAiStatus((e && e.message) || '輪詢失敗', 'err');
       }
     }, 4000);
@@ -244,7 +275,9 @@
         }
         btnSend.disabled = true;
         stopPoll();
+        var mySeq = bumpRequestSeq();
         currentJobId = '';
+        lastPollStatus = '';
         setAiStatus('送出中…');
         try {
           var submitFn = api.aiGatewaySubmit || api.quoteAiSubmit;
@@ -259,20 +292,24 @@
             zone_hint: ($('aiZoneSelect') && $('aiZoneSelect').selectedOptions[0]
               ? $('aiZoneSelect').selectedOptions[0].textContent : '')
           });
+          if (mySeq !== requestSeq) return;
           if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
           if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
           currentJobId = res.job_id || '';
           if (res.status === 'done' && (pickSuggestions(res).length || res.raw_text)) {
             stopPoll();
+            if (mySeq !== requestSeq) return;
             applyJobResult(res, res.fallback_used
               ? '中繼離線，已用備援。請勾選後確認寫入草稿。'
               : '');
           } else {
             setAiStatus(res.message || '已送出，等候中繼…');
-            if (currentJobId) pollJob(api, session, projectNo, currentJobId);
+            if (currentJobId && mySeq === requestSeq) {
+              pollJob(api, session, projectNo, currentJobId, mySeq);
+            }
           }
         } catch (e) {
-          setAiStatus((e && e.message) || '送出失敗', 'err');
+          if (mySeq === requestSeq) setAiStatus((e && e.message) || '送出失敗', 'err');
         } finally {
           btnSend.disabled = false;
         }
@@ -303,8 +340,13 @@
           });
           if (!res || !res.success) {
             if (res && res.conflict) throw new Error((res.message || '版本衝突') + '（請重新載入）');
+            // 部分成功：清掉已寫入項目
+            if (res && res.items && res.items.length) {
+              removeImportedSuggestions(res.items);
+            }
             throw new Error((res && res.message) || '寫入失敗');
           }
+          removeImportedSuggestions(items);
           setAiStatus(res.message || '已寫入草稿', 'ok');
           onImported(res);
         } catch (e) {
@@ -319,7 +361,9 @@
     if (btnDiscard) {
       btnDiscard.addEventListener('click', function () {
         stopPoll();
+        bumpRequestSeq();
         currentJobId = '';
+        lastPollStatus = '';
         lastSuggestions = [];
         renderSuggestions([]);
         setAiStatus('已丟棄建議');
