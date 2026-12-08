@@ -60,7 +60,7 @@ test('app.js permission gate redirects < 2 away from dispatch entry', () => {
 });
 
 test('cache-bust versions bumped for Hub entry', () => {
-  // Batch2B 接續 bump；派工入口仍須有 cache-bust
-  assert.match(appJs, /Dashboard\.js\?v=26\.11\.30\.\d+/);
-  assert.match(indexHtml, /spa\/app\.js\?v=26\.11\.30\.\d+/);
+  // GB-40 接續 bump；派工入口仍須有 cache-bust
+  assert.match(appJs, /Dashboard\.js\?v=26\.12\.08\.\d+/);
+  assert.match(indexHtml, /spa\/app\.js\?v=26\.12\.08\.\d+/);
 });

@@ -1,0 +1,129 @@
+/**
+ * Hub「線上報價單／線上合約」選案：可見條件、路由目標、清單合併與搜尋。
+ * 給 Dashboard 與 quote-list 共用；純函式、不打後端。
+ */
+(function (root) {
+  var STATUS_LABEL = {
+    draft: '草稿',
+    pending_approval: '待核准',
+    sent: '已核准（客人可見）',
+    confirmed: '客人已確認'
+  };
+
+  function staffCardVisible(permission) {
+    return Number(permission || 0) >= 2;
+  }
+
+  function normalizeProjectId(raw) {
+    var id = String(raw == null ? '' : raw).trim();
+    return id && /^\d+$/.test(id) ? id : '';
+  }
+
+  /** 有案號 → 直接編輯；沒案號 → 選案清單 */
+  function quoteEntryHash(projectIdRaw) {
+    var id = normalizeProjectId(projectIdRaw);
+    if (id) return '#/quote-editor?project_no=' + encodeURIComponent(id);
+    return '#/quote-list';
+  }
+
+  /** 有案號 → 直接開合約；沒案號 → 同一選案頁（purpose=esign） */
+  function esignEntryHash(projectIdRaw) {
+    var id = normalizeProjectId(projectIdRaw);
+    if (id) {
+      return '#/esign-contract?project_no=' + encodeURIComponent(id) + '&tab=esignc';
+    }
+    return '#/quote-list?purpose=esign';
+  }
+
+  function statusLabel(status) {
+    var st = String(status || '').trim();
+    if (!st) return '尚未建立';
+    return STATUS_LABEL[st] || st;
+  }
+
+  function normalizeHubProject(p) {
+    if (!p) return null;
+    var id = normalizeProjectId(p.id || p.project_no || p['案號']);
+    if (!id) {
+      var raw = String(p.id || p.project_no || p['案號'] || '').trim();
+      if (!raw) return null;
+      id = raw;
+    }
+    var name = String(
+      p.name || p.client_name || p['案場名稱'] || p.siteName || p['案名'] || ''
+    ).trim();
+    return { project_no: id, name: name };
+  }
+
+  /**
+   * 把 HUB 案件清單與 quote_editor_list_projects 狀態合併。
+   * 沒有草稿的案件標「尚未建立」。
+   */
+  function mergeProjectsWithQuoteStatus(hubProjects, statusRows) {
+    var byNo = {};
+    (statusRows || []).forEach(function (row) {
+      if (!row) return;
+      var pno = String(row.project_no || '').trim();
+      if (!pno) return;
+      byNo[pno] = row;
+    });
+    var out = [];
+    var seen = {};
+    (hubProjects || []).forEach(function (raw) {
+      var n = normalizeHubProject(raw);
+      if (!n || seen[n.project_no]) return;
+      seen[n.project_no] = true;
+      var st = byNo[n.project_no];
+      out.push({
+        project_no: n.project_no,
+        name: n.name,
+        status: st ? String(st.status || '') : '',
+        status_label: st
+          ? (st.status_label || statusLabel(st.status))
+          : '尚未建立',
+        updated_at: st ? String(st.updated_at || '') : '',
+        version: st ? Number(st.version || 0) : 0
+      });
+    });
+    return out;
+  }
+
+  function filterProjects(list, query) {
+    var q = String(query || '').trim().toLowerCase();
+    if (!q) return list || [];
+    return (list || []).filter(function (row) {
+      var no = String(row.project_no || '').toLowerCase();
+      var name = String(row.name || '').toLowerCase();
+      var st = String(row.status_label || row.status || '').toLowerCase();
+      return no.indexOf(q) >= 0 || name.indexOf(q) >= 0 || st.indexOf(q) >= 0;
+    });
+  }
+
+  function editorHashForProject(projectNo) {
+    return '#/quote-editor?project_no=' + encodeURIComponent(String(projectNo || '').trim());
+  }
+
+  function esignHashForProject(projectNo) {
+    return '#/esign-contract?project_no=' +
+      encodeURIComponent(String(projectNo || '').trim()) +
+      '&tab=esignc';
+  }
+
+  var api = {
+    staffCardVisible: staffCardVisible,
+    normalizeProjectId: normalizeProjectId,
+    quoteEntryHash: quoteEntryHash,
+    esignEntryHash: esignEntryHash,
+    statusLabel: statusLabel,
+    normalizeHubProject: normalizeHubProject,
+    mergeProjectsWithQuoteStatus: mergeProjectsWithQuoteStatus,
+    filterProjects: filterProjects,
+    editorHashForProject: editorHashForProject,
+    esignHashForProject: esignHashForProject
+  };
+
+  root.HubProjectPicker = api;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof self !== 'undefined' ? self : this);
