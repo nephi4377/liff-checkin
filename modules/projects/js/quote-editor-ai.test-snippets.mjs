@@ -1,6 +1,5 @@
 /**
- * 靜態契約：quote-editor-ai.js Codex #10 修正
- * 不需 DOM；讀原始碼斷言。
+ * 靜態契約：quote-editor-ai.js Codex 修正
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,19 +17,34 @@ test('建議預設不打勾', () => {
   assert.match(src, /checkbox" data-i=/);
 });
 
-test('匯入成功後清掉已匯入建議', () => {
+test('匯入成功後清掉已匯入建議（用 suggestion_id）', () => {
   assert.match(src, /removeImportedSuggestions/);
-  assert.match(src, /removeImportedSuggestions\(items\)/);
+  assert.match(src, /suggestion_id/);
+  assert.match(src, /ensureSuggestionIds/);
+  assert.doesNotMatch(
+    src,
+    /removeImportedSuggestions[\s\S]{0,400}it\.tab[\s\S]{0,80}it\.item[\s\S]{0,80}it\.qty/
+  );
 });
 
-test('丟棄後用 requestSeq 擋晚到結果', () => {
+test('丟棄／done 後用 requestSeq 擋晚到結果', () => {
   assert.match(src, /requestSeq/);
-  assert.match(src, /bumpRequestSeq/);
+  assert.match(src, /invalidateJobRequest/);
   assert.match(src, /isCurrentRequest/);
-  assert.match(src, /btnDiscard[\s\S]*bumpRequestSeq/);
 });
 
 test('running 輪詢不送 try_fallback', () => {
   assert.match(src, /lastPollStatus !== 'running'/);
   assert.match(src, /try_fallback:\s*allowFallback/);
+});
+
+test('輪詢用 setTimeout 鏈不重疊', () => {
+  assert.match(src, /setTimeout\(runOnce/);
+  assert.doesNotMatch(src, /setInterval\(/);
+});
+
+test('衝突前先清已寫入項', () => {
+  const idxClear = src.indexOf('removeImportedSuggestions(res.items)');
+  const idxConflict = src.indexOf('res.conflict');
+  assert.ok(idxClear > 0 && idxConflict > idxClear);
 });
