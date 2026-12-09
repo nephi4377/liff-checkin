@@ -513,6 +513,7 @@
     var btnAp = $('btnApprove');
     if (btnAp) btnAp.hidden = !(staffView && staffView.can_approve);
     if (quoteAiApi && quoteAiApi.syncZones) quoteAiApi.syncZones();
+    if (quoteAiApi && quoteAiApi.syncEditable) quoteAiApi.syncEditable();
     setStatus(okMsg || '已更新', 'ok');
   }
 

@@ -1,5 +1,6 @@
 /**
  * GB-35：報價編輯頁右側 AI 助理欄（訂閱中繼／建議勾選匯入）
+ * 預設收合；鎖定版本時提前提示並可「開新版本後寫入」。
  */
 (function (root) {
   var pollTimer = null;
@@ -9,6 +10,7 @@
   /** 請求序號：丟棄／重送後遞增，擋掉晚到結果 */
   var requestSeq = 0;
   var lastPollStatus = '';
+  var panelExpanded = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -38,12 +40,67 @@
     var el = $('aiRelayBadge');
     if (!el) return;
     if (online) {
-      el.textContent = '中繼站在線';
+      el.textContent = '中繼在線';
       el.className = 'ai-relay ok';
     } else {
-      el.textContent = '中繼站離線';
+      el.textContent = '中繼離線';
       el.className = 'ai-relay offline';
     }
+  }
+
+  function setPanelExpanded(on) {
+    panelExpanded = !!on;
+    var panel = $('aiPanel');
+    var toggle = $('aiPanelToggle');
+    if (panel) panel.classList.toggle('is-collapsed', !panelExpanded);
+    if (toggle) toggle.setAttribute('aria-expanded', panelExpanded ? 'true' : 'false');
+  }
+
+  function isDraftLocked(staffView) {
+    return !!(staffView && staffView.editable === false);
+  }
+
+  function updateLockUi(staffView) {
+    var locked = isDraftLocked(staffView);
+    var banner = $('aiLockBanner');
+    var btnImport = $('aiBtnImport');
+    var btnNew = $('aiBtnImportNewVersion');
+    if (banner) banner.classList.toggle('is-on', locked);
+    if (btnImport) {
+      btnImport.disabled = locked;
+      btnImport.title = locked ? '此版本已鎖定，請用「開新版本後寫入」' : '';
+    }
+    if (btnNew) btnNew.hidden = !locked;
+  }
+
+  function providerLabel(code) {
+    var c = String(code || '').toLowerCase();
+    if (c === 'ollama' || c === 'local' || c === 'tx34_local') return 'Ollama 本地';
+    if (c === 'gemini_api') return 'Gemini 付費 API';
+    if (c === 'gemini') return 'Gemini 訂閱';
+    if (c === 'chatgpt') return 'ChatGPT';
+    return c ? c : 'AI';
+  }
+
+  function readyStatusMessage(res) {
+    var used = (res && (res.provider_used || (res.job && res.job.provider_used))) || '';
+    var fallback = !!(res && (res.fallback_used || (res.job && res.job.fallback_used)));
+    var label = providerLabel(used);
+    if (fallback || /ollama|local|gemini_api/i.test(String(used))) {
+      if (String(used).toLowerCase() === 'gemini') {
+        return '建議已就緒（由 ' + label + ' 回覆）。請勾選後確認寫入草稿。';
+      }
+      return '建議已就緒（由 ' + label + ' 備援回覆）。請勾選後確認寫入草稿。';
+    }
+    return '建議已就緒（由 ' + label + ' 回覆）。請勾選後確認寫入草稿。';
+  }
+
+  function autosizePrompt() {
+    var ta = $('aiPrompt');
+    if (!ta) return;
+    ta.style.height = 'auto';
+    var next = Math.min(Math.max(ta.scrollHeight, 42), 160);
+    ta.style.height = next + 'px';
   }
 
   function readFileAsDataUrl(file) {
@@ -80,7 +137,6 @@
     return (list || []).map(function (it, i) {
       var row = Object.assign({}, it);
       var sid = row.suggestion_id != null ? String(row.suggestion_id).trim() : '';
-      // 缺 id 或與本批重複 → 重新產生唯一 id
       if (!sid || seen[sid]) {
         row.suggestion_id = 'sug-' + Date.now().toString(36) + '-' + i + '-' +
           Math.random().toString(36).slice(2, 8);
@@ -105,7 +161,6 @@
       box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
       return;
     }
-    // 建議預設不打勾，避免誤匯入
     box.innerHTML = lastSuggestions.map(function (it, i) {
       return '<label class="ai-suggest-row">' +
         '<input type="checkbox" data-i="' + i + '" data-sid="' + escapeHtml(it.suggestion_id) + '" />' +
@@ -154,13 +209,7 @@
       return;
     }
     renderSuggestions(suggestions);
-    setAiStatus(
-      fallbackMsg ||
-      ((res.job && res.job.fallback_used) || res.fallback_used
-        ? '已用備援完成。請勾選後確認寫入草稿。'
-        : '建議已就緒。請勾選後確認寫入草稿。'),
-      'ok'
-    );
+    setAiStatus(fallbackMsg || readyStatusMessage(res), 'ok');
   }
 
   function selectedItems() {
@@ -182,7 +231,7 @@
     var prev = sel.value;
     sel.innerHTML = zones.map(function (z) {
       return '<option value="' + escapeHtml(z.zone_id) + '">' + escapeHtml(z.name || z.zone_id) + '</option>';
-    }).join('') || '<option value=\"\">尚無空間</option>';
+    }).join('') || '<option value="">尚無空間</option>';
     if (prev) sel.value = prev;
   }
 
@@ -194,7 +243,6 @@
   }
 
   function invalidateJobRequest() {
-    // done／丟棄後讓序號失效，晚到的 done 不可再 applyJobResult
     bumpRequestSeq();
     currentJobId = '';
     lastPollStatus = '';
@@ -219,7 +267,6 @@
         return;
       }
       try {
-        // running 期間不可觸發付費備援
         var allowFallback = lastPollStatus !== 'running';
         var res = await (api.aiGatewayStatus || api.quoteAiStatus).call(api, session, {
           project_no: projectNo,
@@ -260,7 +307,6 @@
       }
     }
 
-    // 立刻跑第一輪，之後才用 setTimeout 鏈（不重疊）
     runOnce();
   }
 
@@ -273,6 +319,26 @@
     var onImported = ctx.onImported || function () {};
     var api = root.AccountingApi;
     if (!api || !(api.aiGatewaySubmit || api.quoteAiSubmit)) return;
+
+    function syncUiFromStaff() {
+      var sv = getStaffView();
+      zoneOptions(sv);
+      updateLockUi(sv);
+    }
+
+    var toggle = $('aiPanelToggle');
+    if (toggle) {
+      toggle.addEventListener('click', function () {
+        setPanelExpanded(!panelExpanded);
+      });
+    }
+    setPanelExpanded(false);
+
+    var promptEl = $('aiPrompt');
+    if (promptEl) {
+      promptEl.addEventListener('input', autosizePrompt);
+      autosizePrompt();
+    }
 
     var fileInput = $('aiFiles');
     if (fileInput) {
@@ -334,9 +400,7 @@
           if (res.status === 'done' && (pickSuggestions(res).length || res.raw_text)) {
             stopPoll();
             if (mySeq !== requestSeq) return;
-            applyJobResult(res, res.fallback_used
-              ? '中繼離線，已用備援。請勾選後確認寫入草稿。'
-              : '');
+            applyJobResult(res);
             invalidateJobRequest();
           } else {
             setAiStatus(res.message || '已送出，等候中繼…');
@@ -352,45 +416,75 @@
       });
     }
 
+    async function runImport(opts) {
+      opts = opts || {};
+      var items = selectedItems();
+      if (!items.length) {
+        setAiStatus('請至少勾選一項', 'err');
+        return;
+      }
+      var zoneId = ($('aiZoneSelect') && $('aiZoneSelect').value) || '';
+      if (!zoneId) {
+        setAiStatus('請先選擇要寫入的空間（或先在左側加空間）', 'err');
+        return;
+      }
+      var locked = isDraftLocked(getStaffView());
+      if (locked && !opts.openNewVersion) {
+        setAiStatus('此版本已鎖定，請按「開新版本後寫入」', 'err');
+        return;
+      }
+      var btnImport = $('aiBtnImport');
+      var btnNew = $('aiBtnImportNewVersion');
+      if (btnImport) btnImport.disabled = true;
+      if (btnNew) btnNew.disabled = true;
+      try {
+        var session = getSession();
+        var projectNo = getProjectNo();
+        var draftRev = getDraftRevision();
+        if (opts.openNewVersion || locked) {
+          setAiStatus('開新版本中…');
+          var nv = await api.quoteEditorNewVersion(session, projectNo, {});
+          if (!nv || !nv.success) throw new Error((nv && nv.message) || '開新版本失敗');
+          onImported(nv);
+          draftRev = (nv.staff && nv.staff.quote && nv.staff.quote.draft_revision != null)
+            ? nv.staff.quote.draft_revision
+            : getDraftRevision();
+          syncUiFromStaff();
+        }
+        setAiStatus('寫入草稿中…');
+        var res = await api.quoteAiImport(session, {
+          project_no: projectNo,
+          zone_id: zoneId,
+          draft_revision: draftRev,
+          items: items
+        });
+        if (!res || !res.success) {
+          if (res && res.items && res.items.length) {
+            removeImportedSuggestions(res.items);
+          }
+          if (res && res.conflict) throw new Error((res.message || '版本衝突') + '（請重新載入）');
+          throw new Error((res && res.message) || '寫入失敗');
+        }
+        removeImportedSuggestions(items);
+        setAiStatus(res.message || '已寫入草稿', 'ok');
+        onImported(res);
+        setPanelExpanded(false);
+      } catch (e) {
+        setAiStatus((e && e.message) || '寫入失敗', 'err');
+      } finally {
+        syncUiFromStaff();
+        if (btnImport) btnImport.disabled = isDraftLocked(getStaffView());
+        if (btnNew) btnNew.disabled = false;
+      }
+    }
+
     var btnImport = $('aiBtnImport');
     if (btnImport) {
-      btnImport.addEventListener('click', async function () {
-        var items = selectedItems();
-        if (!items.length) {
-          setAiStatus('請至少勾選一項', 'err');
-          return;
-        }
-        var zoneId = ($('aiZoneSelect') && $('aiZoneSelect').value) || '';
-        if (!zoneId) {
-          setAiStatus('請先選擇要寫入的空間（或先在左側加空間）', 'err');
-          return;
-        }
-        btnImport.disabled = true;
-        setAiStatus('寫入草稿中…');
-        try {
-          var res = await api.quoteAiImport(getSession(), {
-            project_no: getProjectNo(),
-            zone_id: zoneId,
-            draft_revision: getDraftRevision(),
-            items: items
-          });
-          if (!res || !res.success) {
-            // 先清已寫入項，再顯示衝突／錯誤（避免 throw 跳過清除）
-            if (res && res.items && res.items.length) {
-              removeImportedSuggestions(res.items);
-            }
-            if (res && res.conflict) throw new Error((res.message || '版本衝突') + '（請重新載入）');
-            throw new Error((res && res.message) || '寫入失敗');
-          }
-          removeImportedSuggestions(items);
-          setAiStatus(res.message || '已寫入草稿', 'ok');
-          onImported(res);
-        } catch (e) {
-          setAiStatus((e && e.message) || '寫入失敗', 'err');
-        } finally {
-          btnImport.disabled = false;
-        }
-      });
+      btnImport.addEventListener('click', function () { runImport({ openNewVersion: false }); });
+    }
+    var btnImportNew = $('aiBtnImportNewVersion');
+    if (btnImportNew) {
+      btnImportNew.addEventListener('click', function () { runImport({ openNewVersion: true }); });
     }
 
     var btnDiscard = $('aiBtnDiscard');
@@ -404,7 +498,8 @@
       });
     }
 
-    // 初次探心跳
+    syncUiFromStaff();
+
     var statusFn = api.aiGatewayStatus || api.quoteAiStatus;
     statusFn.call(api, getSession(), { project_no: getProjectNo() }).then(function (res) {
       if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
@@ -413,7 +508,8 @@
     });
 
     return {
-      syncZones: function () { zoneOptions(getStaffView()); },
+      syncZones: function () { syncUiFromStaff(); },
+      syncEditable: function () { syncUiFromStaff(); },
       stop: stopPoll
     };
   }
