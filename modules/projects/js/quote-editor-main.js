@@ -11,6 +11,7 @@
   var PENDING_ZONE_ID = '__qe_pending_zone__';
   var DEFAULT_ZONE_NAME = '未分區';
   var ensureZoneInflight = null;
+  var quoteAiApi = null;
 
   function $(id) { return document.getElementById(id); }
   function qs(name) {
@@ -493,9 +494,13 @@
       '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
   }
 
-  function applyStaff(res, okMsg) {
-    var preserve = window.QuoteEditorGridUi && QuoteEditorGridUi.peekUnifiedRows
-      ? QuoteEditorGridUi.peekUnifiedRows() : null;
+  function applyStaff(res, okMsg, opts) {
+    opts = opts || {};
+    // forceServer：匯入後以伺服器列為準（仍會與本地未存草稿合併），避免舊畫面把新列蓋掉
+    var preserve = opts.forceServer
+      ? null
+      : (window.QuoteEditorGridUi && QuoteEditorGridUi.peekUnifiedRows
+        ? QuoteEditorGridUi.peekUnifiedRows() : null);
     staffView = res.staff;
     renderZones(preserve);
     fillFeesFromStaff();
@@ -507,6 +512,7 @@
       '｜' + statusLabel(q.status) + '｜' + flag;
     var btnAp = $('btnApprove');
     if (btnAp) btnAp.hidden = !(staffView && staffView.can_approve);
+    if (quoteAiApi && quoteAiApi.syncZones) quoteAiApi.syncZones();
     setStatus(okMsg || '已更新', 'ok');
   }
 
@@ -1023,6 +1029,18 @@
         session = await AccountingApi.initSession({ minPermission: 2 });
       }
       if (!session) return;
+      if (window.QuoteEditorAi && QuoteEditorAi.bind) {
+        quoteAiApi = QuoteEditorAi.bind({
+          getSession: function () { return session; },
+          getProjectNo: function () { return projectNo; },
+          getStaffView: function () { return staffView; },
+          getDraftRevision: function () { return draftRevision_(); },
+          onImported: function (res) {
+            if (res && res.staff) applyStaff(res, res.message || '已寫入草稿', { forceServer: true });
+            else refresh();
+          }
+        });
+      }
       await refresh();
     } catch (e) {
       setStatus((e && e.message) || '登入失敗', 'err');

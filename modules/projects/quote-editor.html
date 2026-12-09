@@ -34,9 +34,31 @@
         linear-gradient(165deg, #eef2f6 0%, #e7edf3 55%, #e2e9f0 100%);
       min-height: 100vh;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0.85rem; align-items: start; }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .ai-panel { order: -1; }
+    }
     h1 { font-size: 1.35rem; margin: 0 0 0.35rem; }
     .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
+    .ai-panel { position: sticky; top: 0.5rem; }
+    .ai-panel .zone-title { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+    .ai-relay { font-size: 0.78rem; font-weight: 600; }
+    .ai-relay.ok { color: var(--ok); }
+    .ai-relay.offline { color: var(--danger); }
+    .ai-status { min-height: 1.3rem; font-size: 0.88rem; color: var(--muted); margin: 0.35rem 0; }
+    .ai-status.err { color: var(--danger); }
+    .ai-status.ok { color: var(--ok); }
+    .ai-thumbs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0; }
+    .ai-thumb { width: 72px; }
+    .ai-thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 0.35rem; border: 1px solid var(--line); display: block; }
+    .ai-thumb button { width: 100%; margin-top: 0.2rem; font-size: 0.72rem; padding: 0.2rem; }
+    .ai-suggest-row { display: flex; gap: 0.45rem; align-items: flex-start; padding: 0.45rem 0; border-bottom: 1px solid var(--line); font-size: 0.86rem; }
+    .ai-suggest-main { flex: 1; }
+    .ai-raw { white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; background: #f7f7f5; border: 1px solid var(--line); padding: 0.55rem 0.65rem; margin: 0.35rem 0 0; max-height: 14rem; overflow: auto; }
+    #aiPrompt { width: 100%; min-height: 4.5rem; }
+    #aiEngine:disabled, #aiEngine option:disabled { color: #999; }
     .card {
       background: var(--card);
       border: 1px solid var(--line);
@@ -146,56 +168,97 @@
     <p class="sub" id="headerSub">案號載入中…</p>
     <p class="status" id="statusLine" aria-live="polite"></p>
 
-    <div class="card">
-      <div class="row">
-        <label>新增空間</label>
-        <input id="zoneName" placeholder="例如：客廳" />
-        <button type="button" id="btnAddZone">加入空間</button>
+    <div class="layout">
+      <div class="main-col">
+        <div class="card">
+          <div class="row">
+            <label>新增空間</label>
+            <input id="zoneName" placeholder="例如：客廳" />
+            <button type="button" id="btnAddZone">加入空間</button>
+          </div>
+          <p class="hint">全部工項在同一張表；空間欄可空或選「＋新空間」（請先在上方輸入名稱）。沒空間時第一次存列會自動建「未分區」。Tab／Enter 換格；可貼 Excel。品名點選可看細項或「（自填）」。成本不會出現在客人頁。</p>
+        </div>
+
+        <div id="zonesBox"></div>
+
+        <div class="card">
+          <div class="zone-title">已收扣費</div>
+          <div class="row">
+            <label>丈量費</label>
+            <input id="feeMeasure" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <label>啟動金</label>
+            <input id="feeStartup" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <label>規劃費</label>
+            <input id="feePlanning" type="number" min="0" step="1" value="0" style="width:7rem" />
+          </div>
+          <div class="row">
+            <label>報價日期</label>
+            <input id="quoteDate" type="date" style="width:10rem" />
+            <button type="button" class="secondary" id="btnSaveFees">儲存扣費</button>
+          </div>
+        </div>
+
+        <div class="card totals" id="totalsBox">合計載入中…</div>
+
+        <div class="card">
+          <div class="zone-title">版本紀錄</div>
+          <div id="versionsBox" class="hint">尚無版本</div>
+          <div class="row" style="margin-top:0.6rem">
+            <input id="versionNote" placeholder="版本備註（選填）" style="flex:1;min-width:12rem" />
+            <button type="button" id="btnSend">送出給客人</button>
+            <button type="button" id="btnApprove" hidden>核准給客人</button>
+            <button type="button" class="secondary" id="btnNewVersion">開新版本</button>
+          </div>
+        </div>
+
+        <div class="card row">
+          <button type="button" class="secondary" id="btnPreflight">送出前檢查</button>
+          <button type="button" class="secondary" id="btnPrint">列印預覽（無單價／無成本）</button>
+          <button type="button" class="secondary" id="btnRefresh">重新載入</button>
+        </div>
+        <pre id="preflightBox" class="card hint" hidden></pre>
       </div>
-      <p class="hint">全部工項在同一張表；空間欄可空或選「＋新空間」（請先在上方輸入名稱）。沒空間時第一次存列會自動建「未分區」。Tab／Enter 換格；可貼 Excel。品名點選可看細項或「（自填）」。成本不會出現在客人頁。</p>
+
+      <aside class="ai-panel card" id="aiPanel" aria-label="報價助理">
+        <div class="zone-title">
+          <span>報價助理</span>
+          <span class="ai-relay offline" id="aiRelayBadge">中繼狀態未知</span>
+        </div>
+        <p class="hint">上傳平面圖／現場照並打說明，AI 只給建議；勾選後按確認才寫進草稿。</p>
+        <p class="hint">照片請先裁掉門牌、名片等個資。</p>
+        <div class="row">
+          <label for="aiEngine">交給誰</label>
+          <select id="aiEngine">
+            <option value="gemini">Gemini</option>
+            <option value="chatgpt">ChatGPT</option>
+            <option value="local">TX34 本地 AI</option>
+            <option value="grok" disabled>小五郎（尚未開放）</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="aiZoneSelect">寫入空間</label>
+          <select id="aiZoneSelect" style="min-width:8rem"></select>
+        </div>
+        <div class="row">
+          <input id="aiFiles" type="file" accept="image/*" multiple />
+        </div>
+        <div class="ai-thumbs" id="aiThumbs"></div>
+        <textarea id="aiPrompt" placeholder="例如：客廳右牆做兩尺層板，要標準計價"></textarea>
+        <p class="ai-status" id="aiStatus" aria-live="polite"></p>
+        <div class="row">
+          <button type="button" id="aiBtnSend">送出建議</button>
+          <button type="button" class="secondary" id="aiBtnDiscard">丟棄建議</button>
+        </div>
+        <div id="aiSuggestBox" class="hint" style="margin-top:0.55rem">尚無建議。</div>
+        <div class="row" style="margin-top:0.55rem">
+          <button type="button" id="aiBtnImport">確認寫入草稿</button>
+        </div>
+      </aside>
     </div>
-
-    <div id="zonesBox"></div>
-
-    <div class="card">
-      <div class="zone-title">已收扣費</div>
-      <div class="row">
-        <label>丈量費</label>
-        <input id="feeMeasure" type="number" min="0" step="1" value="0" style="width:7rem" />
-        <label>啟動金</label>
-        <input id="feeStartup" type="number" min="0" step="1" value="0" style="width:7rem" />
-        <label>規劃費</label>
-        <input id="feePlanning" type="number" min="0" step="1" value="0" style="width:7rem" />
-      </div>
-      <div class="row">
-        <label>報價日期</label>
-        <input id="quoteDate" type="date" style="width:10rem" />
-        <button type="button" class="secondary" id="btnSaveFees">儲存扣費</button>
-      </div>
-    </div>
-
-    <div class="card totals" id="totalsBox">合計載入中…</div>
-
-    <div class="card">
-      <div class="zone-title">版本紀錄</div>
-      <div id="versionsBox" class="hint">尚無版本</div>
-      <div class="row" style="margin-top:0.6rem">
-        <input id="versionNote" placeholder="版本備註（選填）" style="flex:1;min-width:12rem" />
-        <button type="button" id="btnSend">送出給客人</button>
-        <button type="button" id="btnApprove" hidden>核准給客人</button>
-        <button type="button" class="secondary" id="btnNewVersion">開新版本</button>
-      </div>
-    </div>
-
-    <div class="card row">
-      <button type="button" class="secondary" id="btnPreflight">送出前檢查</button>
-      <button type="button" class="secondary" id="btnPrint">列印預覽（無單價／無成本）</button>
-      <button type="button" class="secondary" id="btnRefresh">重新載入</button>
-    </div>
-    <pre id="preflightBox" class="card hint" hidden></pre>
   </div>
   <script src="/modules/projects/js/quote-editor-grid.js?v=quote-sheet-4"></script>
   <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-sheet-4"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-sheet-4"></script>
+  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-1"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-ai-1"></script>
 </body>
 </html>
