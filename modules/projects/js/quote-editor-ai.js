@@ -76,12 +76,17 @@
   }
 
   function ensureSuggestionIds(list) {
+    var seen = {};
     return (list || []).map(function (it, i) {
       var row = Object.assign({}, it);
-      if (!row.suggestion_id) {
+      var sid = row.suggestion_id != null ? String(row.suggestion_id).trim() : '';
+      // 缺 id 或與本批重複 → 重新產生唯一 id
+      if (!sid || seen[sid]) {
         row.suggestion_id = 'sug-' + Date.now().toString(36) + '-' + i + '-' +
           Math.random().toString(36).slice(2, 8);
+        sid = String(row.suggestion_id);
       }
+      seen[sid] = true;
       return row;
     });
   }

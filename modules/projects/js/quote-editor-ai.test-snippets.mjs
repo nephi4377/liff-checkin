@@ -48,3 +48,23 @@ test('衝突前先清已寫入項', () => {
   const idxConflict = src.indexOf('res.conflict');
   assert.ok(idxClear > 0 && idxConflict > idxClear);
 });
+
+test('重複 suggestion_id 會重生唯一 id', () => {
+  assert.match(src, /var seen = \{\}/);
+  assert.match(src, /seen\[sid\]/);
+  const fnMatch = src.match(/function ensureSuggestionIds\(list\) \{[\s\S]*?\n  \}/);
+  assert.ok(fnMatch, '找不到 ensureSuggestionIds');
+  const ensureSuggestionIds = new Function(`${fnMatch[0]}; return ensureSuggestionIds;`)();
+  const out = ensureSuggestionIds([
+    { suggestion_id: 'dup', item: 'A' },
+    { suggestion_id: 'dup', item: 'B' },
+    { suggestion_id: 'ok', item: 'C' },
+    { item: 'D' },
+  ]);
+  assert.equal(out[0].suggestion_id, 'dup');
+  assert.notEqual(out[1].suggestion_id, 'dup');
+  assert.equal(out[2].suggestion_id, 'ok');
+  assert.ok(out[3].suggestion_id);
+  const ids = out.map((x) => x.suggestion_id);
+  assert.equal(new Set(ids).size, ids.length);
+});
