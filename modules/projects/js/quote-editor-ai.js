@@ -11,6 +11,8 @@
   var requestSeq = 0;
   var lastPollStatus = '';
   var panelExpanded = false;
+  /** 寫入進行中：避免開新版本後 syncUi 重啟按鈕造成重複送出 */
+  var importInFlight = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -67,17 +69,23 @@
     var btnNew = $('aiBtnImportNewVersion');
     if (banner) banner.classList.toggle('is-on', locked);
     if (btnImport) {
-      btnImport.disabled = locked;
-      btnImport.title = locked ? '此版本已鎖定，請用「開新版本後寫入」' : '';
+      btnImport.disabled = locked || importInFlight;
+      btnImport.title = importInFlight
+        ? '寫入進行中…'
+        : (locked ? '此版本已鎖定，請用「開新版本後寫入」' : '');
     }
-    if (btnNew) btnNew.hidden = !locked;
+    if (btnNew) {
+      btnNew.hidden = !locked;
+      btnNew.disabled = importInFlight;
+    }
   }
 
   function providerLabel(code) {
     var c = String(code || '').toLowerCase();
+    if (c === 'agy' || c === 'antigravity') return 'Antigravity（agy）';
     if (c === 'ollama' || c === 'local' || c === 'tx34_local') return 'Ollama 本地';
     if (c === 'gemini_api') return 'Gemini 付費 API';
-    if (c === 'gemini') return 'Gemini 訂閱';
+    if (c === 'gemini') return 'Gemini CLI';
     if (c === 'chatgpt') return 'ChatGPT';
     return c ? c : 'AI';
   }
@@ -86,10 +94,12 @@
     var used = (res && (res.provider_used || (res.job && res.job.provider_used))) || '';
     var fallback = !!(res && (res.fallback_used || (res.job && res.job.fallback_used)));
     var label = providerLabel(used);
-    if (fallback || /ollama|local|gemini_api/i.test(String(used))) {
-      if (String(used).toLowerCase() === 'gemini') {
-        return '建議已就緒（由 ' + label + ' 回覆）。請勾選後確認寫入草稿。';
-      }
+    var usedL = String(used).toLowerCase();
+    // agy 為 Gemini 槽主路徑；ollama／gemini_api／舊 gemini CLI 才算備援
+    var isFallback = fallback ||
+      usedL === 'ollama' || usedL === 'local' || usedL === 'tx34_local' ||
+      usedL === 'gemini_api' || (fallback && usedL === 'gemini');
+    if (isFallback && usedL !== 'agy') {
       return '建議已就緒（由 ' + label + ' 備援回覆）。請勾選後確認寫入草稿。';
     }
     return '建議已就緒（由 ' + label + ' 回覆）。請勾選後確認寫入草稿。';
@@ -418,6 +428,7 @@
 
     async function runImport(opts) {
       opts = opts || {};
+      if (importInFlight) return;
       var items = selectedItems();
       if (!items.length) {
         setAiStatus('請至少勾選一項', 'err');
@@ -433,23 +444,32 @@
         setAiStatus('此版本已鎖定，請按「開新版本後寫入」', 'err');
         return;
       }
-      var btnImport = $('aiBtnImport');
-      var btnNew = $('aiBtnImportNewVersion');
-      if (btnImport) btnImport.disabled = true;
-      if (btnNew) btnNew.disabled = true;
+      if (typeof api.quoteEditorNewVersion !== 'function') {
+        setAiStatus('缺少開新版本 API（quoteEditorNewVersion）', 'err');
+        return;
+      }
+      if (typeof api.quoteAiImport !== 'function') {
+        setAiStatus('缺少寫入建議 API（quoteAiImport）', 'err');
+        return;
+      }
+      importInFlight = true;
+      updateLockUi(getStaffView());
       try {
         var session = getSession();
         var projectNo = getProjectNo();
         var draftRev = getDraftRevision();
         if (opts.openNewVersion || locked) {
           setAiStatus('開新版本中…');
+          // AccountingApi.quoteEditorNewVersion → action quote_editor_new_version
           var nv = await api.quoteEditorNewVersion(session, projectNo, {});
           if (!nv || !nv.success) throw new Error((nv && nv.message) || '開新版本失敗');
           onImported(nv);
           draftRev = (nv.staff && nv.staff.quote && nv.staff.quote.draft_revision != null)
             ? nv.staff.quote.draft_revision
             : getDraftRevision();
+          // 仍保持 importInFlight，避免 sync 把按鈕打開造成重複送出
           syncUiFromStaff();
+          updateLockUi(getStaffView());
         }
         setAiStatus('寫入草稿中…');
         var res = await api.quoteAiImport(session, {
@@ -472,9 +492,9 @@
       } catch (e) {
         setAiStatus((e && e.message) || '寫入失敗', 'err');
       } finally {
+        importInFlight = false;
         syncUiFromStaff();
-        if (btnImport) btnImport.disabled = isDraftLocked(getStaffView());
-        if (btnNew) btnNew.disabled = false;
+        updateLockUi(getStaffView());
       }
     }
 
