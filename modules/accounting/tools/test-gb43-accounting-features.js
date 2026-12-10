@@ -47,3 +47,4 @@ if (fails) {
   process.exit(1);
 }
 console.log('all passed');
+
