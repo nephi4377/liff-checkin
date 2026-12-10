@@ -17,6 +17,7 @@
   <script src="../../shared/js/tax_withhold.js?v=1"></script>
   <script src="../../shared/js/payroll_bonus_categories.js?v=1"></script>
   <script src="../../shared/js/payroll_multi_bonus.js?v=1"></script>
+  <script src="../../shared/js/payroll_ot_attendance_hint.js?v=20261210"></script>
   <style>
     h2 { margin: 0 0 8px; }
     .sub { color: #555; font-size: 14px; line-height: 1.45; }
@@ -374,6 +375,24 @@
         var selfTag = row.employee_self_reviewed === false
           ? '<span class="tag warn">主管代開</span>'
           : '<span class="tag">員工自審</span>';
+        var otAttendanceDays = (typeof PayrollOtAttendanceHint !== 'undefined')
+          ? PayrollOtAttendanceHint.readApprovedOvertimeDays(row)
+          : 0;
+        var otAttendanceHint = (typeof PayrollOtAttendanceHint !== 'undefined')
+          ? PayrollOtAttendanceHint.buildReviewHint(row.employee_name, otAttendanceDays, ot)
+          : null;
+        var otAttendanceBlock =
+          '<div class="sub" style="margin-top:6px;padding:8px;border-radius:8px;border:1px solid #e8eaed;background:#fafafa">' +
+          '<p style="margin:0"><strong>加班（小時）：</strong>' + (ot > 0 ? ot : '0') +
+          (row.overtime_note ? '（' + esc(row.overtime_note) + '）' : '') + '</p>' +
+          (otAttendanceHint
+            ? '<p style="margin:4px 0 0;color:#555">' + esc(otAttendanceHint.infoLine) + '</p>' +
+              (otAttendanceHint.warn
+                ? '<p style="margin:6px 0 0;padding:6px 8px;border-radius:6px;background:#fff8e1;color:#8a5a00;font-weight:600">' +
+                  esc(otAttendanceHint.warnLine) + '</p>'
+                : '')
+            : '') +
+          '</div>';
         var breakdownBlock = '';
         if (additions.length || deductions.length || companyCosts.length) {
           var companyBlock = '';
@@ -395,7 +414,7 @@
           '<div><strong>' + esc(row.employee_name) + '</strong> <span class="tag">' + esc(row.period_label) + '</span> ' + selfTag + '</div>' +
           '<p class="amount">試算實發 <span id="est-display-' + row.payroll_request_id + '">' + est.toLocaleString('zh-TW') + '</span> 元</p>' +
           '<p class="sub">期間 ' + esc(row.period_start) + '～' + esc(row.period_end) + ' · 發薪日 ' + esc(row.pay_date) + '</p>' +
-          (ot > 0 ? '<p class="sub">加班 ' + ot + ' 小時' + (row.overtime_note ? '（' + esc(row.overtime_note) + '）' : '') + '</p>' : '') +
+          otAttendanceBlock +
           (remote > 0 ? '<p class="sub">遠程津貼 ' + remote.toLocaleString('zh-TW') + ' 元' + (row.remote_allowance_note ? '（' + esc(row.remote_allowance_note) + '）' : '') + '</p>' : '') +
           ((row.employee_note || row.supplement_note) ? '<p class="sub"><strong>員工備註：</strong>' + esc(row.employee_note || row.supplement_note) + '</p>' : '') +
           breakdownBlock +
