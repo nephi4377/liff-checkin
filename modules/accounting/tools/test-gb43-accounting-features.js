@@ -37,6 +37,9 @@ assert(payrollHtml.indexOf('promptRemitSchedule') >= 0, '薪資頁呼叫排程�
 assert(vendorHtml.indexOf('promptRemitSchedule') >= 0, '廠商頁呼叫排程提示');
 assert(payrollHtml.indexOf('accounting_api.js?v=106') >= 0, '薪資頁 api cache bust');
 assert(vendorHtml.indexOf('accounting_api.js?v=107') >= 0, '廠商頁 api cache bust（匯費批）');
+assert(vendorHtml.indexOf('accounting_features.js?v=2') >= 0, '廠商頁 features cache bust');
+assert(/runMarkPaid\(\[row\.payment_request_id\]/.test(vendorHtml),
+  '單筆標記走 runMarkPaid（含排程／匯費）');
 
 var api = fs.readFileSync(path.join(__dirname, '../../../shared/js/accounting_api.js'), 'utf8');
 assert(api.indexOf('options.remit_date') >= 0 && api.indexOf('options.notify_at') >= 0,
