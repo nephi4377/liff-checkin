@@ -399,6 +399,12 @@
       <label>備註</label>
       <textarea id="note" placeholder="服務區域、施工品質、配合度或其他注意事項可寫在這裡"></textarea>
 
+      <div class="form-actions" id="vendorSaveActions">
+        <button type="button" class="btn btn-primary" id="saveBtn">儲存廠商資料</button>
+        <button type="button" class="btn btn-secondary hidden" id="cancelEditBtn">取消編輯</button>
+      </div>
+      <p class="sub" id="saveActionsHint" style="margin:6px 0 0">上方按鈕只存名稱、匯款帳戶等廠商資料；下方 LINE 綁定是另一件事，加入／移除會立刻生效，不必再按這裡。</p>
+
       <p class="section-title">LINE 身份綁定（請款辨識＋匯款通知）</p>
       <p class="sub" style="margin:0 0 8px">搜尋來源：<strong>會計 LINE</strong> ＋ <strong>官方 LINE</strong>（兩邊 UID 不同，必須分開綁）。資料存在廠商主檔兩欄，舊「廠商LINE綁定」分頁部署後可刪。暫停合作整廠不認；綁錯請「移除」。匯款通知會推到已綁的<strong>私訊或群組</strong>（同一通道的 Bot）；只綁群組也能收到匯款文字通知（不是卡片）。</p>
       <div id="bindEditor" class="hidden">
@@ -415,10 +421,6 @@
         <div id="bindingList"></div>
       </div>
       <p id="bindHint" class="sub">請先儲存廠商，或從右側列表點「編輯」，才會出現 LINE 綁定區。</p>
-      <div class="form-actions">
-        <button type="button" class="btn btn-primary" id="saveBtn">儲存</button>
-        <button type="button" class="btn btn-secondary hidden" id="cancelEditBtn">取消編輯</button>
-      </div>
 
       <div id="payHistorySection" class="hidden">
         <p class="section-title">請款／匯款紀錄（近 12 個月）</p>
@@ -594,7 +596,7 @@
         $('modeBadge').className = 'mode-badge ' + (isEdit ? 'edit' : 'create');
         $('cancelEditBtn').textContent = isEdit ? '取消編輯' : '收合';
         $('cancelEditBtn').classList.remove('hidden');
-        $('saveBtn').textContent = isEdit ? '更新' : '儲存';
+        $('saveBtn').textContent = isEdit ? '更新廠商資料' : '儲存廠商資料';
         card.classList.toggle('is-editing', !!isEdit);
         setBindEditorVisible(!!isEdit);
         $('payHistorySection').classList.toggle('hidden', !isEdit);
