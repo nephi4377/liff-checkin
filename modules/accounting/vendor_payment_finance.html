@@ -9,7 +9,7 @@
   <script src="../../shared/js/accounting_master_data.js?v=19"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
   <script src="../../shared/js/accounting_api.js?v=107"></script>
-  <script src="../../shared/js/accounting_features.js?v=1"></script>
+  <script src="../../shared/js/accounting_features.js?v=2"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
@@ -544,40 +544,14 @@
         var okBtn = document.createElement('button');
         okBtn.className = 'btn btn-ok';
         okBtn.textContent = '標記已匯款';
-        okBtn.addEventListener('click', async function () {
-          var notifyOn = lineCb.checked;
-          if (!confirm(
-            '確認銀行已匯款？將寫收支並標已匯款。\n' +
-            (notifyOn ? '會 LINE 通知廠商。' : '已關閉這筆的 LINE 通知。')
-          )) return;
+        // GB-43：單筆與批次共用 runMarkPaid（付款日／通知時間＋匯費 remit_fee_by_id）
+        // 保留 per-item queue，避免標記中仍可刪除競態
+        okBtn.addEventListener('click', function () {
           if (itemQueueBusy(row.payment_request_id)) return;
-          var btn = okBtn;
-          await AccountingUi.runAsync(btn, {
-            busyLabel: '處理中…',
+          runMarkPaid([row.payment_request_id], okBtn, {
             queue: true,
             queueId: 'vendor_payment',
             itemId: row.payment_request_id
-          }, async function () {
-            ui.clear();
-            setProgress('正在標記第 1／1 筆…');
-            var notifyById = {};
-            notifyById[row.payment_request_id] = notifyOn;
-            var data = await AccountingApi.vendorPaymentMarkPaid(session, [row.payment_request_id], {
-              notify_by_id: notifyById,
-              line_push: notifyOn
-            });
-            if (!data.success) { setMsg(data.message || '失敗'); setProgress(''); return; }
-            flushDeferredInBackground(data.deferred_token);
-            var msg = '已標記已匯款';
-            var pushSummary = summarizePushResults(data);
-            if (pushSummary) msg += '\n' + pushSummary;
-            if ((data.unlinked_vendors || []).length) {
-              setMsg('名冊未綁 LINE，請先綁定：' + data.unlinked_vendors.map(function (u) { return u.vendor_name; }).join('、'));
-            }
-            renderVendorConfirmLineActions(data.notify_records || []);
-            setOk(msg);
-            setProgress('');
-            removeItemFromView(row.payment_request_id);
           });
         });
         actions.appendChild(okBtn);
@@ -1040,10 +1014,17 @@
         }
         if (!confirm(confirmMsg)) return;
 
-        await AccountingUi.runAsync(btn, {
+        var runOpts = {
           busyLabel: '處理中…',
           startMessage: '正在標記已匯款…'
-        }, async function () {
+        };
+        if (opts.queue) {
+          runOpts.queue = true;
+          runOpts.queueId = opts.queueId || 'vendor_payment';
+          if (opts.itemId) runOpts.itemId = opts.itemId;
+          else if (ids.length === 1) runOpts.itemId = ids[0];
+        }
+        await AccountingUi.runAsync(btn, runOpts, async function () {
           ui.clear();
           clearMarkResultPanels();
           var markedIds = [];
