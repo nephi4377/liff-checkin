@@ -703,6 +703,8 @@ export function initPayrollReviewPanel(ctx) {
         calcBox: document.getElementById('payroll-calc-box'),
         overtimeHours: document.getElementById('payroll-overtime-hours'),
         overtimeNote: document.getElementById('payroll-overtime-note'),
+        otAttendanceHint: document.getElementById('payroll-ot-attendance-hint'),
+        otAttendanceWarn: document.getElementById('payroll-ot-attendance-warn'),
         remoteAmount: document.getElementById('payroll-remote-amount'),
         remoteNote: document.getElementById('payroll-remote-note'),
         supplement: document.getElementById('payroll-supplement'),
@@ -886,6 +888,26 @@ export function initPayrollReviewPanel(ctx) {
                 if (els.supplement) {
                     els.supplement.value = '';
                     delete els.supplement.dataset.userEdited;
+                }
+            }
+        }
+
+        // 出勤已核准加班天：只顯示／警示漏填小時，絕不自動帶入金額或小時
+        const otHintApi = (typeof globalThis !== 'undefined' && globalThis.PayrollOtAttendanceHint)
+            || (typeof window !== 'undefined' && window.PayrollOtAttendanceHint)
+            || null;
+        if (otHintApi && (els.otAttendanceHint || els.otAttendanceWarn)) {
+            const otDays = otHintApi.readApprovedOvertimeDays(snapshot);
+            const hoursNow = els.overtimeHours ? Number(els.overtimeHours.value) || 0 : 0;
+            const hint = otHintApi.buildSubmitSideHint(otDays, hoursNow);
+            if (els.otAttendanceHint) els.otAttendanceHint.textContent = hint.line;
+            if (els.otAttendanceWarn) {
+                if (hint.warn) {
+                    els.otAttendanceWarn.textContent = hint.warnText;
+                    els.otAttendanceWarn.classList.remove('hidden');
+                } else {
+                    els.otAttendanceWarn.textContent = '';
+                    els.otAttendanceWarn.classList.add('hidden');
                 }
             }
         }
@@ -1349,13 +1371,26 @@ export function initPayrollAdminPreview(ctx) {
             const snap = adminContext.snapshot || {};
             const anomalyBlock = renderAnomalyDaysHtml(snap.dayAnomalies, esc);
             const existing = adminContext.existingReview;
+            const otHintApi = (typeof globalThis !== 'undefined' && globalThis.PayrollOtAttendanceHint)
+                || (typeof window !== 'undefined' && window.PayrollOtAttendanceHint)
+                || null;
+            const otDays = otHintApi ? otHintApi.readApprovedOvertimeDays(snap) : (Number(st.overtimeDays) || 0);
+            const existingOtHours = existing ? (Number(existing.overtimeHours) || 0) : 0;
+            const otHint = otHintApi
+                ? otHintApi.buildSubmitSideHint(otDays, existingOtHours)
+                : null;
+            const otBlock = otHint
+                ? `<p class="text-xs text-gray-600">${esc(otHint.line)}</p>${otHint.warn ? `<p class="text-xs text-amber-800 bg-amber-50 rounded px-2 py-1 mt-1">${esc(otHint.warnText)}</p>` : ''}`
+                : '';
             statsBox.innerHTML = isDaily
                 ? `<p><strong>本期出勤（計薪）：</strong>${snap.daysWorked || 0} 天</p>
                    <p><strong>遲到／早退：</strong>${st.lateMinutes ?? 0}／${st.earlyMinutes ?? 0} 分</p>
                    <p class="text-xs text-gray-500">本薪＝日薪×計薪天數；假別／缺勤另列減項</p>
+                   ${otBlock}
                    ${anomalyBlock}`
                 : `<p><strong>實際出勤：</strong>${st.checkInDays ?? '—'} 天 · 遲早退 ${st.lateMinutes ?? 0}／${st.earlyMinutes ?? 0} 分</p>
                    <p><strong>缺勤／事假／病假／天然災害停班：</strong>${fmtPayrollDay(st.absent)}／${fmtPayrollDay(st.personalLeave)}／${fmtPayrollDay(st.sickLeave)}／${fmtPayrollDay(st.typhoonLeave)}</p>
+                   ${otBlock}
                    ${anomalyBlock}`;
             const preview = buildPayrollBreakdown(
                 adminContext.settings,
