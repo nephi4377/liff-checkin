@@ -2368,6 +2368,7 @@ var AccountingApi = (function () {
           project_no: payload.project_no,
           prompt: payload.prompt,
           images: payload.images || [],
+          attachments: payload.attachments || [],
           draft_revision: payload.draft_revision,
           zone_hint: payload.zone_hint || ''
         },
