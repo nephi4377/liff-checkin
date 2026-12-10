@@ -35,6 +35,8 @@ assert(payrollHtml.indexOf('accounting_features.js') >= 0, '薪資頁載入 feat
 assert(vendorHtml.indexOf('accounting_features.js') >= 0, '廠商頁載入 features');
 assert(payrollHtml.indexOf('promptRemitSchedule') >= 0, '薪資頁呼叫排程提示');
 assert(vendorHtml.indexOf('promptRemitSchedule') >= 0, '廠商頁呼叫排程提示');
+assert(payrollHtml.indexOf('accounting_api.js?v=106') >= 0, '薪資頁 api cache bust');
+assert(vendorHtml.indexOf('accounting_api.js?v=106') >= 0, '廠商頁 api cache bust');
 
 var api = fs.readFileSync(path.join(__dirname, '../../../shared/js/accounting_api.js'), 'utf8');
 assert(api.indexOf('options.remit_date') >= 0 && api.indexOf('options.notify_at') >= 0,
