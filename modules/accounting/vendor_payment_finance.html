@@ -195,7 +195,20 @@
         });
       }
 
-      var lastExportFeeById = {};
+      var FEE_EXPORT_SNAP_KEY = 'gb43_last_export_fee_by_id';
+      function loadLastExportFeeById() {
+        try {
+          return JSON.parse(sessionStorage.getItem(FEE_EXPORT_SNAP_KEY) || '{}') || {};
+        } catch (eSnap) {
+          return {};
+        }
+      }
+      function saveLastExportFeeById(map) {
+        try {
+          sessionStorage.setItem(FEE_EXPORT_SNAP_KEY, JSON.stringify(map || {}));
+        } catch (eSnapSave) { /* ignore quota */ }
+      }
+      var lastExportFeeById = loadLastExportFeeById();
 
       function collectRemitFeeById(ids) {
         var out = {};
@@ -1148,6 +1161,7 @@
           }
           if (feeUx) {
             lastExportFeeById = Object.assign({}, lastExportFeeById, feeById, data.remit_fee_by_id || {});
+            saveLastExportFeeById(lastExportFeeById);
           }
           var msg = '已下載 ' + (data.count || ids.length) + ' 筆轉帳檔。上傳中信請選「整批匯款」、編碼 BIG-5';
           if (data.warnings && data.warnings.length) {

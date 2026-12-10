@@ -22,6 +22,8 @@ assert(/isPaymentRemitFeeUxEnabled/.test(html), '頁面檢查匯費 UX 開關');
 assert(/collectRemitFeeById/.test(html), '收集本批匯費');
 assert(/feeMismatchWarn/.test(html), '匯出／標記不一致警示');
 assert(/lastExportFeeById/.test(html), '記住匯出時匯費');
+assert(/sessionStorage/.test(html) && /gb43_last_export_fee_by_id/.test(html),
+  '匯出匯費快照跨重新整理');
 assert(/清單只預覽|付款步驟才存/.test(html), '預覽說明在程式註解');
 assert(/remit_fee_by_id/.test(api), 'API export／mark 可帶 remit_fee_by_id');
 assert(/PAYMENT_REMIT_FEE_UX_ENABLED\s*=\s*false/.test(feat), '前端匯費 UX 預設關');
