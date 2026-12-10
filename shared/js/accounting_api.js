@@ -1128,6 +1128,9 @@ var AccountingApi = (function () {
         body.allocations = patch.allocations;
       }
       if (patch && patch.note != null) body.note = patch.note;
+      // 核准同時改廠商：後端會從名冊帶入名稱／匯款帳號寫回該筆
+      if (patch && patch.vendor_id) body.vendor_id = patch.vendor_id;
+      if (patch && patch.vendor_name) body.vendor_name = patch.vendor_name;
       if (patch && patch.ai_override_reason != null && String(patch.ai_override_reason).trim()) {
         body.ai_override_reason = String(patch.ai_override_reason).trim();
       }
