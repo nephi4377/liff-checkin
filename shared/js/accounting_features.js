@@ -3,8 +3,8 @@
  * 勿改成 Script Properties。
  */
 var AccountingFeatures = (function () {
-  var PAYMENT_SCHEDULED_NOTIFY_ENABLED = false;
-  var PAYMENT_REMIT_FEE_UX_ENABLED = false;
+  var PAYMENT_SCHEDULED_NOTIFY_ENABLED = true;
+  var PAYMENT_REMIT_FEE_UX_ENABLED = true;
   var PAYMENT_NOTIFY_QUICK_HOURS = [
     { label: '09:00', hour: 9, minute: 0 },
     { label: '13:00', hour: 13, minute: 0 },
