@@ -1100,7 +1100,7 @@
         syncTaxNoteForPanel(panel);
         updatePanelTotal(panel);
       }
-      function readPatchFromPanel(panel) {
+      function readPatchFromPanel(panel, item) {
         var rows = readAllocRowsFromPanel(panel).map(function (r) {
           var copy = Object.assign({}, r);
           var n = parseAllocAmount(r.amount);
@@ -1140,8 +1140,15 @@
         if (vendorInp) {
           var vid = String(vendorInp.dataset.vendorId || '').trim();
           var vname = String(vendorInp.value || '').trim();
-          if (vid) patch.vendor_id = vid;
-          if (vname) patch.vendor_name = vname;
+          var origVid = String((item && item.vendor_id) || '').trim();
+          var origName = String((item && (item.party_name || item.vendor_name)) || '').trim();
+          // 只在使用者真的改了廠商時才帶，避免核准時重送同一廠商觸發後端覆寫
+          if (vid && vid !== origVid) {
+            patch.vendor_id = vid;
+            if (vname) patch.vendor_name = vname;
+          } else if (!vid && vname && vname !== origName) {
+            patch.vendor_name = vname;
+          }
         }
         return patch;
       }
@@ -1520,7 +1527,7 @@
                 toastOnFail: false
               }, async function () {
                 ui.clear();
-                var patch = readPatchFromPanel(panel);
+                var patch = readPatchFromPanel(panel, item);
                 var err = validateAllocRows(patch.allocations);
                 if (err) { setMsg(err); return; }
                 var ok = await saveVendorContent(item, patch);
@@ -1550,7 +1557,7 @@
               itemId: item.payment_request_id
             }, async function () {
               ui.clear();
-              var patch = readPatchFromPanel(panel);
+              var patch = readPatchFromPanel(panel, item);
               var err = validateAllocRows(patch.allocations);
               if (err) { setMsg(err); return; }
               var ovEl = panel.querySelector('.inp-ai-override');
