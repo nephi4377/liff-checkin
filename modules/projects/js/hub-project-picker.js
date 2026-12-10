@@ -57,9 +57,14 @@
 
   /**
    * 把 HUB 案件清單與 quote_editor_list_projects 狀態合併。
-   * 沒有草稿的案件標「尚未建立」。
+   * 成功取到狀態且該案沒有草稿 →「尚未建立」；
+   * 狀態查詢失敗／逾時 →「狀態未知」（opts.statusUnavailable）。
+   * opts.missingStatusLabel 可覆寫缺狀態時的標籤（例如載入中）。
    */
-  function mergeProjectsWithQuoteStatus(hubProjects, statusRows) {
+  function mergeProjectsWithQuoteStatus(hubProjects, statusRows, opts) {
+    opts = opts || {};
+    var missingLabel = opts.missingStatusLabel
+      || (opts.statusUnavailable ? '狀態未知' : '尚未建立');
     var byNo = {};
     (statusRows || []).forEach(function (row) {
       if (!row) return;
@@ -80,7 +85,7 @@
         status: st ? String(st.status || '') : '',
         status_label: st
           ? (st.status_label || statusLabel(st.status))
-          : '尚未建立',
+          : missingLabel,
         updated_at: st ? String(st.updated_at || '') : '',
         version: st ? Number(st.version || 0) : 0
       });

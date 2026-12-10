@@ -501,7 +501,11 @@ test('quote-list page merges hub projects with status and supports search', () =
   const listHtml = readFileSync(listHtmlPath, 'utf8');
   assert.match(listHtml, /hub-project-picker\.js/);
   assert.match(listHtml, /quoteEditorListProjects|quote_editor_list_projects/);
-  assert.match(listHtml, /HubRefCache|AccountingContext|spaAllProjects|get_hub_projects_data/);
+  assert.match(listHtml, /getHubProjectsData|get_hub_projects_data/);
+  assert.match(listHtml, /HubRefCache|AccountingContext|spaAllProjects/);
+  assert.match(listHtml, /載入中/);
+  assert.match(listHtml, /statusUnavailable|狀態未知/);
+  assert.match(listHtml, /purpose\s*===\s*['"]esign['"]|purpose !== 'esign'/);
   const merged = HubProjectPicker.mergeProjectsWithQuoteStatus(
     [{ 案號: '710', 案場名稱: '甲案' }, { id: '715', name: '乙案' }, { 案號: '710', 案場名稱: '重複' }],
     [
@@ -513,6 +517,19 @@ test('quote-list page merges hub projects with status and supports search', () =
   assert.equal(merged[0].status_label, '已核准（客人可見）');
   assert.equal(merged[1].project_no, '715');
   assert.equal(merged[1].status_label, '尚未建立');
+  const unknown = HubProjectPicker.mergeProjectsWithQuoteStatus(
+    [{ id: '999', name: '測案' }],
+    [],
+    { statusUnavailable: true }
+  );
+  assert.equal(unknown.length, 1);
+  assert.equal(unknown[0].status_label, '狀態未知');
+  const pending = HubProjectPicker.mergeProjectsWithQuoteStatus(
+    [{ id: '999', name: '測案' }],
+    [],
+    { missingStatusLabel: '讀取中…' }
+  );
+  assert.equal(pending[0].status_label, '讀取中…');
   const filtered = HubProjectPicker.filterProjects(merged, '乙');
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].project_no, '715');
@@ -523,7 +540,11 @@ test('quote-list page merges hub projects with status and supports search', () =
   assert.equal(HubProjectPicker.statusLabel(''), '尚未建立');
 });
 
-test('accounting_api exposes quoteEditorListProjects', () => {
+test('accounting_api exposes quoteEditorListProjects with timeout and getHubProjectsData', () => {
   assert.match(accountingApi, /quoteEditorListProjects/);
   assert.match(accountingApi, /quote_editor_list_projects/);
+  assert.match(accountingApi, /QUOTE_LIST_STATUS_TIMEOUT_MS/);
+  assert.match(accountingApi, /getHubProjectsData/);
+  assert.match(accountingApi, /get_hub_projects_data/);
+  assert.match(accountingApi, /HUB_PROJECTS_TIMEOUT_MS/);
 });

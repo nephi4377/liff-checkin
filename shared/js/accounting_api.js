@@ -37,6 +37,10 @@ var AccountingApi = (function () {
   var LEDGER_DETAIL_TIMEOUT_MS = 15000;
   /** 讀取設定：卡住時應快失敗並顯示錯誤，勿乾等 60s */
   var POLICY_TIMEOUT_MS = 15000;
+  /** Hub 選案：報價狀態清單逾時（失敗仍可選案；勿乾等 60s） */
+  var QUOTE_LIST_STATUS_TIMEOUT_MS = 15000;
+  /** Hub 選案：案件清單（get_hub_projects_data）逾時 */
+  var HUB_PROJECTS_TIMEOUT_MS = 45000;
   function logApiFailure_(actionName, err, notify) {
     if (actionName === 'accounting_error_report' || actionName === 'accounting_client_log' || actionName === 'agent_inbox_staff_error') return;
     if (typeof AccountingUi === 'undefined' || !AccountingUi.reportFailure) return;
@@ -2246,12 +2250,53 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
-    /** Hub 選案：各案最新報價狀態（只讀；不建草稿） */
-    quoteEditorListProjects: function (sessionOrToken) {
+    /** Hub 選案：各案最新報價狀態（只讀；不建草稿；預設 15s 逾時） */
+    quoteEditorListProjects: function (sessionOrToken, opts) {
+      opts = opts || {};
+      var timeoutMs = opts.timeoutMs != null ? opts.timeoutMs : QUOTE_LIST_STATUS_TIMEOUT_MS;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
         action: 'quote_editor_list_projects',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
+      }), timeoutMs);
+    },
+    /**
+     * Hub 選案：快取空時自行抓案件清單（與主控台 get_hub_projects_data 同一支）。
+     * 權限篩選以後端員工表為準；body 仍帶 userProfile 作備案。
+     */
+    getHubProjectsData: async function (sessionOrToken, opts) {
+      opts = opts || {};
+      var timeoutMs = opts.timeoutMs != null ? opts.timeoutMs : HUB_PROJECTS_TIMEOUT_MS;
+      var auth = (sessionOrToken && sessionOrToken.auth) || {};
+      var profile = (sessionOrToken && sessionOrToken.profile) || {};
+      var userId = String(
+        auth.user_id || auth.userId || pickStaffUserId_(sessionOrToken) || ''
+      ).trim();
+      if (!userId) {
+        return { success: false, message: '缺少使用者身分，無法讀取案件清單' };
+      }
+      var userProfile = {
+        userId: userId,
+        userName: auth.display_name || profile.displayName || profile.userName || '',
+        displayName: auth.display_name || profile.displayName || profile.userName || '',
+        permission: auth.permission != null ? auth.permission : (profile.permission || 0),
+        group: auth.group || profile.group || ''
+      };
+      var body = {
+        action: 'get_hub_projects_data',
+        userId: userId,
+        userProfile: userProfile
+      };
+      var tok = '';
+      if (sessionOrToken && sessionOrToken.idToken) tok = sessionOrToken.idToken;
+      if (!tok) {
+        try { tok = sessionStorage.getItem(SESSION_TOKEN_KEY) || ''; } catch (eTok) { tok = ''; }
+      }
+      if (!isLiffIdTokenFresh_(tok)) {
+        var fromParent = await requestParentHubLiffTokenOnce_();
+        if (fromParent) tok = fromParent;
+      }
+      if (tok) body.liff_id_token = tok;
+      return postMaterial(body, timeoutMs);
     },
     quoteEditorSend: function (sessionOrToken, projectNo, opts) {
       opts = opts || {};

@@ -163,11 +163,29 @@ test.describe('甘特獨立測試頁', () => {
     await page.goto('/modules/projects/gantt-test.html?demo=1');
     await expect(page.getByTestId('gantt-bar').first()).toBeVisible({ timeout: 15000 });
     const bar = page.getByTestId('gantt-bar').nth(3); // 木作
-    const box = await bar.boundingBox();
-    expect(box).toBeTruthy();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await bar.scrollIntoViewIfNeeded();
+    // 載入後會捲到「今天」；木作長條幾何中心可能落在主區左側外，改抓主區內可見點
+    const point = await bar.evaluate((el) => {
+      const main = el.closest('.gantt-main');
+      if (!main) return null;
+      let r = el.getBoundingClientRect();
+      const m = main.getBoundingClientRect();
+      const centerX = r.left + r.width / 2;
+      if (centerX < m.left + 24 || centerX > m.right - 24) {
+        const absLeft = r.left - m.left + main.scrollLeft;
+        main.scrollLeft = Math.max(0, absLeft - 60);
+        r = el.getBoundingClientRect();
+      }
+      const x = Math.min(
+        Math.max(r.left + 48, m.left + 24),
+        Math.min(r.right - 48, m.right - 24)
+      );
+      return { x, y: r.top + r.height / 2 };
+    });
+    expect(point).toBeTruthy();
+    await page.mouse.move(point.x, point.y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.move(point.x + 80, point.y, { steps: 5 });
     await expect(page.getByTestId('gantt-drag-tip')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('gantt-drag-tip')).toHaveCount(0);
