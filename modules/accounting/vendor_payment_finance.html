@@ -8,7 +8,8 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/accounting_master_data.js?v=19"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=104"></script>
+  <script src="../../shared/js/accounting_api.js?v=106"></script>
+  <script src="../../shared/js/accounting_features.js?v=1"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
@@ -969,9 +970,19 @@
         }
         var notifyById = buildNotifyById(ids);
         var notifyCount = countNotifyOn(notifyById);
+        var sched = {};
+        if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentScheduledNotifyEnabled()) {
+          sched = AccountingFeatures.promptRemitSchedule({ titlePrefix: '廠商・' });
+          if (sched === null) return;
+        }
         var confirmMsg = '確認銀行已匯款？\n' +
-          '將標記 ' + ids.length + ' 筆入帳；其中 ' + notifyCount + ' 筆會 LINE 通知。\n' +
-          '入帳日＝今日。';
+          '將標記 ' + ids.length + ' 筆入帳；其中 ' + notifyCount + ' 筆會 LINE 通知' +
+          (sched.notify_at ? '（預約 ' + sched.notify_at + '）' : '') + '。\n' +
+          (sched.remit_date ? ('入帳日＝' + sched.remit_date + '。') : '入帳日＝今日。');
+        if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentScheduledNotifyEnabled() &&
+            !sched.notify_at) {
+          confirmMsg += '\n未排程：不會自動推 LINE。';
+        }
         if (!confirm(confirmMsg)) return;
 
         await AccountingUi.runAsync(btn, {
@@ -994,10 +1005,13 @@
             var oneNotify = {};
             oneNotify[id] = notifyById[id] !== false;
             try {
-              var data = await AccountingApi.vendorPaymentMarkPaid(session, [id], {
+              var markOpts = {
                 notify_by_id: oneNotify,
                 line_push: oneNotify[id]
-              });
+              };
+              if (sched.remit_date) markOpts.remit_date = sched.remit_date;
+              if (sched.notify_at) markOpts.notify_at = sched.notify_at;
+              var data = await AccountingApi.vendorPaymentMarkPaid(session, [id], markOpts);
               if (!data.success) {
                 failLines.push((data.message || '標記失敗') + '（' + id + '）');
                 continue;

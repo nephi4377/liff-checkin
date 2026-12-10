@@ -7,7 +7,8 @@
   <link rel="stylesheet" href="../../shared/css/accounting_layout.css?v=5" />
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=102"></script>
+  <script src="../../shared/js/accounting_api.js?v=106"></script>
+  <script src="../../shared/js/accounting_features.js?v=1"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=7"></script>
   <script src="../../shared/js/accounting_action_queue.js?v=1"></script>
@@ -519,20 +520,42 @@
         if (!ids.length && !opts.markAll) { setMsg('請先勾選要標記的項目'); return; }
         if (opts.markAll) ids = allItemIds();
         if (!ids.length) { setMsg('目前沒有待匯款項目'); return; }
-        if (!confirm('確認銀行已匯出？將標記 ' + ids.length + ' 筆已發薪、寫收支（總實發），並 EMAIL 員工。\n入帳日＝今日。')) return;
-        await AccountingUi.runAsync(btn, { busyLabel: '處理中…', startMessage: '寫入收支並寄送 EMAIL…' }, async function () {
+        var sched = {};
+        if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentScheduledNotifyEnabled()) {
+          sched = AccountingFeatures.promptRemitSchedule({ titlePrefix: '薪資・' });
+          if (sched === null) return;
+        }
+        var confirmLines = [
+          '確認銀行已匯出？將標記 ' + ids.length + ' 筆已發薪、寫收支（總實發）。'
+        ];
+        if (sched.remit_date) confirmLines.push('入帳日＝' + sched.remit_date + '（可改過）。');
+        else confirmLines.push('入帳日＝今日。');
+        if (sched.notify_at) confirmLines.push('通知時間＝' + sched.notify_at + '（先入帳再通知）。');
+        else if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentScheduledNotifyEnabled()) {
+          confirmLines.push('未排程通知：不會自動 EMAIL／LINE。');
+        } else {
+          confirmLines.push('並 EMAIL 員工。');
+        }
+        if (!confirm(confirmLines.join('\n'))) return;
+        await AccountingUi.runAsync(btn, { busyLabel: '處理中…', startMessage: '寫入收支…' }, async function () {
           setMsg(''); setOk(''); renderEmailDrafts([]);
-          var data = await AccountingApi.payrollRequestMarkPaid(session, ids, {
+          var payload = {
             mark_all: !!opts.markAll,
             payment_by_id: collectPaymentPatches(ids),
             email_notify: true
-          });
+          };
+          if (sched.remit_date) payload.remit_date = sched.remit_date;
+          if (sched.notify_at) payload.notify_at = sched.notify_at;
+          var data = await AccountingApi.payrollRequestMarkPaid(session, ids, payload);
           if (!data.success) throw new Error(data.message || '標記失敗');
           var msg = '已標記 ' + (data.marked || ids.length) + ' 筆已發薪';
           if (data.remit_date) msg += '（入帳日 ' + data.remit_date + '）';
+          if (data.scheduled_notify && data.scheduled_notify.length) {
+            msg += '；已預約通知 ' + data.scheduled_notify.length + ' 筆';
+          }
           var emailed = 0;
           (data.email_results || []).forEach(function (r) {
-            if (r && r.email_notify && r.email_notify.success) emailed++;
+            if (r && r.email_notify && r.email_notify.success && !r.scheduled && !r.skipped_unscheduled) emailed++;
           });
           if (emailed) msg += '；已 EMAIL ' + emailed + ' 筆';
           var manual = collectManualEmailDrafts(data.email_results);

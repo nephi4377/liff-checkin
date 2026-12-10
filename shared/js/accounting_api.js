@@ -1315,7 +1315,7 @@ var AccountingApi = (function () {
     },
     vendorPaymentMarkPaid: function (sessionOrToken, paymentRequestIds, options) {
       options = options || {};
-      return post({
+      var body = {
         action: 'vendor_payment_mark_paid',
         auth: resolveAuth(sessionOrToken),
         payment_request_ids: paymentRequestIds || [],
@@ -1323,7 +1323,12 @@ var AccountingApi = (function () {
         line_push: options.line_push !== false,
         notify_by_id: options.notify_by_id || undefined,
         repair_missing_ledger: options.repair_missing_ledger === true
-      }, 180000);
+      };
+      if (options.remit_date) body.remit_date = options.remit_date;
+      if (options.payment_date) body.payment_date = options.payment_date;
+      if (options.notify_at) body.notify_at = options.notify_at;
+      if (options.remit_fee_by_id) body.remit_fee_by_id = options.remit_fee_by_id;
+      return post(body, 180000);
     },
     /** 標記已匯後置（毛利／附件）；成功後背景呼叫即可 */
     vendorPaymentFlushDeferred: function (sessionOrToken, deferredToken) {
