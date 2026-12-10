@@ -8,7 +8,7 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="../../shared/js/accounting_master_data.js?v=19"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=106"></script>
+  <script src="../../shared/js/accounting_api.js?v=107"></script>
   <script src="../../shared/js/accounting_features.js?v=1"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
@@ -195,9 +195,55 @@
         });
       }
 
+      var FEE_EXPORT_SNAP_KEY = 'gb43_last_export_fee_by_id';
+      function loadLastExportFeeById() {
+        try {
+          return JSON.parse(sessionStorage.getItem(FEE_EXPORT_SNAP_KEY) || '{}') || {};
+        } catch (eSnap) {
+          return {};
+        }
+      }
+      function saveLastExportFeeById(map) {
+        try {
+          sessionStorage.setItem(FEE_EXPORT_SNAP_KEY, JSON.stringify(map || {}));
+        } catch (eSnapSave) { /* ignore quota */ }
+      }
+      var lastExportFeeById = loadLastExportFeeById();
+
+      function collectRemitFeeById(ids) {
+        var out = {};
+        (ids || []).forEach(function (id) {
+          var row = items.find(function (r) { return r.payment_request_id === id; });
+          if (!row) return;
+          out[id] = parseRemitFeeApply(row) ? '是' : '否';
+        });
+        return out;
+      }
+
+      function feeMismatchWarn(ids, feeById) {
+        var lines = [];
+        (ids || []).forEach(function (id) {
+          if (!Object.prototype.hasOwnProperty.call(lastExportFeeById, id)) return;
+          var now = feeById[id];
+          var prev = lastExportFeeById[id];
+          if (String(now) !== String(prev)) {
+            lines.push(id + '：匯出時「' + prev + '」、現在「' + now + '」');
+          }
+        });
+        return lines;
+      }
+
       async function saveRemitFeeApply(row, apply, feeCb) {
         if (itemQueueBusy(row.payment_request_id)) return;
         var val = apply ? '是' : '否';
+        // GB-43：匯費 UX 開＝清單只預覽，付款步驟才存
+        if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentRemitFeeUxEnabled()) {
+          row.remit_fee_apply = val;
+          patchListCacheRemitFee(row.payment_request_id, val);
+          var previewLocal = feeCb.closest('.item').querySelector('.fee-preview');
+          if (previewLocal) previewLocal.textContent = feePreviewText(row);
+          return;
+        }
         await AccountingUi.runAsync(feeCb, { busyLabel: '儲存中…', clear: false }, async function () {
           ui.clear();
           var data = await AccountingApi.vendorPaymentUpdate(session, row.payment_request_id, {
@@ -975,6 +1021,8 @@
           sched = AccountingFeatures.promptRemitSchedule({ titlePrefix: '廠商・' });
           if (sched === null) return;
         }
+        var feeById = collectRemitFeeById(ids);
+        var feeUx = typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentRemitFeeUxEnabled();
         var confirmMsg = '確認銀行已匯款？\n' +
           '將標記 ' + ids.length + ' 筆入帳；其中 ' + notifyCount + ' 筆會 LINE 通知' +
           (sched.notify_at ? '（預約 ' + sched.notify_at + '）' : '') + '。\n' +
@@ -982,6 +1030,13 @@
         if (typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentScheduledNotifyEnabled() &&
             !sched.notify_at) {
           confirmMsg += '\n未排程：不會自動推 LINE。';
+        }
+        if (feeUx) {
+          confirmMsg += '\n本批將依畫面「扣匯費」勾選寫入（付款步驟才定案）。';
+          var mismatches = feeMismatchWarn(ids, feeById);
+          if (mismatches.length) {
+            confirmMsg += '\n⚠ 與上次匯出轉帳檔的匯費選擇不一致：\n' + mismatches.join('\n');
+          }
         }
         if (!confirm(confirmMsg)) return;
 
@@ -1011,6 +1066,10 @@
               };
               if (sched.remit_date) markOpts.remit_date = sched.remit_date;
               if (sched.notify_at) markOpts.notify_at = sched.notify_at;
+              if (feeUx) {
+                markOpts.remit_fee_by_id = {};
+                markOpts.remit_fee_by_id[id] = feeById[id];
+              }
               var data = await AccountingApi.vendorPaymentMarkPaid(session, [id], markOpts);
               if (!data.success) {
                 failLines.push((data.message || '標記失敗') + '（' + id + '）');
@@ -1067,15 +1126,21 @@
         var btn = this;
         var ids = selectedIds();
         if (!ids.length) { setMsg('請先勾選要匯出的項目'); return; }
+        var feeUx = typeof AccountingFeatures !== 'undefined' && AccountingFeatures.isPaymentRemitFeeUxEnabled();
+        var feeById = collectRemitFeeById(ids);
         var confirmMsg = '將下載銀行轉帳檔（.txt）共 ' + ids.length + ' 筆。\n' +
           '不會改狀態、不寫收支、不推播 LINE。\n\n上傳中信後，請回來按「標記已匯款」。\n\n確定？';
+        if (feeUx) {
+          confirmMsg += '\n將依目前「扣匯費」勾選計算實匯（匯出步驟確認）。';
+        }
         if (!confirm(confirmMsg)) return;
         await AccountingUi.runAsync(btn, {
           busyLabel: '匯出中…',
           startMessage: '正在產生轉帳檔…'
         }, async function () {
           ui.clear();
-          var data = await AccountingApi.vendorPaymentExportCtbc(session, ids);
+          var exportOpts = feeUx ? { remit_fee_by_id: feeById } : {};
+          var data = await AccountingApi.vendorPaymentExportCtbc(session, ids, exportOpts);
           if (!data.success) {
             setMsg(data.message || '匯出失敗');
             return;
@@ -1093,6 +1158,10 @@
             a.remove();
           } else {
             await downloadCtbcBig5(data.filename || 'ctbc_vendor_batch.txt', data.content || '');
+          }
+          if (feeUx) {
+            lastExportFeeById = Object.assign({}, lastExportFeeById, feeById, data.remit_fee_by_id || {});
+            saveLastExportFeeById(lastExportFeeById);
           }
           var msg = '已下載 ' + (data.count || ids.length) + ' 筆轉帳檔。上傳中信請選「整批匯款」、編碼 BIG-5';
           if (data.warnings && data.warnings.length) {

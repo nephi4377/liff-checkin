@@ -1300,11 +1300,14 @@ var AccountingApi = (function () {
     },
     vendorPaymentExportCtbc: function (sessionOrToken, paymentRequestIds, options) {
       options = options || {};
-      return post({
+      var body = {
         action: 'vendor_payment_export_ctbc',
         auth: resolveAuth(sessionOrToken),
         payment_request_ids: paymentRequestIds || []
-      });
+      };
+      if (options.remit_fee_by_id) body.remit_fee_by_id = options.remit_fee_by_id;
+      if (options.remit_fee_apply != null) body.remit_fee_apply = options.remit_fee_apply;
+      return post(body);
     },
     vendorPaymentDelete: function (sessionOrToken, paymentRequestId) {
       return post({
