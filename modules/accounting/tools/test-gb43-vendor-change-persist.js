@@ -1,0 +1,31 @@
+/**
+ * GB-43：請款審核改廠商 → API 帶 vendor_id；儲存後同步匯款欄
+ * Run: node modules/accounting/tools/test-gb43-vendor-change-persist.js
+ */
+var fs = require('fs');
+var path = require('path');
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+var root = path.join(__dirname, '..', '..', '..');
+var api = fs.readFileSync(path.join(root, 'shared/js/accounting_api.js'), 'utf8');
+var review = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
+
+assert(/vendorPaymentApprove:[\s\S]*if \(patch && patch\.vendor_id\) body\.vendor_id/.test(api),
+  'approve API forwards vendor_id');
+assert(/vendorPaymentApprove:[\s\S]*if \(patch && patch\.vendor_name\) body\.vendor_name/.test(api),
+  'approve API forwards vendor_name');
+
+assert(/if \(data\.bank_code != null\) item\.bank_code = data\.bank_code/.test(review),
+  'saveVendorContent keeps bank_code from response');
+assert(/if \(data\.account_no != null\) item\.account_no = data\.account_no/.test(review),
+  'saveVendorContent keeps account_no from response');
+assert(/bank_code: item\.bank_code/.test(review) && /account_name: item\.account_name/.test(review),
+  'listItems sync includes bank snapshot fields');
+assert(/bankLine\.textContent = bankText/.test(review) || /p\.className = 'bank-line'/.test(review),
+  'vendor combobox change refreshes bank-line preview');
+assert(/accounting_api\.js\?v=114/.test(review), 'ledger_review cache-bust for api v114');
+
+console.log('test-gb43-vendor-change-persist.js: OK');

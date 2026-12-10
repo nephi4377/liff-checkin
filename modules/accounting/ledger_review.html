@@ -10,7 +10,7 @@
   <script src="../../shared/js/accounting_ai_evidence_lights.js?v=2"></script>
   <script src="../../shared/js/accounting_tax_mode.js?v=14"></script>
   <script src="../../shared/js/operator_context.js?v=3"></script>
-  <script src="../../shared/js/accounting_api.js?v=113"></script>
+  <script src="../../shared/js/accounting_api.js?v=114"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
   <script src="../../shared/js/accounting_form_helpers.js?v=7"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
@@ -452,6 +452,32 @@
           return ensureVendorCatalog();
         }, { minChars: 1, maxItems: 10 });
         inp.addEventListener('change', function () {
+          var vid = String(inp.dataset.vendorId || '').trim();
+          if (vid) {
+            var cat = ensureVendorCatalog() || [];
+            var hit = cat.find(function (v) { return String(v.vendor_id) === vid; });
+            if (hit) {
+              item.vendor_id = String(hit.vendor_id);
+              item.party_name = hit.name || item.party_name;
+              item.bank_code = hit.bank_code || '';
+              item.branch_name = hit.branch_name || '';
+              item.account_no = hit.account_no || '';
+              item.account_name = hit.account_name || hit.name || '';
+              var bankLine = panel.querySelector('.bank-line');
+              var bankText = '匯款：' + (item.bank_code || '—') + ' / ' + (item.account_no || '—') +
+                ' / ' + (item.account_name || item.party_name || '—');
+              if (bankLine) {
+                bankLine.textContent = bankText;
+              } else if (item.bank_code || item.account_no) {
+                var p = document.createElement('p');
+                p.className = 'bank-line';
+                p.textContent = bankText;
+                var remits = panel.querySelector('[data-role="vendor-recent-remits"]');
+                if (remits && remits.parentNode) remits.parentNode.insertBefore(p, remits.nextSibling);
+                else panel.appendChild(p);
+              }
+            }
+          }
           loadVendorRecentRemits(panel, item, { force: true });
         });
         if (typeof AccountingCache !== 'undefined' && AccountingCache.needsStaffBootstrap &&
@@ -482,6 +508,10 @@
         if (data.vendor_id != null) item.vendor_id = data.vendor_id;
         if (patch.vendor_id) item.vendor_id = patch.vendor_id;
         if (patch.vendor_name) item.party_name = patch.vendor_name;
+        if (data.bank_code != null) item.bank_code = data.bank_code;
+        if (data.branch_name != null) item.branch_name = data.branch_name;
+        if (data.account_no != null) item.account_no = data.account_no;
+        if (data.account_name != null) item.account_name = data.account_name;
         if (patch.note != null) item.note = patch.note;
         if (patch.allocations) {
           item.allocations = patch.allocations.slice();
@@ -496,6 +526,10 @@
               note: item.note,
               party_name: item.party_name,
               vendor_id: item.vendor_id,
+              bank_code: item.bank_code,
+              branch_name: item.branch_name,
+              account_no: item.account_no,
+              account_name: item.account_name,
               allocations: item.allocations,
               has_allocations: item.has_allocations
             });
