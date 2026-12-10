@@ -8,8 +8,8 @@
   <script src="/shared/js/operator_context.js?v=3"></script>
   <script src="/shared/js/hub_ref_cache.js?v=2"></script>
   <script src="/shared/js/accounting_context.js?v=1"></script>
-  <script src="/shared/js/accounting_api.js?v=quote-list-gb40-1"></script>
-  <script src="/modules/projects/js/hub-project-picker.js?v=gb40-1"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-list-yy305-1"></script>
+  <script src="/modules/projects/js/hub-project-picker.js?v=yy305-1"></script>
   <style>
     :root {
       --ink: #1c2430;
@@ -98,7 +98,7 @@
   <div class="wrap">
     <a class="back" href="#/dashboard" id="backHub">← 回主控台</a>
     <h1 id="pageTitle">線上報價單</h1>
-    <p class="sub" id="pageSub">選擇案件後進入編輯。清單來自主控台已載入的案件。</p>
+    <p class="sub" id="pageSub">選擇案件後進入編輯。清單與主控台相同（權限 ≥ 2）。</p>
     <p class="status" id="statusLine">載入中…</p>
     <input class="search" id="searchBox" type="search" placeholder="搜尋案號或案名" autocomplete="off" />
     <div id="listHost"></div>
@@ -124,7 +124,7 @@
 
   if (purpose === 'esign') {
     elTitle.textContent = '線上合約｜選案件';
-    elSub.textContent = '選擇案件後開啟簽約單。清單來自主控台已載入的案件。';
+    elSub.textContent = '選擇案件後開啟簽約單。清單與主控台相同（權限 ≥ 2）。';
   }
 
   elBack.addEventListener('click', function (ev) {
@@ -168,6 +168,32 @@
     return [];
   }
 
+  function rememberHubProjects(projects) {
+    if (!projects || !projects.length) return;
+    try {
+      if (typeof HubRefCache !== 'undefined' && HubRefCache.set) {
+        HubRefCache.set('projects', projects);
+      }
+    } catch (eSet) { /* ignore */ }
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.spaAllProjects = projects;
+      }
+    } catch (eParent) { /* ignore */ }
+  }
+
+  async function fetchHubProjectsFromBackend(session) {
+    if (!window.AccountingApi || !AccountingApi.getHubProjectsData) {
+      throw new Error('案件清單介面尚未載入');
+    }
+    var res = await AccountingApi.getHubProjectsData(session);
+    if (res && res.success && res.data && Array.isArray(res.data.projects)) {
+      return res.data.projects;
+    }
+    var msg = (res && res.message) || '案件清單讀取失敗';
+    throw new Error(msg);
+  }
+
   function badgeClass(status) {
     var st = String(status || '').trim();
     if (!st) return 'empty';
@@ -178,7 +204,7 @@
   function render(list) {
     elHost.innerHTML = '';
     if (!list.length) {
-      elHost.innerHTML = '<p class="empty">沒有符合的案件。可回主控台確認案件清單是否已載入。</p>';
+      elHost.innerHTML = '<p class="empty">沒有符合的案件。</p>';
       return;
     }
     list.forEach(function (row) {
@@ -227,45 +253,115 @@
     render(Picker.filterProjects(allRows, elSearch.value));
   }
 
+  function showProjectRows(hubProjects, statusRows, mergeOpts, statusMsg, isErr) {
+    allRows = Picker.mergeProjectsWithQuoteStatus(hubProjects, statusRows || [], mergeOpts || {});
+    if (statusMsg != null) setStatus(statusMsg, !!isErr);
+    applySearch();
+  }
+
   elSearch.addEventListener('input', applySearch);
 
   async function boot() {
+    setStatus('載入中…');
     if (!Picker) {
       setStatus('選案元件載入失敗', true);
       return;
     }
-    var hubProjects = readHubProjects();
-    if (!hubProjects.length) {
-      setStatus('主控台尚未載入案件清單，請先回主控台再進來。', true);
+    if (typeof OperatorContext !== 'undefined') {
+      try {
+        if (OperatorContext.mergeFromUrl) OperatorContext.mergeFromUrl();
+      } catch (eOp) { /* ignore */ }
+    }
+
+    var session = null;
+    if (!window.AccountingApi || !AccountingApi.initSession) {
+      setStatus('無法驗證身分（介面尚未載入）', true);
+      return;
+    }
+    try {
+      session = await AccountingApi.initSession({
+        minPermission: 2,
+        deniedMsg: '權限不足（線上報價／合約選案需權限 ≥ 2）'
+      });
+    } catch (errPerm) {
+      setStatus((errPerm && errPerm.message) || '權限不足', true);
       allRows = [];
       render([]);
       return;
     }
 
-    var statusRows = [];
-    if (showStatusCol && window.AccountingApi && AccountingApi.initSession) {
+    var hubProjects = readHubProjects();
+    if (!hubProjects.length) {
+      setStatus('載入中…');
       try {
-        var session = await AccountingApi.initSession({ minPermission: 2 });
-        var res = await AccountingApi.quoteEditorListProjects(session);
-        if (res && res.success && Array.isArray(res.projects)) {
-          statusRows = res.projects;
-        } else if (res && res.success === false) {
-          setStatus(res.message || '報價狀態讀取失敗（仍可選案件）', true);
-        }
-      } catch (err) {
-        setStatus((err && err.message) || '報價狀態讀取失敗（仍可選案件）', true);
+        hubProjects = await fetchHubProjectsFromBackend(session);
+        rememberHubProjects(hubProjects);
+      } catch (errHub) {
+        setStatus((errHub && errHub.message) || '案件清單讀取失敗', true);
+        allRows = [];
+        render([]);
+        return;
       }
     }
 
-    allRows = Picker.mergeProjectsWithQuoteStatus(hubProjects, statusRows);
-    if (!elStatus.className.includes('err')) {
-      setStatus(
-        showStatusCol
-          ? ('共 ' + allRows.length + ' 案（狀態為最新一版；尚未建立表示還沒有報價草稿）')
-          : ('共 ' + allRows.length + ' 案，點一下開啟簽約單')
+    if (!hubProjects.length) {
+      setStatus('目前沒有可見的案件', false);
+      allRows = [];
+      render([]);
+      return;
+    }
+
+    if (!showStatusCol) {
+      showProjectRows(
+        hubProjects,
+        [],
+        {},
+        '共 ' + hubProjects.length + ' 案，點一下開啟簽約單'
+      );
+      return;
+    }
+
+    // 先畫出可點選清單，再背景抓報價狀態（含逾時）
+    showProjectRows(
+      hubProjects,
+      [],
+      { missingStatusLabel: '讀取中…' },
+      '共 ' + hubProjects.length + ' 案，正在讀取報價狀態…'
+    );
+
+    var statusRows = [];
+    var statusOk = false;
+    var statusErrMsg = '';
+    try {
+      var res = await AccountingApi.quoteEditorListProjects(session);
+      if (res && res.success && Array.isArray(res.projects)) {
+        statusRows = res.projects;
+        statusOk = true;
+      } else if (res && res.success === false) {
+        statusErrMsg = res.message || '報價狀態讀取失敗（仍可選案件）';
+      } else {
+        statusErrMsg = '報價狀態讀取失敗（仍可選案件）';
+      }
+    } catch (err) {
+      statusErrMsg = (err && err.message) || '報價狀態讀取失敗（仍可選案件）';
+    }
+
+    if (statusOk) {
+      showProjectRows(
+        hubProjects,
+        statusRows,
+        {},
+        '共 ' + hubProjects.length + ' 案（狀態為最新一版；尚未建立表示還沒有報價草稿）'
+      );
+    } else {
+      showProjectRows(
+        hubProjects,
+        [],
+        { statusUnavailable: true },
+        statusErrMsg || '報價狀態讀取失敗（仍可選案件）',
+        true
       );
     }
-    applySearch();
   }
 
   boot();
