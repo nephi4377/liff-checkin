@@ -89,6 +89,12 @@
     .ai-thumb { width: 56px; }
     .ai-thumb img { width: 56px; height: 56px; object-fit: cover; border-radius: 0.3rem; border: 1px solid var(--line); display: block; }
     .ai-thumb button { width: 100%; margin-top: 0.15rem; font-size: 0.68rem; padding: 0.15rem; }
+    .ai-doc-chip {
+      min-width: 4.5rem; max-width: 7rem; padding: 0.25rem 0.35rem;
+      border: 1px solid var(--line); border-radius: 0.3rem; font-size: 0.68rem;
+      display: flex; flex-direction: column; gap: 0.15rem; background: var(--bg, #fafafa);
+    }
+    .ai-doc-chip .ai-doc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ai-suggest-list { max-width: 100%; overflow-x: hidden; }
     .ai-suggest-row {
       display: flex; gap: 0.4rem; align-items: flex-start;
@@ -269,7 +275,7 @@
           <span class="ai-relay offline" id="aiRelayBadge">中繼？</span>
         </button>
         <div class="ai-panel-body" id="aiPanelBody">
-          <p class="hint ai-one-liner">圖／說明 → 勾選後寫入草稿（先裁掉門牌名片等個資）</p>
+          <p class="hint ai-one-liner">圖／PDF／CSV／xlsx／說明 → 勾選後寫入草稿（圖＋文件合計最多 5；先裁掉門牌名片等個資）</p>
           <p class="ai-lock-banner" id="aiLockBanner">此版本已鎖定，無法直接寫入；請用下方「開新版本後寫入」。</p>
           <div class="ai-compact-row">
             <label for="aiEngine">交給誰</label>
@@ -281,7 +287,7 @@
             </select>
             <label for="aiZoneSelect">空間</label>
             <select id="aiZoneSelect"></select>
-            <div class="ai-file-cell"><input id="aiFiles" type="file" accept="image/*" multiple /></div>
+            <div class="ai-file-cell"><input id="aiFiles" type="file" accept="image/*,.pdf,.csv,.xlsx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple /></div>
           </div>
           <div class="ai-thumbs" id="aiThumbs"></div>
           <textarea id="aiPrompt" rows="2" placeholder="可多行：每行一個需求，例如&#10;加一個2尺電器櫃&#10;報價一間廁所翻修 長240寬135"></textarea>
@@ -301,7 +307,7 @@
   </div>
   <script src="/modules/projects/js/quote-editor-grid.js?v=quote-sheet-4"></script>
   <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-sheet-4"></script>
-  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-4"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-ai-4"></script>
+  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-5"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-ai-5"></script>
 </body>
 </html>

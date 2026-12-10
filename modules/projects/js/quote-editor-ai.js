@@ -5,6 +5,8 @@
 (function (root) {
   var pollTimer = null;
   var pendingImages = [];
+  /** 文件附件（pdf／csv／xlsx）；與圖合計最多 5 */
+  var pendingDocs = [];
   var lastSuggestions = [];
   var currentJobId = '';
   /** 請求序號：丟棄／重送後遞增，擋掉晚到結果 */
@@ -13,6 +15,11 @@
   var panelExpanded = false;
   /** 寫入進行中：避免開新版本後 syncUi 重啟按鈕造成重複送出 */
   var importInFlight = false;
+  var MAX_ATTACH_TOTAL = 5;
+  var MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+  var MAX_DOC_BYTES = 8 * 1024 * 1024;
+  var DOC_EXT_OK = { pdf: 1, csv: 1, xlsx: 1 };
+  var DOC_EXT_BAD = { xlsm: 1, xls: 1, xlsb: 1 };
 
   function $(id) { return document.getElementById(id); }
 
@@ -117,26 +124,57 @@
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
       reader.onload = function () { resolve(String(reader.result || '')); };
-      reader.onerror = function () { reject(new Error('讀圖失敗')); };
+      reader.onerror = function () { reject(new Error('讀檔失敗')); };
       reader.readAsDataURL(file);
     });
+  }
+
+  function fileExt(name) {
+    var s = String(name || '').trim().toLowerCase();
+    var i = s.lastIndexOf('.');
+    return i < 0 ? '' : s.substring(i + 1);
+  }
+
+  function resolveDocKind(file) {
+    var ext = fileExt(file && file.name);
+    var mime = String((file && file.type) || '').toLowerCase();
+    if (DOC_EXT_BAD[ext]) return null;
+    if (DOC_EXT_OK[ext]) return ext;
+    if (mime === 'application/pdf') return 'pdf';
+    if (mime === 'text/csv' || mime === 'text/plain') return 'csv';
+    if (mime.indexOf('spreadsheetml') >= 0) return 'xlsx';
+    return null;
+  }
+
+  function attachmentCount() {
+    return pendingImages.length + pendingDocs.length;
   }
 
   function renderThumbs() {
     var box = $('aiThumbs');
     if (!box) return;
-    if (!pendingImages.length) {
+    if (!pendingImages.length && !pendingDocs.length) {
       box.innerHTML = '';
       return;
     }
-    box.innerHTML = pendingImages.map(function (im, i) {
+    var html = pendingImages.map(function (im, i) {
       return '<div class="ai-thumb"><img alt="上傳預覽" src="' + escapeHtml(im.data) +
-        '" /><button type="button" data-i="' + i + '" class="ghost ai-thumb-x">移除</button></div>';
+        '" /><button type="button" data-kind="img" data-i="' + i +
+        '" class="ghost ai-thumb-x">移除</button></div>';
     }).join('');
+    html += pendingDocs.map(function (doc, i) {
+      return '<div class="ai-doc-chip"><span class="ai-doc-name" title="' +
+        escapeHtml(doc.filename || '') + '">' + escapeHtml(doc.filename || '附件') +
+        '</span><button type="button" data-kind="doc" data-i="' + i +
+        '" class="ghost ai-thumb-x">移除</button></div>';
+    }).join('');
+    box.innerHTML = html;
     box.querySelectorAll('.ai-thumb-x').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var i = Number(btn.getAttribute('data-i'));
-        pendingImages.splice(i, 1);
+        var kind = btn.getAttribute('data-kind');
+        if (kind === 'doc') pendingDocs.splice(i, 1);
+        else pendingImages.splice(i, 1);
         renderThumbs();
       });
     });
@@ -354,15 +392,42 @@
     if (fileInput) {
       fileInput.addEventListener('change', async function () {
         var files = Array.prototype.slice.call(fileInput.files || []);
-        for (var i = 0; i < files.length && pendingImages.length < 5; i++) {
+        for (var i = 0; i < files.length; i++) {
+          if (attachmentCount() >= MAX_ATTACH_TOTAL) {
+            setAiStatus('圖＋文件合計最多 5 個', 'err');
+            break;
+          }
           var f = files[i];
-          if (!/^image\//.test(f.type || '')) continue;
-          if (f.size > 4 * 1024 * 1024) {
-            setAiStatus('單張請小於 4MB', 'err');
+          var isImg = /^image\//.test(f.type || '');
+          var docKind = resolveDocKind(f);
+          if (isImg) {
+            if (f.size > MAX_IMAGE_BYTES) {
+              setAiStatus('單張請小於 4MB', 'err');
+              continue;
+            }
+            var imgData = await readFileAsDataUrl(f);
+            pendingImages.push({ mime_type: f.type || 'image/jpeg', data: imgData });
             continue;
           }
-          var data = await readFileAsDataUrl(f);
-          pendingImages.push({ mime_type: f.type || 'image/jpeg', data: data });
+          if (!docKind) {
+            setAiStatus('僅支援圖片、PDF、CSV、xlsx（不收 xlsm）', 'err');
+            continue;
+          }
+          if (f.size > MAX_DOC_BYTES) {
+            setAiStatus('單一文件請小於 8MB', 'err');
+            continue;
+          }
+          var docData = await readFileAsDataUrl(f);
+          var mime = f.type || (
+            docKind === 'pdf' ? 'application/pdf'
+              : (docKind === 'csv' ? 'text/csv'
+                : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+          );
+          pendingDocs.push({
+            filename: f.name || ('file.' + docKind),
+            mime_type: mime,
+            data: docData
+          });
         }
         fileInput.value = '';
         renderThumbs();
@@ -380,8 +445,12 @@
           return;
         }
         var prompt = ($('aiPrompt') && $('aiPrompt').value || '').trim();
-        if (!prompt && !pendingImages.length) {
-          setAiStatus('請先打說明或上傳圖片', 'err');
+        if (!prompt && !pendingImages.length && !pendingDocs.length) {
+          setAiStatus('請先打說明或上傳圖片／文件', 'err');
+          return;
+        }
+        if (attachmentCount() > MAX_ATTACH_TOTAL) {
+          setAiStatus('圖＋文件合計最多 5 個', 'err');
           return;
         }
         btnSend.disabled = true;
@@ -399,6 +468,7 @@
             engine: engine,
             prompt: prompt,
             images: pendingImages,
+            attachments: pendingDocs,
             draft_revision: getDraftRevision(),
             zone_hint: ($('aiZoneSelect') && $('aiZoneSelect').selectedOptions[0]
               ? $('aiZoneSelect').selectedOptions[0].textContent : '')
