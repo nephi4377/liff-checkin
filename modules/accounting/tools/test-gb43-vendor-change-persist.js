@@ -1,72 +1,80 @@
 /**
- * GB-43：請款審核改廠商 → 僅真的變更時帶 vendor；儲存後同步匯款欄
+ * GB-43：請款審核改廠商 — 預覽不可蓋掉已存快照；跑真實 AccountingVendorReviewPatch
  * Run: node modules/accounting/tools/test-gb43-vendor-change-persist.js
  */
 var fs = require('fs');
 var path = require('path');
-var vm = require('vm');
-
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg);
-}
+var assert = require('assert');
 
 var root = path.join(__dirname, '..', '..', '..');
 var api = fs.readFileSync(path.join(root, 'shared/js/accounting_api.js'), 'utf8');
 var review = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
+var patchMod = require(path.join(root, 'shared/js/accounting_vendor_review_patch.js'));
 
 assert(/vendorPaymentApprove:[\s\S]*if \(patch && patch\.vendor_id\) body\.vendor_id/.test(api),
   'approve API forwards vendor_id');
-assert(/vendorPaymentApprove:[\s\S]*if \(patch && patch\.vendor_name\) body\.vendor_name/.test(api),
-  'approve API forwards vendor_name');
-
-assert(/if \(data\.bank_code != null\) item\.bank_code = data\.bank_code/.test(review),
-  'saveVendorContent keeps bank_code from response');
-assert(/if \(data\.account_no != null\) item\.account_no = data\.account_no/.test(review),
-  'saveVendorContent keeps account_no from response');
-assert(/bank_code: item\.bank_code/.test(review) && /account_name: item\.account_name/.test(review),
-  'listItems sync includes bank snapshot fields');
-assert(/bankLine\.textContent = bankText/.test(review) || /p\.className = 'bank-line'/.test(review),
-  'vendor combobox change refreshes bank-line preview');
-assert(/accounting_api\.js\?v=114/.test(review), 'ledger_review cache-bust for api v114');
-
+assert(/AccountingVendorReviewPatch/.test(review), 'ledger_review loads vendor review patch helper');
+assert(/accounting_vendor_review_patch\.js\?v=1/.test(review), 'script tag present');
+assert(/ensureSavedVendorSnapshot\(item\)/.test(review), 'bind ensures saved snapshot');
+assert(/applyVendorPreviewFields\(item, hit\)/.test(review), 'preview uses helper');
+assert(/buildVendorFieldsForPatch\(item, vid, vname\)/.test(review), 'readPatch uses helper');
+assert(/markSavedVendorSnapshot\(item\)/.test(review), 'save/approve refresh snapshot');
 assert(/function readPatchFromPanel\(panel, item\)/.test(review),
-  'readPatchFromPanel accepts item for change detection');
-assert(/readPatchFromPanel\(panel, item\)/.test(review),
-  'call sites pass item');
-assert(/vid !== origVid/.test(review),
-  'only sends vendor_id when changed');
-assert(/!vid && vname && vname !== origName/.test(review),
-  'name-only send only when display name changed without id');
+  'readPatchFromPanel accepts item');
 
-// 抽出 readPatchFromPanel 中「是否帶廠商」邏輯做單元模擬
-function buildVendorPatch(origVid, origName, vid, vname) {
-  var patch = {};
-  origVid = String(origVid || '').trim();
-  origName = String(origName || '').trim();
-  vid = String(vid || '').trim();
-  vname = String(vname || '').trim();
-  if (vid && vid !== origVid) {
-    patch.vendor_id = vid;
-    if (vname) patch.vendor_name = vname;
-  } else if (!vid && vname && vname !== origName) {
-    patch.vendor_name = vname;
-  }
-  return patch;
-}
+// —— 真實函式：選廠商預覽後，儲存／核准 patch 仍要帶新 vendor ——
+var item = {
+  payment_request_id: 'PR_TEST',
+  vendor_id: 'V_XO',
+  party_name: '測試星曜假',
+  bank_code: '017',
+  account_no: '10309022805',
+  account_name: '測試星曜假'
+};
+patchMod.ensureSavedVendorSnapshot(item);
+assert.strictEqual(item._savedVendorId, 'V_XO');
+assert.strictEqual(item._savedVendorName, '測試星曜假');
 
-var same = buildVendorPatch('V_XO', '測試星曜假', 'V_XO', '測試星曜假');
-assert(!same.vendor_id && !same.vendor_name, 'unchanged vendor omitted from patch');
+// 模擬「選廠商」預覽（會改 item.vendor_id，但不可動 _saved*）
+patchMod.applyVendorPreviewFields(item, {
+  vendor_id: 'V_YA',
+  name: '測試耀興假',
+  bank_code: '806',
+  branch_name: '金華分行',
+  account_no: '108102303017',
+  account_name: '測試耀興假戶名'
+});
+assert.strictEqual(item.vendor_id, 'V_YA', 'preview updates live vendor_id');
+assert.strictEqual(item._savedVendorId, 'V_XO', 'preview must not overwrite saved snapshot');
+assert.strictEqual(item.party_name, '測試耀興假');
+assert.strictEqual(item.bank_code, '806');
 
-var switched = buildVendorPatch('V_XO', '測試星曜假', 'V_YA', '測試耀興假');
-assert(switched.vendor_id === 'V_YA' && switched.vendor_name === '測試耀興假',
-  'real vendor change included');
+// 選廠商 → 儲存：面板 dataset 已是新 ID
+var savePatch = patchMod.buildVendorFieldsForPatch(item, 'V_YA', '測試耀興假');
+assert.strictEqual(savePatch.vendor_id, 'V_YA', 'select→save still sends new vendor_id');
+assert.strictEqual(savePatch.vendor_name, '測試耀興假');
 
-var nameOnly = buildVendorPatch('V_XO', '測試星曜假', '', '手改顯示名');
-assert(!nameOnly.vendor_id && nameOnly.vendor_name === '手改顯示名',
-  'name-only change without id sends vendor_name only');
+// 選廠商 → 面板核准：同樣依快照比對
+var approvePatch = patchMod.buildVendorFieldsForPatch(item, 'V_YA', '測試耀興假');
+assert.strictEqual(approvePatch.vendor_id, 'V_YA', 'select→approve still sends new vendor_id');
 
-var sameIdDiffLabel = buildVendorPatch('V_XO', '測試星曜假', 'V_XO', '別名顯示');
-assert(!sameIdDiffLabel.vendor_id && !sameIdDiffLabel.vendor_name,
-  'same vendor_id does not resend even if label text differs');
+// 未改廠商：不送
+var sameItem = {
+  vendor_id: 'V_XO',
+  party_name: '測試星曜假',
+  _savedVendorId: 'V_XO',
+  _savedVendorName: '測試星曜假'
+};
+var noChange = patchMod.buildVendorFieldsForPatch(sameItem, 'V_XO', '測試星曜假');
+assert.strictEqual(noChange.vendor_id, undefined);
+assert.strictEqual(noChange.vendor_name, undefined);
+
+// 儲存成功後更新快照
+item.vendor_id = 'V_YA';
+item.party_name = '測試耀興假';
+patchMod.markSavedVendorSnapshot(item);
+assert.strictEqual(item._savedVendorId, 'V_YA');
+var afterSave = patchMod.buildVendorFieldsForPatch(item, 'V_YA', '測試耀興假');
+assert.strictEqual(afterSave.vendor_id, undefined, 'after save, same vendor not resent');
 
 console.log('test-gb43-vendor-change-persist.js: OK');

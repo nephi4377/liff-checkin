@@ -12,6 +12,7 @@
   <script src="../../shared/js/operator_context.js?v=3"></script>
   <script src="../../shared/js/accounting_api.js?v=114"></script>
   <script src="../../shared/js/accounting_cache.js?v=35"></script>
+  <script src="../../shared/js/accounting_vendor_review_patch.js?v=1"></script>
   <script src="../../shared/js/accounting_form_helpers.js?v=7"></script>
   <script src="../../shared/js/hub_ref_cache.js?v=2"></script>
   <script src="../../shared/js/accounting_list_cache.js?v=5"></script>
@@ -446,6 +447,9 @@
         if (!inp || typeof AccountingFormHelpers === 'undefined' ||
             !AccountingFormHelpers.initVendorCombobox) return;
         ensureVendorCatalog();
+        if (typeof AccountingVendorReviewPatch !== 'undefined') {
+          AccountingVendorReviewPatch.ensureSavedVendorSnapshot(item);
+        }
         inp.value = String(item.party_name || item.vendor_name || '').trim();
         if (item.vendor_id) inp.dataset.vendorId = String(item.vendor_id);
         AccountingFormHelpers.initVendorCombobox(inp, function () {
@@ -457,12 +461,16 @@
             var cat = ensureVendorCatalog() || [];
             var hit = cat.find(function (v) { return String(v.vendor_id) === vid; });
             if (hit) {
-              item.vendor_id = String(hit.vendor_id);
-              item.party_name = hit.name || item.party_name;
-              item.bank_code = hit.bank_code || '';
-              item.branch_name = hit.branch_name || '';
-              item.account_no = hit.account_no || '';
-              item.account_name = hit.account_name || hit.name || '';
+              if (typeof AccountingVendorReviewPatch !== 'undefined') {
+                AccountingVendorReviewPatch.applyVendorPreviewFields(item, hit);
+              } else {
+                item.vendor_id = String(hit.vendor_id);
+                item.party_name = hit.name || item.party_name;
+                item.bank_code = hit.bank_code || '';
+                item.branch_name = hit.branch_name || '';
+                item.account_no = hit.account_no || '';
+                item.account_name = hit.account_name || hit.name || '';
+              }
               var bankLine = panel.querySelector('.bank-line');
               var bankText = '匯款：' + (item.bank_code || '—') + ' / ' + (item.account_no || '—') +
                 ' / ' + (item.account_name || item.party_name || '—');
@@ -517,6 +525,12 @@
           item.allocations = patch.allocations.slice();
           item.has_allocations = patch.allocations.length > 0;
         }
+        if (typeof AccountingVendorReviewPatch !== 'undefined') {
+          AccountingVendorReviewPatch.markSavedVendorSnapshot(item);
+        } else {
+          item._savedVendorId = String(item.vendor_id || '').trim();
+          item._savedVendorName = String(item.party_name || item.vendor_name || '').trim();
+        }
         for (var i = 0; i < listItems.length; i++) {
           if (String(listItems[i].payment_request_id || '') === String(item.payment_request_id || '')) {
             Object.assign(listItems[i], {
@@ -531,7 +545,9 @@
               account_no: item.account_no,
               account_name: item.account_name,
               allocations: item.allocations,
-              has_allocations: item.has_allocations
+              has_allocations: item.has_allocations,
+              _savedVendorId: item._savedVendorId,
+              _savedVendorName: item._savedVendorName
             });
             break;
           }
@@ -1140,14 +1156,25 @@
         if (vendorInp) {
           var vid = String(vendorInp.dataset.vendorId || '').trim();
           var vname = String(vendorInp.value || '').trim();
-          var origVid = String((item && item.vendor_id) || '').trim();
-          var origName = String((item && (item.party_name || item.vendor_name)) || '').trim();
-          // 只在使用者真的改了廠商時才帶，避免核准時重送同一廠商觸發後端覆寫
-          if (vid && vid !== origVid) {
-            patch.vendor_id = vid;
-            if (vname) patch.vendor_name = vname;
-          } else if (!vid && vname && vname !== origName) {
-            patch.vendor_name = vname;
+          // 比對「已存快照」而非預覽覆寫後的 item.vendor_id
+          if (typeof AccountingVendorReviewPatch !== 'undefined') {
+            AccountingVendorReviewPatch.ensureSavedVendorSnapshot(item);
+            var vFields = AccountingVendorReviewPatch.buildVendorFieldsForPatch(item, vid, vname);
+            if (vFields.vendor_id) patch.vendor_id = vFields.vendor_id;
+            if (vFields.vendor_name) patch.vendor_name = vFields.vendor_name;
+          } else {
+            var origVid = String((item && item._savedVendorId != null)
+              ? item._savedVendorId
+              : ((item && item.vendor_id) || '')).trim();
+            var origName = String((item && item._savedVendorName != null)
+              ? item._savedVendorName
+              : ((item && (item.party_name || item.vendor_name)) || '')).trim();
+            if (vid && vid !== origVid) {
+              patch.vendor_id = vid;
+              if (vname) patch.vendor_name = vname;
+            } else if (!vid && vname && vname !== origName) {
+              patch.vendor_name = vname;
+            }
           }
         }
         return patch;
@@ -1202,6 +1229,13 @@
         if (!data.success) {
           setMsg((item.party_name || '請款') + '：' + (data.message || '核准失敗'));
           return false;
+        }
+        if (patch.vendor_id) {
+          item.vendor_id = patch.vendor_id;
+          if (patch.vendor_name) item.party_name = patch.vendor_name;
+        }
+        if (typeof AccountingVendorReviewPatch !== 'undefined') {
+          AccountingVendorReviewPatch.markSavedVendorSnapshot(item);
         }
         if (data.warnings && data.warnings.length) {
           AccountingUi.notify('warn', data.warnings.join('；'));
