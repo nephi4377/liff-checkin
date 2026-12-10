@@ -26,7 +26,7 @@ assert(/sessionStorage/.test(html) && /gb43_last_export_fee_by_id/.test(html),
   '匯出匯費快照跨重新整理');
 assert(/清單只預覽|付款步驟才存/.test(html), '預覽說明在程式註解');
 assert(/remit_fee_by_id/.test(api), 'API export／mark 可帶 remit_fee_by_id');
-assert(/PAYMENT_REMIT_FEE_UX_ENABLED\s*=\s*false/.test(feat), '前端匯費 UX 預設關');
+assert(/PAYMENT_REMIT_FEE_UX_ENABLED\s*=\s*true/.test(feat), '前端匯費 UX 開關已開啟');
 assert(/accounting_api\.js\?v=107/.test(html), '廠商待匯款 api cache bust v=107');
 
 if (fails) {

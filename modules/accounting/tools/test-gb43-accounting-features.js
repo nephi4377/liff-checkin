@@ -1,5 +1,5 @@
 /**
- * GB-43：accounting_features 開關預設關＋快捷鈕
+ * GB-43：accounting_features 開關已開＋快捷鈕
  */
 var fs = require('fs');
 var path = require('path');
@@ -23,8 +23,8 @@ function assert(cond, msg) {
 }
 
 assert(!!F, 'AccountingFeatures 存在');
-assert(F.isPaymentScheduledNotifyEnabled() === false, '排程通知預設關');
-assert(F.isPaymentRemitFeeUxEnabled() === false, '匯費 UX 預設關');
+assert(F.isPaymentScheduledNotifyEnabled() === true, '排程通知開關已開啟');
+assert(F.isPaymentRemitFeeUxEnabled() === true, '匯費 UX 開關已開啟');
 assert(F.getPaymentNotifyQuickHours().length === 3, '三個快捷鈕');
 assert(F.buildNotifyAt('2026-12-15', 9, 0) === '2026-12-15T09:00:00', '組 notify_at');
 assert(F.buildNotifyAt('2026-12-15', 15, 30) === '2026-12-15T15:30:00', '15:30');
