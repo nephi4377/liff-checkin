@@ -49,6 +49,16 @@ test('衝突前先清已寫入項', () => {
   assert.ok(idxClear > 0 && idxConflict > idxClear);
 });
 
+test('附件白名單與合計上限寫在前端', () => {
+  assert.match(src, /pendingDocs/);
+  assert.match(src, /MAX_ATTACH_TOTAL\s*=\s*5/);
+  assert.match(src, /MAX_DOC_BYTES\s*=\s*8\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(src, /DOC_EXT_OK\s*=\s*\{\s*pdf:\s*1,\s*csv:\s*1,\s*xlsx:\s*1\s*\}/);
+  assert.match(src, /DOC_EXT_BAD\s*=\s*\{\s*xlsm:\s*1/);
+  assert.match(src, /attachments:\s*pendingDocs/);
+  assert.match(src, /圖＋文件合計最多 5/);
+});
+
 test('重複 suggestion_id 會重生唯一 id', () => {
   assert.match(src, /var seen = \{\}/);
   assert.match(src, /seen\[sid\]/);
