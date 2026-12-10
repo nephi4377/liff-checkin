@@ -35,10 +35,13 @@ assert(okBtnIdx >= 0, '有列上單筆標記按鈕');
 var okHandler = html.slice(okBtnIdx, okBtnIdx + 450);
 assert(/runMarkPaid\(\[row\.payment_request_id\]/.test(okHandler),
   '單筆標記改呼叫 runMarkPaid');
+assert(/queue:\s*true/.test(okHandler) && /itemId:\s*row\.payment_request_id/.test(okHandler),
+  '單筆標記帶 per-item queue');
 assert(!/vendorPaymentMarkPaid\(session, \[row\.payment_request_id\]/.test(okHandler),
   '單筆不再直呼 API 省略匯費／排程');
 assert(/function runMarkPaid/.test(html) && /promptRemitSchedule/.test(html) &&
   /remit_fee_by_id/.test(html), '批次 runMarkPaid 含排程與匯費');
+assert(/runOpts\.queue\s*=\s*true/.test(html), 'runMarkPaid 把 queue 傳進 runAsync');
 
 if (fails) {
   console.error('failed:', fails);

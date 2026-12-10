@@ -545,9 +545,14 @@
         okBtn.className = 'btn btn-ok';
         okBtn.textContent = '標記已匯款';
         // GB-43：單筆與批次共用 runMarkPaid（付款日／通知時間＋匯費 remit_fee_by_id）
+        // 保留 per-item queue，避免標記中仍可刪除競態
         okBtn.addEventListener('click', function () {
           if (itemQueueBusy(row.payment_request_id)) return;
-          runMarkPaid([row.payment_request_id], okBtn);
+          runMarkPaid([row.payment_request_id], okBtn, {
+            queue: true,
+            queueId: 'vendor_payment',
+            itemId: row.payment_request_id
+          });
         });
         actions.appendChild(okBtn);
 
@@ -1009,10 +1014,17 @@
         }
         if (!confirm(confirmMsg)) return;
 
-        await AccountingUi.runAsync(btn, {
+        var runOpts = {
           busyLabel: '處理中…',
           startMessage: '正在標記已匯款…'
-        }, async function () {
+        };
+        if (opts.queue) {
+          runOpts.queue = true;
+          runOpts.queueId = opts.queueId || 'vendor_payment';
+          if (opts.itemId) runOpts.itemId = opts.itemId;
+          else if (ids.length === 1) runOpts.itemId = ids[0];
+        }
+        await AccountingUi.runAsync(btn, runOpts, async function () {
           ui.clear();
           clearMarkResultPanels();
           var markedIds = [];
