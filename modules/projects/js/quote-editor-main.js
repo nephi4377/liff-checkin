@@ -62,7 +62,7 @@
 
   function handleConflict_(res) {
     if (res && res.conflict) {
-      setStatus((res.message || '版本衝突') + '（請按重新載入）', 'err');
+      setStatus(res.message || '資料已被更新，請重載', 'err');
       return true;
     }
     return false;
@@ -364,7 +364,7 @@
         parent_line_id: op.payload.parent_line_id || '',
         price_override_reason: op.payload.price_override_reason || ''
       }));
-      if (handleConflict_(res)) throw new Error(res.message || '版本衝突');
+      if (handleConflict_(res)) throw new Error(res.message || '資料已被更新，請重載');
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
       if (res.staff) applyStaff(res, '');
       return { line_id: res.line && res.line.line_id };
@@ -383,7 +383,7 @@
         unit_price: op.payload.unit_price,
         price_override_reason: op.payload.price_override_reason || ''
       }));
-      if (handleConflict_(res2)) throw new Error(res2.message || '版本衝突');
+      if (handleConflict_(res2)) throw new Error(res2.message || '資料已被更新，請重載');
       if (!res2 || !res2.success) throw new Error((res2 && res2.message) || '儲存失敗');
       if (res2.staff) applyStaff(res2, '');
       return { line_id: op.line_id };
@@ -393,7 +393,7 @@
         project_no: projectNo,
         line_id: op.line_id
       }));
-      if (handleConflict_(resDel)) throw new Error(resDel.message || '版本衝突');
+      if (handleConflict_(resDel)) throw new Error(resDel.message || '資料已被更新，請重載');
       if (!resDel || !resDel.success) throw new Error((resDel && resDel.message) || '刪除失敗');
       if (resDel.staff) applyStaff(resDel, '');
       return { line_id: op.line_id };
@@ -404,9 +404,19 @@
         zone_id: op.zone_id,
         line_ids: op.line_ids || []
       }));
-      if (handleConflict_(resRe)) throw new Error(resRe.message || '版本衝突');
+      if (handleConflict_(resRe)) throw new Error(resRe.message || '資料已被更新，請重載');
       if (!resRe || !resRe.success) throw new Error((resRe && resRe.message) || '排序失敗');
       if (resRe.staff) applyStaff(resRe, '');
+      return {};
+    }
+    if (op.type === 'apply_layouts') {
+      var resLay = await AccountingApi.quoteEditorApplyZoneLayouts(session, withDraftRevision_({
+        project_no: projectNo,
+        layouts: op.layouts || []
+      }));
+      if (handleConflict_(resLay)) throw new Error(resLay.message || '資料已被更新，請重載');
+      if (!resLay || !resLay.success) throw new Error((resLay && resLay.message) || '搬移／排序失敗');
+      if (resLay.staff) applyStaff(resLay, '');
       return {};
     }
     return {};
@@ -426,6 +436,16 @@
       ensureZone: ensureZoneForSheet,
       ensureZoneForRow: ensureZoneForRow,
       pickNewZone: pickNewZoneForRow,
+      deleteZone: async function (zoneId) {
+        var res = await AccountingApi.quoteEditorDeleteZone(session, withDraftRevision_({
+          project_no: projectNo,
+          zone_id: zoneId
+        }));
+        if (handleConflict_(res)) throw new Error(res.message || '資料已被更新，請重載');
+        if (!res || !res.success) throw new Error((res && res.message) || '刪空間失敗');
+        if (res.staff) applyStaff(res, '');
+        return res;
+      },
       getZones: function () {
         var zones = quoteZones_();
         return zones.length ? zones : [{

@@ -9,11 +9,52 @@
   var CUSTOM_ITEM_LABEL = '（自填）';
   var UNIFIED_KEY = '__unified__';
   var NEW_ZONE_OPT = '__qe_new_zone__';
+  var ZONE_PALETTE = ['#2f6f7e', '#8a5a2b', '#3d6b4f', '#6b4c7a', '#a15c4a', '#4a6fa5'];
   var states = {};
   var zoneSubs = {};
   var catalog = [];
   var trades = DEFAULT_TRADES.slice();
   var sheetEditable = true;
+
+  function desktopDragEnabled() {
+    try {
+      return window.matchMedia && window.matchMedia('(min-width: 721px) and (pointer: fine)').matches;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function zoneColor(zoneId, zones) {
+    var list = zones || [];
+    var idx = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].zone_id) === String(zoneId)) { idx = i; break; }
+    }
+    return ZONE_PALETTE[idx % ZONE_PALETTE.length];
+  }
+
+  function pushUndo(st, kind, beforeRows) {
+    if (!st.undoStack) st.undoStack = [];
+    st.undoStack.push({
+      kind: kind || 'edit',
+      rows: grid().snapshotRows(beforeRows || st.rows),
+      deletedByZone: st.deletedByZone ? JSON.parse(JSON.stringify(st.deletedByZone)) : null,
+      deleted: (st.deleted || []).slice(),
+      lastRemoved: st.lastRemoved || null
+    });
+    if (st.undoStack.length > 30) st.undoStack.shift();
+  }
+
+  function applyUndo(st) {
+    if (!st.undoStack || !st.undoStack.length) return false;
+    var snap = st.undoStack.pop();
+    st.rows.length = 0;
+    (snap.rows || []).forEach(function (r) { st.rows.push(Object.assign({}, r)); });
+    if (snap.deletedByZone) st.deletedByZone = snap.deletedByZone;
+    if (snap.deleted) st.deleted = snap.deleted;
+    st.lastRemoved = snap.lastRemoved || null;
+    return true;
+  }
 
   function grid() {
     return root.QuoteEditorGrid;
@@ -100,8 +141,20 @@
     var zoneCell = child
       ? '<span class="hint">' + esc(resolveZoneLabel(row, st && st.ctx)) + '</span>'
       : zoneSelectHtml(row, st && st.ctx);
-    return '<tr class="' + (child ? 'addon' : '') + '" data-row-id="' + esc(row.row_id) + '">' +
-      '<td>' + zoneCell + '</td>' +
+    var handle = sheetEditable
+      ? '<span class="drag-handle" data-drag-handle="1" data-row-id="' + esc(row.row_id) +
+        '" title="拖曳排序" aria-label="拖曳排序" role="button" tabindex="0">⋮⋮</span>'
+      : '';
+    var moveBtn = sheetEditable
+      ? '<button type="button" class="btn-row-move" data-act="move-to" data-row-id="' + esc(row.row_id) +
+        '" aria-label="移到…"' + lock + '>移到…</button>'
+      : '';
+    var zid = String(row.zone_id || '');
+    var color = zoneColor(zid, (st && st.ctx && st.ctx.getZones && st.ctx.getZones()) || []);
+    return '<tr class="' + (child ? 'addon' : '') + '" data-row-id="' + esc(row.row_id) +
+      '" data-zone-id="' + esc(zid) + '" style="--zone-accent:' + color + '">' +
+      '<td class="col-handle">' + handle + '</td>' +
+      '<td class="col-zone">' + zoneCell + '</td>' +
       '<td>' + selectHtml(row, 'tab', '工種', trades) + '</td>' +
       '<td class="item-cell">' + textHtml(row, 'item', child ? '加購名稱' : '品名') + '</td>' +
       '<td>' + selectHtml(row, 'unit', '單位', DEFAULT_UNITS) + '</td>' +
@@ -116,8 +169,63 @@
         '<button type="button" class="btn-row-insert" data-act="insert" data-row-id="' + esc(row.row_id) + '" aria-label="在下方插一列"' + lock + '>插</button>' +
         '<button type="button" class="btn-row-up" data-act="up" data-row-id="' + esc(row.row_id) + '" aria-label="上移"' + lock + '>上</button>' +
         '<button type="button" class="btn-row-down" data-act="down" data-row-id="' + esc(row.row_id) + '" aria-label="下移"' + lock + '>下</button>' +
+        moveBtn +
         addonBtn +
       '</td></tr>';
+  }
+
+  function sectionHeaderHtml(st, zoneId, zoneName, rowsInZone, result) {
+    var collapsed = !!(st.collapsedZones && st.collapsedZones[zoneId]);
+    var count = 0;
+    var sub = 0;
+    (rowsInZone || []).forEach(function (r) {
+      if (!r || grid().isBlank(r) || !String(r.item || '').trim()) return;
+      count += 1;
+      sub += Number(r.amount) || 0;
+    });
+    var tradeBits = [];
+    if (result && result.groups) {
+      var zoneTabs = {};
+      (rowsInZone || []).forEach(function (r) {
+        if (!r || !String(r.item || '').trim()) return;
+        var tab = String(r.tab || '其他').trim() || '其他';
+        zoneTabs[tab] = (zoneTabs[tab] || 0) + (Number(r.amount) || 0);
+      });
+      Object.keys(zoneTabs).forEach(function (tab) {
+        tradeBits.push(esc(tab) + ' ' + money(zoneTabs[tab]));
+      });
+    }
+    var color = zoneColor(zoneId, (st.ctx && st.ctx.getZones && st.ctx.getZones()) || []);
+    var lock = sheetEditable ? '' : ' disabled';
+    return '<tr class="zone-section-head" data-zone-id="' + esc(zoneId) + '" style="--zone-accent:' + color + '">' +
+      '<td colspan="12">' +
+        '<div class="zone-section-bar">' +
+          '<button type="button" class="zone-collapse" data-act="toggle-zone" data-zone-id="' + esc(zoneId) +
+            '" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' + lock + '>' +
+            (collapsed ? '▸' : '▾') + '</button>' +
+          '<strong class="zone-section-name">' + esc(zoneName || zoneId || '未分區') + '</strong>' +
+          '<span class="hint">' + count + ' 項｜小計 ' + money(sub) +
+            (tradeBits.length ? '｜' + tradeBits.join('／') : '') + '</span>' +
+          '<span class="zone-section-actions">' +
+            '<button type="button" data-act="add-in-zone" data-zone-id="' + esc(zoneId) + '"' + lock + '>＋新增項目</button>' +
+            '<button type="button" data-act="move-zone-all" data-zone-id="' + esc(zoneId) + '"' + lock + '>整區移到…</button>' +
+            '<button type="button" data-act="delete-zone" data-zone-id="' + esc(zoneId) + '"' + lock + '>刪空間</button>' +
+          '</span>' +
+        '</div>' +
+      '</td></tr>';
+  }
+
+  function tocHtml(st, zoneOrder, zoneMeta) {
+    var chips = zoneOrder.map(function (zid) {
+      var meta = zoneMeta[zid] || {};
+      return '<button type="button" class="zone-toc-chip" data-act="jump-zone" data-zone-id="' + esc(zid) + '">' +
+        esc(meta.name || zid) + ' <span class="hint">' + (meta.count || 0) + '｜' + money(meta.sub || 0) + '</span></button>';
+    }).join('');
+    return '<div class="zone-toc sticky-toc" role="navigation" aria-label="空間導覽">' +
+      '<button type="button" class="ghost" data-act="expand-all">全部展開</button>' +
+      '<button type="button" class="ghost" data-act="collapse-all">全部收合</button>' +
+      chips +
+      '</div>';
   }
 
   function summaryText(result) {
@@ -268,20 +376,69 @@
 
   function render(st, focus) {
     sheetEditable = !(st.ctx && st.ctx.editable === false);
-    var undo = st.lastRemoved
-      ? '<button type="button" class="ghost btn-undo" data-act="undo">復原剛刪的列</button>'
+    if (!st.collapsedZones) st.collapsedZones = {};
+    var result = grid().recalc(st.rows, feesOf(st));
+    var zones = (st.ctx && st.ctx.getZones && st.ctx.getZones()) || [];
+    var zoneName = {};
+    zones.forEach(function (z) {
+      if (z && z.zone_id) zoneName[String(z.zone_id)] = z.name || z.zone_id;
+    });
+    var byZone = {};
+    var zoneOrder = [];
+    var blanks = [];
+    (st.rows || []).forEach(function (r) {
+      if (!r) return;
+      if (grid().isBlank(r)) { blanks.push(r); return; }
+      var zid = String(r.zone_id || '') || '__empty__';
+      if (!byZone[zid]) {
+        byZone[zid] = [];
+        zoneOrder.push(zid);
+      }
+      byZone[zid].push(r);
+    });
+    zones.forEach(function (z) {
+      var zid = z && String(z.zone_id || '');
+      if (!zid || byZone[zid]) return;
+      byZone[zid] = [];
+      zoneOrder.push(zid);
+    });
+    var zoneMeta = {};
+    var body = '';
+    zoneOrder.forEach(function (zid) {
+      var rowsIn = byZone[zid] || [];
+      var count = 0;
+      var sub = 0;
+      rowsIn.forEach(function (r) {
+        if (!String(r.item || '').trim()) return;
+        count += 1;
+        sub += Number(r.amount) || 0;
+      });
+      zoneMeta[zid] = { name: zoneName[zid] || (zid === '__empty__' ? '未指定空間' : zid), count: count, sub: sub };
+      body += sectionHeaderHtml(st, zid, zoneMeta[zid].name, rowsIn, result);
+      if (st.collapsedZones[zid]) return;
+      rowsIn.forEach(function (r) { body += rowHtml(r, st); });
+      body += '<tr class="zone-section-foot" data-zone-id="' + esc(zid) + '"><td colspan="12">' +
+        '<button type="button" class="btn-add-in-zone" data-act="add-in-zone" data-zone-id="' + esc(zid) + '"' +
+        (sheetEditable ? '' : ' disabled') + '>＋新增項目到' + esc(zoneMeta[zid].name) + '</button></td></tr>';
+    });
+    blanks.forEach(function (r) { body += rowHtml(r, st); });
+    var canUndo = (st.undoStack && st.undoStack.length) || st.lastRemoved;
+    var undo = canUndo
+      ? '<button type="button" class="ghost btn-undo" data-act="undo">復原（' +
+        ((st.undoStack && st.undoStack.length) || (st.lastRemoved ? 1 : 0)) + '）</button>'
       : '';
     st.host.innerHTML =
+      tocHtml(st, zoneOrder.filter(function (zid) { return zid !== '__empty__' || (byZone[zid] || []).length; }), zoneMeta) +
       '<div class="sheet-wrap"><table class="sheet"><thead><tr>' +
-      '<th>空間</th><th>工種</th><th>品名</th><th>單位</th><th>數量</th><th>單價</th><th>小計</th><th>對客說明</th><th>內部備註</th><th>改價原因</th><th class="row-actions"></th>' +
-      '</tr></thead><tbody>' +
-      st.rows.map(function (r) { return rowHtml(r, st); }).join('') +
-      '</tbody></table></div>' +
+      '<th class="col-handle"></th><th class="col-zone">空間</th><th>工種</th><th>品名</th><th>單位</th><th>數量</th><th>單價</th><th>小計</th><th>對客說明</th><th>內部備註</th><th>改價原因</th><th class="row-actions"></th>' +
+      '</tr></thead><tbody>' + body + '</tbody></table></div>' +
       '<div class="trade-sum hint"></div>' +
-      '<p class="hint">空間可空或選「＋新空間」（請先在上方輸入名稱）。Tab 往右、Enter 往下；最底列 Enter 會加一列。可從 Excel 貼上多列。工種點品名可看細項（含「' + esc(CUSTOM_ITEM_LABEL) + '」）。</p>' +
+      '<p class="hint">桌機可拖 ⋮⋮ 把手調序／跨空間；手機用上／下或「移到…」。Tab 往右、Enter 往下；可貼 Excel。成本不會出現在客人頁。</p>' +
       undo +
-      '<div class="suggest" hidden></div>';
+      '<div class="suggest" hidden></div>' +
+      '<div class="drop-line" hidden></div>';
     publish(st);
+    bindDrag(st);
     if (focus && focus.rowId) focusCell(st.host, focus.rowId, focus.field, focus.start);
   }
 
@@ -484,6 +641,27 @@
       serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
       serverLineIds: st.unified ? null : st.serverIds
     });
+    var layoutOp = after.ops.filter(function (op) { return op.type === 'apply_layouts'; })[0];
+    if (layoutOp && st.ctx.saveOp) {
+      try {
+        await st.ctx.saveOp({
+          type: 'apply_layouts',
+          layouts: layoutOp.layouts || []
+        });
+        if (st.unified) {
+          st.serverIdsByZone = st.serverIdsByZone || {};
+          (layoutOp.layouts || []).forEach(function (lay) {
+            st.serverIdsByZone[lay.zone_id] = (lay.line_ids || []).slice();
+          });
+        } else if (layoutOp.layouts && layoutOp.layouts[0]) {
+          st.serverIds = (layoutOp.layouts[0].line_ids || []).slice();
+        }
+      } catch (errLay) {
+        writeDraft(st);
+        if (st.ctx.onStatus) st.ctx.onStatus((errLay && errLay.message) || '順序／搬移沒有存回報價', 'err');
+        return;
+      }
+    }
     var reorders = after.ops.filter(function (op) { return op.type === 'reorder'; });
     for (var ri = 0; ri < reorders.length; ri++) {
       var reorder = reorders[ri];
@@ -590,6 +768,15 @@
 
   function onKey(st, e) {
     if (e.isComposing || e.keyCode === 229) return;
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'z') {
+      e.preventDefault();
+      if (applyUndo(st)) {
+        render(st);
+        schedule(st);
+        if (st.ctx.onStatus) st.ctx.onStatus('已復原上一步', 'ok');
+      }
+      return;
+    }
     var el = e.target;
     if (!el || !el.getAttribute) return;
     var field = el.getAttribute('data-field');
@@ -662,6 +849,13 @@
     }
     var act = btn.getAttribute('data-act');
     if (act === 'undo') {
+      if (st.undoStack && st.undoStack.length) {
+        applyUndo(st);
+        render(st);
+        schedule(st);
+        if (st.ctx.onStatus) st.ctx.onStatus('已復原上一步', 'ok');
+        return;
+      }
       if (st.lastRemoved) {
         grid().undoDelete(st.rows, st.lastRemoved);
         (st.lastRemoved.items || []).forEach(function (item) {
@@ -674,20 +868,96 @@
       }
       return;
     }
+    if (act === 'expand-all') {
+      st.collapsedZones = {};
+      render(st);
+      return;
+    }
+    if (act === 'collapse-all') {
+      st.collapsedZones = st.collapsedZones || {};
+      ((st.ctx.getZones && st.ctx.getZones()) || []).forEach(function (z) {
+        if (z && z.zone_id) st.collapsedZones[String(z.zone_id)] = true;
+      });
+      render(st);
+      return;
+    }
+    if (act === 'toggle-zone') {
+      var tz = btn.getAttribute('data-zone-id');
+      st.collapsedZones = st.collapsedZones || {};
+      st.collapsedZones[tz] = !st.collapsedZones[tz];
+      render(st);
+      return;
+    }
+    if (act === 'jump-zone') {
+      var jz = btn.getAttribute('data-zone-id');
+      st.collapsedZones = st.collapsedZones || {};
+      st.collapsedZones[jz] = false;
+      render(st);
+      var head = st.host.querySelector('tr.zone-section-head[data-zone-id="' + jz + '"]');
+      if (head && head.scrollIntoView) head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (act === 'add-in-zone') {
+      var az = btn.getAttribute('data-zone-id');
+      if (az === '__empty__') az = '';
+      pushUndo(st, 'add', st.rows);
+      var neuRow = grid().blankRow({ zone_id: az });
+      var insertAt = st.rows.length;
+      if (st.rows.length && grid().isBlank(st.rows[st.rows.length - 1])) insertAt = st.rows.length - 1;
+      var last = -1;
+      st.rows.forEach(function (r, i) {
+        if (grid().isBlank(r)) return;
+        if (String(r.zone_id || '') === String(az)) last = i;
+      });
+      if (last >= 0) insertAt = last + 1;
+      st.rows.splice(insertAt, 0, neuRow);
+      grid().ensureTrailingBlank(st.rows);
+      render(st, { rowId: neuRow.row_id, field: 'item' });
+      schedule(st);
+      return;
+    }
+    if (act === 'delete-zone') {
+      var dz = btn.getAttribute('data-zone-id');
+      var hasItems = (st.rows || []).some(function (r) {
+        return r && !grid().isBlank(r) && String(r.zone_id || '') === String(dz) && String(r.item || '').trim();
+      });
+      if (hasItems) {
+        if (st.ctx.onStatus) st.ctx.onStatus('這個空間還有項目，請先用「整區移到…」移走再刪', 'err');
+        return;
+      }
+      if (st.ctx.deleteZone) {
+        st.ctx.deleteZone(dz).then(function () {
+          if (st.ctx.onStatus) st.ctx.onStatus('已刪除空空間', 'ok');
+        }).catch(function (err) {
+          if (st.ctx.onStatus) st.ctx.onStatus((err && err.message) || '刪空間失敗', 'err');
+        });
+      }
+      return;
+    }
+    if (act === 'move-zone-all') {
+      promptMoveZoneAll(st, btn.getAttribute('data-zone-id'));
+      return;
+    }
     var rowId = btn.getAttribute('data-row-id');
     var idx = findIdx(st.rows, rowId);
+    if (act === 'move-to') {
+      if (idx < 0) return;
+      promptMoveTo(st, idx);
+      return;
+    }
     if (idx < 0 || !act) return;
     if (act === 'delete') {
+      pushUndo(st, 'delete', st.rows);
       var removed = grid().deleteRow(st.rows, idx);
       st.lastRemoved = removed.removed;
       if (removed.removed) {
         (removed.removed.items || []).forEach(function (item) {
-          rememberDelete(st, item.line_id, st.rows[idx] && st.rows[idx].zone_id);
+          rememberDelete(st, item.line_id, item.zone_id);
         });
       }
       render(st);
       schedule(st);
-      if (st.ctx.onStatus) st.ctx.onStatus('已刪除。按「復原剛刪的列」可救回。', 'ok');
+      if (st.ctx.onStatus) st.ctx.onStatus('已刪除。可按復原救回。', 'ok');
       return;
     }
     if (act === 'insert') {
@@ -698,6 +968,7 @@
       return;
     }
     if (act === 'up' || act === 'down') {
+      pushUndo(st, 'move', st.rows);
       grid().moveRow(st.rows, idx, act === 'up' ? -1 : 1);
       render(st, { rowId: rowId, field: 'item' });
       schedule(st);
@@ -713,6 +984,152 @@
       schedule(st);
       if (st.ctx.onStatus) st.ctx.onStatus('已在櫃子下面加一列，名稱、數量、單價可自填', 'ok');
     }
+  }
+
+  function promptMoveTo(st, idx) {
+    var zones = (st.ctx.getZones && st.ctx.getZones()) || [];
+    if (!zones.length) {
+      if (st.ctx.onStatus) st.ctx.onStatus('請先新增空間', 'err');
+      return;
+    }
+    var labels = zones.map(function (z, i) { return (i + 1) + '. ' + (z.name || z.zone_id); }).join('\n');
+    var pick = window.prompt('移到哪個空間？輸入編號：\n' + labels, '1');
+    if (pick == null) return;
+    var n = parseInt(pick, 10);
+    if (!isFinite(n) || n < 1 || n > zones.length) {
+      if (st.ctx.onStatus) st.ctx.onStatus('編號無效', 'err');
+      return;
+    }
+    var target = zones[n - 1];
+    pushUndo(st, 'move', st.rows);
+    var res = grid().moveBlockTo(st.rows, idx, target.zone_id, null);
+    if (!res.ok) {
+      if (st.ctx.onStatus) st.ctx.onStatus('無法搬移（加購須跟主項）', 'err');
+      return;
+    }
+    render(st, { rowId: st.rows[idx] && st.rows[idx].row_id, field: 'item' });
+    schedule(st);
+    if (st.ctx.onStatus) st.ctx.onStatus('已移到「' + (target.name || target.zone_id) + '」', 'ok');
+  }
+
+  function promptMoveZoneAll(st, zoneId) {
+    var zones = ((st.ctx.getZones && st.ctx.getZones()) || []).filter(function (z) {
+      return z && String(z.zone_id) !== String(zoneId);
+    });
+    if (!zones.length) {
+      if (st.ctx.onStatus) st.ctx.onStatus('沒有其他空間可移入', 'err');
+      return;
+    }
+    var labels = zones.map(function (z, i) { return (i + 1) + '. ' + (z.name || z.zone_id); }).join('\n');
+    var pick = window.prompt('把這個空間的全部項目移到：\n' + labels, '1');
+    if (pick == null) return;
+    var n = parseInt(pick, 10);
+    if (!isFinite(n) || n < 1 || n > zones.length) {
+      if (st.ctx.onStatus) st.ctx.onStatus('編號無效', 'err');
+      return;
+    }
+    var target = zones[n - 1];
+    pushUndo(st, 'move-zone', st.rows);
+    var trailing = (st.rows.length && grid().isBlank(st.rows[st.rows.length - 1])) ? st.rows[st.rows.length - 1] : null;
+    var moving = [];
+    var rest = [];
+    st.rows.forEach(function (r) {
+      if (!r || (trailing && r === trailing)) return;
+      if (grid().isBlank(r)) return;
+      if (String(r.zone_id || '') === String(zoneId)) {
+        r.zone_id = target.zone_id;
+        moving.push(r);
+      } else {
+        rest.push(r);
+      }
+    });
+    var insertAt = rest.length;
+    for (var i = rest.length - 1; i >= 0; i--) {
+      if (String(rest[i].zone_id || '') === String(target.zone_id)) {
+        insertAt = i + 1;
+        break;
+      }
+    }
+    var next = rest.slice(0, insertAt).concat(moving).concat(rest.slice(insertAt));
+    st.rows.length = 0;
+    next.forEach(function (r) { st.rows.push(r); });
+    if (trailing) st.rows.push(trailing);
+    grid().ensureTrailingBlank(st.rows);
+    grid().trimExtraTrailing(st.rows);
+    render(st);
+    schedule(st);
+    if (st.ctx.onStatus) st.ctx.onStatus('整區已移到「' + (target.name || target.zone_id) + '」', 'ok');
+  }
+
+  function bindDrag(st) {
+    if (!desktopDragEnabled() || !sheetEditable) return;
+    var host = st.host;
+    var dragging = null;
+    var line = host.querySelector('.drop-line');
+    function clearDrag() {
+      dragging = null;
+      host.classList.remove('is-dragging');
+      if (line) line.hidden = true;
+      host.querySelectorAll('tr.drag-over').forEach(function (tr) { tr.classList.remove('drag-over'); });
+    }
+    host.onpointerdown = function (e) {
+      var handle = e.target && e.target.closest ? e.target.closest('[data-drag-handle]') : null;
+      if (!handle || !host.contains(handle)) return;
+      var rowId = handle.getAttribute('data-row-id');
+      var idx = findIdx(st.rows, rowId);
+      if (idx < 0) return;
+      e.preventDefault();
+      dragging = { rowId: rowId, fromIndex: idx, pointerId: e.pointerId };
+      host.classList.add('is-dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (errCap) { /* ignore */ }
+    };
+    host.onpointermove = function (e) {
+      if (!dragging) return;
+      var wrap = host.querySelector('.sheet-wrap');
+      if (wrap) {
+        var rect = wrap.getBoundingClientRect();
+        if (e.clientY < rect.top + 40) wrap.scrollTop -= 18;
+        if (e.clientY > rect.bottom - 40) wrap.scrollTop += 18;
+      }
+      var el = document.elementFromPoint(e.clientX, e.clientY);
+      var tr = el && el.closest ? el.closest('tr[data-row-id], tr.zone-section-head, tr.zone-section-foot') : null;
+      host.querySelectorAll('tr.drag-over').forEach(function (x) { x.classList.remove('drag-over'); });
+      if (tr) tr.classList.add('drag-over');
+      if (line && tr) {
+        var r = tr.getBoundingClientRect();
+        var wrapR = wrap ? wrap.getBoundingClientRect() : r;
+        line.hidden = false;
+        line.style.top = (r.top - wrapR.top + wrap.scrollTop) + 'px';
+      }
+    };
+    host.onpointerup = function (e) {
+      if (!dragging) return;
+      var focusId = dragging.rowId;
+      var el = document.elementFromPoint(e.clientX, e.clientY);
+      var tr = el && el.closest ? el.closest('tr[data-row-id], tr.zone-section-head, tr.zone-section-foot') : null;
+      var fromIdx = findIdx(st.rows, focusId);
+      clearDrag();
+      if (fromIdx < 0 || !tr) return;
+      var targetZone = tr.getAttribute('data-zone-id');
+      var beforeId = null;
+      if (tr.getAttribute('data-row-id')) {
+        beforeId = tr.getAttribute('data-row-id');
+        if (beforeId === focusId) return;
+        var beforeRow = st.rows[findIdx(st.rows, beforeId)];
+        if (beforeRow) targetZone = beforeRow.zone_id;
+      }
+      if (!targetZone || targetZone === '__empty__') return;
+      pushUndo(st, 'drag', st.rows);
+      var res = grid().moveBlockTo(st.rows, fromIdx, targetZone, beforeId);
+      if (!res.ok || !res.moved) {
+        if (st.undoStack) st.undoStack.pop();
+        return;
+      }
+      render(st, { rowId: focusId, field: 'item' });
+      schedule(st);
+      if (st.ctx.onStatus) st.ctx.onStatus('已調整順序', 'ok');
+    };
+    host.onpointercancel = function () { clearDrag(); };
   }
 
   function mountUnified(host, zones, ctx, preserveRows) {
