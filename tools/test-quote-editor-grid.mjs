@@ -351,6 +351,107 @@ test('autosave plan asks the server to delete and to save a new order', () => {
   assert.equal(skipLocal.ops.some((op) => op.type === 'apply_layouts'), false);
 });
 
+test('GB-44 drop onto addon anchors to whole cabinet block (no split)', () => {
+  const cabA = filled({
+    line_id: 'cabA', item: '衣櫃A', unit: '尺', qty: 1, unit_price: 1000,
+    zone_id: 'z1', is_cabinet: true, dirty: false, custom: true
+  });
+  const adA = filled({
+    line_id: 'adA', item: '抽屜A', unit: '組', qty: 1, unit_price: 100,
+    zone_id: 'z1', parent_row_id: cabA.row_id, parent_line_id: 'cabA', depth: 1,
+    dirty: false, custom: true
+  });
+  const cabB = filled({
+    line_id: 'cabB', item: '衣櫃B', unit: '尺', qty: 1, unit_price: 2000,
+    zone_id: 'z1', is_cabinet: true, dirty: false, custom: true
+  });
+  const adB = filled({
+    line_id: 'adB', item: '抽屜B', unit: '組', qty: 1, unit_price: 200,
+    zone_id: 'z1', parent_row_id: cabB.row_id, parent_line_id: 'cabB', depth: 1,
+    dirty: false, custom: true
+  });
+  // A 在 B 後面；拖到 B 的加購列 → 應對齊 B 整塊之前，不可變成 cabB, cabA, adA, adB
+  const rows = grid.ensureTrailingBlank([cabB, adB, cabA, adA]);
+  const res = grid.moveBlockTo(rows, 2, 'z1', adB.row_id);
+  assert.equal(res.ok, true);
+  assert.equal(res.moved, true);
+  const ids = rows.filter((r) => !grid.isBlank(r)).map((r) => r.line_id);
+  assert.deepEqual(ids, ['cabA', 'adA', 'cabB', 'adB']);
+  assert.equal(ids.indexOf('cabB') + 1, ids.indexOf('adB'));
+  assert.equal(ids.indexOf('cabA') + 1, ids.indexOf('adA'));
+});
+
+test('GB-44 after emptying a zone, autosave still sends that zone layout', () => {
+  const a = filled({
+    line_id: 'l-a', item: '甲', unit: '式', qty: 1, unit_price: 100,
+    dirty: false, custom: true, zone_id: 'zA'
+  });
+  const b = filled({
+    line_id: 'l-b', item: '乙', unit: '式', qty: 1, unit_price: 200,
+    dirty: false, custom: true, zone_id: 'zB'
+  });
+  const rows = grid.ensureTrailingBlank([a, b]);
+  // 模擬存檔成功後重畫：serverIds 已對齊
+  const serverIdsByZone = { zA: ['l-a'], zB: ['l-b'] };
+  // 把 zA 最後一項搬到 zB（搬空來源區）
+  const moved = grid.moveBlockTo(rows, 0, 'zB', null);
+  assert.equal(moved.ok, true);
+  const plan = grid.autosavePlan(rows, {
+    serverLineIdsByZone: serverIdsByZone,
+    knownZoneIds: ['zA', 'zB']
+  });
+  const lay = plan.ops.filter((op) => op.type === 'apply_layouts')[0];
+  assert.ok(lay, 'must send apply_layouts');
+  const byZ = Object.fromEntries(lay.layouts.map((l) => [l.zone_id, l.line_ids]));
+  assert.deepEqual(byZ.zA, []);
+  assert.deepEqual(byZ.zB, ['l-b', 'l-a']);
+
+  // 模擬存檔成功重畫後 serverIds 已更新，再把 zB 最後一項搬光
+  const serverAfter = { zA: [], zB: ['l-b', 'l-a'] };
+  let idxA = -1;
+  rows.forEach((r, i) => { if (r && r.line_id === 'l-a') idxA = i; });
+  const moved2 = grid.moveBlockTo(rows, idxA, 'zA', null);
+  assert.equal(moved2.ok, true);
+  let idxB = -1;
+  rows.forEach((r, i) => { if (r && r.line_id === 'l-b') idxB = i; });
+  const moved3 = grid.moveBlockTo(rows, idxB, 'zA', null);
+  assert.equal(moved3.ok, true);
+  const plan2 = grid.autosavePlan(rows, {
+    serverLineIdsByZone: serverAfter,
+    knownZoneIds: ['zA', 'zB']
+  });
+  const lay2 = plan2.ops.filter((op) => op.type === 'apply_layouts')[0];
+  assert.ok(lay2);
+  const byZ2 = Object.fromEntries(lay2.layouts.map((l) => [l.zone_id, l.line_ids]));
+  assert.deepEqual(byZ2.zB, []);
+  assert.ok(byZ2.zA.indexOf('l-a') >= 0);
+  assert.ok(byZ2.zA.indexOf('l-b') >= 0);
+});
+
+test('GB-44 moveRow stops at zone boundary; same-zone still works', () => {
+  const a = filled({
+    line_id: 'a', item: '甲', unit: '式', qty: 1, unit_price: 1,
+    dirty: false, custom: true, zone_id: 'z1'
+  });
+  const b = filled({
+    line_id: 'b', item: '乙', unit: '式', qty: 1, unit_price: 1,
+    dirty: false, custom: true, zone_id: 'z1'
+  });
+  const c = filled({
+    line_id: 'c', item: '丙', unit: '式', qty: 1, unit_price: 1,
+    dirty: false, custom: true, zone_id: 'z2'
+  });
+  const rows = grid.ensureTrailingBlank([a, b, c]);
+  grid.moveRow(rows, 1, 1);
+  assert.equal(grid.getLastMoveRowResult().blocked, 'zone-boundary');
+  assert.equal(rows[0].line_id, 'a');
+  assert.equal(rows[1].line_id, 'b');
+  grid.moveRow(rows, 1, -1);
+  assert.equal(grid.getLastMoveRowResult().moved, true);
+  assert.equal(rows[0].line_id, 'b');
+  assert.equal(rows[1].line_id, 'a');
+});
+
 test('GB-44 moveBlockTo keeps cabinet addons together across zones; totals unchanged', () => {
   const fees = { measure: 1000, startup: 2000, planning: 500 };
   const cab = filled({
@@ -492,6 +593,16 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.match(gridUi, /zone-section-head/);
   assert.match(gridUi, /data-act="move-to"/);
   assert.match(gridUi, /drag-handle/);
+  assert.match(gridUi, /knownZoneIds/);
+  assert.match(gridUi, /flushQueued/);
+  assert.match(gridUi, /reviveRowsForServer/);
+  assert.match(gridUi, /qe-zone-picker/);
+  assert.match(gridUi, /zone-boundary/);
+  assert.match(gridUi, /isTypingTarget/);
+  assert.match(gridUi, /moveBlockTo\(st\.rows, idx, el\.value/);
+  assert.match(gridUi, /prev\.undoStack/);
+  assert.match(gridUi, /serverIdsByZone\[zone\.zone_id\] = collectIds/);
+  assert.match(editorHtml, /qe-zone-picker/);
   assert.match(readFileSync(join(root, 'shared/js/accounting_api.js'), 'utf8'), /quote_editor_apply_zone_layouts/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /apply_layouts/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /資料已被更新，請重載/);

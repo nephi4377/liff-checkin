@@ -530,10 +530,26 @@
     if (trailing && rest[rest.length - 1] === trailing) insertAt = rest.length - 1;
     if (beforeRowId) {
       for (var i = 0; i < rest.length; i++) {
-        if (rest[i] && rest[i].row_id === beforeRowId) {
+        if (!rest[i] || rest[i].row_id !== beforeRowId) continue;
+        // 落點若是加購列：改對齊其所屬主項整塊的開頭，避免拆開對方父子
+        if (isChild(rest[i])) {
+          var hostParent = null;
+          rest.forEach(function (r) {
+            if (hostParent) return;
+            if (rest[i].parent_row_id && r.row_id === rest[i].parent_row_id) hostParent = r;
+            if (!hostParent && rest[i].parent_line_id && r.line_id === rest[i].parent_line_id) hostParent = r;
+          });
+          if (hostParent) {
+            for (var pi = 0; pi < rest.length; pi++) {
+              if (rest[pi] === hostParent) { insertAt = pi; break; }
+            }
+          } else {
+            insertAt = i;
+          }
+        } else {
           insertAt = i;
-          break;
         }
+        break;
       }
     } else {
       // 該空間最後一塊之後
@@ -558,7 +574,14 @@
     return { ok: true, rows: rows, moved: true, before: before };
   }
 
+  /** 最近一次 moveRow 結果：{ moved, blocked }；rows 仍為原地修改後的陣列（相容舊測試）。 */
+  var lastMoveRowResult = { moved: false, blocked: '' };
+
+  /**
+   * 上／下只在同空間相鄰塊之間調序；跨空間交界 blocked='zone-boundary'。
+   */
   function moveRow(rows, index, dir) {
+    lastMoveRowResult = { moved: false, blocked: '' };
     var row = rows[index];
     if (!row || isBlank(row)) return rows;
     if (isChild(row)) {
@@ -579,7 +602,8 @@
       var beforeId = dir > 0
         ? (sibs[pos + 2] != null ? rows[sibs[pos + 2]].row_id : '')
         : rows[target].row_id;
-      moveBlockTo(rows, index, parent.zone_id, beforeId || null);
+      var childMove = moveBlockTo(rows, index, parent.zone_id, beforeId || null);
+      lastMoveRowResult = { moved: !!(childMove && childMove.moved), blocked: '' };
       return rows;
     }
     var blocks = topBlocks(rows);
@@ -589,17 +613,22 @@
     });
     var bj = bi + dir;
     if (bi < 0 || bj < 0 || bj >= blocks.length) return rows;
-    var targetBlock = blocks[bj];
-    var targetZone = String(rows[targetBlock.start].zone_id || '');
-    var beforeId = dir < 0 ? rows[targetBlock.start].row_id : (
-      bj + 1 < blocks.length ? rows[blocks[bj + 1].start].row_id : ''
-    );
-    // 往下移：插到目標塊之後 → before = 再下一塊；無則 null
-    if (dir > 0) {
-      beforeId = bj + 1 < blocks.length ? rows[blocks[bj + 1].start].row_id : '';
+    var zA = String(rows[blocks[bi].start].zone_id || '');
+    var zB = String(rows[blocks[bj].start].zone_id || '');
+    if (zA !== zB) {
+      lastMoveRowResult = { moved: false, blocked: 'zone-boundary' };
+      return rows;
     }
-    moveBlockTo(rows, index, targetZone, beforeId || null);
+    var beforeId2 = dir < 0
+      ? rows[blocks[bj].start].row_id
+      : (bj + 1 < blocks.length ? rows[blocks[bj + 1].start].row_id : '');
+    var res = moveBlockTo(rows, index, zA, beforeId2 || null);
+    lastMoveRowResult = { moved: !!(res && res.moved), blocked: '' };
     return rows;
+  }
+
+  function getLastMoveRowResult() {
+    return lastMoveRowResult;
   }
 
   function layoutsFromRows(rows, opts) {
@@ -729,6 +758,9 @@
     var layoutZoneIds = {};
     Object.keys(orderByZone).forEach(function (zid) { layoutZoneIds[zid] = true; });
     Object.keys(serverByZone).forEach(function (zid) { layoutZoneIds[zid] = true; });
+    (opts.knownZoneIds || []).forEach(function (zid) {
+      if (zid) layoutZoneIds[String(zid)] = true;
+    });
     var needLayout = false;
     Object.keys(layoutZoneIds).forEach(function (zid) {
       if (!zid) return;
@@ -745,6 +777,7 @@
       }
     });
     if (needLayout) {
+      // 一律帶上所有已知／受影響空間（含被搬空的來源區）
       var layouts = Object.keys(layoutZoneIds).filter(Boolean).map(function (zid) {
         return { zone_id: zid, line_ids: (orderByZone[zid] || []).slice() };
       });
@@ -921,6 +954,7 @@
     undoDelete: undoDelete,
     insertBelow: insertBelow,
     moveRow: moveRow,
+    getLastMoveRowResult: getLastMoveRowResult,
     moveBlockTo: moveBlockTo,
     blockContaining: blockContaining,
     snapshotRows: snapshotRows,

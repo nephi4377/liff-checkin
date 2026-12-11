@@ -45,14 +45,71 @@
     if (st.undoStack.length > 30) st.undoStack.shift();
   }
 
+  function serverIdSet(st) {
+    var set = {};
+    if (st.unified && st.serverIdsByZone) {
+      Object.keys(st.serverIdsByZone).forEach(function (zid) {
+        (st.serverIdsByZone[zid] || []).forEach(function (id) {
+          if (id) set[String(id)] = true;
+        });
+      });
+    } else {
+      (st.serverIds || []).forEach(function (id) {
+        if (id) set[String(id)] = true;
+      });
+    }
+    return set;
+  }
+
+  /** 復原列：伺服器已無此 line_id 時改為重新建立（清 id、標 dirty），避免存檔後 Undo 送死 id。 */
+  function reviveRowsForServer(st, rows) {
+    var alive = serverIdSet(st);
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      var id = r.line_id ? String(r.line_id) : '';
+      if (!id || id.indexOf('local-') === 0) return;
+      if (alive[id]) return;
+      r.line_id = '';
+      r.dirty = true;
+      r.saved_unit_price = null;
+    });
+    // 加購若父列已變成新列，改掛 parent_row_id，清掉失效的 parent_line_id
+    (rows || []).forEach(function (r) {
+      if (!r || !isChild(r)) return;
+      var parent = null;
+      (rows || []).forEach(function (p) {
+        if (parent || isChild(p)) return;
+        if (r.parent_row_id && p.row_id === r.parent_row_id) parent = p;
+      });
+      if (parent) {
+        r.parent_row_id = parent.row_id;
+        r.parent_line_id = parent.line_id || '';
+      }
+    });
+  }
+
   function applyUndo(st) {
     if (!st.undoStack || !st.undoStack.length) return false;
     var snap = st.undoStack.pop();
     st.rows.length = 0;
     (snap.rows || []).forEach(function (r) { st.rows.push(Object.assign({}, r)); });
-    if (snap.deletedByZone) st.deletedByZone = snap.deletedByZone;
-    if (snap.deleted) st.deleted = snap.deleted;
-    st.lastRemoved = snap.lastRemoved || null;
+    reviveRowsForServer(st, st.rows);
+    if (snap.deletedByZone) {
+      // 已送出刪除的 id 不再掛在待刪清單（改走重新建立）
+      var alive = serverIdSet(st);
+      var nextDel = {};
+      Object.keys(snap.deletedByZone).forEach(function (zid) {
+        nextDel[zid] = (snap.deletedByZone[zid] || []).filter(function (id) {
+          return id && alive[String(id)];
+        });
+      });
+      st.deletedByZone = nextDel;
+    }
+    if (snap.deleted) {
+      var alive2 = serverIdSet(st);
+      st.deleted = snap.deleted.filter(function (id) { return id && alive2[String(id)]; });
+    }
+    st.lastRemoved = null;
     return true;
   }
 
@@ -141,7 +198,7 @@
     var zoneCell = child
       ? '<span class="hint">' + esc(resolveZoneLabel(row, st && st.ctx)) + '</span>'
       : zoneSelectHtml(row, st && st.ctx);
-    var handle = sheetEditable
+    var handle = (sheetEditable && desktopDragEnabled())
       ? '<span class="drag-handle" data-drag-handle="1" data-row-id="' + esc(row.row_id) +
         '" title="拖曳排序" aria-label="拖曳排序" role="button" tabindex="0">⋮⋮</span>'
       : '';
@@ -201,7 +258,7 @@
       '<td colspan="12">' +
         '<div class="zone-section-bar">' +
           '<button type="button" class="zone-collapse" data-act="toggle-zone" data-zone-id="' + esc(zoneId) +
-            '" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' + lock + '>' +
+            '" aria-expanded="' + (collapsed ? 'false' : 'true') + '">' +
             (collapsed ? '▸' : '▾') + '</button>' +
           '<strong class="zone-section-name">' + esc(zoneName || zoneId || '未分區') + '</strong>' +
           '<span class="hint">' + count + ' 項｜小計 ' + money(sub) +
@@ -509,11 +566,34 @@
     }
   }
 
-  async function flush(st) {
-    var plan = grid().autosavePlan(st.rows, {
-      serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
-      serverLineIds: st.unified ? null : st.serverIds
+  function knownZoneIdsOf(st) {
+    if (!st.unified) return null;
+    var ids = [];
+    (st.zones || []).forEach(function (z) {
+      if (z && z.zone_id) ids.push(String(z.zone_id));
     });
+    if (st.serverIdsByZone) {
+      Object.keys(st.serverIdsByZone).forEach(function (zid) {
+        if (zid && ids.indexOf(zid) < 0) ids.push(zid);
+      });
+    }
+    (st.rows || []).forEach(function (r) {
+      var zid = r && String(r.zone_id || '').trim();
+      if (zid && ids.indexOf(zid) < 0) ids.push(zid);
+    });
+    return ids;
+  }
+
+  function autosaveOpts(st) {
+    return {
+      serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
+      serverLineIds: st.unified ? null : st.serverIds,
+      knownZoneIds: knownZoneIdsOf(st)
+    };
+  }
+
+  async function flush(st) {
+    var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
     (plan.localDeletes || []).forEach(function (id) {
       var zid = '';
       if (st.unified && st.serverIdsByZone) {
@@ -601,10 +681,7 @@
         return;
       }
     }
-    var structural = grid().autosavePlan(st.rows, {
-      serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
-      serverLineIds: st.unified ? null : st.serverIds
-    });
+    var structural = grid().autosavePlan(st.rows, autosaveOpts(st));
     var deleteOps = structural.ops.filter(function (op) { return op.type === 'delete'; });
     for (var d = 0; d < deleteOps.length; d++) {
       var dop = deleteOps[d];
@@ -637,10 +714,7 @@
         return;
       }
     }
-    var after = grid().autosavePlan(st.rows, {
-      serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
-      serverLineIds: st.unified ? null : st.serverIds
-    });
+    var after = grid().autosavePlan(st.rows, autosaveOpts(st));
     var layoutOp = after.ops.filter(function (op) { return op.type === 'apply_layouts'; })[0];
     if (layoutOp && st.ctx.saveOp) {
       try {
@@ -697,10 +771,39 @@
     if (st.ctx.onStatus && !blocked) st.ctx.onStatus('已自動暫存', 'ok');
   }
 
+  function liveState(st) {
+    if (st && st.unified && states[UNIFIED_KEY]) return states[UNIFIED_KEY];
+    return st;
+  }
+
+  function flushQueued(st) {
+    var target = liveState(st) || st;
+    if (target.flushing) {
+      target.flushAgain = true;
+      return;
+    }
+    target.flushing = true;
+    Promise.resolve()
+      .then(function () { return flush(liveState(target) || target); })
+      .catch(function () { /* flush 內已提示 */ })
+      .then(function () {
+        var cur = liveState(target) || target;
+        var again = !!(target.flushAgain || (cur && cur.flushAgain));
+        target.flushing = false;
+        target.flushAgain = false;
+        if (cur && cur !== target) {
+          cur.flushing = false;
+          cur.flushAgain = false;
+        }
+        if (again) flushQueued(cur || target);
+      });
+  }
+
   function schedule(st) {
-    writeDraft(st);
-    if (st.timer) clearTimeout(st.timer);
-    st.timer = setTimeout(function () { flush(st); }, 600);
+    var target = liveState(st) || st;
+    writeDraft(target);
+    if (target.timer) clearTimeout(target.timer);
+    target.timer = setTimeout(function () { flushQueued(target); }, 600);
   }
 
   function bind(st) {
@@ -733,6 +836,55 @@
     if (!field || !rowId) return;
     var idx = findIdx(st.rows, rowId);
     if (idx < 0) return;
+    if (field === 'zone_id') {
+      var prevZone = st.rows[idx].zone_id || '';
+      if (el.value === NEW_ZONE_OPT) {
+        if (st.ctx.pickNewZone) {
+          st.ctx.pickNewZone(st, rowId).then(function (zid) {
+            var i2 = findIdx(st.rows, rowId);
+            if (i2 < 0) return;
+            if (isChild(st.rows[i2])) {
+              render(st, { rowId: rowId, field: 'zone_id' });
+              if (st.ctx.onStatus) st.ctx.onStatus('加購須跟主項，請改主項空間', 'err');
+              return;
+            }
+            pushUndo(st, 'move', st.rows);
+            var movedNew = grid().moveBlockTo(st.rows, i2, zid, null);
+            if (!movedNew.ok) {
+              if (st.undoStack) st.undoStack.pop();
+              render(st, { rowId: rowId, field: 'zone_id' });
+              if (st.ctx.onStatus) st.ctx.onStatus('無法搬移', 'err');
+              return;
+            }
+            render(st, { rowId: rowId, field: 'tab' });
+            schedule(st);
+          }).catch(function (err) {
+            render(st, { rowId: rowId, field: 'zone_id' });
+            if (st.ctx.onStatus) st.ctx.onStatus((err && err.message) || '新增空間失敗', 'err');
+          });
+        } else {
+          render(st, { rowId: rowId, field: 'zone_id' });
+        }
+        return;
+      }
+      if (String(el.value) === String(prevZone)) return;
+      if (isChild(st.rows[idx])) {
+        render(st, { rowId: rowId, field: 'zone_id' });
+        if (st.ctx.onStatus) st.ctx.onStatus('加購須跟主項，請改主項空間', 'err');
+        return;
+      }
+      pushUndo(st, 'move', st.rows);
+      var moved = grid().moveBlockTo(st.rows, idx, el.value, null);
+      if (!moved.ok) {
+        if (st.undoStack) st.undoStack.pop();
+        render(st, { rowId: rowId, field: 'zone_id' });
+        if (st.ctx.onStatus) st.ctx.onStatus('無法搬移（加購須跟主項）', 'err');
+        return;
+      }
+      render(st, { rowId: rowId, field: 'item' });
+      schedule(st);
+      return;
+    }
     var before = st.rows.length;
     var caret = el.selectionStart;
     grid().touchCell(st.rows, idx, field, el.value);
@@ -745,35 +897,42 @@
       var itemEl = st.host.querySelector('[data-row-id="' + rowId + '"][data-field="item"]');
       if (itemEl && document.activeElement === itemEl) showSuggest(st, itemEl);
     }
-    if (field === 'zone_id' && el.value === NEW_ZONE_OPT) {
-      var prevZone = st.rows[idx].zone_id || '';
-      if (st.ctx.pickNewZone) {
-        st.ctx.pickNewZone(st, rowId).then(function (zid) {
-          st.rows[idx].zone_id = zid;
-          render(st, { rowId: rowId, field: 'tab' });
-          schedule(st);
-        }).catch(function (err) {
-          st.rows[idx].zone_id = prevZone;
-          render(st, { rowId: rowId, field: 'zone_id' });
-          if (st.ctx.onStatus) st.ctx.onStatus((err && err.message) || '新增空間失敗', 'err');
-        });
-      } else {
-        st.rows[idx].zone_id = prevZone;
-        render(st, { rowId: rowId, field: 'zone_id' });
-      }
-      return;
-    }
     schedule(st);
+  }
+
+  function isTypingTarget(el) {
+    if (!el || !el.tagName) return false;
+    var tag = String(el.tagName).toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+    if (el.isContentEditable) return true;
+    return false;
   }
 
   function onKey(st, e) {
     if (e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'z') {
+      var canUndo = (st.undoStack && st.undoStack.length) || st.lastRemoved;
+      if (!canUndo || isTypingTarget(e.target)) return;
       e.preventDefault();
       if (applyUndo(st)) {
         render(st);
         schedule(st);
         if (st.ctx.onStatus) st.ctx.onStatus('已復原上一步', 'ok');
+      } else if (st.lastRemoved) {
+        pushUndo(st, 'before-undelete', st.rows);
+        grid().undoDelete(st.rows, st.lastRemoved);
+        reviveRowsForServer(st, st.rows);
+        (st.lastRemoved.items || []).forEach(function (item) {
+          st.deleted = (st.deleted || []).filter(function (id) { return id !== item.line_id; });
+          if (st.deletedByZone && item.zone_id) {
+            st.deletedByZone[item.zone_id] = (st.deletedByZone[item.zone_id] || [])
+              .filter(function (id) { return id !== item.line_id; });
+          }
+        });
+        st.lastRemoved = null;
+        render(st);
+        schedule(st);
+        if (st.ctx.onStatus) st.ctx.onStatus('已復原', 'ok');
       }
       return;
     }
@@ -858,8 +1017,13 @@
       }
       if (st.lastRemoved) {
         grid().undoDelete(st.rows, st.lastRemoved);
+        reviveRowsForServer(st, st.rows);
         (st.lastRemoved.items || []).forEach(function (item) {
           st.deleted = (st.deleted || []).filter(function (id) { return id !== item.line_id; });
+          if (st.deletedByZone && item.zone_id) {
+            st.deletedByZone[item.zone_id] = (st.deletedByZone[item.zone_id] || [])
+              .filter(function (id) { return id !== item.line_id; });
+          }
         });
         st.lastRemoved = null;
         render(st);
@@ -970,6 +1134,18 @@
     if (act === 'up' || act === 'down') {
       pushUndo(st, 'move', st.rows);
       grid().moveRow(st.rows, idx, act === 'up' ? -1 : 1);
+      var mr = grid().getLastMoveRowResult ? grid().getLastMoveRowResult() : { moved: true };
+      if (mr.blocked === 'zone-boundary') {
+        if (st.undoStack) st.undoStack.pop();
+        if (st.ctx.onStatus) {
+          st.ctx.onStatus('已到空間交界，請用「移到…」換空間', 'err');
+        }
+        return;
+      }
+      if (!mr.moved) {
+        if (st.undoStack) st.undoStack.pop();
+        return;
+      }
       render(st, { rowId: rowId, field: 'item' });
       schedule(st);
       if (st.ctx.onStatus) {
@@ -986,30 +1162,63 @@
     }
   }
 
+  function closeZonePicker(st) {
+    var box = st.host.querySelector('.qe-zone-picker');
+    if (box) box.remove();
+  }
+
+  function openZonePicker(st, title, zones, onPick) {
+    closeZonePicker(st);
+    if (!zones.length) return;
+    var box = document.createElement('div');
+    box.className = 'qe-zone-picker';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', title);
+    var head = document.createElement('div');
+    head.className = 'qe-zone-picker-title';
+    head.textContent = title;
+    box.appendChild(head);
+    zones.forEach(function (z) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qe-zone-picker-item';
+      btn.textContent = z.name || z.zone_id;
+      btn.addEventListener('click', function () {
+        closeZonePicker(st);
+        onPick(z);
+      });
+      box.appendChild(btn);
+    });
+    var cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'qe-zone-picker-cancel';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', function () { closeZonePicker(st); });
+    box.appendChild(cancel);
+    st.host.appendChild(box);
+  }
+
   function promptMoveTo(st, idx) {
     var zones = (st.ctx.getZones && st.ctx.getZones()) || [];
     if (!zones.length) {
       if (st.ctx.onStatus) st.ctx.onStatus('請先新增空間', 'err');
       return;
     }
-    var labels = zones.map(function (z, i) { return (i + 1) + '. ' + (z.name || z.zone_id); }).join('\n');
-    var pick = window.prompt('移到哪個空間？輸入編號：\n' + labels, '1');
-    if (pick == null) return;
-    var n = parseInt(pick, 10);
-    if (!isFinite(n) || n < 1 || n > zones.length) {
-      if (st.ctx.onStatus) st.ctx.onStatus('編號無效', 'err');
-      return;
-    }
-    var target = zones[n - 1];
-    pushUndo(st, 'move', st.rows);
-    var res = grid().moveBlockTo(st.rows, idx, target.zone_id, null);
-    if (!res.ok) {
-      if (st.ctx.onStatus) st.ctx.onStatus('無法搬移（加購須跟主項）', 'err');
-      return;
-    }
-    render(st, { rowId: st.rows[idx] && st.rows[idx].row_id, field: 'item' });
-    schedule(st);
-    if (st.ctx.onStatus) st.ctx.onStatus('已移到「' + (target.name || target.zone_id) + '」', 'ok');
+    var focusId = st.rows[idx] && st.rows[idx].row_id;
+    openZonePicker(st, '移到哪個空間？', zones, function (target) {
+      var i2 = findIdx(st.rows, focusId);
+      if (i2 < 0) return;
+      pushUndo(st, 'move', st.rows);
+      var res = grid().moveBlockTo(st.rows, i2, target.zone_id, null);
+      if (!res.ok) {
+        if (st.undoStack) st.undoStack.pop();
+        if (st.ctx.onStatus) st.ctx.onStatus('無法搬移（加購須跟主項）', 'err');
+        return;
+      }
+      render(st, { rowId: focusId, field: 'item' });
+      schedule(st);
+      if (st.ctx.onStatus) st.ctx.onStatus('已移到「' + (target.name || target.zone_id) + '」', 'ok');
+    });
   }
 
   function promptMoveZoneAll(st, zoneId) {
@@ -1020,45 +1229,38 @@
       if (st.ctx.onStatus) st.ctx.onStatus('沒有其他空間可移入', 'err');
       return;
     }
-    var labels = zones.map(function (z, i) { return (i + 1) + '. ' + (z.name || z.zone_id); }).join('\n');
-    var pick = window.prompt('把這個空間的全部項目移到：\n' + labels, '1');
-    if (pick == null) return;
-    var n = parseInt(pick, 10);
-    if (!isFinite(n) || n < 1 || n > zones.length) {
-      if (st.ctx.onStatus) st.ctx.onStatus('編號無效', 'err');
-      return;
-    }
-    var target = zones[n - 1];
-    pushUndo(st, 'move-zone', st.rows);
-    var trailing = (st.rows.length && grid().isBlank(st.rows[st.rows.length - 1])) ? st.rows[st.rows.length - 1] : null;
-    var moving = [];
-    var rest = [];
-    st.rows.forEach(function (r) {
-      if (!r || (trailing && r === trailing)) return;
-      if (grid().isBlank(r)) return;
-      if (String(r.zone_id || '') === String(zoneId)) {
-        r.zone_id = target.zone_id;
-        moving.push(r);
-      } else {
-        rest.push(r);
+    openZonePicker(st, '把這個空間的全部項目移到：', zones, function (target) {
+      pushUndo(st, 'move-zone', st.rows);
+      var trailing = (st.rows.length && grid().isBlank(st.rows[st.rows.length - 1])) ? st.rows[st.rows.length - 1] : null;
+      var moving = [];
+      var rest = [];
+      st.rows.forEach(function (r) {
+        if (!r || (trailing && r === trailing)) return;
+        if (grid().isBlank(r)) return;
+        if (String(r.zone_id || '') === String(zoneId)) {
+          r.zone_id = target.zone_id;
+          moving.push(r);
+        } else {
+          rest.push(r);
+        }
+      });
+      var insertAt = rest.length;
+      for (var i = rest.length - 1; i >= 0; i--) {
+        if (String(rest[i].zone_id || '') === String(target.zone_id)) {
+          insertAt = i + 1;
+          break;
+        }
       }
+      var next = rest.slice(0, insertAt).concat(moving).concat(rest.slice(insertAt));
+      st.rows.length = 0;
+      next.forEach(function (r) { st.rows.push(r); });
+      if (trailing) st.rows.push(trailing);
+      grid().ensureTrailingBlank(st.rows);
+      grid().trimExtraTrailing(st.rows);
+      render(st);
+      schedule(st);
+      if (st.ctx.onStatus) st.ctx.onStatus('整區已移到「' + (target.name || target.zone_id) + '」', 'ok');
     });
-    var insertAt = rest.length;
-    for (var i = rest.length - 1; i >= 0; i--) {
-      if (String(rest[i].zone_id || '') === String(target.zone_id)) {
-        insertAt = i + 1;
-        break;
-      }
-    }
-    var next = rest.slice(0, insertAt).concat(moving).concat(rest.slice(insertAt));
-    st.rows.length = 0;
-    next.forEach(function (r) { st.rows.push(r); });
-    if (trailing) st.rows.push(trailing);
-    grid().ensureTrailingBlank(st.rows);
-    grid().trimExtraTrailing(st.rows);
-    render(st);
-    schedule(st);
-    if (st.ctx.onStatus) st.ctx.onStatus('整區已移到「' + (target.name || target.zone_id) + '」', 'ok');
   }
 
   function bindDrag(st) {
@@ -1135,6 +1337,7 @@
   function mountUnified(host, zones, ctx, preserveRows) {
     if (!host || !grid()) return;
     ctx = ctx || {};
+    var prev = states[UNIFIED_KEY];
     var all = readAll(ctx);
     var displayZones = (zones && zones.length) ? zones.slice() : [{
       zone_id: ctx.pendingZoneId || '__qe_pending_zone__',
@@ -1145,18 +1348,27 @@
     var serverIdsByZone = {};
     var deletedByZone = {};
     var flat = preserveRows ? preserveRows.slice() : [];
+    // 無論是否保留列，都依伺服器空間重建列序，避免搬空來源區後漏送 layout
+    displayZones.forEach(function (zone) {
+      serverIdsByZone[zone.zone_id] = collectIds(zone);
+      if (preserveRows) {
+        if (prev && prev.deletedByZone && prev.deletedByZone[zone.zone_id]) {
+          deletedByZone[zone.zone_id] = (prev.deletedByZone[zone.zone_id] || []).slice();
+        } else {
+          deletedByZone[zone.zone_id] = [];
+        }
+        return;
+      }
+      var draft = all && all.zones && all.zones[zone.zone_id];
+      var serverRows = grid().rowsFromZone(zone);
+      serverRows.forEach(function (r) { r.zone_id = zone.zone_id; });
+      var rows = draft ? grid().mergeLocal(serverRows, (draft.rows || []), draft.deletedLineIds || []) : serverRows;
+      rows.forEach(function (r) { if (!r.zone_id) r.zone_id = zone.zone_id; });
+      while (rows.length && grid().isBlank(rows[rows.length - 1])) rows.pop();
+      flat = flat.concat(rows);
+      deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
+    });
     if (!preserveRows) {
-      displayZones.forEach(function (zone) {
-        var draft = all && all.zones && all.zones[zone.zone_id];
-        var serverRows = grid().rowsFromZone(zone);
-        serverRows.forEach(function (r) { r.zone_id = zone.zone_id; });
-        var rows = draft ? grid().mergeLocal(serverRows, (draft.rows || []), draft.deletedLineIds || []) : serverRows;
-        rows.forEach(function (r) { if (!r.zone_id) r.zone_id = zone.zone_id; });
-        while (rows.length && grid().isBlank(rows[rows.length - 1])) rows.pop();
-        flat = flat.concat(rows);
-        serverIdsByZone[zone.zone_id] = collectIds(zone);
-        deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
-      });
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
     }
@@ -1168,8 +1380,14 @@
       zones: displayZones,
       serverIdsByZone: serverIdsByZone,
       deletedByZone: deletedByZone,
-      lastRemoved: null,
+      undoStack: (preserveRows && prev && prev.undoStack) ? prev.undoStack : [],
+      collapsedZones: (preserveRows && prev && prev.collapsedZones)
+        ? Object.assign({}, prev.collapsedZones)
+        : {},
+      lastRemoved: (preserveRows && prev) ? prev.lastRemoved : null,
       timer: null,
+      flushing: (preserveRows && prev) ? !!prev.flushing : false,
+      flushAgain: (preserveRows && prev) ? !!prev.flushAgain : false,
       composing: false
     };
     states[UNIFIED_KEY] = st;
