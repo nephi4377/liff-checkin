@@ -522,7 +522,11 @@
   function schedule(st) {
     writeDraft(st);
     if (st.timer) clearTimeout(st.timer);
-    st.timer = setTimeout(function () { flush(st); }, 600);
+    st.timer = setTimeout(async function () {
+      st.timer = null;
+      st.flushCount = (st.flushCount || 0) + 1;
+      try { await flush(st); } finally { st.flushCount -= 1; }
+    }, 600);
   }
 
   function bind(st) {
@@ -766,6 +770,13 @@
     return st && st.rows ? st.rows.map(function (r) { return Object.assign({}, r); }) : null;
   }
 
+  function hasPendingWrites() {
+    return Object.keys(states).some(function (id) {
+      var st = states[id];
+      return !!(st && (st.timer || st.flushCount || st.composing));
+    });
+  }
+
   function isUnified() {
     return !!states[UNIFIED_KEY];
   }
@@ -883,6 +894,7 @@
     mount: mount,
     mountUnified: mountUnified,
     peekUnifiedRows: peekUnifiedRows,
+    hasPendingWrites: hasPendingWrites,
     isUnified: isUnified,
     syncZonesFromStaff: syncZonesFromStaff,
     setCatalog: setCatalog,

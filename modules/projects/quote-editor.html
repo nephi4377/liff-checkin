@@ -8,7 +8,7 @@
   <!-- 主控台 iframe：須先載入 OperatorContext，AccountingApi 才能讀 uid／permission（見 SPEC/19） -->
   <script src="/shared/js/operator_context.js?v=3"></script>
   <!-- 勿載 shared/js/config.js（ES module）；AccountingApi 已內建 GAS URL -->
-  <script src="/shared/js/accounting_api.js?v=quote-ai-attachments-1"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-copy-1"></script>
   <!-- 入口判斷擋在共用登入前面：沒身分不跳 LINE（本頁不在回跳清單） -->
   <script src="/modules/projects/js/quote-editor-entry.js?v=1"></script>
   <script src="/modules/projects/js/quote-editor-sanitize.js?v=quote-editor-3"></script>
@@ -257,7 +257,7 @@
             <input id="versionNote" placeholder="版本備註（選填）" style="flex:1;min-width:12rem" />
             <button type="button" id="btnSend">送出給客人</button>
             <button type="button" id="btnApprove" hidden>核准給客人</button>
-            <button type="button" class="secondary" id="btnNewVersion">開新版本</button>
+            <button type="button" class="secondary" id="btnNewVersion">複製為新版</button>
           </div>
         </div>
 
@@ -306,8 +306,8 @@
     </div>
   </div>
   <script src="/modules/projects/js/quote-editor-grid.js?v=quote-sheet-4"></script>
-  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-sheet-4"></script>
+  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-copy-1"></script>
   <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-5"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-ai-5"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-copy-1"></script>
 </body>
 </html>
