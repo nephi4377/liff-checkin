@@ -344,9 +344,23 @@
       '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
   }
 
+  /** 重畫後把剛存好的 line_id 寫回目前格子（含加購掛父）。 */
+  function stampSavedLine_(rowId, lineId, zoneId) {
+    if (!rowId || !lineId) return;
+    if (window.QuoteEditorGridUi && QuoteEditorGridUi.stampSavedLine) {
+      QuoteEditorGridUi.stampSavedLine(rowId, lineId, zoneId);
+    }
+  }
+
   async function saveGridOp(op) {
     if (!op) return {};
-    if (op.type !== 'delete' && op.type !== 'reorder' && !op.payload) return {};
+    // apply_layouts／delete／reorder 無 payload，不可被這行擋掉
+    if (
+      op.type !== 'delete' &&
+      op.type !== 'reorder' &&
+      op.type !== 'apply_layouts' &&
+      !op.payload
+    ) return {};
     if (op.type === 'add') {
       var res = await AccountingApi.quoteEditorAddLine(session, withDraftRevision_({
         project_no: projectNo,
@@ -366,8 +380,11 @@
       }));
       if (handleConflict_(res)) throw new Error(res.message || '資料已被更新，請重載');
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
+      var newLineId = res.line && res.line.line_id;
       if (res.staff) applyStaff(res, '');
-      return { line_id: res.line && res.line.line_id };
+      // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
+      stampSavedLine_(op.row_id, newLineId, op.zone_id);
+      return { line_id: newLineId };
     }
     if (op.type === 'update') {
       var res2 = await AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({

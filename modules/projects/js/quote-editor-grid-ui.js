@@ -569,19 +569,67 @@
   function knownZoneIdsOf(st) {
     if (!st.unified) return null;
     var ids = [];
+    // 只帶伺服器現有空間；不要掃空白列／已刪空間殘留
     (st.zones || []).forEach(function (z) {
-      if (z && z.zone_id) ids.push(String(z.zone_id));
+      if (!z || !z.zone_id || z._pending) return;
+      var zid = String(z.zone_id);
+      if (zid.indexOf('__qe_') === 0) return;
+      if (ids.indexOf(zid) < 0) ids.push(zid);
+    });
+    return ids;
+  }
+
+  function pruneStaleZoneRefs(st, validZoneIds) {
+    var valid = {};
+    (validZoneIds || []).forEach(function (zid) { if (zid) valid[String(zid)] = true; });
+    (st.rows || []).forEach(function (r) {
+      if (!r) return;
+      var zid = String(r.zone_id || '').trim();
+      if (!zid || valid[zid]) return;
+      if (grid().isBlank(r) || !String(r.item || '').trim()) {
+        r.zone_id = '';
+      }
     });
     if (st.serverIdsByZone) {
       Object.keys(st.serverIdsByZone).forEach(function (zid) {
-        if (zid && ids.indexOf(zid) < 0) ids.push(zid);
+        if (!valid[zid]) delete st.serverIdsByZone[zid];
       });
     }
-    (st.rows || []).forEach(function (r) {
-      var zid = r && String(r.zone_id || '').trim();
-      if (zid && ids.indexOf(zid) < 0) ids.push(zid);
+    if (st.deletedByZone) {
+      Object.keys(st.deletedByZone).forEach(function (zid) {
+        if (!valid[zid]) delete st.deletedByZone[zid];
+      });
+    }
+    if (st.collapsedZones) {
+      Object.keys(st.collapsedZones).forEach(function (zid) {
+        if (!valid[zid]) delete st.collapsedZones[zid];
+      });
+    }
+  }
+
+  function stampSavedLine(rowId, lineId, zoneId) {
+    var st = states[UNIFIED_KEY];
+    if (!st || !rowId || !lineId) return false;
+    var hit = null;
+    st.rows.forEach(function (r) {
+      if (r && r.row_id === rowId) hit = r;
     });
-    return ids;
+    if (!hit) return false;
+    hit.line_id = lineId;
+    hit.dirty = false;
+    hit.saved_unit_price = hit.unit_price;
+    st.rows.forEach(function (r) {
+      if (!r || !isChild(r)) return;
+      if (r.parent_row_id === rowId) r.parent_line_id = lineId;
+    });
+    var zid = String(zoneId || hit.zone_id || '').trim();
+    if (zid) {
+      st.serverIdsByZone = st.serverIdsByZone || {};
+      if (!st.serverIdsByZone[zid]) st.serverIdsByZone[zid] = [];
+      if (st.serverIdsByZone[zid].indexOf(lineId) < 0) st.serverIdsByZone[zid].push(lineId);
+    }
+    writeDraft(st);
+    return true;
   }
 
   function autosaveOpts(st) {
@@ -651,6 +699,7 @@
     for (var i = 0; i < plan.ops.length; i++) {
       var op = plan.ops[i];
       if (op.type !== 'add' && op.type !== 'update') continue;
+      st = liveState(st) || st;
       var row = null;
       st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
       if (!row || !st.ctx.saveOp) continue;
@@ -664,11 +713,30 @@
           payload: op.payload
         };
         var res = await st.ctx.saveOp(sent);
-        if (res && res.line_id) row.line_id = res.line_id;
-        row.dirty = false;
-        row.saved_unit_price = row.unit_price;
-        if (row.line_id) {
+        // saveOp 可能重畫格子：改寫「目前」狀態上的同一 row_id
+        st = liveState(st) || st;
+        row = null;
+        st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
+        if (res && res.line_id) {
+          if (row) {
+            row.line_id = res.line_id;
+            row.dirty = false;
+            row.saved_unit_price = row.unit_price;
+            st.rows.forEach(function (r) {
+              if (r && isChild(r) && r.parent_row_id === op.row_id) r.parent_line_id = res.line_id;
+            });
+          } else {
+            stampSavedLine(op.row_id, res.line_id, zid);
+            st = liveState(st) || st;
+            st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
+          }
+        } else if (row) {
+          row.dirty = false;
+          row.saved_unit_price = row.unit_price;
+        }
+        if (row && row.line_id) {
           if (st.unified) {
+            st.serverIdsByZone = st.serverIdsByZone || {};
             if (!st.serverIdsByZone[zid]) st.serverIdsByZone[zid] = [];
             if (st.serverIdsByZone[zid].indexOf(row.line_id) < 0) st.serverIdsByZone[zid].push(row.line_id);
           } else if (st.serverIds.indexOf(row.line_id) < 0) {
@@ -681,11 +749,13 @@
         return;
       }
     }
+    st = liveState(st) || st;
     var structural = grid().autosavePlan(st.rows, autosaveOpts(st));
     var deleteOps = structural.ops.filter(function (op) { return op.type === 'delete'; });
     for (var d = 0; d < deleteOps.length; d++) {
       var dop = deleteOps[d];
       try {
+        st = liveState(st) || st;
         var dopZone = dop.zone_id;
         if (!dopZone) {
           st.rows.forEach(function (r) { if (r && r.line_id === dop.line_id) dopZone = r.zone_id; });
@@ -697,6 +767,7 @@
             zone_id: dopZone || (st.zone && st.zone.zone_id)
           });
         }
+        st = liveState(st) || st;
         if (st.unified) {
           Object.keys(st.deletedByZone || {}).forEach(function (zid) {
             st.deletedByZone[zid] = (st.deletedByZone[zid] || []).filter(function (id) { return id !== dop.line_id; });
@@ -714,6 +785,7 @@
         return;
       }
     }
+    st = liveState(st) || st;
     var after = grid().autosavePlan(st.rows, autosaveOpts(st));
     var layoutOp = after.ops.filter(function (op) { return op.type === 'apply_layouts'; })[0];
     if (layoutOp && st.ctx.saveOp) {
@@ -722,6 +794,7 @@
           type: 'apply_layouts',
           layouts: layoutOp.layouts || []
         });
+        st = liveState(st) || st;
         if (st.unified) {
           st.serverIdsByZone = st.serverIdsByZone || {};
           (layoutOp.layouts || []).forEach(function (lay) {
@@ -1390,6 +1463,9 @@
       flushAgain: (preserveRows && prev) ? !!prev.flushAgain : false,
       composing: false
     };
+    pruneStaleZoneRefs(st, displayZones.map(function (z) {
+      return z && z.zone_id ? String(z.zone_id) : '';
+    }).filter(Boolean));
     states[UNIFIED_KEY] = st;
     host.classList.add('sheet-host');
     render(st);
@@ -1520,6 +1596,8 @@
     peekUnifiedRows: peekUnifiedRows,
     isUnified: isUnified,
     syncZonesFromStaff: syncZonesFromStaff,
+    stampSavedLine: stampSavedLine,
+    knownZoneIdsOf: knownZoneIdsOf,
     setCatalog: setCatalog,
     setTrades: setTrades,
     pendingDeletes: pendingDeletes,
@@ -1527,7 +1605,30 @@
     recalcFees: recalcFees,
     refreshSheets: refreshSheets,
     migrateDraftZone: migrateDraftZone,
-    renamedZoneState: renamedZoneState
+    renamedZoneState: renamedZoneState,
+    /** 測試／除錯：立刻跑一次暫存 */
+    flushNow: function () {
+      var st = states[UNIFIED_KEY];
+      if (!st) return Promise.resolve();
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      return new Promise(function (resolve) {
+        var idle = 0;
+        var spins = 0;
+        flushQueued(st);
+        (function waitDone() {
+          var live = states[UNIFIED_KEY] || st;
+          if (!live.flushing && !live.flushAgain && !live.timer) {
+            idle += 1;
+            if (idle >= 3) return resolve();
+          } else {
+            idle = 0;
+          }
+          if (spins++ > 400) return resolve();
+          setTimeout(waitDone, 15);
+        })();
+      });
+    },
+    getUnifiedState: function () { return states[UNIFIED_KEY] || null; }
   };
   root.QuoteEditorGridUi = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -13,6 +13,8 @@ on:
       - 'modules/accounting/designer-customer-finance.html'
       - 'shared/js/accounting_api.js'
       - 'tools/test-quote-editor.mjs'
+      - 'tools/test-quote-editor-grid.mjs'
+      - 'tools/test-quote-editor-gb44-flow.mjs'
       - 'SPEC/QUOTE_EDITOR_3.md'
       - '.github/workflows/quote-editor-tests.yml'
   workflow_dispatch:
@@ -29,4 +31,4 @@ jobs:
         with:
           node-version: '20'
       - name: Quote editor node tests
-        run: node --test tools/test-quote-editor.mjs
+        run: node --test tools/test-quote-editor.mjs tools/test-quote-editor-grid.mjs tools/test-quote-editor-gb44-flow.mjs

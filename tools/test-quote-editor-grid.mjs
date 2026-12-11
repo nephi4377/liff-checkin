@@ -602,9 +602,13 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.match(gridUi, /moveBlockTo\(st\.rows, idx, el\.value/);
   assert.match(gridUi, /prev\.undoStack/);
   assert.match(gridUi, /serverIdsByZone\[zone\.zone_id\] = collectIds/);
+  assert.match(gridUi, /stampSavedLine/);
+  assert.match(gridUi, /pruneStaleZoneRefs/);
   assert.match(editorHtml, /qe-zone-picker/);
   assert.match(readFileSync(join(root, 'shared/js/accounting_api.js'), 'utf8'), /quote_editor_apply_zone_layouts/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /apply_layouts/);
+  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /op\.type !== 'apply_layouts'/);
+  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /stampSavedLine_/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /資料已被更新，請重載/);
   assert.doesNotMatch(gridUi, /QUOTE_EDITOR_ENABLED/);
   assert.doesNotMatch(readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8'), /QUOTE_EDITOR_ENABLED/);
