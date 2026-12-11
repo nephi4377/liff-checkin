@@ -105,16 +105,23 @@
     var box = $('versionsBox');
     if (!box) return;
     var list = (staffView && staffView.versions) || [];
+    var q = staffView && staffView.quote || {};
     if (!list.length) {
       box.textContent = '尚無版本紀錄';
       return;
     }
-    box.innerHTML = '<table><thead><tr><th>版本</th><th>狀態</th><th>含稅</th><th>應付</th><th>更新</th></tr></thead><tbody>' +
+    box.innerHTML = '<table><thead><tr><th>版本</th><th>狀態</th><th>含稅</th><th>應付</th><th>更新</th><th>操作</th></tr></thead><tbody>' +
       list.map(function (v) {
+        var copy = v.quote_id && v.quote_id !== q.quote_id
+          ? '<button type="button" class="ghost" data-copy-version="' + escapeHtml(v.quote_id) +
+            '" data-source-version="' + escapeHtml(String(v.version)) + '">複製為新版</button>' : '';
         return '<tr><td>v' + escapeHtml(String(v.version)) + '</td><td>' + escapeHtml(statusLabel(v.status)) +
           '</td><td>' + money(v.with_tax) + '</td><td>' + money(v.payable) + '</td><td>' +
-          escapeHtml(String(v.updated_at || '').slice(0, 16)) + '</td></tr>';
+          escapeHtml(String(v.updated_at || '').slice(0, 16)) + '</td><td>' + copy + '</td></tr>';
       }).join('') + '</tbody></table>';
+    Array.from(box.querySelectorAll('[data-copy-version]')).forEach(function (btn) {
+      btn.onclick = function () { newVersion(btn.dataset.copyVersion, btn.dataset.sourceVersion); };
+    });
   }
 
   function lineEditRow(ln, isAddon) {
@@ -900,14 +907,35 @@
   }
 }
 
-  async function newVersion() {
+  async function newVersion(sourceQuoteId, sourceVersion) {
+    var current = staffView && staffView.quote;
+    if (busy || !current || !current.quote_id) return;
+    var gridUi = window.QuoteEditorGridUi;
+    var rows = gridUi && gridUi.peekUnifiedRows ? gridUi.peekUnifiedRows() : null;
+    var pendingRows = (rows || []).some(function (row) {
+      return row && String(row.item || '').trim() && (row.dirty || !row.line_id);
+    });
+    var pendingDeletes = gridUi && gridUi.pendingDeletes ? gridUi.pendingDeletes() : [];
+    var pendingWrite = gridUi && gridUi.hasPendingWrites && gridUi.hasPendingWrites();
+    if (pendingRows || pendingDeletes.length || pendingWrite || ensureZoneInflight) {
+      setStatus('先將本機未存的明細儲存，再複製為新版。', 'err');
+      return;
+    }
+    var id = typeof sourceQuoteId === 'string' && sourceQuoteId ? sourceQuoteId : current.quote_id;
+    var version = sourceVersion || current.version;
+    if (!window.confirm('將已儲存的 v' + version + ' 複製為新草稿？原版會保留，不會送出。')) return;
     setBusy(true);
     try {
       var res = await AccountingApi.quoteEditorNewVersion(session, projectNo, {
+        copy_draft: true,
+        base_quote_id: current.quote_id,
+        source_quote_id: id,
+        draft_revision: draftRevision_(),
         version_note: ($('versionNote') && $('versionNote').value) || ''
       });
+      if (handleConflict_(res)) return;
       if (!res || !res.success) throw new Error((res && res.message) || '開新版本失敗');
-      applyStaff(res, '已開新版本草稿');
+      applyStaff(res, '已複製為新草稿，原版保留', { forceServer: true });
     } catch (e) {
       setStatus((e && e.message) || '開新版本失敗', 'err');
     } finally {

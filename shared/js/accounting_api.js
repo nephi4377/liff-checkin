@@ -2333,6 +2333,10 @@ var AccountingApi = (function () {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
         action: 'quote_editor_new_version',
         project_no: projectNo,
+        copy_draft: opts.copy_draft === true,
+        base_quote_id: opts.base_quote_id || '',
+        source_quote_id: opts.source_quote_id || '',
+        draft_revision: opts.draft_revision,
         version_note: opts.version_note || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
