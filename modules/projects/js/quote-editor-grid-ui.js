@@ -1477,6 +1477,13 @@
     return st && st.rows ? st.rows.map(function (r) { return Object.assign({}, r); }) : null;
   }
 
+  function hasPendingWrites() {
+    return Object.keys(states).some(function (id) {
+      var st = states[id];
+      return !!(st && (st.timer || st.flushing || st.flushAgain || st.composing));
+    });
+  }
+
   function isUnified() {
     return !!states[UNIFIED_KEY];
   }
@@ -1594,6 +1601,7 @@
     mount: mount,
     mountUnified: mountUnified,
     peekUnifiedRows: peekUnifiedRows,
+    hasPendingWrites: hasPendingWrites,
     isUnified: isUnified,
     syncZonesFromStaff: syncZonesFromStaff,
     stampSavedLine: stampSavedLine,
