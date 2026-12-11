@@ -443,23 +443,167 @@
     return blocks;
   }
 
+  function snapshotRows(rows) {
+    return (rows || []).map(function (r) { return Object.assign({}, r); });
+  }
+
+  function blockContaining(rows, index) {
+    var row = rows[index];
+    if (!row || isBlank(row)) return null;
+    if (isChild(row)) {
+      return { start: index, len: 1, child: true };
+    }
+    var len = 1;
+    while (index + len < rows.length && isChildOf(rows[index + len], row)) len += 1;
+    return { start: index, len: len, child: false };
+  }
+
+  function rebuildRows(pieces, trailing) {
+    var flat = [];
+    pieces.forEach(function (piece) {
+      piece.forEach(function (r) { flat.push(r); });
+    });
+    var out = [];
+    flat.forEach(function (r) {
+      if (trailing && r === trailing) return;
+      out.push(r);
+    });
+    if (trailing) out.push(trailing);
+    ensureTrailingBlank(out);
+    trimExtraTrailing(out);
+    return out;
+  }
+
+  /**
+   * 共用搬移核心：把 fromIndex 的整塊（主項＋加購）移到 targetZoneId，
+   * 插在 beforeRowId 之前；beforeRowId 空則放在該空間現有項目之後。
+   * 回傳 { ok, rows, moved }；失敗不改原陣列內容（會先 snapshot 再寫回）。
+   */
+  function moveBlockTo(rows, fromIndex, targetZoneId, beforeRowId) {
+    var before = snapshotRows(rows);
+    var blk = blockContaining(rows, fromIndex);
+    if (!blk) return { ok: false, rows: rows, moved: false };
+    var trailing = (rows.length && isBlank(rows[rows.length - 1])) ? rows[rows.length - 1] : null;
+    var blockRows = rows.slice(blk.start, blk.start + blk.len);
+    if (blk.child) {
+      // 子項只允許在同一爸底下與手足調序；跨區／換爸拒絕
+      var parent = null;
+      rows.forEach(function (r) {
+        if (parent) return;
+        if (blockRows[0].parent_row_id && r.row_id === blockRows[0].parent_row_id) parent = r;
+        if (!parent && blockRows[0].parent_line_id && r.line_id === blockRows[0].parent_line_id) parent = r;
+      });
+      if (!parent) return { ok: false, rows: rows, moved: false };
+      if (String(targetZoneId || '') && String(targetZoneId) !== String(parent.zone_id || '')) {
+        return { ok: false, rows: rows, moved: false };
+      }
+      var sibs = [];
+      rows.forEach(function (r, i) {
+        if (!isChildOf(r, parent)) return;
+        sibs.push(i);
+      });
+      var fromPos = sibs.indexOf(fromIndex);
+      if (fromPos < 0) return { ok: false, rows: rows, moved: false };
+      var insertAt = rows.length;
+      if (beforeRowId) {
+        for (var si = 0; si < sibs.length; si++) {
+          if (rows[sibs[si]].row_id === beforeRowId) { insertAt = sibs[si]; break; }
+        }
+      } else {
+        insertAt = sibs[sibs.length - 1] + 1;
+      }
+      if (insertAt > fromIndex && insertAt <= fromIndex + 1) {
+        return { ok: true, rows: rows, moved: false };
+      }
+      var child = rows.splice(fromIndex, 1)[0];
+      if (insertAt > fromIndex) insertAt -= 1;
+      rows.splice(insertAt, 0, child);
+      ensureTrailingBlank(rows);
+      trimExtraTrailing(rows);
+      return { ok: true, rows: rows, moved: true, before: before };
+    }
+    // 允許空字串空間（尚未指定／測試列）；跨區時由呼叫端傳入目標 zone_id
+    var zid = targetZoneId != null ? String(targetZoneId) : String(blockRows[0].zone_id || '');
+    blockRows.forEach(function (r) { r.zone_id = zid; });
+    var rest = rows.slice(0, blk.start).concat(rows.slice(blk.start + blk.len));
+    var insertAt = rest.length;
+    if (trailing && rest[rest.length - 1] === trailing) insertAt = rest.length - 1;
+    if (beforeRowId) {
+      for (var i = 0; i < rest.length; i++) {
+        if (!rest[i] || rest[i].row_id !== beforeRowId) continue;
+        // 落點若是加購列：改對齊其所屬主項整塊的開頭，避免拆開對方父子
+        if (isChild(rest[i])) {
+          var hostParent = null;
+          rest.forEach(function (r) {
+            if (hostParent) return;
+            if (rest[i].parent_row_id && r.row_id === rest[i].parent_row_id) hostParent = r;
+            if (!hostParent && rest[i].parent_line_id && r.line_id === rest[i].parent_line_id) hostParent = r;
+          });
+          if (hostParent) {
+            for (var pi = 0; pi < rest.length; pi++) {
+              if (rest[pi] === hostParent) { insertAt = pi; break; }
+            }
+          } else {
+            insertAt = i;
+          }
+        } else {
+          insertAt = i;
+        }
+        break;
+      }
+    } else {
+      // 該空間最後一塊之後
+      var lastInZone = -1;
+      for (var j = 0; j < rest.length; j++) {
+        if (trailing && rest[j] === trailing) continue;
+        if (isBlank(rest[j])) continue;
+        if (String(rest[j].zone_id || '') === zid) lastInZone = j;
+      }
+      insertAt = lastInZone >= 0 ? lastInZone + 1 : insertAt;
+      // 若最後一列是別區的子項尾巴，已用 lastInZone 涵蓋
+      while (insertAt < rest.length && rest[insertAt] && isChild(rest[insertAt]) &&
+        String(rest[insertAt].zone_id || '') === zid) {
+        insertAt += 1;
+      }
+    }
+    var next = rest.slice(0, insertAt).concat(blockRows).concat(rest.slice(insertAt));
+    rows.length = 0;
+    next.forEach(function (r) { rows.push(r); });
+    ensureTrailingBlank(rows);
+    trimExtraTrailing(rows);
+    return { ok: true, rows: rows, moved: true, before: before };
+  }
+
+  /** 最近一次 moveRow 結果：{ moved, blocked }；rows 仍為原地修改後的陣列（相容舊測試）。 */
+  var lastMoveRowResult = { moved: false, blocked: '' };
+
+  /**
+   * 上／下只在同空間相鄰塊之間調序；跨空間交界 blocked='zone-boundary'。
+   */
   function moveRow(rows, index, dir) {
+    lastMoveRowResult = { moved: false, blocked: '' };
     var row = rows[index];
     if (!row || isBlank(row)) return rows;
     if (isChild(row)) {
+      var parent = null;
+      rows.forEach(function (r) {
+        if (parent) return;
+        if (row.parent_row_id && r.row_id === row.parent_row_id) parent = r;
+        if (!parent && row.parent_line_id && r.line_id === row.parent_line_id) parent = r;
+      });
+      if (!parent) return rows;
       var sibs = [];
       rows.forEach(function (r, i) {
-        if (!isChild(r)) return;
-        var same = (row.parent_row_id && r.parent_row_id === row.parent_row_id) ||
-          (row.parent_line_id && r.parent_line_id === row.parent_line_id);
-        if (same) sibs.push(i);
+        if (isChildOf(r, parent)) sibs.push(i);
       });
       var pos = sibs.indexOf(index);
       var target = sibs[pos + dir];
       if (pos < 0 || target == null) return rows;
-      var tmp = rows[index];
-      rows[index] = rows[target];
-      rows[target] = tmp;
+      var beforeId = dir > 0
+        ? (sibs[pos + 2] != null ? rows[sibs[pos + 2]].row_id : '')
+        : rows[target].row_id;
+      var childMove = moveBlockTo(rows, index, parent.zone_id, beforeId || null);
+      lastMoveRowResult = { moved: !!(childMove && childMove.moved), blocked: '' };
       return rows;
     }
     var blocks = topBlocks(rows);
@@ -471,25 +615,42 @@
     if (bi < 0 || bj < 0 || bj >= blocks.length) return rows;
     var zA = String(rows[blocks[bi].start].zone_id || '');
     var zB = String(rows[blocks[bj].start].zone_id || '');
-    if (zA !== zB) return rows;
-    var pieces = blocks.map(function (blk) { return rows.slice(blk.start, blk.start + blk.len); });
-    var swap = pieces[bi];
-    pieces[bi] = pieces[bj];
-    pieces[bj] = swap;
-    var trailing = (rows.length && isBlank(rows[rows.length - 1])) ? rows[rows.length - 1] : null;
-    var flat = [];
-    pieces.forEach(function (piece) {
-      piece.forEach(function (r) { flat.push(r); });
-    });
-    rows.length = 0;
-    flat.forEach(function (r) {
-      if (trailing && r === trailing) return;
-      rows.push(r);
-    });
-    if (trailing) rows.push(trailing);
-    ensureTrailingBlank(rows);
-    trimExtraTrailing(rows);
+    if (zA !== zB) {
+      lastMoveRowResult = { moved: false, blocked: 'zone-boundary' };
+      return rows;
+    }
+    var beforeId2 = dir < 0
+      ? rows[blocks[bj].start].row_id
+      : (bj + 1 < blocks.length ? rows[blocks[bj + 1].start].row_id : '');
+    var res = moveBlockTo(rows, index, zA, beforeId2 || null);
+    lastMoveRowResult = { moved: !!(res && res.moved), blocked: '' };
     return rows;
+  }
+
+  function getLastMoveRowResult() {
+    return lastMoveRowResult;
+  }
+
+  function layoutsFromRows(rows, opts) {
+    opts = opts || {};
+    var orderByZone = {};
+    var zoneIds = opts.zoneIds ? opts.zoneIds.slice() : [];
+    (rows || []).forEach(function (row) {
+      var id = row && row.line_id ? String(row.line_id) : '';
+      if (!id || id.indexOf('local-') === 0) return;
+      if (isBlank(row) || !String(row.item || '').trim()) return;
+      var zid = String(row.zone_id || opts.defaultZoneId || '').trim();
+      if (!zid) return;
+      if (!orderByZone[zid]) orderByZone[zid] = [];
+      orderByZone[zid].push(id);
+      if (zoneIds.indexOf(zid) < 0) zoneIds.push(zid);
+    });
+    (opts.includeZoneIds || []).forEach(function (zid) {
+      if (zid && zoneIds.indexOf(zid) < 0) zoneIds.push(zid);
+    });
+    return zoneIds.filter(Boolean).map(function (zid) {
+      return { zone_id: zid, line_ids: (orderByZone[zid] || []).slice() };
+    });
   }
 
   function parentLineId(row, rows) {
@@ -594,21 +755,36 @@
       if (!id || String(id).indexOf('local-') === 0) return;
       ops.push({ type: 'delete', line_id: id });
     });
-    Object.keys(orderByZone).forEach(function (zid) {
-      var order = orderByZone[zid];
+    var layoutZoneIds = {};
+    Object.keys(orderByZone).forEach(function (zid) { layoutZoneIds[zid] = true; });
+    Object.keys(serverByZone).forEach(function (zid) { layoutZoneIds[zid] = true; });
+    (opts.knownZoneIds || []).forEach(function (zid) {
+      if (zid) layoutZoneIds[String(zid)] = true;
+    });
+    var needLayout = false;
+    Object.keys(layoutZoneIds).forEach(function (zid) {
+      if (!zid) return;
+      var order = orderByZone[zid] || [];
       var serverOrder = (serverByZone[zid] || []).filter(function (id) {
         return id && String(id).indexOf('local-') !== 0;
       });
-      var sameOrder = order.length === serverOrder.length;
-      if (sameOrder) {
-        for (var oi = 0; oi < order.length; oi++) {
-          if (order[oi] !== serverOrder[oi]) sameOrder = false;
-        }
+      if (order.length !== serverOrder.length) {
+        needLayout = true;
+        return;
       }
-      if (!sameOrder && order.length) {
-        ops.push({ type: 'reorder', zone_id: zid, line_ids: order });
+      for (var oi = 0; oi < order.length; oi++) {
+        if (order[oi] !== serverOrder[oi]) needLayout = true;
       }
     });
+    if (needLayout) {
+      // 一律帶上所有已知／受影響空間（含被搬空的來源區）
+      var layouts = Object.keys(layoutZoneIds).filter(Boolean).map(function (zid) {
+        return { zone_id: zid, line_ids: (orderByZone[zid] || []).slice() };
+      });
+      if (layouts.length) {
+        ops.push({ type: 'apply_layouts', layouts: layouts });
+      }
+    }
     return { ops: ops, localDeletes: localDeletes };
   }
 
@@ -778,6 +954,11 @@
     undoDelete: undoDelete,
     insertBelow: insertBelow,
     moveRow: moveRow,
+    getLastMoveRowResult: getLastMoveRowResult,
+    moveBlockTo: moveBlockTo,
+    blockContaining: blockContaining,
+    snapshotRows: snapshotRows,
+    layoutsFromRows: layoutsFromRows,
     autosavePlan: autosavePlan,
     toCustomerLines: toCustomerLines,
     rowsFromZone: rowsFromZone,

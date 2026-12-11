@@ -2237,6 +2237,47 @@ var AccountingApi = (function () {
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
+    quoteEditorApplyZoneLayouts: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_apply_zone_layouts',
+        project_no: payload.project_no,
+        layouts: payload.layouts || [],
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorRenameZone: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_rename_zone',
+        project_no: payload.project_no,
+        zone_id: payload.zone_id,
+        zone_name: payload.zone_name,
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorDeleteZone: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_delete_zone',
+        project_no: payload.project_no,
+        zone_id: payload.zone_id,
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    quoteEditorReorderZones: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_editor_reorder_zones',
+        project_no: payload.project_no,
+        zone_ids: payload.zone_ids || [],
+        draft_revision: payload.draft_revision,
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
     quoteEditorPreflight: function (sessionOrToken, projectNo) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
         action: 'quote_editor_preflight',
