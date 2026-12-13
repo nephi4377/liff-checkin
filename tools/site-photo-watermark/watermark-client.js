@@ -1,6 +1,6 @@
 /**
  * 施工照壓字試用：純邏輯（可給 Node 測試與瀏覽器共用）
- * 契約對齊 tanxin-dev-kb docs/SPEC-site-photo-watermark-api.md
+ * 契約對齊 tanxin-dev-kb PR #60 / tools/site-photo-watermark（以服務端為準）
  */
 
 export const STORAGE_KEYS = Object.freeze({
@@ -8,21 +8,36 @@ export const STORAGE_KEYS = Object.freeze({
   apiToken: 'tx-site-wm-api-token',
 });
 
-/** 前端先擋的上限（位元組）；服務端若更嚴會回錯誤 */
+/** 前端先擋的上限（位元組）；與服務端預設 WATERMARK_MAX_UPLOAD_BYTES 對齊 */
 export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
+/** 服務端第一期接受 JPEG／PNG／WebP；HEIC 會回 415 unsupported_format */
 export const ALLOWED_MIME = Object.freeze([
   'image/jpeg',
   'image/jpg',
   'image/png',
   'image/webp',
-  'image/heic',
-  'image/heif',
 ]);
 
 export const PRESETS = Object.freeze(['site-record', 'magazine']);
 
+/** 服務端預設限時 15 秒；前端略留緩衝 */
 const DEFAULT_TIMEOUT_MS = 20000;
+
+/** 服務端穩定錯誤碼 → 白話（PR #60） */
+const SERVER_ERROR_PLAIN = Object.freeze({
+  unauthorized: '通關暗號不對，或沒有權限。請確認 Token 有填、有存好，再按一次「測試連線」。',
+  missing_image: '沒有收到照片。請重新選圖後再試。',
+  unknown_preset: '選到的版型服務端不認識。請改選「施工紀錄版」或「美照／遊記版」。',
+  preset_not_implemented: '這個版型還沒做好。請改選「施工紀錄版」或「美照／遊記版」。',
+  bad_image: '照片打不開或已損毀。請換一張 JPG／PNG／WebP 再試。',
+  unsupported_format: '這個格式服務端不收（例如 iPhone HEIC）。請先轉成 JPG 或 PNG 再上傳。',
+  too_large: '伺服器說圖太大了。請換較小的照片，或先壓縮後再試。',
+  param_too_long: '有一欄文字太長了。請把案名、工程名或短說明縮短一點再試。',
+  timeout: '壓字逾時（服務端自己掐斷了）。請稍後再試，或換較小的圖。',
+  server_misconfigured: '壓字服務設定不完整（常見是沒設 Token）。請通知工程師檢查服務環境。',
+  internal_error: '壓字服務自己出包了。請稍後再試；若持續失敗，請通知工程師查看服務。',
+});
 
 /** 台北時區今天 YYYY-MM-DD */
 export function todayTaipeiDateString(now = new Date()) {
@@ -47,14 +62,25 @@ export function validateImageFile(file, limits = {}) {
   }
   const type = String(file.type || '').toLowerCase();
   const name = String(file.name || '').toLowerCase();
-  const extOk = /\.(jpe?g|png|webp|heic|heif)$/i.test(name);
-  // 有明確 MIME 時以 MIME 為準；空 MIME（部分手機）才改看副檔名
-  const mimeOk = type ? allowed.includes(type) || type.startsWith('image/') : extOk;
+  if (
+    type === 'image/heic' ||
+    type === 'image/heif' ||
+    /\.(heic|heif)$/i.test(name)
+  ) {
+    return {
+      ok: false,
+      code: 'unsupported_format',
+      message: SERVER_ERROR_PLAIN.unsupported_format,
+    };
+  }
+  const extOk = /\.(jpe?g|png|webp)$/i.test(name);
+  // 有明確 MIME 時以白名單為準；空 MIME（部分手機）才改看副檔名
+  const mimeOk = type ? allowed.includes(type) : extOk;
   if (!mimeOk) {
     return {
       ok: false,
       code: 'bad_type',
-      message: '這不是常見的照片格式。請改用 JPG、PNG、或手機拍的照片再試。',
+      message: '這不是常見的照片格式。請改用 JPG、PNG 或 WebP。',
     };
   }
   if (typeof file.size === 'number' && file.size > maxBytes) {
@@ -111,7 +137,32 @@ export function buildWatermarkFormData(file, fields, FormDataImpl = globalThis.F
 export function authHeaders(token) {
   const t = String(token || '').trim();
   if (!t) return {};
-  return { Authorization: `Bearer ${t}` };
+  // 服務端接受 Authorization: Bearer 或 X-Api-Token；兩者都帶較穩
+  return {
+    Authorization: `Bearer ${t}`,
+    'X-Api-Token': t,
+  };
+}
+
+/** 解析服務端 JSON 錯誤本體（PR #60：{ ok, error, message, details? }） */
+export function parseApiErrorBody(bodyText) {
+  if (!bodyText) return null;
+  try {
+    const j = typeof bodyText === 'string' ? JSON.parse(bodyText) : bodyText;
+    if (!j || typeof j !== 'object') return null;
+    const code = j.error || (j.detail && j.detail.error) || '';
+    const message =
+      j.message ||
+      (j.detail && (j.detail.message || (typeof j.detail === 'string' ? j.detail : ''))) ||
+      '';
+    return {
+      code: String(code || ''),
+      message: String(message || ''),
+      raw: j,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -119,29 +170,43 @@ export function authHeaders(token) {
  */
 export function mapErrorToPlainMessage(errLike = {}) {
   const status = errLike.status;
-  const code = errLike.code || errLike.name;
-  const raw = String(errLike.message || errLike.bodyText || '').slice(0, 200);
+  const parsed = errLike.parsed || parseApiErrorBody(errLike.bodyText);
+  const code = errLike.code || (parsed && parsed.code) || errLike.name;
+  const serverMsg = (parsed && parsed.message) || '';
+  const raw = String(errLike.message || serverMsg || errLike.bodyText || '').slice(0, 200);
 
   if (code === 'missing_api_base') {
     return '還沒填「壓字服務網址」。請向負責 TX03 通道的人要網址，貼在下方進階設定再試。';
   }
-  if (code === 'AbortError' || code === 'timeout') {
+  if (code === 'AbortError') {
     return '等太久沒回應（可能網路慢或服務忙）。請稍後再試；若一直如此，請告訴工程師服務可能卡住了。';
   }
+  if (code && SERVER_ERROR_PLAIN[code]) {
+    return SERVER_ERROR_PLAIN[code];
+  }
   if (status === 401 || status === 403) {
-    return '通關暗號不對，或沒有權限。請確認 Token 有填、有存好，再按一次「測試連線」。';
+    return SERVER_ERROR_PLAIN.unauthorized;
   }
   if (status === 413) {
-    return '伺服器說圖太大了。請換較小的照片，或先壓縮後再試。';
+    return SERVER_ERROR_PLAIN.too_large;
   }
   if (status === 415) {
-    return '伺服器不接受這個圖片格式。請改用 JPG 或 PNG。';
+    return SERVER_ERROR_PLAIN.unsupported_format;
+  }
+  if (status === 501) {
+    return SERVER_ERROR_PLAIN.preset_not_implemented;
+  }
+  if (status === 503) {
+    return SERVER_ERROR_PLAIN.server_misconfigured;
+  }
+  if (status === 504) {
+    return SERVER_ERROR_PLAIN.timeout;
   }
   if (status === 404) {
     return '找不到壓字服務（網址可能少打或打錯）。請核對網址是否以正確路徑結尾，不要多加斜線亂碼。';
   }
   if (status >= 500 && status <= 599) {
-    return '壓字服務自己出包了。請稍後再試；若持續失敗，請通知工程師查看服務。';
+    return SERVER_ERROR_PLAIN.internal_error;
   }
   if (code === 'TypeError' || /Failed to fetch|NetworkError|Load failed/i.test(raw)) {
     return '連不上服務。常見原因：網址打錯、服務沒開、或瀏覽器「跨網域」擋下來了。請先按「測試連線」；若仍失敗，請確認 TX03 通道有開、且允許這個網站呼叫。';
@@ -152,7 +217,11 @@ export function mapErrorToPlainMessage(errLike = {}) {
   if (code === 'bad_health') {
     return '連線測試失敗：服務沒有回「正常」。請確認網址與 Token，或稍後再試。';
   }
-  if (raw && !/^[A-Za-z0-9_.:\s-]+$/.test(raw)) {
+  // 服務端已給中文 message 時優先採用
+  if (serverMsg && /[\u4e00-\u9fff]/.test(serverMsg)) {
+    return serverMsg;
+  }
+  if (raw && /[\u4e00-\u9fff]/.test(raw)) {
     return raw;
   }
   if (raw) {
@@ -307,9 +376,12 @@ export async function requestWatermark({
     } catch {
       bodyText = '';
     }
-    const err = new Error(mapErrorToPlainMessage({ status: res.status, bodyText }));
+    const parsed = parseApiErrorBody(bodyText);
+    const err = new Error(
+      mapErrorToPlainMessage({ status: res.status, bodyText, parsed, code: parsed?.code })
+    );
     err.status = res.status;
-    err.code = `http_${res.status}`;
+    err.code = (parsed && parsed.code) || `http_${res.status}`;
     throw err;
   }
 

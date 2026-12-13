@@ -327,12 +327,12 @@
 
     <section class="panel" aria-labelledby="step1">
       <h2 id="step1"><span class="step-num">1</span>選照片</h2>
-      <p class="hint">手機可直接拍照或從相簿選；電腦可拖曳檔案進來。建議 JPG／PNG。</p>
+      <p class="hint">手機可直接拍照或從相簿選；電腦可拖曳檔案進來。請用 JPG／PNG／WebP（iPhone HEIC 需先轉檔）。</p>
       <div class="drop" id="dropZone" role="button" tabindex="0" aria-label="選取或拖曳照片">
         <strong>點這裡選圖／拍照</strong>
         <span>或把照片拖到這個框</span>
       </div>
-      <input id="fileInput" type="file" accept="image/*,image/heic,image/heif,.heic,.heif" capture="environment" hidden>
+      <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" capture="environment" hidden>
       <div class="file-meta" id="fileMeta"></div>
     </section>
 

@@ -17,6 +17,7 @@ import {
   buildWatermarkFormData,
   authHeaders,
   mapErrorToPlainMessage,
+  parseApiErrorBody,
   testHealth,
   requestWatermark,
   STORAGE_KEYS,
@@ -92,7 +93,10 @@ test('validateImageFile checks type and size', () => {
   assert.equal(validateImageFile(fakeFile({ size: MAX_IMAGE_BYTES + 1 })).code, 'too_large');
   assert.equal(validateImageFile(fakeFile({ size: 0 })).ok, false);
   assert.equal(validateImageFile(fakeFile()).ok, true);
-  assert.equal(validateImageFile(fakeFile({ name: 'x.HEIC', type: '' })).ok, true);
+  // 服務端拒絕 HEIC；前端先擋
+  assert.equal(validateImageFile(fakeFile({ name: 'x.HEIC', type: '' })).code, 'unsupported_format');
+  assert.equal(validateImageFile(fakeFile({ name: 'x.heic', type: 'image/heic' })).code, 'unsupported_format');
+  assert.equal(validateImageFile(fakeFile({ name: 'x.webp', type: 'image/webp' })).ok, true);
 });
 
 test('formatBytes human readable', () => {
@@ -138,20 +142,38 @@ test('buildWatermarkFormData includes image and fields', () => {
   assert.equal(fd.get('work_type'), null);
 });
 
-test('authHeaders uses Bearer and omits when empty', () => {
+test('authHeaders uses Bearer + X-Api-Token and omits when empty', () => {
   assert.deepEqual(authHeaders(''), {});
-  assert.deepEqual(authHeaders('  abc  '), { Authorization: 'Bearer abc' });
+  assert.deepEqual(authHeaders('  abc  '), {
+    Authorization: 'Bearer abc',
+    'X-Api-Token': 'abc',
+  });
 });
 
-test('mapErrorToPlainMessage covers common failures', () => {
+test('parseApiErrorBody and mapErrorToPlainMessage cover PR #60 codes', () => {
+  const parsed = parseApiErrorBody(
+    JSON.stringify({ ok: false, error: 'unsupported_format', message: '不支援 HEIC' })
+  );
+  assert.equal(parsed.code, 'unsupported_format');
   assert.match(mapErrorToPlainMessage({ code: 'missing_api_base' }), /TX03|網址/);
-  assert.match(mapErrorToPlainMessage({ status: 401 }), /通關暗號|權限/);
-  assert.match(mapErrorToPlainMessage({ status: 403 }), /通關暗號|權限/);
-  assert.match(mapErrorToPlainMessage({ status: 413 }), /太大/);
-  assert.match(mapErrorToPlainMessage({ code: 'timeout' }), /等太久|逾時|稍後/);
+  assert.match(mapErrorToPlainMessage({ status: 401, code: 'unauthorized' }), /通關暗號|權限/);
+  assert.match(mapErrorToPlainMessage({ status: 413, code: 'too_large' }), /太大/);
+  assert.match(mapErrorToPlainMessage({ status: 415, code: 'unsupported_format' }), /HEIC|JPG|PNG/);
+  assert.match(mapErrorToPlainMessage({ status: 504, code: 'timeout' }), /逾時/);
+  assert.match(mapErrorToPlainMessage({ status: 501, code: 'preset_not_implemented' }), /還沒做好|版型/);
+  assert.match(mapErrorToPlainMessage({ status: 503, code: 'server_misconfigured' }), /設定|Token|工程師/);
+  assert.match(mapErrorToPlainMessage({ code: 'missing_image' }), /沒有收到|選圖/);
+  assert.match(mapErrorToPlainMessage({ code: 'param_too_long' }), /太長/);
   assert.match(mapErrorToPlainMessage({ code: 'TypeError', message: 'Failed to fetch' }), /跨網域|連不上/);
-  assert.match(mapErrorToPlainMessage({ status: 500 }), /出包|服務/);
+  assert.match(mapErrorToPlainMessage({ status: 500, code: 'internal_error' }), /出包|服務/);
   assert.match(mapErrorToPlainMessage({ code: 'not_image' }), /沒有回傳/);
+  assert.match(
+    mapErrorToPlainMessage({
+      status: 400,
+      bodyText: JSON.stringify({ ok: false, error: 'bad_image', message: '無法解碼' }),
+    }),
+    /打不開|損毀|JPG/
+  );
 });
 
 test('localStorage settings round-trip without printing token in URL helpers', () => {
