@@ -25,6 +25,14 @@
 - 圖片只送到你填的 API 網址。
 - 頁面 `noindex`，不掛正式導覽。
 
+## 契約對齊（服務端 PR #60）
+
+- `GET /health`（可不帶 Token）
+- `POST /v1/watermark` multipart；授權 `Authorization: Bearer` 或 `X-Api-Token`
+- 錯誤碼：`unauthorized`／`too_large`／`unsupported_format`／`timeout` 等（見服務端 README）
+- 接受 JPG／PNG／WebP；HEIC 前端與服務端皆拒
+- 瀏覽器跨網域：正式站呼叫 TX03 時，服務端需開 CORS（本機驗證曾用臨時 wrapper，未改服務端程式）
+
 ## 測試
 
 ```bash
