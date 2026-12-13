@@ -26,6 +26,8 @@
       --shadow: 0 10px 30px rgba(28, 36, 28, 0.08);
     }
     * { box-sizing: border-box; }
+    /* display:* 會蓋掉瀏覽器預設的 [hidden]{display:none}，必須顯式壓回去 */
+    [hidden] { display: none !important; }
     html, body { margin: 0; padding: 0; }
     body {
       min-height: 100vh;

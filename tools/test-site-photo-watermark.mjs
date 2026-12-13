@@ -61,6 +61,9 @@ test('page is standalone internal tool with noindex', () => {
   assert.match(pageHtml, /btnHealth/);
   assert.match(pageHtml, /TX03/);
   assert.match(pageHtml, /type="module"\s+src="\.\/app\.js"/);
+  // busy overlay 用 display:flex，必須有 [hidden] 規則否則會擋全頁點擊
+  assert.match(pageHtml, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+  assert.match(pageHtml, /id="busyOverlay"[^>]*hidden/);
 });
 
 test('token must not be hardcoded in source', () => {
