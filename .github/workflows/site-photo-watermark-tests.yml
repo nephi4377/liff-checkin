@@ -1,0 +1,23 @@
+name: Site photo watermark tester
+
+on:
+  pull_request:
+    paths:
+      - 'tools/site-photo-watermark/**'
+      - 'tools/test-site-photo-watermark.mjs'
+      - '.github/workflows/site-photo-watermark-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Watermark tester node tests
+        run: node --test tools/test-site-photo-watermark.mjs
