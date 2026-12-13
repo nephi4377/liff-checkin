@@ -31,7 +31,7 @@
 - `POST /v1/watermark` multipart；授權 `Authorization: Bearer` 或 `X-Api-Token`
 - 錯誤碼：`unauthorized`／`too_large`／`unsupported_format`／`timeout` 等（見服務端 README）
 - 接受 JPG／PNG／WebP；HEIC 前端與服務端皆拒
-- 瀏覽器跨網域：正式站呼叫 TX03 時，服務端需開 CORS（本機驗證曾用臨時 wrapper，未改服務端程式）
+- CORS：服務端 `#60` 以 `WATERMARK_CORS_ORIGINS` 白名單放行（預設含 `info.tanxin.space` 與本機 `:8080`）
 
 ## 測試
 

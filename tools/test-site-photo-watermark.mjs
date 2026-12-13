@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import {
   todayTaipeiDateString,
   normalizeApiBase,
+  validateApiBase,
   validateImageFile,
   formatBytes,
   buildWatermarkFields,
@@ -65,6 +66,10 @@ test('page is standalone internal tool with noindex', () => {
   // busy overlay 用 display:flex，必須有 [hidden] 規則否則會擋全頁點擊
   assert.match(pageHtml, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
   assert.match(pageHtml, /id="busyOverlay"[^>]*hidden/);
+  // 手機需可選相簿：不可強制 capture=environment
+  assert.doesNotMatch(pageHtml, /capture\s*=/);
+  assert.match(pageHtml, /id="advancedSettings"/);
+  assert.match(appJs, /advanced\.open\s*=\s*true/);
 });
 
 test('token must not be hardcoded in source', () => {
@@ -82,9 +87,18 @@ test('todayTaipeiDateString returns YYYY-MM-DD', () => {
   assert.equal(s, '2026-12-14');
 });
 
-test('normalizeApiBase strips trailing slash', () => {
+test('validateApiBase requires http(s) and blocks mixed content', () => {
   assert.equal(normalizeApiBase(' https://example.com/wm/ '), 'https://example.com/wm');
   assert.equal(normalizeApiBase(''), '');
+  assert.equal(validateApiBase('ftp://x').ok, false);
+  assert.equal(validateApiBase('not-a-url').ok, false);
+  assert.equal(validateApiBase('https://ok.example').ok, true);
+  const mixed = validateApiBase('http://evil.example', { pageProtocol: 'https:' });
+  assert.equal(mixed.ok, false);
+  assert.equal(mixed.code, 'insecure_api_base');
+  assert.match(mixed.message, /https|擋/);
+  // 本機 http 在 https 頁仍允許（本機測試）
+  assert.equal(validateApiBase('http://127.0.0.1:8088', { pageProtocol: 'https:' }).ok, true);
 });
 
 test('validateImageFile checks type and size', () => {
@@ -159,7 +173,10 @@ test('parseApiErrorBody and mapErrorToPlainMessage cover PR #60 codes', () => {
   assert.match(mapErrorToPlainMessage({ status: 401, code: 'unauthorized' }), /通關暗號|權限/);
   assert.match(mapErrorToPlainMessage({ status: 413, code: 'too_large' }), /太大/);
   assert.match(mapErrorToPlainMessage({ status: 415, code: 'unsupported_format' }), /HEIC|JPG|PNG/);
-  assert.match(mapErrorToPlainMessage({ status: 504, code: 'timeout' }), /逾時/);
+  assert.match(mapErrorToPlainMessage({ status: 504, code: 'timeout' }), /服務端自己掐斷/);
+  assert.match(mapErrorToPlainMessage({ code: 'client_timeout' }), /等太久|網路慢/);
+  assert.match(mapErrorToPlainMessage({ code: 'AbortError' }), /等太久|網路慢/);
+  assert.doesNotMatch(mapErrorToPlainMessage({ code: 'client_timeout' }), /服務端自己掐斷/);
   assert.match(mapErrorToPlainMessage({ status: 501, code: 'preset_not_implemented' }), /還沒做好|版型/);
   assert.match(mapErrorToPlainMessage({ status: 503, code: 'server_misconfigured' }), /設定|Token|工程師/);
   assert.match(mapErrorToPlainMessage({ code: 'missing_image' }), /沒有收到|選圖/);
@@ -189,15 +206,13 @@ test('localStorage settings round-trip without printing token in URL helpers', (
   assert.doesNotMatch(appJs, /searchParams.*[Tt]oken|location\.href.*[Tt]oken/);
 });
 
-test('testHealth against fake server', async () => {
+test('testHealth against fake server (no auth header)', async () => {
+  let sawAuth = false;
+  let sawApiToken = false;
   const server = createServer((req, res) => {
     if (req.url === '/health') {
-      const auth = req.headers.authorization || '';
-      if (auth && auth !== 'Bearer good') {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false }));
-        return;
-      }
+      if (req.headers.authorization) sawAuth = true;
+      if (req.headers['x-api-token']) sawApiToken = true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, version: 'test-1' }));
       return;
@@ -209,17 +224,20 @@ test('testHealth against fake server', async () => {
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
 
-  const ok = await testHealth({ apiBase: base, apiToken: 'good' });
+  // 即使呼叫端誤傳 token，client 也不應帶到 /health
+  const ok = await testHealth({ apiBase: base, apiToken: 'should-not-send' });
   assert.equal(ok.ok, true);
   assert.equal(ok.version, 'test-1');
-
-  const badAuth = await testHealth({ apiBase: base, apiToken: 'nope' });
-  assert.equal(badAuth.ok, false);
-  assert.match(badAuth.message, /通關暗號|權限/);
+  assert.equal(sawAuth, false);
+  assert.equal(sawApiToken, false);
 
   const missing = await testHealth({ apiBase: '' });
   assert.equal(missing.ok, false);
   assert.match(missing.message, /網址|TX03/);
+
+  const badUrl = await testHealth({ apiBase: 'ftp://x' });
+  assert.equal(badUrl.ok, false);
+  assert.match(badUrl.message, /http|https|網址/);
 
   await new Promise((r) => server.close(r));
 });

@@ -168,8 +168,8 @@ async function onHealth() {
   persistApiSettings();
   setBusy(true, '測試連線中…');
   setStatus('正在測試連線…', '');
-  const { apiBase, apiToken } = readApiSettings();
-  const result = await testHealth({ apiBase, apiToken });
+  const { apiBase } = readApiSettings();
+  const result = await testHealth({ apiBase });
   setBusy(false);
   if (result.ok) {
     setStatus(result.message, 'ok');
@@ -214,6 +214,11 @@ function init() {
   const stored = loadStoredSettings();
   if ($('fieldApiBase')) $('fieldApiBase').value = stored.apiBase || '';
   if ($('fieldApiToken')) $('fieldApiToken').value = stored.apiToken || '';
+  // 首次尚未設定網址時，自動展開進階區，避免找不到「測試連線」
+  const advanced = $('advancedSettings');
+  if (advanced && !String(stored.apiBase || '').trim()) {
+    advanced.open = true;
+  }
 
   const fileInput = $('fileInput');
   const dropZone = $('dropZone');

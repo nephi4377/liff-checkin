@@ -35,6 +35,7 @@ const SERVER_ERROR_PLAIN = Object.freeze({
   too_large: '伺服器說圖太大了。請換較小的照片，或先壓縮後再試。',
   param_too_long: '有一欄文字太長了。請把案名、工程名或短說明縮短一點再試。',
   timeout: '壓字逾時（服務端自己掐斷了）。請稍後再試，或換較小的圖。',
+  client_timeout: '等太久沒回應（可能網路慢或服務忙）。請稍後再試；若一直如此，請告訴工程師服務可能卡住了。',
   server_misconfigured: '壓字服務設定不完整（常見是沒設 Token）。請通知工程師檢查服務環境。',
   internal_error: '壓字服務自己出包了。請稍後再試；若持續失敗，請通知工程師查看服務。',
 });
@@ -49,9 +50,60 @@ export function todayTaipeiDateString(now = new Date()) {
   }).format(now);
 }
 
-export function normalizeApiBase(raw) {
-  const s = String(raw || '').trim().replace(/\/+$/, '');
-  return s;
+/**
+ * 驗 API 網址：必須是 http/https；https 頁面填非本機 http 會被瀏覽器擋。
+ * @returns {{ ok: boolean, base: string, code?: string, message?: string }}
+ */
+export function validateApiBase(raw, opts = {}) {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return {
+      ok: false,
+      base: '',
+      code: 'missing_api_base',
+      message: '還沒填「壓字服務網址」。請向負責 TX03 通道的人要網址，貼在進階設定再試。',
+    };
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      base: '',
+      code: 'bad_api_base',
+      message: '網址格式不對。請貼完整網址，開頭要是 https:// 或 http://。',
+    };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return {
+      ok: false,
+      base: '',
+      code: 'bad_api_base',
+      message: '網址開頭只能是 https:// 或 http://，其他協定不支援。',
+    };
+  }
+  const pageProtocol =
+    opts.pageProtocol ||
+    (typeof globalThis.location !== 'undefined' ? globalThis.location.protocol : '');
+  const host = String(url.hostname || '').toLowerCase();
+  const isLocal = host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
+  if (pageProtocol === 'https:' && url.protocol === 'http:' && !isLocal) {
+    return {
+      ok: false,
+      base: '',
+      code: 'insecure_api_base',
+      message:
+        '這個網頁是安全連線（https），但你填的服務網址是 http，瀏覽器會直接擋下。請改填 https 網址（或改在本機 http 測試）。',
+    };
+  }
+  return { ok: true, base: trimmed };
+}
+
+/** @deprecated 請優先用 validateApiBase；此函式僅回傳通過驗證的 base 字串 */
+export function normalizeApiBase(raw, opts = {}) {
+  const v = validateApiBase(raw, opts);
+  return v.ok ? v.base : '';
 }
 
 export function validateImageFile(file, limits = {}) {
@@ -176,10 +228,17 @@ export function mapErrorToPlainMessage(errLike = {}) {
   const raw = String(errLike.message || serverMsg || errLike.bodyText || '').slice(0, 200);
 
   if (code === 'missing_api_base') {
-    return '還沒填「壓字服務網址」。請向負責 TX03 通道的人要網址，貼在下方進階設定再試。';
+    return '還沒填「壓字服務網址」。請向負責 TX03 通道的人要網址，貼在進階設定再試。';
   }
-  if (code === 'AbortError') {
-    return '等太久沒回應（可能網路慢或服務忙）。請稍後再試；若一直如此，請告訴工程師服務可能卡住了。';
+  if (code === 'bad_api_base' || code === 'insecure_api_base') {
+    return raw || '網址不正確，請改填完整的 https:// 或 http:// 網址。';
+  }
+  // 前端自己掐斷（fetch Abort）≠ 服務端 504 timeout
+  if (code === 'client_timeout' || code === 'AbortError') {
+    return SERVER_ERROR_PLAIN.client_timeout;
+  }
+  if (status === 504 || code === 'timeout') {
+    return SERVER_ERROR_PLAIN.timeout;
   }
   if (code && SERVER_ERROR_PLAIN[code]) {
     return SERVER_ERROR_PLAIN[code];
@@ -198,9 +257,6 @@ export function mapErrorToPlainMessage(errLike = {}) {
   }
   if (status === 503) {
     return SERVER_ERROR_PLAIN.server_misconfigured;
-  }
-  if (status === 504) {
-    return SERVER_ERROR_PLAIN.timeout;
   }
   if (status === 404) {
     return '找不到壓字服務（網址可能少打或打錯）。請核對網址是否以正確路徑結尾，不要多加斜線亂碼。';
@@ -258,8 +314,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
     return res;
   } catch (e) {
     if (e && (e.name === 'AbortError' || e.code === 20)) {
-      const err = new Error('timeout');
-      err.code = 'timeout';
+      const err = new Error(SERVER_ERROR_PLAIN.client_timeout);
+      err.code = 'client_timeout';
       throw err;
     }
     throw e;
@@ -269,18 +325,22 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
 }
 
 /**
- * GET /health
+ * GET /health（無需 Token；契約：不帶授權標頭）
  */
-export async function testHealth({ apiBase, apiToken, fetchImpl, timeoutMs } = {}) {
-  const base = normalizeApiBase(apiBase);
-  if (!base) {
-    return { ok: false, code: 'missing_api_base', message: mapErrorToPlainMessage({ code: 'missing_api_base' }) };
+export async function testHealth({ apiBase, fetchImpl, timeoutMs } = {}) {
+  const validated = validateApiBase(apiBase);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      code: validated.code,
+      message: validated.message || mapErrorToPlainMessage({ code: validated.code }),
+    };
   }
-  const url = `${base}/health`;
+  const url = `${validated.base}/health`;
   try {
     const res = await fetchWithTimeout(
       url,
-      { method: 'GET', headers: { ...authHeaders(apiToken), Accept: 'application/json' } },
+      { method: 'GET', headers: { Accept: 'application/json' } },
       timeoutMs ?? 10000,
       fetchImpl
     );
@@ -337,10 +397,10 @@ export async function requestWatermark({
   timeoutMs,
   FormDataImpl,
 } = {}) {
-  const base = normalizeApiBase(apiBase);
-  if (!base) {
-    const err = new Error(mapErrorToPlainMessage({ code: 'missing_api_base' }));
-    err.code = 'missing_api_base';
+  const validated = validateApiBase(apiBase);
+  if (!validated.ok) {
+    const err = new Error(validated.message || mapErrorToPlainMessage({ code: validated.code }));
+    err.code = validated.code || 'missing_api_base';
     throw err;
   }
   const check = validateImageFile(file);
@@ -350,7 +410,7 @@ export async function requestWatermark({
     throw err;
   }
   const fd = buildWatermarkFormData(file, fields, FormDataImpl);
-  const url = `${base}/v1/watermark`;
+  const url = `${validated.base}/v1/watermark`;
   let res;
   try {
     res = await fetchWithTimeout(
@@ -364,8 +424,9 @@ export async function requestWatermark({
       fetchImpl
     );
   } catch (e) {
-    const err = new Error(mapErrorToPlainMessage({ code: e.code || e.name, message: e.message }));
-    err.code = e.code || e.name;
+    const code = e.code || e.name;
+    const err = new Error(mapErrorToPlainMessage({ code, message: e.message }));
+    err.code = code;
     throw err;
   }
 
