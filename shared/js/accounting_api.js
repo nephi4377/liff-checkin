@@ -2426,7 +2426,8 @@ var AccountingApi = (function () {
           images: payload.images || [],
           attachments: payload.attachments || [],
           draft_revision: payload.draft_revision,
-          zone_hint: payload.zone_hint || ''
+          zone_hint: payload.zone_hint || '',
+          chat_since: payload.chat_since || ''
         },
         callback_url: payload.callback_url || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
@@ -2438,6 +2439,8 @@ var AccountingApi = (function () {
         action: 'ai_gateway_status',
         job_id: payload.job_id || '',
         try_fallback: payload.try_fallback ? '1' : '',
+        // 只有使用者按了「這次改用付費 AI」才會帶
+        paid_confirm: payload.paid_confirm ? '1' : '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2458,7 +2461,18 @@ var AccountingApi = (function () {
         project_no: payload.project_no,
         zone_id: payload.zone_id,
         draft_revision: payload.draft_revision,
+        import_id: payload.import_id || '',
         items: payload.items || [],
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    /** 報價助理問答：拿回自己在這個案子的對話 */
+    quoteAiHistory: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'quote_ai_history',
+        project_no: payload.project_no,
+        chat_since: payload.chat_since || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },

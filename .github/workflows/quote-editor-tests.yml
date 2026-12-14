@@ -16,6 +16,7 @@ on:
       - 'tools/test-quote-editor-grid.mjs'
       - 'tools/test-quote-editor-gb44-flow.mjs'
       - 'tools/test-quote-copy-draft.mjs'
+      - 'modules/projects/js/quote-editor-ai.test-snippets.mjs'
       - 'SPEC/QUOTE_EDITOR_3.md'
       - '.github/workflows/quote-editor-tests.yml'
   workflow_dispatch:
@@ -32,4 +33,4 @@ jobs:
         with:
           node-version: '20'
       - name: Quote editor node tests
-        run: node --test tools/test-quote-editor.mjs tools/test-quote-editor-grid.mjs tools/test-quote-editor-gb44-flow.mjs tools/test-quote-copy-draft.mjs
+        run: node --test tools/test-quote-editor.mjs tools/test-quote-editor-grid.mjs tools/test-quote-editor-gb44-flow.mjs tools/test-quote-copy-draft.mjs modules/projects/js/quote-editor-ai.test-snippets.mjs
