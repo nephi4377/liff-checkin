@@ -60,12 +60,52 @@
     return payload;
   }
 
+  var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
+
   function handleConflict_(res) {
     if (res && res.conflict) {
-      setStatus(res.message || '資料已被更新，請重載', 'err');
+      setStatus(CONFLICT_MSG, 'err');
       return true;
     }
     return false;
+  }
+
+  /** 存檔失敗的錯誤：標出是「別人先改過」還是「後端明確拒絕」（後者才適合自動再試） */
+  function opError_(res, fallback) {
+    var conflict = !!(res && res.conflict);
+    var err = new Error(conflict ? CONFLICT_MSG : ((res && res.message) || fallback));
+    if (conflict) err.conflict = true;
+    else if (res && res.success === false) err.rejected = true;
+    return err;
+  }
+
+  /** 表格上還沒存進報價的東西：回傳要給人看的一句話，沒有就回空字串 */
+  async function unsavedGridProblem_() {
+    var gridUi = window.QuoteEditorGridUi;
+    if (!gridUi) return '';
+    if (staffView && staffView.editable === false) return '';
+    if (gridUi.flushNow) await gridUi.flushNow(45000);
+    if (ensureZoneInflight || (gridUi.hasPendingWrites && gridUi.hasPendingWrites())) {
+      return '還在存檔中，請等上方顯示「已自動暫存」後再按一次。';
+    }
+    if (gridUi.pendingDeletes && gridUi.pendingDeletes().length) {
+      return '有列只在這台拿掉，還沒從報價刪除，先不要送出。';
+    }
+    var rows = gridUi.peekUnifiedRows ? (gridUi.peekUnifiedRows() || []) : [];
+    var missing = (window.QuoteEditorGrid && QuoteEditorGrid.incompleteMessage)
+      ? QuoteEditorGrid.incompleteMessage(rows) : '';
+    if (missing) return missing;
+    var unsaved = rows.filter(function (row) {
+      return row && String(row.item || '').trim() && (row.dirty || !row.line_id);
+    });
+    if (unsaved.length) {
+      return '畫面上有 ' + unsaved.length + ' 列（例如「' + String(unsaved[0].item || '').trim() +
+        '」）還沒存進報價，客人會看不到或看到舊的。請看上方訊息處理，或按「重新載入」後再試。';
+    }
+    if (gridUi.hasUnsavedLayout && gridUi.hasUnsavedLayout()) {
+      return '剛調整的順序或搬移還沒存進報價。請等上方顯示「已自動暫存」後再按一次，或按「重新載入」。';
+    }
+    return '';
   }
 
   function escapeHtml(s) {
@@ -105,16 +145,23 @@
     var box = $('versionsBox');
     if (!box) return;
     var list = (staffView && staffView.versions) || [];
+    var q = staffView && staffView.quote || {};
     if (!list.length) {
       box.textContent = '尚無版本紀錄';
       return;
     }
-    box.innerHTML = '<table><thead><tr><th>版本</th><th>狀態</th><th>含稅</th><th>應付</th><th>更新</th></tr></thead><tbody>' +
+    box.innerHTML = '<table><thead><tr><th>版本</th><th>狀態</th><th>含稅</th><th>應付</th><th>更新</th><th>操作</th></tr></thead><tbody>' +
       list.map(function (v) {
+        var copy = v.quote_id && v.quote_id !== q.quote_id
+          ? '<button type="button" class="ghost" data-copy-version="' + escapeHtml(v.quote_id) +
+            '" data-source-version="' + escapeHtml(String(v.version)) + '">複製為新版</button>' : '';
         return '<tr><td>v' + escapeHtml(String(v.version)) + '</td><td>' + escapeHtml(statusLabel(v.status)) +
           '</td><td>' + money(v.with_tax) + '</td><td>' + money(v.payable) + '</td><td>' +
-          escapeHtml(String(v.updated_at || '').slice(0, 16)) + '</td></tr>';
+          escapeHtml(String(v.updated_at || '').slice(0, 16)) + '</td><td>' + copy + '</td></tr>';
       }).join('') + '</tbody></table>';
+    Array.from(box.querySelectorAll('[data-copy-version]')).forEach(function (btn) {
+      btn.onclick = function () { newVersion(btn.dataset.copyVersion, btn.dataset.sourceVersion); };
+    });
   }
 
   function lineEditRow(ln, isAddon) {
@@ -181,6 +228,12 @@
       lines: [],
       _pending: true
     }];
+    // 自動暫存回來時沿用同一張表：整張拆掉重建會把游標踢出格子、打到一半的字不見
+    if (preserveRows && window.QuoteEditorGridUi && QuoteEditorGridUi.syncUnifiedFromServer &&
+        box.querySelector('[data-unified-sheet]') &&
+        QuoteEditorGridUi.syncUnifiedFromServer(displayZones, gridContext())) {
+      return;
+    }
     box.innerHTML = '<div class=\"card\"><div class=\"zone-title\">報價工項（單表）' +
       ' <span class=\"hint\" data-sheet-sub></span></div>' +
       '<div class=\"sheet-host\" data-unified-sheet></div></div>';
@@ -340,7 +393,7 @@
       '丈量費 ' + money(fees.measure) + '／啟動金 ' + money(fees.startup) + '／規劃費 ' + money(fees.planning) + '<br/>' +
       '已扣合計：' + money(totals.deducted) + '<br/>' +
       '應付：' + money(totals.payable) + '<br/>' +
-      '<span class=\"hint\">合約交接 stub 總價：' + money(handoff.total_with_tax) +
+      '<span class=\"hint\">轉合約用的含稅總價：' + money(handoff.total_with_tax) +
       '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
   }
 
@@ -378,8 +431,7 @@
         parent_line_id: op.payload.parent_line_id || '',
         price_override_reason: op.payload.price_override_reason || ''
       }));
-      if (handleConflict_(res)) throw new Error(res.message || '資料已被更新，請重載');
-      if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
+      if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       var newLineId = res.line && res.line.line_id;
       if (res.staff) applyStaff(res, '');
       // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
@@ -400,8 +452,7 @@
         unit_price: op.payload.unit_price,
         price_override_reason: op.payload.price_override_reason || ''
       }));
-      if (handleConflict_(res2)) throw new Error(res2.message || '資料已被更新，請重載');
-      if (!res2 || !res2.success) throw new Error((res2 && res2.message) || '儲存失敗');
+      if (handleConflict_(res2) || !res2 || !res2.success) throw opError_(res2, '儲存失敗');
       if (res2.staff) applyStaff(res2, '');
       return { line_id: op.line_id };
     }
@@ -410,8 +461,7 @@
         project_no: projectNo,
         line_id: op.line_id
       }));
-      if (handleConflict_(resDel)) throw new Error(resDel.message || '資料已被更新，請重載');
-      if (!resDel || !resDel.success) throw new Error((resDel && resDel.message) || '刪除失敗');
+      if (handleConflict_(resDel) || !resDel || !resDel.success) throw opError_(resDel, '刪除失敗');
       if (resDel.staff) applyStaff(resDel, '');
       return { line_id: op.line_id };
     }
@@ -421,8 +471,7 @@
         zone_id: op.zone_id,
         line_ids: op.line_ids || []
       }));
-      if (handleConflict_(resRe)) throw new Error(resRe.message || '資料已被更新，請重載');
-      if (!resRe || !resRe.success) throw new Error((resRe && resRe.message) || '排序失敗');
+      if (handleConflict_(resRe) || !resRe || !resRe.success) throw opError_(resRe, '排序失敗');
       if (resRe.staff) applyStaff(resRe, '');
       return {};
     }
@@ -431,8 +480,7 @@
         project_no: projectNo,
         layouts: op.layouts || []
       }));
-      if (handleConflict_(resLay)) throw new Error(resLay.message || '資料已被更新，請重載');
-      if (!resLay || !resLay.success) throw new Error((resLay && resLay.message) || '搬移／排序失敗');
+      if (handleConflict_(resLay) || !resLay || !resLay.success) throw opError_(resLay, '搬移／排序失敗');
       if (resLay.staff) applyStaff(resLay, '');
       return {};
     }
@@ -458,8 +506,7 @@
           project_no: projectNo,
           zone_id: zoneId
         }));
-        if (handleConflict_(res)) throw new Error(res.message || '資料已被更新，請重載');
-        if (!res || !res.success) throw new Error((res && res.message) || '刪空間失敗');
+        if (handleConflict_(res) || !res || !res.success) throw opError_(res, '刪空間失敗');
         if (res.staff) applyStaff(res, '');
         return res;
       },
@@ -527,8 +574,40 @@
       '丈量費 ' + money(fees.measure) + '／啟動金 ' + money(fees.startup) + '／規劃費 ' + money(fees.planning) + '<br/>' +
       '已扣合計：' + money(t.deducted) + '<br/>' +
       '應付：' + money(t.payable) + '<br/>' +
-      '<span class=\"hint\">合約交接 stub 總價：' + money(handoff.total_with_tax) +
+      '<span class=\"hint\">轉合約用的含稅總價：' + money(handoff.total_with_tax) +
       '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
+  }
+
+  /** 已核准（客人看得到）才顯示客人連結；網址規則與「客戶收款頁」的複製客戶連結相同 */
+  function renderCustomerLink_() {
+    var box = $('customerLinkBox');
+    if (!box) return;
+    var st = staffView && staffView.quote && staffView.quote.status;
+    var visible = st === 'sent' || st === 'confirmed';
+    box.hidden = !visible;
+    if (!visible) return;
+    var link = location.origin + '/modules/projects/quote-view.html?project_no=' + encodeURIComponent(projectNo);
+    var input = $('customerLinkInput');
+    if (input) input.value = link;
+    var btn = $('btnCopyCustomerLink');
+    if (btn) {
+      btn.onclick = function () {
+        var done = function () { setStatus('已複製客人連結，可貼到官方 LINE 傳給客人', 'ok'); };
+        var manual = function () {
+          if (input && input.select) { input.focus(); input.select(); }
+          setStatus('這台不能自動複製，連結已選取，請手動複製', 'err');
+        };
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(link).then(done, manual);
+          } else {
+            manual();
+          }
+        } catch (e) {
+          manual();
+        }
+      };
+    }
   }
 
   function applyStaff(res, okMsg, opts) {
@@ -549,6 +628,7 @@
       '｜' + statusLabel(q.status) + '｜' + flag;
     var btnAp = $('btnApprove');
     if (btnAp) btnAp.hidden = !(staffView && staffView.can_approve);
+    renderCustomerLink_();
     if (quoteAiApi && quoteAiApi.syncZones) quoteAiApi.syncZones();
     if (quoteAiApi && quoteAiApi.syncEditable) quoteAiApi.syncEditable();
     setStatus(okMsg || '已更新', 'ok');
@@ -564,11 +644,26 @@
     return (typeof QuoteEditorLocal !== 'undefined') ? QuoteEditorLocal : null;
   }
 
+  /** 等正在送的自動暫存收尾（最多等 maxMs），避免舊版號的存檔和重新載入撞在一起 */
+  async function waitGridQuiet_(maxMs) {
+    var gridUi = window.QuoteEditorGridUi;
+    if (!gridUi || !gridUi.isSaving) return;
+    var until = Date.now() + (maxMs || 20000);
+    while (gridUi.isSaving() && Date.now() < until) {
+      await new Promise(function (resolve) { setTimeout(resolve, 120); });
+    }
+  }
+
   async function refresh() {
     setStatus('更新中…');
     setBusy(true);
+    var gridUi = window.QuoteEditorGridUi;
+    var held = !!(gridUi && gridUi.holdAutosave);
+    var unlocked = false;
+    if (held) gridUi.holdAutosave(true);
     try {
       ensureAccountingApi_();
+      await waitGridQuiet_(20000);
       var local = localHelper_();
       var res = null;
       var usedFixture = false;
@@ -592,12 +687,25 @@
         }
       }
       if (!res || !res.success) throw new Error((res && res.message) || '載入失敗');
-      applyStaff(res, usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新');
+      // 以後端最新內容為底，再疊上這台還沒存的列（別人改的看得到，自己剛打的不會不見）
+      if (gridUi && gridUi.persistDraft) gridUi.persistDraft();
+      var doneMsg = usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新';
+      applyStaff(res, doneMsg, { forceServer: true });
+      if (held) { gridUi.holdAutosave(false); held = false; }
+      // 報價本體已可操作；工種細項清單在背景載入，不必等它才能按按鈕
+      setBusy(false);
+      unlocked = true;
+      var loadingMsg = '報價已載入，可以開始改；工種細項清單還在載入…';
+      var statusEl = $('statusLine');
+      if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
+      if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, 'ok');
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
     } finally {
-      setBusy(false);
+      if (held) gridUi.holdAutosave(false);
+      // 已提早解鎖就不要再動按鈕：這時可能有別的動作（例如送出）正在進行
+      if (!unlocked) setBusy(false);
     }
   }
 
@@ -872,22 +980,19 @@
   }
 
   async function sendQuote() {
-    if (window.QuoteEditorGridUi && QuoteEditorGridUi.pendingDeletes().length) {
-      setStatus('有列只在這台拿掉，還沒從報價刪除，先不要送出。', 'err');
-      return;
-    }
+    if (busy) return;
     setBusy(true);
     try {
+      // 畫面上還有沒存進報價的列就不送：否則送出去的內容和畫面看到的不一樣
+      var localProblem = await unsavedGridProblem_();
+      if (localProblem) {
+        showPreflight_(null, localProblem);
+        setStatus(localProblem, 'err');
+        return;
+      }
       // Batch 2A：送出前先跑檢核；擋下就不打送出
       var pre = await AccountingApi.quoteEditorPreflight(session, projectNo);
-      var preBox = $('preflightBox');
-      if (preBox && pre) {
-        preBox.hidden = false;
-        preBox.textContent = JSON.stringify({
-          ok_to_send: pre.ok_to_send, blockers: pre.blockers, warnings: pre.warnings,
-          totals: pre.totals, message: pre.message
-        }, null, 2);
-      }
+      if (pre) showPreflight_(pre, '');
       if (!pre || !pre.success) throw new Error((pre && pre.message) || '送出前檢查失敗');
       if (!pre.ok_to_send) {
         setStatus('尚有需處理項目，無法送出', 'err');
@@ -898,13 +1003,7 @@
         draft_revision: draftRevision_()
       });
       if (!res || !res.success) {
-        var box = $('preflightBox');
-        if (box && res) {
-          box.hidden = false;
-          box.textContent = JSON.stringify({
-            ok_to_send: res.ok_to_send, blockers: res.blockers, warnings: res.warnings, message: res.message
-          }, null, 2);
-        }
+        if (res && (res.blockers || res.warnings)) showPreflight_(res, '');
         if (handleConflict_(res)) return;
         throw new Error((res && res.message) || '送出失敗');
       }
@@ -937,14 +1036,38 @@
   }
 }
 
-  async function newVersion() {
+  async function newVersion(sourceQuoteId, sourceVersion) {
+    var current = staffView && staffView.quote;
+    if (busy || !current || !current.quote_id) return;
+    var gridUi = window.QuoteEditorGridUi;
+    var rows = gridUi && gridUi.peekUnifiedRows ? gridUi.peekUnifiedRows() : null;
+    var pendingRows = (rows || []).some(function (row) {
+      return row && String(row.item || '').trim() && (row.dirty || !row.line_id);
+    });
+    var pendingDeletes = gridUi && gridUi.pendingDeletes ? gridUi.pendingDeletes() : [];
+    var pendingWrite = gridUi && gridUi.hasPendingWrites && gridUi.hasPendingWrites();
+    if (pendingRows || pendingDeletes.length || pendingWrite || ensureZoneInflight) {
+      setStatus('先將本機未存的明細儲存，再複製為新版。', 'err');
+      return;
+    }
+    var id = typeof sourceQuoteId === 'string' && sourceQuoteId ? sourceQuoteId : current.quote_id;
+    var version = sourceVersion || current.version;
+    if (!window.confirm('將已儲存的 v' + version + ' 複製為新草稿？原版會保留，不會送出。')) return;
     setBusy(true);
     try {
       var res = await AccountingApi.quoteEditorNewVersion(session, projectNo, {
+        copy_draft: true,
+        base_quote_id: current.quote_id,
+        source_quote_id: id,
+        draft_revision: draftRevision_(),
         version_note: ($('versionNote') && $('versionNote').value) || ''
       });
+      if (res && res.conflict) {
+        setStatus((res.message || '資料已被更新') + '，請重新載入頁面後再複製', 'err');
+        return;
+      }
       if (!res || !res.success) throw new Error((res && res.message) || '開新版本失敗');
-      applyStaff(res, '已開新版本草稿');
+      applyStaff(res, '已複製為新草稿，原版保留', { forceServer: true });
     } catch (e) {
       setStatus((e && e.message) || '開新版本失敗', 'err');
     } finally {
@@ -952,20 +1075,55 @@
     }
   }
 
+  /** 送出前檢查結果：用看得懂的清單顯示（不再丟一包程式格式的文字） */
+  function showPreflight_(res, localProblem) {
+    var box = $('preflightBox');
+    if (!box) return;
+    var lines = [];
+    function where(it) {
+      var bits = [];
+      if (it && it.zone) bits.push(it.zone);
+      if (it && it.item) bits.push(it.item);
+      return bits.length ? '（' + bits.join('／') + '）' : '';
+    }
+    if (localProblem) lines.push('✗ 還不能送出：' + localProblem);
+    if (res) {
+      var blockers = res.blockers || [];
+      var warnings = res.warnings || [];
+      if (blockers.length) {
+        lines.push('✗ 要先處理（' + blockers.length + ' 項）');
+        blockers.forEach(function (b) { lines.push('　・' + String((b && b.message) || '') + where(b)); });
+      }
+      if (warnings.length) {
+        lines.push('△ 提醒（' + warnings.length + ' 項，不擋送出）');
+        warnings.forEach(function (w) { lines.push('　・' + String((w && w.message) || '') + where(w)); });
+      }
+      if (!blockers.length && !localProblem && res.ok_to_send !== false) {
+        lines.unshift('✓ 檢查通過，可以送交核准。');
+      }
+      var t = res.totals;
+      if (t) {
+        lines.push('已存進報價的金額：未稅 ' + money(t.pretax) + '｜稅 ' + money(t.tax) +
+          '｜含稅 ' + money(t.with_tax) + '｜已扣 ' + money(t.deducted) + '｜應付 ' + money(t.payable));
+      }
+    }
+    box.hidden = !lines.length;
+    box.textContent = lines.join('\n');
+  }
+
   async function preflight() {
+    if (busy) return;
     setBusy(true);
     try {
+      var localProblem = await unsavedGridProblem_();
       var res = await AccountingApi.quoteEditorPreflight(session, projectNo);
       if (!res || !res.success) throw new Error((res && res.message) || '檢查失敗');
-      var box = $('preflightBox');
-      if (box) {
-        box.hidden = false;
-        box.textContent = JSON.stringify({
-          ok_to_send: res.ok_to_send, blockers: res.blockers, warnings: res.warnings,
-          totals: res.totals, contract_handoff: res.contract_handoff
-        }, null, 2);
+      showPreflight_(res, localProblem);
+      if (localProblem) {
+        setStatus(localProblem, 'err');
+        return;
       }
-      setStatus(res.ok_to_send ? '檢查通過，可準備給客人' : '尚有需處理項目', res.ok_to_send ? 'ok' : 'err');
+      setStatus(res.ok_to_send ? '檢查通過，可以送交核准' : '尚有需處理項目', res.ok_to_send ? 'ok' : 'err');
     } catch (e) {
       setStatus((e && e.message) || '檢查失敗', 'err');
     } finally {
@@ -1050,6 +1208,10 @@
   }
 
   async function boot() {
+    // 試用版寬版排版：只有網址帶 layout=wide 才套用，現行畫面不變
+    if (qs('layout') === 'wide' && document.body && document.body.classList) {
+      document.body.classList.add('qe-wide');
+    }
     projectNo = qs('project_no') || qs('projectNo') || '';
     if (!projectNo) {
       $('headerSub').textContent = '網址缺少案號 project_no';
@@ -1091,7 +1253,8 @@
   if ($('btnPrint')) $('btnPrint').onclick = printPreview;
   if ($('btnRefresh')) $('btnRefresh').onclick = refresh;
   watchFees();
-  if ($('btnSaveFees')) $('btnSaveFees').onclick = saveFees;
+  // 按鈕點擊會把事件物件當第一個參數傳進來，不能直接當 quiet 用
+  if ($('btnSaveFees')) $('btnSaveFees').onclick = function () { saveFees(false); };
   if ($('btnSend')) $('btnSend').onclick = sendQuote;
   if ($('btnApprove')) $('btnApprove').onclick = approveQuote;
   if ($('btnNewVersion')) $('btnNewVersion').onclick = newVersion;

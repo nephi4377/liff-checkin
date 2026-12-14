@@ -9,7 +9,7 @@
   <script src="/shared/js/hub_ref_cache.js?v=2"></script>
   <script src="/shared/js/accounting_context.js?v=1"></script>
   <script src="/shared/js/accounting_api.js?v=quote-list-yy305-1"></script>
-  <script src="/modules/projects/js/hub-project-picker.js?v=yy305-1"></script>
+  <script src="/modules/projects/js/hub-project-picker.js?v=yy305-gb48"></script>
   <style>
     :root {
       --ink: #1c2430;
@@ -81,6 +81,13 @@
     .badge.sent, .badge.confirmed { background: #e5f3ea; color: var(--ok); }
     .badge.pending_approval { background: #f7f0d8; color: var(--warn); }
     .badge.empty { background: #eef1f4; color: var(--muted); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.75rem; }
+    .chip {
+      border: 1px solid var(--line, #d6dde2); background: #fff; color: var(--ink);
+      border-radius: 999px; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.85rem;
+      min-height: 2.2rem; cursor: pointer;
+    }
+    .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
     .updated { font-size: 0.75rem; color: var(--muted); margin-top: 0.25rem; }
     .status { min-height: 1.3rem; font-size: 0.9rem; color: var(--muted); margin: 0 0 0.75rem; }
     .status.err { color: #a33b32; }
@@ -101,6 +108,7 @@
     <p class="sub" id="pageSub">選擇案件後進入編輯。清單與主控台相同（權限 ≥ 2）。</p>
     <p class="status" id="statusLine">載入中…</p>
     <input class="search" id="searchBox" type="search" placeholder="搜尋案號或案名" autocomplete="off" />
+    <div class="chips" id="statusChips" role="group" aria-label="依報價進度篩選" hidden></div>
     <div id="listHost"></div>
   </div>
   <script>
@@ -120,6 +128,12 @@
   var elBack = document.getElementById('backHub');
 
   var allRows = [];
+  var statusGroup = 'all';
+  var elChips = document.getElementById('statusChips');
+  var CHIP_DEFS = [
+    ['all', '全部'], ['has', '有報價'], ['draft', '草稿'],
+    ['pending_approval', '待核准'], ['sent', '已核准'], ['confirmed', '已確認'], ['none', '尚未建立']
+  ];
   var showStatusCol = purpose !== 'esign';
 
   if (purpose === 'esign') {
@@ -249,8 +263,34 @@
       .replace(/"/g, '&quot;');
   }
 
+  function renderChips() {
+    if (!elChips || !showStatusCol) return;
+    var counts = Picker.countByStatusGroup(allRows);
+    var statusUnknown = allRows.length > 0 && allRows.every(function (r) {
+      return !r.status && r.status_label !== '尚未建立';
+    });
+    elChips.hidden = !allRows.length || statusUnknown;
+    if (statusUnknown) statusGroup = 'all';
+    elChips.innerHTML = '';
+    CHIP_DEFS.forEach(function (def) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip';
+      btn.setAttribute('data-group', def[0]);
+      btn.setAttribute('aria-pressed', statusGroup === def[0] ? 'true' : 'false');
+      btn.textContent = def[1] + ' ' + (counts[def[0]] || 0);
+      btn.addEventListener('click', function () {
+        statusGroup = def[0];
+        applySearch();
+      });
+      elChips.appendChild(btn);
+    });
+  }
+
   function applySearch() {
-    render(Picker.filterProjects(allRows, elSearch.value));
+    renderChips();
+    var byStatus = showStatusCol ? Picker.filterByStatusGroup(allRows, statusGroup) : allRows;
+    render(Picker.filterProjects(byStatus, elSearch.value));
   }
 
   function showProjectRows(hubProjects, statusRows, mergeOpts, statusMsg, isErr) {

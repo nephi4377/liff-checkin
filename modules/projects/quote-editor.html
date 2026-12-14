@@ -8,7 +8,7 @@
   <!-- 主控台 iframe：須先載入 OperatorContext，AccountingApi 才能讀 uid／permission（見 SPEC/19） -->
   <script src="/shared/js/operator_context.js?v=3"></script>
   <!-- 勿載 shared/js/config.js（ES module）；AccountingApi 已內建 GAS URL -->
-  <script src="/shared/js/accounting_api.js?v=quote-ai-attachments-1"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-copy-gb48"></script>
   <!-- 入口判斷擋在共用登入前面：沒身分不跳 LINE（本頁不在回跳清單） -->
   <script src="/modules/projects/js/quote-editor-entry.js?v=1"></script>
   <script src="/modules/projects/js/quote-editor-sanitize.js?v=quote-editor-3"></script>
@@ -40,6 +40,13 @@
     @media (max-width: 960px) {
       .layout { grid-template-columns: minmax(0, 1fr); }
       .ai-panel { order: -1; }
+    }
+    /* 試用版寬版排版（網址加 &layout=wide 才生效，不影響現行畫面）：
+       助理欄收合時改成頁首一條，報價表用整頁寬度，桌機不必左右捲 */
+    @media (min-width: 961px) {
+      body.qe-wide .wrap { max-width: 1480px; }
+      body.qe-wide .layout.ai-collapsed { grid-template-columns: minmax(0, 1fr); }
+      body.qe-wide .layout.ai-collapsed .ai-panel { order: -1; position: static; margin-bottom: 0; }
     }
     h1 { font-size: 1.35rem; margin: 0 0 0.35rem; }
     .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 1rem; }
@@ -251,6 +258,7 @@
     .suggest button:hover { background: #f3f7f8; }
     .suggest button.suggest-custom { font-weight: 600; background: #eef6f8; }
     .trade-sum { margin-top: 0.45rem; }
+    .preflight-box { white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 0.9rem; line-height: 1.7; color: var(--ink); }
     @media (max-width: 720px) {
       .edit-grid { grid-template-columns: 1fr 1fr; }
       .wrap { padding: 0.75rem 0.6rem 2.5rem; }
@@ -267,7 +275,7 @@
     <p class="sub" id="headerSub">案號載入中…</p>
     <p class="status" id="statusLine" aria-live="polite"></p>
 
-    <div class="layout">
+    <div class="layout ai-collapsed">
       <div class="main-col">
         <div class="card">
           <div class="row">
@@ -304,10 +312,20 @@
           <div id="versionsBox" class="hint">尚無版本</div>
           <div class="row" style="margin-top:0.6rem">
             <input id="versionNote" placeholder="版本備註（選填）" style="flex:1;min-width:12rem" />
-            <button type="button" id="btnSend">送出給客人</button>
+            <button type="button" id="btnSend" title="先送給店長或老闆核准；核准後客人才看得到">送交核准</button>
             <button type="button" id="btnApprove" hidden>核准給客人</button>
-            <button type="button" class="secondary" id="btnNewVersion">開新版本</button>
+            <button type="button" class="secondary" id="btnNewVersion">複製為新版</button>
           </div>
+          <p class="hint">流程：送交核准 → 店長或老闆按「核准給客人」→ 客人才看得到。送出後這版會鎖定，要再改請按「複製為新版」。</p>
+        </div>
+
+        <div class="card" id="customerLinkBox" hidden>
+          <div class="zone-title">給客人的連結</div>
+          <div class="row">
+            <input id="customerLinkInput" readonly aria-label="客人報價頁連結" style="flex:1;min-width:12rem" />
+            <button type="button" class="secondary" id="btnCopyCustomerLink">複製客人連結</button>
+          </div>
+          <p class="hint">這一版已核准，客人看得到（不含單價與成本）。系統不會主動通知客人，請把連結貼到官方 LINE 傳給客人。</p>
         </div>
 
         <div class="card row">
@@ -315,24 +333,25 @@
           <button type="button" class="secondary" id="btnPrint">列印預覽（無單價／無成本）</button>
           <button type="button" class="secondary" id="btnRefresh">重新載入</button>
         </div>
-        <pre id="preflightBox" class="card hint" hidden></pre>
+        <pre id="preflightBox" class="card hint preflight-box" hidden></pre>
       </div>
 
       <aside class="ai-panel card is-collapsed" id="aiPanel" aria-label="報價助理">
         <button type="button" class="ai-panel-toggle" id="aiPanelToggle" aria-expanded="false">
           <span>AI 報價助理</span>
-          <span class="ai-relay offline" id="aiRelayBadge">中繼？</span>
+          <span class="ai-relay offline" id="aiRelayBadge">確認中…</span>
         </button>
         <div class="ai-panel-body" id="aiPanelBody">
           <p class="hint ai-one-liner">圖／PDF／CSV／xlsx／說明 → 勾選後寫入草稿（圖＋文件合計最多 5；先裁掉門牌名片等個資）</p>
+          <p class="hint ai-one-liner">助理只會依你打的說明和附件提出「要加的工項」，目前看不到這份報價已有的內容，也不會回答問題。</p>
           <p class="ai-lock-banner" id="aiLockBanner">此版本已鎖定，無法直接寫入；請用下方「開新版本後寫入」。</p>
           <div class="ai-compact-row">
             <label for="aiEngine">交給誰</label>
             <select id="aiEngine">
-              <option value="gemini">Gemini（agy）</option>
+              <option value="gemini">Gemini（預設）</option>
               <option value="chatgpt">ChatGPT</option>
-              <option value="local">TX34 本地</option>
-              <option value="grok" disabled>小五郎</option>
+              <option value="local">公司電腦本地模型</option>
+              <option value="grok" disabled>小五郎（尚未開放）</option>
             </select>
             <label for="aiZoneSelect">空間</label>
             <select id="aiZoneSelect"></select>
@@ -354,9 +373,9 @@
       </aside>
     </div>
   </div>
-  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-sheet-gb44"></script>
-  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-sheet-gb44"></script>
-  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-5"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-ai-5"></script>
+  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-polish-gb48"></script>
+  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-polish-gb48"></script>
+  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-6"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-polish-gb48"></script>
 </body>
 </html>
