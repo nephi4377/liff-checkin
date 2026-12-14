@@ -972,6 +972,33 @@ test('GB-48 重新載入 keeps a saved row that was moved to another space and e
   assert.equal(ui.getUnifiedState().rows.some((r) => r.dirty), false);
 });
 
+test('GB-48 a row deleted here that someone else already deleted stops blocking 送交核准 after 重新載入', async () => {
+  const { ui, host } = loadGridUi();
+  const sent = [];
+  const line = (id, item) => ({ line_id: id, tab: '木作工程', item, unit: '式', qty: 1, unit_price: 100, addons: [] });
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [line('L1', '甲'), line('L2', '乙'), line('L3', '丙')] }];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  ui.mountUnified(host, zones, reviewCtx(zones, save), null);
+  const st = ui.getUnifiedState();
+  // 這台刪了甲和乙，還沒存進去（被別人的修改擋下）
+  st.rows = st.rows.filter((r) => r.line_id !== 'L1' && r.line_id !== 'L2');
+  st.deletedByZone.zA = ['L1', 'L2'];
+  ui.persistDraft();
+  assert.deepEqual(Array.from(ui.pendingDeletes()).sort(), ['L1', 'L2']);
+
+  // 別人已經把甲刪掉了；乙還在
+  const serverNow = [{ zone_id: 'zA', name: '客廳', lines: [line('L2', '乙'), line('L3', '丙')] }];
+  ui.holdAutosave(true);
+  ui.mountUnified(host, serverNow, reviewCtx(serverNow, save), null);
+  assert.deepEqual(Array.from(ui.pendingDeletes()), ['L2'], 'only the row still on the server waits to be deleted');
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.line_id === 'L2'), false, 'the locally deleted row stays hidden');
+
+  ui.holdAutosave(false);
+  await ui.flushNow();
+  assert.deepEqual(sent.filter((op) => op.type === 'delete').map((op) => op.line_id), ['L2']);
+  assert.deepEqual(Array.from(ui.pendingDeletes()), []);
+});
+
 test('GB-48 a pending "retry in a few seconds" does not keep 送交核准 blocked once the save went through', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const statuses = [];

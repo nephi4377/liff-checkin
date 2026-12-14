@@ -1719,6 +1719,14 @@
       deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
     });
     if (!preserveRows) {
+      // 這台按過刪、但後端已經沒有的列（別人先刪了）不用再等它刪完，否則會一直擋住送交核准
+      var onServer = {};
+      Object.keys(serverIdsByZone).forEach(function (zid) {
+        (serverIdsByZone[zid] || []).forEach(function (id) { onServer[String(id)] = true; });
+      });
+      Object.keys(deletedByZone).forEach(function (zid) {
+        deletedByZone[zid] = deletedByZone[zid].filter(function (id) { return onServer[String(id)]; });
+      });
       flat = mergeDraftAcrossZones(displayZones, all);
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
