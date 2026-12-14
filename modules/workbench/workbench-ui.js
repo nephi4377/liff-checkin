@@ -11,7 +11,7 @@
   var ATTENDANCE_GAS_URL =
     'https://script.google.com/macros/s/AKfycbz5-DUPNNciVdvE5wrOogNgxYt8EpDZppAe9f2cUh8pW9y3i29fB6n0RA5r-A5KuAiz/exec';
   var KEY_DISPATCH = 'workbench_dispatch_cache';
-  var KEY_WORKER = 'workbench_worker_id';
+  var KEY_WORKER_PREFIX = 'workbench_worker_id:';
   var FETCH_TIMEOUT_MS = 20000;
 
   var state = {
@@ -219,9 +219,14 @@
     dispatchMsg('第一次使用：選你在派工單上的名字，之後就不再問。');
   }
 
+  /** 記住的派工名字綁 LINE 帳號：同一支手機換人用時不沿用前一人 */
+  function workerKey() {
+    return KEY_WORKER_PREFIX + ((state.user && state.user.userId) || '');
+  }
+
   function resolveWorker() {
     var ids = (state.workers || []).map(function (w) { return w && w.id; });
-    var saved = storageGet(KEY_WORKER) || '';
+    var saved = storageGet(workerKey()) || '';
     if (saved && ids.indexOf(saved) >= 0) return saved;
     var names = state.user ? [state.user.displayName] : [];
     return L.matchWorker(state.workers, names);
@@ -237,7 +242,7 @@
     if (cache.state === 'fresh') {
       state.tasks = cache.tasks;
       state.savedAt = cache.savedAt;
-      if (!state.workerId) state.workerId = cache.workerId || storageGet(KEY_WORKER) || '';
+      if (!state.workerId) state.workerId = cache.workerId || storageGet(workerKey()) || '';
       renderTasks();
       setState($('wb-dispatch-state'), '更新於 ' + L.formatHm(cache.savedAt));
     } else if (cache.state === 'expired') {
@@ -252,6 +257,11 @@
       return;
     }
     if (state.loading) return;
+    if (!L.isIdTokenFresh(state.idToken, Date.now(), 60)) {
+      setState($('wb-dispatch-state'), state.savedAt ? '先顯示上次內容' : '');
+      dispatchMsg(L.explainTodoError('LIFF 驗證失敗'), true);
+      return;
+    }
     state.loading = true;
     setState($('wb-dispatch-state'), '更新中', 'busy');
     postTodo(L.buildListRequest(state.idToken))
@@ -277,7 +287,7 @@
       .catch(function (err) {
         var had = !!state.savedAt;
         setState($('wb-dispatch-state'), had ? '更新失敗，先顯示上次內容' : '讀取失敗', 'error');
-        if (!had) dispatchMsg('派工讀不到：' + (err && err.message ? err.message : '請稍後再開一次') + '。打卡不受影響。', true);
+        if (!had) dispatchMsg('派工讀不到：' + L.explainTodoError(err && err.message ? err.message : '請稍後再開一次') + '（打卡不受影響）', true);
       })
       .then(function () {
         state.loading = false;
@@ -376,14 +386,14 @@
         dispatchMsg('請先選一個名字。', true);
         return;
       }
-      storageSet(KEY_WORKER, id);
+      storageSet(workerKey(), id);
       state.workerId = id;
       $('wb-worker-pick').classList.add('hidden');
       renderTasks();
       saveCache();
     });
     $('wb-worker-change').addEventListener('click', function () {
-      storageSet(KEY_WORKER, '');
+      storageSet(workerKey(), '');
       state.workerId = '';
       renderTasks();
       showWorkerPicker();

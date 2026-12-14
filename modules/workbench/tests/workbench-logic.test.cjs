@@ -137,6 +137,10 @@ test('今日次數合併：雲端為準，比雲端最後一筆還晚的本機�
   assert.deepEqual(L.summarizeToday([], ['08:00', '17:40']), { count: 2, last: '17:40', pendingSync: false });
   assert.deepEqual(L.summarizeToday([NOW - 600000], null), { count: 1, last: '09:50', pendingSync: false });
   assert.deepEqual(L.summarizeToday([NOW - 600000], []), { count: 1, last: '09:50', pendingSync: true });
+  // 雲端記按下時間、本機記回應時間，跨分鐘也算同一次
+  assert.deepEqual(L.summarizeToday([NOW - 600000], ['09:49']), { count: 1, last: '09:49', pendingSync: false });
+  assert.deepEqual(L.summarizeToday([NOW - 600000 - 3600000, NOW - 600000], ['08:48', '09:49']), { count: 2, last: '09:49', pendingSync: false });
+  assert.deepEqual(L.summarizeToday([NOW - 600000], ['09:40']), { count: 2, last: '09:50', pendingSync: true });
   assert.equal(L.describeToday(L.summarizeToday([], null)), '今天還沒打卡');
   assert.equal(L.describeToday(L.summarizeToday([], ['08:00', '17:40'])), '今天已打 2 次，最後 17:40');
 });

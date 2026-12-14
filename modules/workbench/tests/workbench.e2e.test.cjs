@@ -79,6 +79,8 @@ async function newPage(browser, opts = {}) {
   const log = { checkins: [], reasons: [], todo: [], reports: [] };
   await context.route('https://cdn.tailwindcss.com/**', (r) =>
     process.env.WB_E2E_TAILWIND ? r.continue() : r.fulfill({ contentType: 'text/javascript', body: '' }));
+  await context.route('**/modules/workbench/workbench-config.js*', (r) =>
+    r.fulfill({ contentType: 'text/javascript', body: `window.WORKBENCH_CONFIG = { LIFF_ID: ${JSON.stringify(opts.configLiffId || '')} };` }));
   await context.route('https://static.line-scdn.net/**', (r) => r.fulfill({ contentType: 'text/javascript', body: LIFF_STUB }));
   await context.route(ATT_GAS + '**', async (r) => {
     const u = new URL(r.request().url());
@@ -301,6 +303,31 @@ test('網址帶別的 channel 的 liffId：不開放打卡', async () => {
   await r.page.goto(`${base}/modules/workbench/index.html?liffId=1234567890-EvilAbcd`);
   await r.page.waitForFunction(() => document.getElementById('message').textContent.includes('LINE 登入還沒設定好'));
   assert.equal(await r.page.evaluate(() => localStorage.getItem('checkin_user_profile_cache')), null);
+  await r.context.close();
+});
+
+test('設定檔已填 LIFF ID：網址參數無效', async () => {
+  const r = await newPage(browser, { configLiffId: '2007974938-CfgAbcd1' });
+  await r.page.goto(WB_URL());
+  await r.page.waitForFunction(() => document.getElementById('wb-today-text').textContent.length > 0);
+  assert.equal(await r.page.evaluate(() => CONSTANTS.LIFF_ID), '2007974938-CfgAbcd1');
+  await r.context.close();
+});
+
+test('打完卡、雲端已記到這筆後重開：仍是 1 次（跨分鐘不重算）', async () => {
+  const r = await newPage(browser, { serverPunches: [] });
+  await r.page.goto(WB_URL());
+  await punch(r.page);
+  await r.page.waitForFunction(() => document.getElementById('message').textContent.includes('打卡成功'));
+  const sentMs = Number(r.log.checkins[0].q.clientTimestamp);
+  // 最壞情況：雲端記的分鐘比本機紀錄早 1 分鐘
+  const hm = new Date(sentMs - 60000 + 8 * 3600000).toISOString().slice(11, 16);
+  await r.page.close();
+  const r2 = await newPage(browser, { context: r.context, serverPunches: [hm] });
+  await r2.page.goto(WB_URL());
+  await r2.page.waitForFunction(() => /已更新/.test(document.getElementById('wb-today-state').textContent));
+  assert.equal(await r2.page.locator('#wb-today-text').textContent(), `今天已打 1 次，最後 ${hm}`);
+  assert.doesNotMatch(await r2.page.locator('#wb-today-note').textContent(), /寫入/);
   await r.context.close();
 });
 

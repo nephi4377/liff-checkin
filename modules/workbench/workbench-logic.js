@@ -265,19 +265,37 @@
     }).sort();
   }
 
+  function hmToMin(hm) {
+    var m = /^(\d{2}):(\d{2})$/.exec(hm || '');
+    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+  }
+
   /**
-   * 合併本機與雲端：雲端是準的，但背景佇列有延遲；
-   * 本機比雲端最後一筆還晚（以分鐘比）的卡，視為「還在寫入」，加上去。
+   * 合併本機與雲端：雲端是準的，但背景佇列有延遲。
+   * 雲端記「按下的時間」、本機記「收到回應的時間」，可能跨分鐘：
+   * 每筆雲端卡吸收一筆落在它之後 0～2 分鐘的本機卡；
+   * 沒被吸收、又比雲端最後一筆晚的本機卡，才算「還在寫入」。
    * 回傳 { count, last, pendingSync }。
    */
   function summarizeToday(localMs, serverHms) {
-    var local = (localMs || []).map(formatHm);
+    var local = (localMs || []).map(formatHm).sort();
     if (!Array.isArray(serverHms)) {
       return { count: local.length, last: local.length ? local[local.length - 1] : '', pendingSync: false };
     }
+    var used = local.map(function () { return false; });
+    serverHms.forEach(function (hm) {
+      var s = hmToMin(hm);
+      for (var i = 0; i < local.length; i++) {
+        var d = hmToMin(local[i]) - s;
+        if (!used[i] && d >= 0 && d <= 2) {
+          used[i] = true;
+          return;
+        }
+      }
+    });
     var serverLast = serverHms.length ? serverHms[serverHms.length - 1] : '';
-    var pending = local.filter(function (hm) {
-      return hm > serverLast;
+    var pending = local.filter(function (hm, i) {
+      return !used[i] && hm > serverLast;
     });
     var count = serverHms.length + pending.length;
     var last = pending.length ? pending[pending.length - 1] : serverLast;
