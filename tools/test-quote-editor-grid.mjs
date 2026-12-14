@@ -248,15 +248,15 @@ test('delete, insert, and move keep addon children with the cabinet', () => {
   assert.equal(only.length, 1);
 });
 
-test('E8: picking catalog addon-like item does not auto-hang under cabinet', () => {
+test('picked addon item hangs under the cabinet', () => {
   const cab = filled({ item: '開門高衣櫃', unit: '尺', is_cabinet: true, line_id: 'cab1' });
   const row = filled({ item: '抽屜組-標準', tab: '木作工程', unit: '組' });
   const rows = grid.ensureTrailingBlank([cab, row]);
   const placed = grid.placeAddonIfNeeded(rows, 1);
-  assert.equal(placed.moved, false);
+  assert.equal(placed.moved, true);
   assert.equal(rows[1].item, '抽屜組-標準');
-  assert.equal(String(rows[1].parent_line_id || ''), '');
-  assert.equal(rows[1].depth, 0);
+  assert.equal(rows[1].parent_line_id, 'cab1');
+  assert.equal(rows[1].depth, 1);
 });
 
 test('autosave plan adds, updates, blocks a price change without a reason, and skips blanks', () => {
@@ -632,6 +632,95 @@ test('GB-48 unsaved rows restored from an earlier visit get fresh row ids', () =
   assert.equal(self.parent_row_id, '');
   assert.equal(self.parent_line_id, '');
   assert.equal(self.depth, 0);
+});
+
+// ---- GB-48 試用（網址 trial=edit）：每列帶固定編號，同品項的兩列不會被當成重複 ----
+
+const CABINET = { tab: '木作工程', item: '開門高衣櫃-D60H240內', unit: '尺', unit_price: 6100, catalog_key: '木作工程::開門高衣櫃-D60H240內', catalog_price: 6100, custom: false, zone_id: 'z1' };
+
+test('GB-48 E9: every unsaved row gets its own fixed key; two cabinets of the same item stay two rows', () => {
+  const left = filled(Object.assign({}, CABINET, { qty: 8 }));
+  const right = filled(Object.assign({}, CABINET, { qty: 6 }));
+  const saved = filled({ line_id: 'l-old', dirty: false, item: '層板' });
+  const rows = grid.ensureTrailingBlank([left, right, saved]);
+
+  // 沒發編號（現用版本）：送出的新增不帶編號欄位
+  const plain = grid.autosavePlan(rows, {}).ops.filter((op) => op.type === 'add');
+  assert.equal(plain.length, 2);
+  plain.forEach((op) => assert.equal('client_line_key' in op, false));
+
+  assert.equal(grid.ensureClientLineKeys(rows), 2);
+  assert.match(left.client_line_key, /^[A-Za-z0-9_-]{8,64}$/, 'must match what the backend accepts');
+  assert.notEqual(left.client_line_key, right.client_line_key, 'same item, still two different rows');
+  assert.equal(saved.client_line_key, undefined, 'rows already in the quote are left alone');
+  assert.equal(rows[rows.length - 1].client_line_key, undefined, 'the empty bottom row gets no key');
+
+  const keys = [left.client_line_key, right.client_line_key];
+  assert.equal(grid.ensureClientLineKeys(rows), 0, 'asking again must not change the keys');
+  assert.deepEqual([left.client_line_key, right.client_line_key], keys);
+
+  const adds = grid.autosavePlan(rows, {}).ops.filter((op) => op.type === 'add');
+  assert.deepEqual(adds.map((op) => op.client_line_key), keys);
+  assert.deepEqual(adds.map((op) => op.payload.qty), [8, 6]);
+  assert.equal(adds[0].payload.catalog_key, adds[1].payload.catalog_key);
+
+  // 兩列不小心拿到同一個編號：後面那列換新的，前面那列不動
+  right.client_line_key = left.client_line_key;
+  assert.equal(grid.ensureClientLineKeys(rows), 1);
+  assert.equal(left.client_line_key, keys[0]);
+  assert.notEqual(right.client_line_key, left.client_line_key);
+});
+
+test('GB-48 E9: after a reload, a row the backend already has is recognised by its key instead of shown twice', () => {
+  const key = 'ck_0123456789abcdef0123456789abcdef';
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l-cab', client_line_key: key, catalog_key: CABINET.catalog_key, item: CABINET.item, unit: '尺', qty: 8, unit_price: 6100, amount: 48800, tab: '木作工程', is_cabinet: true, addons: [] },
+      { line_id: 'l-other', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, tab: '木作工程', addons: [] }
+    ]
+  };
+  const localCab = filled(Object.assign({}, CABINET, { qty: '8', client_line_key: key, is_cabinet: true }));
+  localCab.row_id = 'old-cab';
+  const localDrawer = filled({ item: '特殊五金', unit: '式', qty: 1, unit_price: 500, depth: 1, client_line_key: 'ck_drawer_0001' });
+  localDrawer.parent_row_id = 'old-cab';
+  // 同品項的第二座櫃子，還沒存：不能被第一座吃掉
+  const localSecond = filled(Object.assign({}, CABINET, { qty: 6, client_line_key: 'ck_second_0002' }));
+
+  const merged = grid.mergeLocal(grid.rowsFromZone(zone), [localCab, localDrawer, localSecond], []);
+  const cabs = merged.filter((r) => r.item === CABINET.item);
+  assert.equal(cabs.length, 2, 'one saved cabinet + one still-unsaved cabinet');
+  const adopted = cabs.find((r) => r.client_line_key === key);
+  assert.equal(adopted.line_id, 'l-cab');
+  assert.equal(adopted.dirty, false, 'nothing changed since it was saved');
+  const second = cabs.find((r) => r.client_line_key === 'ck_second_0002');
+  assert.equal(second.line_id || '', '');
+  assert.equal(second.qty, 6);
+  const drawer = merged.find((r) => r.item === '特殊五金');
+  assert.equal(drawer.parent_line_id, 'l-cab', 'the add-on typed under it follows the saved cabinet');
+  assert.equal(merged.indexOf(drawer), merged.indexOf(adopted) + 1);
+
+  const adds = grid.autosavePlan(merged, { serverLineIdsByZone: { z1: ['l-cab', 'l-other'] } }).ops;
+  assert.deepEqual(adds.filter((op) => op.type === 'add').map((op) => op.client_line_key), ['ck_drawer_0001', 'ck_second_0002']);
+  assert.equal(adds.some((op) => op.type === 'delete'), false);
+
+  // 那次送出之後這台又改了數量：字留著，標成還沒存，之後走「更新」而不是再新增
+  const editedLocal = Object.assign({}, localCab, { qty: 9, customer_note: '左牆' });
+  const merged2 = grid.mergeLocal(grid.rowsFromZone(zone), [editedLocal], []);
+  const kept = merged2.find((r) => r.line_id === 'l-cab');
+  assert.equal(kept.qty, 9);
+  assert.equal(kept.customer_note, '左牆');
+  assert.equal(kept.dirty, true);
+  assert.equal(merged2.filter((r) => r.item === CABINET.item).length, 1);
+  const ops2 = grid.autosavePlan(merged2, { serverLineIdsByZone: { z1: ['l-cab', 'l-other'] } }).ops;
+  assert.deepEqual(ops2.map((op) => op.type), ['update']);
+
+  // 沒有編號的列（現用版本）照舊：不做任何認回
+  const noKey = Object.assign({}, localCab);
+  delete noKey.client_line_key;
+  const merged3 = grid.mergeLocal(grid.rowsFromZone(zone), [noKey], []);
+  assert.equal(merged3.filter((r) => r.item === CABINET.item).length, 2);
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {

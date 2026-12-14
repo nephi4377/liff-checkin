@@ -61,6 +61,45 @@
     return row;
   }
 
+  /**
+   * 每一列在這台電腦上的固定編號（試用連結 trial=edit 才用）。
+   * 跟著列存進本機草稿，重新整理、重送都是同一個；後端看到同編號就知道「這一列已經有了」。
+   * 不能拿 row_id 當編號：row_id 每次重新載入都會重編。
+   */
+  function newClientLineKey() {
+    var out = '';
+    var cryptoObj = root && root.crypto;
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      cryptoObj.getRandomValues(bytes);
+      for (var i = 0; i < bytes.length; i++) out += (bytes[i] + 256).toString(16).slice(1);
+    } else {
+      while (out.length < 32) out += Math.floor(Math.random() * 0x100000000).toString(16);
+      out = out.slice(0, 32);
+    }
+    return 'ck_' + out;
+  }
+
+  /** 還沒存進報價的列都要有編號；兩列撞號時後面那列換新的。回傳這次新發了幾個。 */
+  function ensureClientLineKeys(rows) {
+    var used = {};
+    (rows || []).forEach(function (row) {
+      if (row && row.line_id && row.client_line_key) used[String(row.client_line_key)] = true;
+    });
+    var issued = 0;
+    (rows || []).forEach(function (row) {
+      if (!row || row.line_id || isBlank(row)) return;
+      var key = String(row.client_line_key || '');
+      if (!key || used[key]) {
+        do { key = newClientLineKey(); } while (used[key]);
+        row.client_line_key = key;
+        issued += 1;
+      }
+      used[key] = true;
+    });
+    return issued;
+  }
+
   function isBlank(row) {
     if (!row) return true;
     for (var i = 0; i < BLANK_COLS.length; i++) {
@@ -228,7 +267,7 @@
   function suggestItems(catalog, query, tab, limit) {
     var q = String(query || '').trim().toLowerCase();
     var tabSet = String(tab || '').trim();
-    var max = limit == null || limit === 0 ? null : (limit || 8);
+    var max = limit || 8;
     if (!q && !tabSet) return [];
     var list = (catalog || []).filter(function (it) {
       if (tabSet && String(it.tab || '') !== tabSet) return false;
@@ -236,8 +275,7 @@
       var hay = (String(it.item || '') + ' ' + String(it.note || '')).toLowerCase();
       return hay.indexOf(q) !== -1;
     });
-    if (max != null && max > 0) list = list.slice(0, max);
-    return list.map(cleanHit);
+    return list.slice(0, max).map(cleanHit);
   }
 
   function applyCatalogHit(row, hit) {
@@ -256,9 +294,32 @@
     return row;
   }
 
-  /** GB-48 E8：加購只認「＋加購」按鈕（addAddonRow），價目挑選不再自動掛櫃 */
   function placeAddonIfNeeded(rows, index) {
-    return { rows: rows, moved: false };
+    var row = rows[index];
+    if (!row || !looksLikeAddon(row.item, row.note)) return { rows: rows, moved: false };
+    if (isChild(row)) return { rows: rows, moved: false };
+    var cabinets = [];
+    rows.forEach(function (r, i) {
+      // 自己不能當自己的櫃子（品名／備註同時像櫃子又像加購時會掛到自己底下，永遠存不進去）
+      if (!r || i === index || isBlank(r) || isChild(r)) return;
+      if (r.is_cabinet || looksLikeCabinet(r.item, r.unit, r.note)) cabinets.push(i);
+    });
+    if (!cabinets.length) return { rows: rows, moved: false };
+    var target = cabinets[0];
+    cabinets.forEach(function (i) { if (i < index) target = i; });
+    var parent = rows[target];
+    var item = rows.splice(index, 1)[0];
+    item.parent_row_id = parent.row_id;
+    item.parent_line_id = parent.line_id || '';
+    item.depth = 1;
+    if (!item.catalog_key) item.custom = true;
+    var pIndex = 0;
+    rows.forEach(function (r, i) { if (r.row_id === parent.row_id) pIndex = i; });
+    var insertAt = pIndex + 1;
+    while (insertAt < rows.length && isChildOf(rows[insertAt], parent)) insertAt += 1;
+    rows.splice(insertAt, 0, item);
+    ensureTrailingBlank(rows);
+    return { rows: rows, moved: true };
   }
 
   function totalsFromPretax(pretax, fees) {
@@ -737,7 +798,9 @@
           ops.push({ type: 'wait', row_id: row.row_id, message: '等櫃子先存好，再存加購' });
           return;
         }
-        ops.push({ type: 'add', row_id: row.row_id, zone_id: zid, payload: toPayload(row, rows) });
+        var addOp = { type: 'add', row_id: row.row_id, zone_id: zid, payload: toPayload(row, rows) };
+        if (row.client_line_key) addOp.client_line_key = String(row.client_line_key);
+        ops.push(addOp);
         return;
       }
       if (row.dirty) {
@@ -840,7 +903,8 @@
   }
 
   function rowFromLine(ln, depth, parentRow, zoneId) {
-    return blankRow({
+    var extra = ln.client_line_key ? { client_line_key: String(ln.client_line_key) } : {};
+    return blankRow(Object.assign(extra, {
       line_id: ln.line_id || '',
       parent_line_id: ln.parent_line_id || (parentRow && parentRow.line_id) || '',
       parent_row_id: parentRow ? parentRow.row_id : '',
@@ -861,7 +925,7 @@
       amount: roundMoney(ln.amount),
       saved_unit_price: ln.unit_price == null || ln.unit_price === '' ? null : ln.unit_price,
       dirty: false
-    });
+    }));
   }
 
   function rowsFromZone(zone) {
@@ -900,14 +964,59 @@
       if (!r || isBlank(r)) return;
       if (r.line_id && deleted[String(r.line_id)]) return;
       if (r.line_id) localById[String(r.line_id)] = r;
-      else unsaved.push(r);
+    });
+    // 這台以為「還沒存」的列，後端其實已經有了（那次回應沒收到）：靠列編號認回同一列，
+    // 不要在畫面上變成兩列、也不要再新增一次。
+    var serverByKey = {};
+    (serverRows || []).forEach(function (r) {
+      if (!r || !r.line_id || !r.client_line_key || deleted[String(r.line_id)]) return;
+      serverByKey[String(r.client_line_key)] = r;
+    });
+    var adoptedByLine = {};
+    var adoptedLineByRow = {};
+    (localRows || []).forEach(function (r) {
+      if (!r || isBlank(r) || r.line_id) return;
+      var hit = r.client_line_key ? serverByKey[String(r.client_line_key)] : null;
+      var lineId = hit ? String(hit.line_id) : '';
+      if (hit && !localById[lineId] && !adoptedByLine[lineId]) {
+        adoptedByLine[lineId] = r;
+        if (r.row_id) adoptedLineByRow[String(r.row_id)] = lineId;
+      } else {
+        unsaved.push(r);
+      }
     });
     var out = [];
     (serverRows || []).forEach(function (r) {
       if (!r || isBlank(r)) return;
       if (r.line_id && deleted[String(r.line_id)]) return;
       var local = r.line_id ? localById[String(r.line_id)] : null;
-      if (local && local.dirty) {
+      var adopted = r.line_id ? adoptedByLine[String(r.line_id)] : null;
+      if (adopted) {
+        // 以後端那一列為底；這台後來又改過的字留著、標成還沒存，下一輪自動補存
+        var kept = Object.assign({}, r);
+        var edited = false;
+        ['tab', 'item', 'unit', 'customer_note', 'internal_note'].forEach(function (k) {
+          if (String(adopted[k] == null ? '' : adopted[k]).trim() !== String(r[k] == null ? '' : r[k]).trim()) {
+            kept[k] = adopted[k];
+            edited = true;
+          }
+        });
+        ['qty', 'unit_price'].forEach(function (k) {
+          if (parseNum(adopted[k]) !== parseNum(r[k])) {
+            kept[k] = adopted[k];
+            edited = true;
+          }
+        });
+        var localReason = String(adopted.price_override_reason || '').trim();
+        if (localReason && localReason !== String(r.price_override_reason || '').trim()) {
+          kept.price_override_reason = adopted.price_override_reason;
+          edited = true;
+        }
+        // 這台放在別的空間就照這台的（之後會自動把搬移存回去）；這台沒空間就照後端
+        if (String(adopted.zone_id || '').trim()) kept.zone_id = adopted.zone_id;
+        kept.dirty = edited;
+        out.push(kept);
+      } else if (local && local.dirty) {
         var merged = Object.assign({}, r);
         ['zone_id', 'tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason', 'catalog_key', 'custom'].forEach(function (k) {
           if (local[k] != null) merged[k] = local[k];
@@ -926,6 +1035,9 @@
     var localLineByRow = {};
     (localRows || []).forEach(function (r) {
       if (r && r.row_id && r.line_id && !deleted[String(r.line_id)]) localLineByRow[String(r.row_id)] = String(r.line_id);
+    });
+    Object.keys(adoptedLineByRow).forEach(function (rowId) {
+      localLineByRow[rowId] = adoptedLineByRow[rowId];
     });
     unsaved.forEach(function (u) {
       if (u.row_id) idMap[String(u.row_id)] = 'r' + (seq++);
@@ -970,6 +1082,8 @@
     looksLikeCabinet: looksLikeCabinet,
     looksLikeAddon: looksLikeAddon,
     blankRow: blankRow,
+    newClientLineKey: newClientLineKey,
+    ensureClientLineKeys: ensureClientLineKeys,
     isBlank: isBlank,
     ensureTrailingBlank: ensureTrailingBlank,
     trimExtraTrailing: trimExtraTrailing,

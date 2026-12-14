@@ -1151,3 +1151,405 @@ test('GB-48 source contracts for the small fixes', () => {
   assert.match(refreshSrc, /forceServer: true/);
   assert.match(refreshSrc, /holdAutosave\(false\)/);
 });
+
+// ---- GB-48 試用連結 &trial=edit（E8／E9／E10）：開了才有新規則，沒開和現用版本一樣 ----
+
+const accountingApiSrc = readFileSync(join(root, 'shared/js/accounting_api.js'), 'utf8');
+const CABINET_KEY = '木作工程::開門高衣櫃-D60H240內';
+
+function cabinetRow(g, qty) {
+  return g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '開門高衣櫃-D60H240內', unit: '尺', qty,
+    unit_price: 6100, catalog_key: CABINET_KEY, catalog_price: 6100, custom: false, is_cabinet: true, dirty: true
+  });
+}
+
+/**
+ * 假後端：只照「列編號」判斷重複（和 Backend_GAS QuoteEditor.js 的規則一樣），
+ * 絕不看空間／品項。dropNextReply = 已經寫進去，但回應在路上丟了。
+ */
+function fakeKeyedBackend() {
+  const be = { lines: [], calls: [], dropNextReply: false, ui: null, ctx: null };
+  let seq = 0;
+  be.zones = () => [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: be.lines.filter((l) => !l.parent_line_id).map((l) => Object.assign({}, l, {
+      addons: be.lines.filter((c) => c.parent_line_id === l.line_id).map((c) => Object.assign({ addons: [] }, c))
+    }))
+  }];
+  be.pretax = () => be.lines.reduce((sum, l) => sum + Number(l.qty) * Number(l.unit_price), 0);
+  const reply = (out) => {
+    if (be.dropNextReply) {
+      be.dropNextReply = false;
+      throw new Error('Failed to fetch');
+    }
+    // main.js 收到回應後會做的事：用後端最新內容更新同一張表
+    if (be.ui && be.ctx) be.ui.syncUnifiedFromServer(be.zones(), be.ctx);
+    return out;
+  };
+  be.saveOp = async (op) => {
+    be.calls.push(JSON.parse(JSON.stringify(op)));
+    if (op.type === 'add') {
+      const hit = op.client_line_key ? be.lines.find((l) => l.client_line_key === op.client_line_key) : null;
+      if (hit) return reply({ line_id: hit.line_id, duplicate: true, zone_id: hit.zone_id });
+      const line = Object.assign({}, op.payload, { line_id: 'L' + (++seq), zone_id: op.zone_id });
+      if (op.client_line_key) line.client_line_key = op.client_line_key;
+      be.lines.push(line);
+      return reply({ line_id: line.line_id });
+    }
+    if (op.type === 'update') {
+      const cur = be.lines.find((l) => l.line_id === op.line_id);
+      if (!cur) throw new Error('找不到工項');
+      Object.assign(cur, op.payload);
+      return reply({ line_id: cur.line_id });
+    }
+    if (op.type === 'delete') {
+      be.lines = be.lines.filter((l) => l.line_id !== op.line_id);
+      return reply({ line_id: op.line_id });
+    }
+    return reply({});
+  };
+  return be;
+}
+
+function mountTrial(be, trial) {
+  const loaded = loadGridUi();
+  const statuses = [];
+  const ctx = reviewCtx(be.zones(), be.saveOp, statuses, { trialEdit: !!trial, getZones: () => be.zones() });
+  be.ui = loaded.ui;
+  be.ctx = ctx;
+  loaded.ui.mountUnified(loaded.host, be.zones(), ctx, null);
+  return Object.assign(loaded, { ctx, statuses });
+}
+
+test('GB-48 E9 trial: two cabinets of the same item in one space are both saved, with the right amount', async () => {
+  for (const trial of [true, false]) {
+    const be = fakeKeyedBackend();
+    const { ui, grid: g } = mountTrial(be, trial);
+    ui.getUnifiedState().rows.splice(0, 0, cabinetRow(g, 8), cabinetRow(g, 6));
+    await ui.flushNow();
+
+    assert.equal(be.lines.length, 2, 'the second cabinet is a real row, not a duplicate');
+    assert.deepEqual(be.lines.map((l) => l.qty), [8, 6]);
+    assert.equal(be.pretax(), 85400, 'what is saved matches the screen (8 尺 + 6 尺)');
+    const onScreen = ui.getUnifiedState().rows.filter((r) => r.item);
+    assert.equal(onScreen.length, 2);
+    assert.notEqual(onScreen[0].line_id, onScreen[1].line_id, 'each row keeps its own line');
+    assert.equal(onScreen.some((r) => r.dirty), false);
+    const adds = be.calls.filter((c) => c.type === 'add');
+    assert.equal(adds.length, 2);
+    if (trial) {
+      assert.match(adds[0].client_line_key, /^[A-Za-z0-9_-]{8,64}$/);
+      assert.notEqual(adds[0].client_line_key, adds[1].client_line_key);
+      assert.deepEqual(be.lines.map((l) => l.client_line_key), adds.map((c) => c.client_line_key));
+    } else {
+      adds.forEach((c) => assert.equal('client_line_key' in c, false, 'the current version sends no key'));
+    }
+    // 存好之後再跑一次暫存：什麼都不用送
+    const before = be.calls.length;
+    await ui.flushNow();
+    assert.equal(be.calls.length, before);
+  }
+});
+
+test('GB-48 E9 trial: a save whose reply was lost is sent again with the same key and never becomes a second row', async () => {
+  const be = fakeKeyedBackend();
+  const { ui, grid: g, statuses } = mountTrial(be, true);
+  ui.getUnifiedState().rows.splice(0, 0, cabinetRow(g, 8));
+  be.dropNextReply = true;
+  await ui.flushNow();
+  assert.equal(be.lines.length, 1, 'it did reach the backend');
+  const pending = ui.getUnifiedState().rows.find((r) => r.item);
+  assert.equal(pending.line_id || '', '', 'but this computer never heard back');
+  assert.ok(statuses.some((s) => s.kind === 'err'));
+  const key = pending.client_line_key;
+  assert.ok(key);
+
+  // 沒收到回應的這段時間又改了數量；下一次暫存整列重送
+  pending.qty = 9;
+  await ui.flushNow();
+  const adds = be.calls.filter((c) => c.type === 'add');
+  assert.equal(adds.length, 2);
+  assert.equal(adds[1].client_line_key, key, 'the resend carries the same key');
+  assert.equal(be.lines.length, 1, 'still one row in the quote');
+  assert.equal(be.calls.some((c) => c.type === 'delete'), false, 'and it is not deleted and re-created');
+  const row = ui.getUnifiedState().rows.find((r) => r.item);
+  assert.equal(row.line_id, be.lines[0].line_id);
+  assert.equal(row.dirty, false);
+  assert.equal(be.lines[0].qty, 9, 'the newer number is saved with a follow-up update');
+  assert.equal(be.calls.filter((c) => c.type === 'update').length, 1);
+  assert.equal(ui.getUnifiedState().rows.filter((r) => r.item).length, 1);
+  assert.equal(ui.pendingDeletes().length, 0);
+});
+
+test('GB-48 E9 trial: after a lost reply and a reload, the saved row is recognised instead of added again', async () => {
+  const be = fakeKeyedBackend();
+  const first = mountTrial(be, true);
+  first.ui.getUnifiedState().rows.splice(0, 0, cabinetRow(first.grid, 8), cabinetRow(first.grid, 6));
+  be.dropNextReply = true;
+  await first.ui.flushNow();
+  assert.equal(be.lines.length, 1, 'the first cabinet was saved, its reply lost; the second was never sent');
+  first.ui.persistDraft();
+
+  // 重新載入：以後端為底，疊上這台留著的未存列
+  const ctx2 = reviewCtx(be.zones(), be.saveOp, null, { trialEdit: true, getZones: () => be.zones() });
+  be.ctx = ctx2;
+  first.ui.mountUnified(first.host, be.zones(), ctx2, null);
+  const shown = first.ui.getUnifiedState().rows.filter((r) => r.item);
+  assert.equal(shown.length, 2, 'two cabinets on screen, not three');
+  assert.equal(shown.filter((r) => r.line_id).length, 1);
+
+  const addsBefore = be.calls.filter((c) => c.type === 'add').length;
+  await first.ui.flushNow();
+  assert.equal(be.calls.filter((c) => c.type === 'add').length, addsBefore + 1, 'only the second cabinet is added');
+  assert.equal(be.lines.length, 2);
+  assert.deepEqual(be.lines.map((l) => l.qty), [8, 6]);
+  assert.equal(be.pretax(), 85400);
+  assert.equal(be.calls.some((c) => c.type === 'delete'), false);
+});
+
+test('GB-48 E9: without the trial link a lost reply still behaves as it does today (no key is sent)', async () => {
+  const be = fakeKeyedBackend();
+  const { ui, grid: g } = mountTrial(be, false);
+  ui.getUnifiedState().rows.splice(0, 0, cabinetRow(g, 8));
+  be.dropNextReply = true;
+  await ui.flushNow();
+  await ui.flushNow();
+  const adds = be.calls.filter((c) => c.type === 'add');
+  assert.equal(adds.length, 2);
+  adds.forEach((c) => assert.equal('client_line_key' in c, false));
+  assert.equal(ui.getUnifiedState().rows.filter((r) => r.item).some((r) => r.client_line_key), false);
+});
+
+/** 會記住事件處理函式的假畫面，用來真的觸發「品名格下拉清單」與「點選一項」 */
+function suggestHarness(trial, catalog) {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const box = { hidden: true, innerHTML: '', style: {} };
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    querySelector(sel) { return sel === '.suggest' ? box : null; },
+    contains() { return true; },
+    getBoundingClientRect() { return { left: 0, top: 0, bottom: 0 }; }
+  });
+  const statuses = [];
+  const zones = [{
+    zone_id: 'zA',
+    name: '主臥',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '開門高衣櫃-D60H240內', unit: '尺', qty: 1.5, unit_price: 6100, is_cabinet: true, addons: [] }]
+  }];
+  const ctx = reviewCtx(zones, async (op) => ({ line_id: op.line_id || 'L-new' }), statuses, { trialEdit: !!trial });
+  loaded.ui.setCatalog(catalog);
+  loaded.ui.mountUnified(host, zones, ctx, null);
+  const st = loaded.ui.getUnifiedState();
+  const blank = st.rows[st.rows.length - 1];
+  const open = (tab, typed) => {
+    blank.tab = tab;
+    handlers.focusin({
+      target: {
+        tagName: 'INPUT',
+        value: typed || '',
+        getAttribute: (name) => (name === 'data-field' ? 'item' : (name === 'data-row-id' ? blank.row_id : null)),
+        getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0 })
+      }
+    });
+    return box;
+  };
+  const pick = (index) => {
+    const btn = { getAttribute: (name) => (name === 'data-suggest' ? String(index) : null) };
+    handlers.click({ target: { closest: () => btn } });
+  };
+  return { ui: loaded.ui, st, box, open, pick, statuses };
+}
+
+function bigTradeCatalog() {
+  const items = [{ tab: '木作工程', item: '抽屜組-標準', unit: '組', price: 1200, note: '櫃體加購', catalog_key: '木作工程::抽屜組-標準', likely_addon: true }];
+  for (let i = 0; i < 130; i++) {
+    items.push({ tab: '木作工程', item: '木作品項-' + i, unit: '式', price: 100 + i, note: '', catalog_key: '木作工程::木作品項-' + i });
+    items.push({ tab: '油漆工程', item: '油漆品項-' + i, unit: '式', price: 200 + i, note: '', catalog_key: '油漆工程::油漆品項-' + i });
+  }
+  return items;
+}
+
+test('GB-48 E10: the item list of a trade shows every item on the trial link; the current version still stops at 120', async () => {
+  const current = suggestHarness(false, bigTradeCatalog());
+  assert.equal(current.open('木作工程', '')._hits.length, 120);
+
+  const trial = suggestHarness(true, bigTradeCatalog());
+  const box = trial.open('木作工程', '');
+  assert.equal(box._hits.length, 131, 'all 131 items of the trade are listed');
+  assert.ok(box._hits.some((h) => h.item === '木作品項-129'), 'items past the old 120 cap can be picked');
+  assert.doesNotMatch(box.innerHTML, /沒列出/);
+
+  // 沒選工種只打字：跨工種找，最多列 120 項，並講明還有幾項
+  const mixed = trial.open('', '品項');
+  assert.equal(mixed._hits.length, 120);
+  assert.match(mixed.innerHTML, /符合的還有 140 項沒列出/);
+  await current.ui.flushNow();
+  await trial.ui.flushNow();
+});
+
+test('GB-48 E8: picking an add-on-like item hangs it under the cabinet today, and stays its own row on the trial link', async () => {
+  const current = suggestHarness(false, bigTradeCatalog());
+  current.open('木作工程', '抽屜');
+  current.pick(0);
+  const hung = current.ui.getUnifiedState().rows.find((r) => r.item === '抽屜組-標準');
+  assert.equal(hung.depth, 1, 'current version: guessed as an add-on of the cabinet');
+  assert.equal(hung.parent_line_id, 'L1');
+  assert.ok(current.statuses.some((s) => /已掛到櫃子下面/.test(s.msg)));
+
+  const trial = suggestHarness(true, bigTradeCatalog());
+  trial.open('木作工程', '抽屜');
+  trial.pick(0);
+  const own = trial.ui.getUnifiedState().rows.find((r) => r.item === '抽屜組-標準');
+  assert.equal(own.depth, 0, 'trial: just a normal row');
+  assert.equal(own.parent_line_id || '', '');
+  assert.equal(own.parent_row_id || '', '');
+  assert.ok(trial.statuses.some((s) => /請改按那座櫃子的「＋加購」/.test(s.msg)));
+  await current.ui.flushNow();
+  await trial.ui.flushNow();
+});
+
+/** 整支 main.js＋真的 accounting_api.js 一起跑；fetch 換成假後端，可以看到實際送出去的內容 */
+function loadMainWithApi(search, respond) {
+  const sent = [];
+  const fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    sent.push(body);
+    const out = await respond(body, sent.length);
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(out) };
+  };
+  const apiBox = { console, setTimeout, clearTimeout, AbortController, fetch };
+  vm.runInNewContext(accountingApiSrc + '\nthis.AccountingApi = AccountingApi;', apiBox);
+
+  const src = mainJs.replace('  boot();', `  fixture = {
+    setStaff: function (value) { staffView = value; projectNo = '999'; session = { auth: { user_id: 'Ustaff' } }; },
+    saveGridOp: saveGridOp,
+    loadTradeTabs: loadTradeTabs,
+    gridContext: gridContext
+  };`);
+  assert.notEqual(src, mainJs);
+  const stamped = [];
+  const catalogs = [];
+  const gridUi = {
+    stampSavedLine: (rowId, lineId, zoneId) => { stamped.push({ rowId, lineId, zoneId }); },
+    setTrades() {},
+    setCatalog: (items) => { catalogs.push(items); },
+    refreshSheets() {},
+    peekUnifiedRows: () => []
+  };
+  const nodes = { statusLine: {}, headerSub: {} };
+  const ctx = {
+    fixture: null,
+    window: { QuoteEditorGridUi: gridUi },
+    QuoteEditorGridUi: gridUi,
+    AccountingApi: apiBox.AccountingApi,
+    URLSearchParams,
+    document: { getElementById: (id) => nodes[id] || null },
+    location: { origin: 'https://example.test', search },
+    navigator: {},
+    setTimeout,
+    clearTimeout
+  };
+  vm.runInNewContext(src, ctx);
+  ctx.fixture.setStaff({ quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 3 }, editable: true });
+  return Object.assign({ sent, stamped, catalogs, nodes }, ctx.fixture);
+}
+
+// vm 沙盒裡產生的物件原型不同，比對前先轉成一般物件
+const plainJson = (value) => JSON.parse(JSON.stringify(value));
+
+const ADD_OP = {
+  type: 'add',
+  row_id: 'r7',
+  zone_id: 'zA',
+  client_line_key: 'ck_0123456789abcdef',
+  payload: { catalog_key: CABINET_KEY, custom: false, item: '開門高衣櫃-D60H240內', unit: '尺', tab: '木作工程', qty: 8, unit_price: 6100, parent_line_id: '', price_override_reason: '' }
+};
+
+test('GB-48 the trial link switches the new rules on; without it the request is exactly what the current version sends', async () => {
+  const plain = loadMainWithApi('?project_no=999&layout=wide', async () => ({ success: true, line: { line_id: 'L1' } }));
+  assert.equal(plain.gridContext().trialEdit, false);
+  assert.deepEqual(plainJson(await plain.saveGridOp(ADD_OP)), { line_id: 'L1' });
+  assert.equal(plain.sent[0].action, 'quote_editor_add_line');
+  assert.equal('client_line_key' in plain.sent[0], false);
+  assert.equal('explicit_addon_only' in plain.sent[0], false);
+  assert.deepEqual(Object.keys(plain.sent[0]).sort(), [
+    'action', 'auth', 'catalog_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
+    'price_override_reason', 'project_no', 'qty', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
+  ]);
+
+  const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1' } }));
+  assert.equal(trial.gridContext().trialEdit, true);
+  assert.deepEqual(plainJson(await trial.saveGridOp(ADD_OP)), { line_id: 'L1' });
+  assert.equal(trial.sent[0].client_line_key, 'ck_0123456789abcdef');
+  assert.equal(trial.sent[0].explicit_addon_only, true);
+  assert.equal(trial.sent[0].draft_revision, 3);
+  assert.deepEqual(plainJson(trial.stamped), [{ rowId: 'r7', lineId: 'L1', zoneId: 'zA' }]);
+});
+
+test('GB-48 E9 trial: main.js treats the backend answer "already have this row" as the same row, and a stale resend as "please reload"', async () => {
+  const dup = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: true, duplicate: true, line: { line_id: 'L7' }, zone_id: 'zB'
+  }));
+  assert.deepEqual(plainJson(await dup.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zB' });
+  assert.deepEqual(plainJson(dup.stamped), [{ rowId: 'r7', lineId: 'L7', zoneId: 'zB' }],
+    'the row is tied to the saved line in the space the backend has it in');
+
+  const stale = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: false, conflict: true, duplicate: true, line_id: 'L7', draft_revision: 9, message: '資料已被更新，請重載'
+  }));
+  await assert.rejects(() => stale.saveGridOp(ADD_OP), (err) => err.conflict === true && /重新載入/.test(err.message));
+  assert.equal(stale.stamped.length, 0);
+  assert.match(stale.nodes.statusLine.textContent, /重新載入/);
+});
+
+test('GB-48 E10 trial: opening the page asks the backend for the catalog once; the current version still asks once per trade', async () => {
+  const tabs = ['木作工程', '油漆工程', '水電工程'];
+  const item = (tab, i) => ({ tab, item: tab + '-' + i, unit: '式', price: 100, catalog_key: tab + '::' + i });
+  const everything = tabs.flatMap((tab) => Array.from({ length: 130 }, (_, i) => item(tab, i)));
+  const newBackend = async (body) => {
+    if (!body.all) {
+      return { success: true, tabs, selected_tab: body.tab || '', need_tab: !body.tab,
+        items: everything.filter((it) => it.tab === body.tab).slice(0, 120) };
+    }
+    return { success: true, tabs, items: everything, all_items: true, total: everything.length, offset: 0, next_offset: null };
+  };
+
+  const trial = loadMainWithApi('?project_no=999&trial=edit', newBackend);
+  await trial.loadTradeTabs(false);
+  assert.equal(trial.sent.length, 1, 'one question to the backend, not 1 + one per trade');
+  assert.equal(trial.sent[0].action, 'quote_editor_catalog');
+  assert.equal(trial.sent[0].all, true);
+  assert.equal(trial.catalogs[trial.catalogs.length - 1].length, 390, 'every item of every trade is loaded');
+
+  const current = loadMainWithApi('?project_no=999', newBackend);
+  await current.loadTradeTabs(false);
+  assert.equal(current.sent.length, 1 + tabs.length);
+  current.sent.forEach((body) => assert.equal('all' in body, false));
+  assert.deepEqual(Object.keys(current.sent[0]).sort(), ['action', 'auth', 'project_no', 'q', 'tab', 'uid', 'userId', 'user_id']);
+  assert.equal(current.catalogs[current.catalogs.length - 1].length, 360, 'unchanged: 120 per trade');
+
+  // 價目表大到一頁放不下：照 next_offset 接著拿，最後一筆不少
+  const paged = loadMainWithApi('?project_no=999&trial=edit', async (body) => {
+    const offset = Number(body.offset) || 0;
+    const page = everything.slice(offset, offset + 200);
+    const next = offset + page.length;
+    return { success: true, tabs, items: page, all_items: true, total: everything.length, offset, next_offset: next < everything.length ? next : null };
+  });
+  await paged.loadTradeTabs(false);
+  assert.deepEqual(paged.sent.map((body) => body.offset || 0), [0, 200]);
+  const loaded = paged.catalogs[paged.catalogs.length - 1];
+  assert.equal(loaded.length, 390);
+  assert.equal(new Set(loaded.map((it) => it.catalog_key)).size, 390);
+
+  // 前端先上、後端還是舊版（不認得 all）：自動退回一個工種問一次，清單照樣有
+  const oldBackend = loadMainWithApi('?project_no=999&trial=edit', async (body) => ({
+    success: true, tabs, selected_tab: body.tab || '', need_tab: !body.tab,
+    items: body.tab ? everything.filter((it) => it.tab === body.tab).slice(0, 120) : []
+  }));
+  await oldBackend.loadTradeTabs(false);
+  assert.equal(oldBackend.sent.length, 1 + tabs.length);
+  assert.equal(oldBackend.catalogs[oldBackend.catalogs.length - 1].length, 360);
+});
