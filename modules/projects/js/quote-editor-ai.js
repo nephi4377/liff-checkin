@@ -27,6 +27,8 @@
   /** 這個任務已經問過「要不要付費」且使用者選擇繼續等 */
   var paidDeclinedJobId = '';
   var paidBusy = false;
+  /** 後端的寫入認不認得「每一項各自的空間」（由建議結果帶回；舊後端不會帶） */
+  var backendItemZone = false;
   var MAX_ATTACH_TOTAL = 5;
   var MAX_IMAGE_BYTES = 4 * 1024 * 1024;
   var MAX_DOC_BYTES = 8 * 1024 * 1024;
@@ -114,6 +116,70 @@
     });
   }
 
+  /**
+   * 送出寫入前決定怎麼送。回 { ok, zone_id, message }。
+   * - 這批都寫同一個空間：整批的空間就填它（新舊後端都寫得對）。
+   * - 這批跨空間：後端要認得「每一項各自的空間」才送；還不認得就先擋下，
+   *   不然舊後端會把全部寫進同一個空間，還回報成功。
+   */
+  function planImport(importItems, backendItemZone) {
+    var zones = [];
+    var missing = false;
+    (importItems || []).forEach(function (it) {
+      var z = String((it && it.zone_id) || '');
+      if (!z) missing = true;
+      else if (zones.indexOf(z) < 0) zones.push(z);
+    });
+    if (missing || !zones.length) {
+      return { ok: false, zone_id: '', message: '請先選擇要寫入的空間（或先在左側加空間）' };
+    }
+    if (zones.length > 1 && !backendItemZone) {
+      return {
+        ok: false,
+        zone_id: '',
+        message: '系統還沒更新到可以一次寫進不同空間。請先只勾同一個空間的項目，分次寫入'
+      };
+    }
+    return { ok: true, zone_id: zones[0], message: '' };
+  }
+
+  /**
+   * 後端回來之後畫面該怎麼做。回：
+   * { ok, text, kind, remove（要從清單拿掉的項目；null＝這次勾選的全部）, refresh（要不要更新報價表）, collapse }
+   */
+  function importOutcome(res) {
+    if (!res || !res.success) {
+      var msg = (res && res.message) || '寫入失敗';
+      // 後端訊息已經講了要重新載入就不重複加
+      if (res && res.conflict && !/重新載入/.test(msg)) msg += '（請重新載入）';
+      return {
+        ok: false,
+        text: msg,
+        kind: 'err',
+        // 已寫進去的、報價裡本來就有的，都不需要再寫一次
+        remove: [].concat((res && res.items) || [], (res && res.skipped) || []),
+        // 寫了一半：報價表要跟上，不然再按一次會撞版本衝突
+        refresh: !!(res && res.staff && Number(res.added) > 0),
+        collapse: false
+      };
+    }
+    // 後端說「報價裡已經有了、沒有重複新增」時照實顯示，不說成已寫入
+    var nothingAdded = Number(res.added) === 0;
+    return {
+      ok: true,
+      text: res.message || (nothingAdded ? '沒有新增任何項目' : '已寫入草稿'),
+      kind: nothingAdded ? '' : 'ok',
+      remove: null,
+      refresh: true,
+      collapse: !nothingAdded
+    };
+  }
+
+  /** 要不要跳「改用付費 AI？」：後端說可以問、而且這個任務使用者還沒說過不要 */
+  function canOfferPaid(pf, jobId, declinedJobId) {
+    return !!(pf && pf.offer === true) && !!jobId && declinedJobId !== jobId;
+  }
+
   /** 「要不要改用付費 AI」那句話 */
   function paidOfferText(pf) {
     pf = pf || {};
@@ -121,6 +187,7 @@
     var bits = [];
     if (pf.est_twd != null) bits.push('這次大約 NT$' + pf.est_twd);
     if (pf.cap_twd != null) bits.push('本月已用約 NT$' + (pf.spent_twd || 0) + '／上限 NT$' + pf.cap_twd);
+    if (pf.warn) bits.push('已超過每月上限的八成');
     if (bits.length) s += '（' + bits.join('；') + '）';
     return s;
   }
@@ -310,26 +377,57 @@
   }
 
   /** 幫每項建議定好要寫到哪個空間；使用者自己改過的不動（除非那個空間不見了） */
-  function assignSuggestionZones() {
-    var zones = currentZones();
-    var def = defaultZoneId();
-    lastSuggestions.forEach(function (it) {
+  function assignZones(suggestions, zones, def) {
+    zones = zones || [];
+    (suggestions || []).forEach(function (it) {
       var stillThere = zones.some(function (z) { return String(z.zone_id) === String(it._zone_id || ''); });
       if (it._zone_from === 'user' && stillThere) return;
       var r = resolveSuggestionZone(it, zones, def);
       it._zone_id = r.zone_id;
       it._zone_from = r.from;
     });
+    return suggestions;
+  }
+
+  function assignSuggestionZones() {
+    assignZones(lastSuggestions, currentZones(), defaultZoneId());
+  }
+
+  function zoneOptionsHtml(zones, selectedId) {
+    if (!zones || !zones.length) return '<option value="">尚無空間</option>';
+    return zones.map(function (z) {
+      return '<option value="' + escapeHtml(z.zone_id) + '"' +
+        (String(z.zone_id) === String(selectedId || '') ? ' selected' : '') + '>' +
+        escapeHtml(z.name || z.zone_id) + '</option>';
+    }).join('');
   }
 
   function rowZoneOptionsHtml(it) {
-    var zones = currentZones();
-    if (!zones.length) return '<option value="">尚無空間</option>';
-    return zones.map(function (z) {
-      return '<option value="' + escapeHtml(z.zone_id) + '"' +
-        (String(z.zone_id) === String(it._zone_id || '') ? ' selected' : '') + '>' +
-        escapeHtml(z.name || z.zone_id) + '</option>';
+    return zoneOptionsHtml(currentZones(), it && it._zone_id);
+  }
+
+  /** 一列建議的畫面。品名、備註、空間名稱都可能來自 AI 或使用者輸入，全部要跳脫 */
+  function suggestionRowHtml(it, i, zones) {
+    it = it || {};
+    var notes = suggestionNotes(it).map(function (n) {
+      return '<br/><span class="ai-price-note ' + escapeHtml(n.kind) + '">' + escapeHtml(n.text) + '</span>';
     }).join('');
+    return '<div class="ai-suggest-item">' +
+      '<label class="ai-suggest-row">' +
+      '<input type="checkbox" data-i="' + i + '" data-sid="' + escapeHtml(it.suggestion_id) + '" />' +
+      '<span class="ai-suggest-main">' +
+      '<strong>' + escapeHtml(it.tab || '') + '</strong> ' +
+      escapeHtml(it.item || '') +
+      '　' + escapeHtml(String(it.qty)) + escapeHtml(it.unit || '') +
+      '　單價 ' + escapeHtml(String(it.unit_price || 0)) +
+      notes +
+      (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
+      '</span></label>' +
+      '<div class="ai-suggest-zone"><span class="hint">寫到</span> ' +
+      '<select data-zone-i="' + i + '" aria-label="' + escapeHtml((it.item || '這項') + ' 要寫到哪個空間') + '">' +
+      zoneOptionsHtml(zones, it._zone_id) + '</select>' +
+      (it._zone_from === 'ai' ? ' <span class="hint">（助理建議）</span>' : '') +
+      '</div></div>';
   }
 
   /** 空間清單或預設空間變了：只更新每列的空間選單，不動勾選狀態 */
@@ -365,26 +463,9 @@
       '<button type="button" class="ghost" data-ai-check="all">全選</button>' +
       '<button type="button" class="ghost" data-ai-check="none">全不選</button>' +
       '<span class="hint">共 ' + lastSuggestions.length + ' 項，勾選要寫入的；每項可以各自選要寫到哪個空間</span></div>';
+    var rowZones = currentZones();
     box.innerHTML = bulk + lastSuggestions.map(function (it, i) {
-      var notes = suggestionNotes(it).map(function (n) {
-        return '<br/><span class="ai-price-note ' + escapeHtml(n.kind) + '">' + escapeHtml(n.text) + '</span>';
-      }).join('');
-      return '<div class="ai-suggest-item">' +
-        '<label class="ai-suggest-row">' +
-        '<input type="checkbox" data-i="' + i + '" data-sid="' + escapeHtml(it.suggestion_id) + '" />' +
-        '<span class="ai-suggest-main">' +
-        '<strong>' + escapeHtml(it.tab || '') + '</strong> ' +
-        escapeHtml(it.item || '') +
-        '　' + escapeHtml(String(it.qty)) + escapeHtml(it.unit || '') +
-        '　單價 ' + escapeHtml(String(it.unit_price || 0)) +
-        notes +
-        (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
-        '</span></label>' +
-        '<div class="ai-suggest-zone"><span class="hint">寫到</span> ' +
-        '<select data-zone-i="' + i + '" aria-label="' + escapeHtml((it.item || '這項') + ' 要寫到哪個空間') + '">' +
-        rowZoneOptionsHtml(it) + '</select>' +
-        (it._zone_from === 'ai' ? ' <span class="hint">（助理建議）</span>' : '') +
-        '</div></div>';
+      return suggestionRowHtml(it, i, rowZones);
     }).join('');
     box.querySelectorAll('[data-ai-check]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -450,6 +531,8 @@
     if (!res) return;
     hidePaidOffer();
     lastResultJobId = String(res.job_id || (res.job && res.job.job_id) || '');
+    // 新版後端會在結果裡說「寫入時認得每一項各自的空間」；沒說就當作還不認得
+    backendItemZone = !!(res.result && res.result.item_zone === true);
     var parseOk = res.parse_ok !== false && !(res.job && res.job.parse_ok === false);
     var suggestions = pickSuggestions(res);
     if (chatMode) {
@@ -583,7 +666,7 @@
         var st = res.status || (res.job && res.job.status) || '';
         lastPollStatus = st;
         var pf = res.paid_fallback || null;
-        var canOffer = !!(pf && pf.offer) && paidDeclinedJobId !== jobId;
+        var canOffer = canOfferPaid(pf, jobId, paidDeclinedJobId);
         var offerHandlers = {
           onYes: function () { confirmPaid(api, session, projectNo, jobId, seq); },
           onNo: function () {
@@ -751,7 +834,22 @@
       }
       var btnNewChat = $('aiBtnNewChat');
       if (btnNewChat) {
-        btnNewChat.addEventListener('click', function () {
+        btnNewChat.addEventListener('click', async function () {
+          if (currentJobId) {
+            setAiStatus('助理還在回上一題。等它回完，或先按「丟棄」，再開新對話。', 'err');
+            return;
+          }
+          // 還不知道伺服器上最後一輪是什麼時候（例如剛才讀舊對話失敗）：先問清楚再切，免得說切了其實沒切
+          if (!isFinite(Date.parse(chatLastTurnAt)) && typeof api.quoteAiHistory === 'function') {
+            try {
+              var hist = await api.quoteAiHistory(getSession(), { project_no: getProjectNo(), chat_since: chatSince });
+              if (!hist || !hist.success) throw new Error('history failed');
+              (hist.turns || []).forEach(function (t) { noteChatTurnAt({ created_at: t.created_at }); });
+            } catch (eHist) {
+              setAiStatus('現在讀不到之前的對話，沒辦法開新對話，請稍後再試。', 'err');
+              return;
+            }
+          }
           // 以伺服器記的最後一輪時間為準，不受這台電腦時鐘影響
           var last = Date.parse(chatLastTurnAt);
           if (isFinite(last)) {
@@ -902,13 +1000,13 @@
         setAiStatus('請至少勾選一項', 'err');
         return;
       }
-      var zoneId = ($('aiZoneSelect') && $('aiZoneSelect').value) || '';
       var importItems = buildImportItems(items);
-      var missingZone = importItems.some(function (it) { return !it.zone_id; });
-      if (!zoneId || missingZone) {
-        setAiStatus('請先選擇要寫入的空間（或先在左側加空間）', 'err');
+      var plan = planImport(importItems, backendItemZone);
+      if (!plan.ok) {
+        setAiStatus(plan.message, 'err');
         return;
       }
+      var zoneId = plan.zone_id;
       var locked = isDraftLocked(getStaffView());
       if (locked && !opts.openNewVersion) {
         setAiStatus('此版本已鎖定，請按「開新版本後寫入」', 'err');
@@ -949,27 +1047,14 @@
           import_id: lastResultJobId,
           items: importItems
         });
-        if (!res || !res.success) {
-          if (res && res.items && res.items.length) {
-            removeImportedSuggestions(res.items);
-          }
-          // 報價裡已經有的那幾項也從清單拿掉（它們不需要再寫一次）
-          if (res && res.skipped && res.skipped.length) {
-            removeImportedSuggestions(res.skipped);
-          }
-          if (res && res.conflict) {
-            var conflictMsg = res.message || '版本衝突';
-            // 後端訊息已經講了要重新載入就不重複加
-            throw new Error(/重新載入/.test(conflictMsg) ? conflictMsg : conflictMsg + '（請重新載入）');
-          }
-          throw new Error((res && res.message) || '寫入失敗');
+        var outcome = importOutcome(res);
+        if (outcome.remove === null) removeImportedSuggestions(items);
+        else if (outcome.remove.length) removeImportedSuggestions(outcome.remove);
+        if (outcome.refresh) {
+          onImported(outcome.ok ? res : { success: true, staff: res.staff, message: '助理已寫入 ' + res.added + ' 項' });
         }
-        removeImportedSuggestions(items);
-        // 後端說「報價裡已經有了、沒有重複新增」時，照實顯示，不說成已寫入
-        var nothingAdded = Number(res.added) === 0;
-        setAiStatus(res.message || (nothingAdded ? '沒有新增任何項目' : '已寫入草稿'), nothingAdded ? '' : 'ok');
-        onImported(res);
-        if (!nothingAdded && !chatMode) setPanelExpanded(false);
+        setAiStatus(outcome.text, outcome.kind);
+        if (outcome.collapse && !chatMode) setPanelExpanded(false);
       } catch (e) {
         var importErr = (e && e.message) || '寫入失敗';
         // 連線中斷時後端可能已經寫好了：不要讓人以為一定沒寫入
@@ -1032,7 +1117,12 @@
       suggestionNotes: suggestionNotes,
       buildImportItems: buildImportItems,
       paidOfferText: paidOfferText,
-      isChatModeUrl: isChatModeUrl
+      isChatModeUrl: isChatModeUrl,
+      planImport: planImport,
+      importOutcome: importOutcome,
+      canOfferPaid: canOfferPaid,
+      assignZones: assignZones,
+      suggestionRowHtml: suggestionRowHtml
     }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
