@@ -2426,8 +2426,7 @@ var AccountingApi = (function () {
           images: payload.images || [],
           attachments: payload.attachments || [],
           draft_revision: payload.draft_revision,
-          zone_hint: payload.zone_hint || '',
-          chat_since: payload.chat_since || ''
+          zone_hint: payload.zone_hint || ''
         },
         callback_url: payload.callback_url || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
@@ -2463,16 +2462,6 @@ var AccountingApi = (function () {
         draft_revision: payload.draft_revision,
         import_id: payload.import_id || '',
         items: payload.items || [],
-        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
-    },
-    /** 報價助理問答：拿回自己在這個案子的對話 */
-    quoteAiHistory: function (sessionOrToken, payload) {
-      payload = payload || {};
-      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'quote_ai_history',
-        project_no: payload.project_no,
-        chat_since: payload.chat_since || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },

@@ -87,7 +87,7 @@ test('重複 suggestion_id 會重生唯一 id', () => {
 });
 
 // ——————————————————————————————————————————————
-// GB-48 助理線：分空間寫入、價目表為準的標示、付費先問、多輪問答（試用連結）
+// GB-48 助理線：分空間寫入、價目表為準的標示、付費先問
 // ——————————————————————————————————————————————
 import vm from 'node:vm';
 
@@ -221,7 +221,7 @@ test('E9 相容：後端說沒有新增時不顯示成功、不說已寫入；�
   assert.match(src, /else if \(outcome\.remove\.length\) removeImportedSuggestions\(outcome\.remove\)/);
   assert.match(src, /if \(outcome\.refresh\) \{/);
   assert.match(src, /setAiStatus\(outcome\.text, outcome\.kind\)/);
-  assert.match(src, /if \(outcome\.collapse && !chatMode\) setPanelExpanded\(false\)/);
+  assert.match(src, /if \(outcome\.collapse\) setPanelExpanded\(false\)/);
   // 回應在路上掉了：不能說成一定沒寫入
   assert.match(src, /連線中斷，不確定有沒有寫入。請先按「重新載入」/);
 });
@@ -279,8 +279,6 @@ test('建議列的文字全部跳脫：品名、備註、空間名稱裡的 HTML
   assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   // 畫面真的用這個函式產生每一列
   assert.match(src, /return suggestionRowHtml\(it, i, rowZones\);/);
-  // 對話內容也跳脫
-  assert.match(src, /'<span class="ai-chat-text">' \+ escapeHtml\(m\.text\) \+ '<\/span>/);
 });
 
 test('E4 先問才花錢：只有按了確認才送 paid_confirm；一般輪詢不送', () => {
@@ -334,28 +332,12 @@ test('E4 詢問文字講清楚大約多少錢、本月用了多少', () => {
   );
 });
 
-test('E6 多輪問答只在試用連結 assistant=chat 開啟，現行畫面不變', () => {
-  const { isChatModeUrl } = loadHelpers();
-  assert.equal(isChatModeUrl('?project_no=999&assistant=chat'), true);
-  assert.equal(isChatModeUrl('?assistant=chat&layout=wide'), true);
-  assert.equal(isChatModeUrl('?project_no=999'), false);
-  assert.equal(isChatModeUrl('?assistant=chatty'), false);
-  assert.equal(isChatModeUrl('?xassistant=chat'), false);
-  assert.equal(isChatModeUrl(''), false);
-  assert.match(src, /task_action:\s*chatMode \? 'quote\.chat' : 'quote\.suggest'/);
-  // 開不開問答只由網址決定，而且只有這一個地方會打開
-  assert.match(src, /\n  var chatMode = false;/);
-  const sets = src.match(/\bchatMode = [^;]+;/g) || [];
-  assert.deepEqual(sets, ['chatMode = false;', 'chatMode = isChatModeUrl(root.location && root.location.search);']);
-  // 開新對話：助理還在回上一題時先不切；不知道上一輪時間時先問伺服器
-  assert.match(src, /助理還在回上一題/);
-  assert.match(src, /現在讀不到之前的對話，沒辦法開新對話/);
-  // 對話區與問答說明預設隱藏；一問一答的說明預設顯示
-  assert.match(html, /id="aiChatBox" hidden/);
-  assert.match(html, /id="aiHintChat" hidden/);
-  assert.doesNotMatch(html, /id="aiHintSuggest"[^>]*hidden/);
-  // 對話內容一律跳脫後才放進畫面
-  assert.match(src, /'<span class="ai-chat-text">' \+ escapeHtml\(m\.text\)/);
+test('E6 問答這一版沒有：頁面只送一問一答的建議，沒有對話區、也不讀對話紀錄', () => {
+  assert.match(src, /task_action: 'quote\.suggest'/);
+  assert.doesNotMatch(src, /quote\.chat|assistant=chat|quoteAiHistory|chat_since/);
+  assert.doesNotMatch(html, /aiChatBox|aiBtnNewChat|開新對話/);
+  assert.doesNotMatch(apiSrc, /quote_ai_history|chat_since/);
+  assert.equal(loadHelpers().isChatModeUrl, undefined);
 });
 
 test('C3／E1 畫面說明已更新：助理看得到報價售價面、看不到成本', () => {
@@ -366,8 +348,8 @@ test('C3／E1 畫面說明已更新：助理看得到報價售價面、看不到
 test('頁面載入的是新版助理程式與 API', () => {
   assert.match(html, /quote-editor-ai\.js\?v=quote-ai-7/);
   // 編輯線也會換這一行的版本號；只要不是舊值即可
-  assert.match(html, /accounting_api\.js\?v=[\w-]*gb48/);
-  assert.match(apiSrc, /action: 'quote_ai_history'/);
+  assert.match(html, /accounting_api\.js\?v=[\w-]+/);
+  assert.doesNotMatch(html, /accounting_api\.js\?v=quote-copy-gb48/);
   assert.match(apiSrc, /import_id: payload\.import_id \|\| ''/);
-  assert.match(apiSrc, /chat_since: payload\.chat_since \|\| ''/);
+  assert.match(apiSrc, /paid_confirm: payload\.paid_confirm \? '1' : ''/);
 });

@@ -2,7 +2,7 @@
  * GB-35／GB-48：報價編輯頁右側 AI 助理欄（訂閱中繼／建議勾選匯入）
  * 預設收合；鎖定版本時提前提示並可「開新版本後寫入」。
  * GB-48：每項建議可各自選空間、標示「單價以價目表為準」、
- * 公司 AI 電腦離線時先問要不要改用付費 AI、試用連結 ?assistant=chat 開多輪問答。
+ * 公司 AI 電腦離線時先問要不要改用付費 AI。
  */
 (function (root) {
   var pollTimer = null;
@@ -19,11 +19,6 @@
   var importInFlight = false;
   /** 目前這批建議是哪個任務產生的：寫入時當成每列本機編號的一部分，重送不會重複新增 */
   var lastResultJobId = '';
-  /** 多輪問答（試用）：網址帶 assistant=chat 才開 */
-  var chatMode = false;
-  var chatLog = [];
-  var chatSince = '';
-  var chatLastTurnAt = '';
   /** 這個任務已經問過「要不要付費」且使用者選擇繼續等 */
   var paidDeclinedJobId = '';
   var paidBusy = false;
@@ -192,10 +187,6 @@
     return s;
   }
 
-  function isChatModeUrl(search) {
-    return /(?:^|[?&])assistant=chat(?:&|$)/.test(String(search || ''));
-  }
-
   function setAiStatus(msg, kind) {
     var el = $('aiStatus');
     if (!el) return;
@@ -273,11 +264,6 @@
     var paidNote = '';
     var pf = res && res.paid_fallback;
     if (usedL === 'gemini_api' && pf && pf.warn && pf.message) paidNote = pf.message + '。';
-    if (chatMode) {
-      var n = pickSuggestions(res).length;
-      return '助理已回答（由 ' + label + tail +
-        (n ? '另外建議了 ' + n + ' 項，請勾選後確認寫入草稿。' : '') + paidNote;
-    }
     return '建議已就緒（由 ' + label + tail + '請勾選後確認寫入草稿。' + paidNote;
   }
 
@@ -453,9 +439,7 @@
       return;
     }
     if (!lastSuggestions.length) {
-      box.innerHTML = opts.empty_text
-        ? '<p class="hint">' + escapeHtml(opts.empty_text) + '</p>'
-        : '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
+      box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
       return;
     }
     assignSuggestionZones();
@@ -507,26 +491,6 @@
     return [];
   }
 
-  function renderChatLog() {
-    var box = $('aiChatLog');
-    if (!box) return;
-    if (!chatLog.length) {
-      box.innerHTML = '<p class="hint">還沒有對話。可以問這份報價的內容，也可以請助理建議要加的工項。</p>';
-      return;
-    }
-    box.innerHTML = chatLog.map(function (m) {
-      return '<div class="ai-chat-msg ' + (m.role === 'user' ? 'is-user' : 'is-assistant') + '">' +
-        '<span class="ai-chat-who">' + (m.role === 'user' ? '你' : '助理') + '</span>' +
-        '<span class="ai-chat-text">' + escapeHtml(m.text) + '</span></div>';
-    }).join('');
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function noteChatTurnAt(res) {
-    var at = (res && res.job && res.job.created_at) || (res && res.created_at) || '';
-    if (at && (!chatLastTurnAt || Date.parse(at) > Date.parse(chatLastTurnAt))) chatLastTurnAt = String(at);
-  }
-
   function applyJobResult(res, fallbackMsg) {
     if (!res) return;
     hidePaidOffer();
@@ -535,21 +499,6 @@
     backendItemZone = !!(res.result && res.result.item_zone === true);
     var parseOk = res.parse_ok !== false && !(res.job && res.job.parse_ok === false);
     var suggestions = pickSuggestions(res);
-    if (chatMode) {
-      var reply = String((res.result && res.result.reply) || (!parseOk && res.raw_text) || '').trim();
-      if (!reply && !suggestions.length) {
-        setAiStatus('助理這次沒有回出可用的內容，請換個說法再送一次。', 'err');
-        return;
-      }
-      if (reply) {
-        chatLog.push({ role: 'assistant', text: reply });
-        renderChatLog();
-      }
-      noteChatTurnAt(res);
-      renderSuggestions(parseOk ? suggestions : [], { empty_text: '這次助理沒有建議要加的工項。' });
-      setAiStatus(fallbackMsg || readyStatusMessage(res), 'ok');
-      return;
-    }
     if (!parseOk || (!suggestions.length && res.raw_text)) {
       lastSuggestions = [];
       renderSuggestions([], { raw_text: res.raw_text || '' });
@@ -765,25 +714,6 @@
     }
   }
 
-  function chatSinceKey(projectNo) {
-    return 'qeAiChatSince:' + String(projectNo || '');
-  }
-
-  function readChatSince(projectNo) {
-    try {
-      return String(root.localStorage.getItem(chatSinceKey(projectNo)) || '');
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function writeChatSince(projectNo, value) {
-    try {
-      if (value) root.localStorage.setItem(chatSinceKey(projectNo), value);
-      else root.localStorage.removeItem(chatSinceKey(projectNo));
-    } catch (e) { /* 無痕模式等：只影響重開頁面後的紀錄範圍 */ }
-  }
-
   function bind(ctx) {
     ctx = ctx || {};
     var getSession = ctx.getSession || function () { return null; };
@@ -807,65 +737,6 @@
       });
     }
     setPanelExpanded(false);
-
-    chatMode = isChatModeUrl(root.location && root.location.search);
-    if (chatMode) {
-      var chatBox = $('aiChatBox');
-      if (chatBox) chatBox.hidden = false;
-      if ($('aiHintSuggest')) $('aiHintSuggest').hidden = true;
-      if ($('aiHintChat')) $('aiHintChat').hidden = false;
-      if ($('aiBtnSend')) $('aiBtnSend').textContent = '送出';
-      if ($('aiPrompt')) {
-        $('aiPrompt').placeholder = '可以問問題，也可以請助理加項目，例如\n客廳現在小計多少？\n主臥再加一座 2 尺電器櫃';
-      }
-      chatSince = readChatSince(getProjectNo());
-      renderChatLog();
-      if (typeof api.quoteAiHistory === 'function') {
-        api.quoteAiHistory(getSession(), { project_no: getProjectNo(), chat_since: chatSince })
-          .then(function (res) {
-            if (!res || !res.success || chatLog.length) return;
-            (res.turns || []).forEach(function (t) {
-              if (t.prompt) chatLog.push({ role: 'user', text: t.prompt });
-              if (t.reply) chatLog.push({ role: 'assistant', text: t.reply });
-              noteChatTurnAt({ created_at: t.created_at });
-            });
-            renderChatLog();
-          }).catch(function () { /* 讀不到舊對話不影響繼續問 */ });
-      }
-      var btnNewChat = $('aiBtnNewChat');
-      if (btnNewChat) {
-        btnNewChat.addEventListener('click', async function () {
-          if (currentJobId) {
-            setAiStatus('助理還在回上一題。等它回完，或先按「丟棄」，再開新對話。', 'err');
-            return;
-          }
-          // 還不知道伺服器上最後一輪是什麼時候（例如剛才讀舊對話失敗）：先問清楚再切，免得說切了其實沒切
-          if (!isFinite(Date.parse(chatLastTurnAt)) && typeof api.quoteAiHistory === 'function') {
-            try {
-              var hist = await api.quoteAiHistory(getSession(), { project_no: getProjectNo(), chat_since: chatSince });
-              if (!hist || !hist.success) throw new Error('history failed');
-              (hist.turns || []).forEach(function (t) { noteChatTurnAt({ created_at: t.created_at }); });
-            } catch (eHist) {
-              setAiStatus('現在讀不到之前的對話，沒辦法開新對話，請稍後再試。', 'err');
-              return;
-            }
-          }
-          // 以伺服器記的最後一輪時間為準，不受這台電腦時鐘影響
-          var last = Date.parse(chatLastTurnAt);
-          if (isFinite(last)) {
-            chatSince = new Date(last + 1000).toISOString();
-            writeChatSince(getProjectNo(), chatSince);
-          }
-          stopPoll();
-          invalidateJobRequest();
-          hidePaidOffer();
-          chatLog = [];
-          renderChatLog();
-          renderSuggestions([]);
-          setAiStatus('已開新對話，助理不會再參考之前的問答。');
-        });
-      }
-    }
 
     var promptEl = $('aiPrompt');
     if (promptEl) {
@@ -948,8 +819,7 @@
         try {
           var submitFn = api.aiGatewaySubmit || api.quoteAiSubmit;
           var res = await submitFn.call(api, session, {
-            task_action: chatMode ? 'quote.chat' : 'quote.suggest',
-            chat_since: chatMode ? chatSince : '',
+            task_action: 'quote.suggest',
             provider: engine,
             project_no: projectNo,
             engine: engine,
@@ -964,16 +834,7 @@
           if (res && res.relay_online != null) setRelayBadge(!!res.relay_online);
           if (!res || !res.success) throw new Error((res && res.message) || '送出失敗');
           currentJobId = res.job_id || '';
-          if (chatMode) {
-            chatLog.push({ role: 'user', text: prompt || '（只附了圖／文件）' });
-            renderChatLog();
-            if ($('aiPrompt')) {
-              $('aiPrompt').value = '';
-              autosizePrompt();
-            }
-          }
-          if (res.status === 'done' && (pickSuggestions(res).length || res.raw_text ||
-              (res.result && res.result.reply))) {
+          if (res.status === 'done' && (pickSuggestions(res).length || res.raw_text)) {
             stopPoll();
             if (mySeq !== requestSeq) return;
             applyJobResult(res);
@@ -1054,7 +915,7 @@
           onImported(outcome.ok ? res : { success: true, staff: res.staff, message: '助理已寫入 ' + res.added + ' 項' });
         }
         setAiStatus(outcome.text, outcome.kind);
-        if (outcome.collapse && !chatMode) setPanelExpanded(false);
+        if (outcome.collapse) setPanelExpanded(false);
       } catch (e) {
         var importErr = (e && e.message) || '寫入失敗';
         // 連線中斷時後端可能已經寫好了：不要讓人以為一定沒寫入
@@ -1117,7 +978,6 @@
       suggestionNotes: suggestionNotes,
       buildImportItems: buildImportItems,
       paidOfferText: paidOfferText,
-      isChatModeUrl: isChatModeUrl,
       planImport: planImport,
       importOutcome: importOutcome,
       canOfferPaid: canOfferPaid,
