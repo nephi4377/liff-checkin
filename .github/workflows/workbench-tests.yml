@@ -7,6 +7,12 @@ on:
       - 'modules/workbench/**'
       - 'modules/attendance/checkin.html'
       - '.github/workflows/workbench-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'modules/workbench/**'
+      - 'modules/attendance/checkin.html'
+      - '.github/workflows/workbench-tests.yml'
   workflow_dispatch:
 
 permissions:

@@ -35,13 +35,16 @@ function startServer() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
+const FAKE_ID_TOKEN = ['{"alg":"HS256"}', JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }), 'sig']
+  .map((p, i) => (i < 2 ? Buffer.from(p).toString('base64url') : p)).join('.');
+
 const LIFF_STUB = `
 window.liff = {
   init: () => Promise.resolve(),
   isLoggedIn: () => true,
   login: () => {},
   getProfile: () => Promise.resolve({ userId: 'U_e2e_ende', displayName: '恩德' }),
-  getIDToken: () => 'id-token-e2e',
+  getIDToken: () => '${FAKE_ID_TOKEN}',
   isInClient: () => true,
   closeWindow: () => { window.__closed = true; }
 };`;
@@ -86,7 +89,8 @@ async function newPage(browser, opts = {}) {
     if (action === 'get_report') {
       log.reports.push(q);
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
-      return r.fulfill({ json: { records: { U_e2e_ende: { dailyData: { [today]: { punches: [{ time: '08:01' }] } } } } } });
+      const punches = (opts.serverPunches || ['00:00']).map((time) => ({ time }));
+      return r.fulfill({ json: { records: { U_e2e_ende: { dailyData: { [today]: { punches } } } } } });
     }
     if (action === 'update_off_site_reason') {
       log.reasons.push({ q, keys });
@@ -251,7 +255,7 @@ test('派工：只列我的、可標完成、施工回報先說明一案；今�
   const ids = await list.locator('[data-task]').evaluateAll((els) => els.map((e) => e.getAttribute('data-task')));
   assert.deepEqual(ids, ['task-a', 'task-b']);
   assert.match(await r.page.locator('#wb-dispatch-state').textContent(), /更新於 \d{2}:\d{2}/);
-  await r.page.waitForFunction(() => /今天已打 1 次，最後 08:01/.test(document.getElementById('wb-today-text').textContent));
+  await r.page.waitForFunction(() => /今天已打 1 次，最後 00:00/.test(document.getElementById('wb-today-text').textContent));
 
   const doneBtn = list.locator('[data-task="task-b"] button[data-act="toggle"]');
   await doneBtn.hover();
@@ -259,7 +263,7 @@ test('派工：只列我的、可標完成、施工回報先說明一案；今�
   await r.page.locator('#wb-done-list [data-task="task-b"]').waitFor({ state: 'attached' });
   await r.page.locator('#wb-done-wrap summary').click();
   const upd = r.log.todo.find((b) => b.action === 'todo_update');
-  assert.equal(upd.liff_id_token, 'id-token-e2e');
+  assert.equal(upd.liff_id_token, FAKE_ID_TOKEN);
   assert.equal(upd.clientRole, 'worker');
   assert.deepEqual(Object.keys(upd.task), ['id', 'completed', 'completedAt']);
   assert.equal(upd.task.completed, true);
@@ -279,6 +283,25 @@ test('派工：只列我的、可標完成、施工回報先說明一案；今�
   const video = r.page.video();
   await r.context.close();
   if (video) process.env.WB_E2E_LAST_VIDEO = await video.path();
+});
+
+test('今日次數：雲端 0 筆、打一次卡顯示 1 次（不重複計）', async () => {
+  const r = await newPage(browser, { serverPunches: [] });
+  await r.page.goto(WB_URL());
+  await r.page.waitForFunction(() => /已更新/.test(document.getElementById('wb-today-state').textContent));
+  assert.equal(await r.page.locator('#wb-today-text').textContent(), '今天還沒打卡');
+  await punch(r.page);
+  await r.page.waitForFunction(() => document.getElementById('message').textContent.includes('打卡成功'));
+  assert.match(await r.page.locator('#wb-today-text').textContent(), /^今天已打 1 次，最後 \d{2}:\d{2}$/);
+  await r.context.close();
+});
+
+test('網址帶別的 channel 的 liffId：不開放打卡', async () => {
+  const r = await newPage(browser);
+  await r.page.goto(`${base}/modules/workbench/index.html?liffId=1234567890-EvilAbcd`);
+  await r.page.waitForFunction(() => document.getElementById('message').textContent.includes('LINE 登入還沒設定好'));
+  assert.equal(await r.page.evaluate(() => localStorage.getItem('checkin_user_profile_cache')), null);
+  await r.context.close();
 });
 
 test('派工讀不到：打卡鈕照常可按，先顯示上次快取', async () => {

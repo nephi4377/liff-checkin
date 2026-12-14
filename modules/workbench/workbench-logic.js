@@ -11,7 +11,8 @@
 
   var DAY_MS = 86400000;
   var DISPATCH_CACHE_MAX_AGE_MS = 7 * DAY_MS;
-  var LIFF_ID_RE = /^\d{10}-[A-Za-z0-9]{8}$/;
+  /** 只收本公司 LINE channel 的 LIFF，避免別頻道身分寫進共用的打卡身分快取 */
+  var LIFF_ID_RE = /^2007974938-[A-Za-z0-9]{8}$/;
   var REPORT_LIFF_URL = 'https://liff.line.me/2007974938-gOrjlzna';
   var APPEAL_HUB_URL = 'https://liff.line.me/2007974938-2nPKg3J0#/my-personal';
 
@@ -36,23 +37,23 @@
     return taipeiParts(ms).hm;
   }
 
-  /** ?liffId= 優先（格式不對就忽略），其次設定檔 */
+  /** 設定檔優先；設定檔還空著時才接受 ?liffId=（給剛建好 LIFF 時先測） */
   function resolveLiffId(search, configured) {
+    var cfg = String(configured || '').trim();
+    if (LIFF_ID_RE.test(cfg)) return cfg;
     var fromUrl = '';
     try {
       fromUrl = String(new URLSearchParams(search || '').get('liffId') || '').trim();
     } catch (e) {
       fromUrl = '';
     }
-    if (LIFF_ID_RE.test(fromUrl)) return fromUrl;
-    var cfg = String(configured || '').trim();
-    return LIFF_ID_RE.test(cfg) ? cfg : '';
+    return LIFF_ID_RE.test(fromUrl) ? fromUrl : '';
   }
 
   // ---------- 派工快取 ----------
 
-  /** 快取超過 7 天沒成功更新 → 不顯示舊單 */
-  function readDispatchCache(raw, nowMs) {
+  /** 快取超過 7 天沒成功更新 → 不顯示舊單；換了 LINE 帳號也不顯示 */
+  function readDispatchCache(raw, nowMs, userId) {
     if (!raw) return { state: 'empty', tasks: [], savedAt: 0 };
     var obj = raw;
     if (typeof raw === 'string') {
@@ -65,6 +66,9 @@
     if (!obj || !Array.isArray(obj.tasks) || !obj.savedAt) {
       return { state: 'empty', tasks: [], savedAt: 0 };
     }
+    if (userId && obj.userId && String(obj.userId) !== String(userId)) {
+      return { state: 'empty', tasks: [], savedAt: 0 };
+    }
     var age = Number(nowMs) - Number(obj.savedAt);
     if (!(age >= 0) || age > DISPATCH_CACHE_MAX_AGE_MS) {
       return { state: 'expired', tasks: [], savedAt: Number(obj.savedAt) };
@@ -72,8 +76,8 @@
     return { state: 'fresh', tasks: obj.tasks, savedAt: Number(obj.savedAt), workerId: obj.workerId || '' };
   }
 
-  function buildDispatchCache(tasks, workerId, nowMs) {
-    return JSON.stringify({ tasks: tasks || [], workerId: workerId || '', savedAt: Number(nowMs) });
+  function buildDispatchCache(tasks, workerId, nowMs, userId) {
+    return JSON.stringify({ tasks: tasks || [], workerId: workerId || '', userId: userId || '', savedAt: Number(nowMs) });
   }
 
   // ---------- 派工：我是誰、我的單 ----------
@@ -197,19 +201,54 @@
 
   // ---------- 今日打卡次數（單鍵語意） ----------
 
-  /** 舊頁的本機紀錄：失敗的不算，只算今天 */
+  /**
+   * 舊頁的本機紀錄：失敗的不算，只算今天。
+   * 打卡引擎在案場成功時會寫兩筆（送出後一筆、結算再一筆），同一 pageInstance 只算一次；
+   * 沒有 pageInstance（離線開頁）時，同一分鐘只算一次。
+   */
   function localTodayPunches(history, nowMs) {
     var today = todayYmd(nowMs);
+    var seen = {};
     return (history || []).filter(function (r) {
       if (!r || !r.timestamp) return false;
       var msg = String(r.message || '');
       if (msg.indexOf('失敗') >= 0 || msg.indexOf('錯誤') >= 0) return false;
       return todayYmd(r.timestamp) === today;
     }).map(function (r) {
-      return Number(r.timestamp);
+      return { ts: Number(r.timestamp), key: r.pageInstance ? 'p:' + r.pageInstance : 'm:' + Math.floor(Number(r.timestamp) / 60000) };
     }).sort(function (a, b) {
-      return a - b;
+      return a.ts - b.ts;
+    }).filter(function (x) {
+      if (seen[x.key]) return false;
+      seen[x.key] = true;
+      return true;
+    }).map(function (x) {
+      return x.ts;
     });
+  }
+
+  /** LIFF ID token（JWT）是否還有效；解不開當過期 */
+  function isIdTokenFresh(token, nowMs, skewSec) {
+    try {
+      var part = String(token || '').split('.')[1];
+      if (!part) return false;
+      var b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      var json = atob(b64);
+      var exp = Number(JSON.parse(json).exp) || 0;
+      return exp * 1000 > Number(nowMs) + (Number(skewSec) || 60) * 1000;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 後端錯誤轉人話（標完成用） */
+  function explainTodoError(message) {
+    var m = String(message || '');
+    if (m.indexOf('權限不足') >= 0) return '你的帳號目前不能標完成（需要派工權限），請找派工人員協助。';
+    if (m.indexOf('LIFF') >= 0 || m.indexOf('liff_id_token') >= 0) return 'LINE 登入過期了，請關閉後重新開啟工作台。';
+    if (m.indexOf('找不到任務') >= 0) return '這筆派工已被刪除或改派，請重新開啟工作台。';
+    return m || '請再按一次';
   }
 
   /** 從出勤報表（get_report）取我今天的打卡時間 HH:mm 清單 */
@@ -227,20 +266,22 @@
   }
 
   /**
-   * 合併本機與雲端：雲端寫入有延遲（背景佇列），所以次數取兩者較大、最後時間取較晚。
+   * 合併本機與雲端：雲端是準的，但背景佇列有延遲；
+   * 本機比雲端最後一筆還晚（以分鐘比）的卡，視為「還在寫入」，加上去。
    * 回傳 { count, last, pendingSync }。
    */
   function summarizeToday(localMs, serverHms) {
-    var localCount = (localMs || []).length;
-    var serverCount = Array.isArray(serverHms) ? serverHms.length : 0;
-    var localLast = localCount ? formatHm(localMs[localCount - 1]) : '';
-    var serverLast = serverCount ? serverHms[serverCount - 1] : '';
-    var last = localLast > serverLast ? localLast : serverLast;
-    return {
-      count: Math.max(localCount, serverCount),
-      last: last,
-      pendingSync: Array.isArray(serverHms) && localCount > serverCount
-    };
+    var local = (localMs || []).map(formatHm);
+    if (!Array.isArray(serverHms)) {
+      return { count: local.length, last: local.length ? local[local.length - 1] : '', pendingSync: false };
+    }
+    var serverLast = serverHms.length ? serverHms[serverHms.length - 1] : '';
+    var pending = local.filter(function (hm) {
+      return hm > serverLast;
+    });
+    var count = serverHms.length + pending.length;
+    var last = pending.length ? pending[pending.length - 1] : serverLast;
+    return { count: count, last: last, pendingSync: pending.length > 0 };
   }
 
   function describeToday(summary) {
@@ -267,6 +308,8 @@
     buildReportLink: buildReportLink,
     buildAppealLink: buildAppealLink,
     localTodayPunches: localTodayPunches,
+    isIdTokenFresh: isIdTokenFresh,
+    explainTodoError: explainTodoError,
     serverTodayPunches: serverTodayPunches,
     summarizeToday: summarizeToday,
     describeToday: describeToday

@@ -12,11 +12,13 @@ test('台北日期與時刻', () => {
   assert.equal(L.todayYmd(Date.UTC(2026, 11, 13, 16, 30)), '2026-12-14'); // 台北 00:30
 });
 
-test('LIFF ID：網址參數優先、格式不對忽略', () => {
+test('LIFF ID：設定檔優先；空白時才收網址參數；只收本公司 channel', () => {
   assert.equal(L.resolveLiffId('?liffId=2007974938-AbCd1234', ''), '2007974938-AbCd1234');
-  assert.equal(L.resolveLiffId('?liffId=<script>', '2007974938-Zz998877'), '2007974938-Zz998877');
+  assert.equal(L.resolveLiffId('?liffId=2007974938-AbCd1234', '2007974938-Zz998877'), '2007974938-Zz998877');
+  assert.equal(L.resolveLiffId('?liffId=1234567890-EvilAbcd', ''), '');
+  assert.equal(L.resolveLiffId('?liffId=<script>', ''), '');
   assert.equal(L.resolveLiffId('', ''), '');
-  assert.equal(L.resolveLiffId('', 'bad'), '');
+  assert.equal(L.resolveLiffId('', '1234567890-EvilAbcd'), '');
 });
 
 test('派工快取：7 天內顯示、超過 7 天不顯示、壞資料當空', () => {
@@ -31,6 +33,9 @@ test('派工快取：7 天內顯示、超過 7 天不顯示、壞資料當空', 
   assert.equal(L.readDispatchCache('{bad', NOW).state, 'empty');
   assert.equal(L.readDispatchCache(null, NOW).state, 'empty');
   assert.equal(L.readDispatchCache(L.buildDispatchCache(tasks, '', NOW + DAY), NOW).state, 'expired');
+  const other = L.buildDispatchCache(tasks, 'ops-ende', NOW, 'U_other');
+  assert.equal(L.readDispatchCache(other, NOW, 'U_me').state, 'empty');
+  assert.equal(L.readDispatchCache(other, NOW, 'U_other').state, 'fresh');
 });
 
 test('對派工名字：唯一命中才算', () => {
@@ -115,13 +120,42 @@ test('今日次數：本機略過失敗與非今天；雲端取 punches', () => 
   assert.equal(L.serverTodayPunches(null, 'U1', NOW), null);
 });
 
-test('今日次數合併：雲端延遲時取較多次、較晚時間', () => {
-  const s1 = L.summarizeToday([NOW - 600000], ['08:31']);
-  assert.deepEqual(s1, { count: 1, last: '09:50', pendingSync: false });
-  const s2 = L.summarizeToday([NOW - 7200000, NOW - 600000], ['08:00']);
-  assert.deepEqual(s2, { count: 2, last: '09:50', pendingSync: true });
-  const s3 = L.summarizeToday([], ['08:00', '17:40']);
-  assert.deepEqual(s3, { count: 2, last: '17:40', pendingSync: false });
+test('今日次數：同一次打卡的兩筆本機紀錄只算一次', () => {
+  const t = NOW - 600000;
+  const history = [
+    { timestamp: t + 300, message: '打卡成功！', pageInstance: 'p1' },
+    { timestamp: t, message: '打卡成功！', pageInstance: 'p1' },
+    { timestamp: t - 3600000 + 10, message: '打卡成功！\n(紀錄已暫存，雲端將自動補傳)', pageInstance: null },
+    { timestamp: t - 3600000, message: '打卡成功！\n(紀錄已暫存，雲端將自動補傳)', pageInstance: null }
+  ];
+  assert.equal(L.localTodayPunches(history, NOW).length, 2);
+});
+
+test('今日次數合併：雲端為準，比雲端最後一筆還晚的本機卡算「寫入中」', () => {
+  assert.deepEqual(L.summarizeToday([NOW - 600000], ['08:31']), { count: 2, last: '09:50', pendingSync: true });
+  assert.deepEqual(L.summarizeToday([NOW - 600000], ['08:31', '09:50']), { count: 2, last: '09:50', pendingSync: false });
+  assert.deepEqual(L.summarizeToday([], ['08:00', '17:40']), { count: 2, last: '17:40', pendingSync: false });
+  assert.deepEqual(L.summarizeToday([NOW - 600000], null), { count: 1, last: '09:50', pendingSync: false });
+  assert.deepEqual(L.summarizeToday([NOW - 600000], []), { count: 1, last: '09:50', pendingSync: true });
   assert.equal(L.describeToday(L.summarizeToday([], null)), '今天還沒打卡');
-  assert.equal(L.describeToday(s3), '今天已打 2 次，最後 17:40');
+  assert.equal(L.describeToday(L.summarizeToday([], ['08:00', '17:40'])), '今天已打 2 次，最後 17:40');
+});
+
+function jwt(exp) {
+  const b = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return b({ alg: 'HS256' }) + '.' + b({ exp }) + '.sig';
+}
+
+test('ID token 到期判斷', () => {
+  assert.equal(L.isIdTokenFresh(jwt(NOW / 1000 + 3600), NOW, 60), true);
+  assert.equal(L.isIdTokenFresh(jwt(NOW / 1000 + 30), NOW, 60), false);
+  assert.equal(L.isIdTokenFresh('not-a-jwt', NOW, 60), false);
+  assert.equal(L.isIdTokenFresh('', NOW, 60), false);
+});
+
+test('標完成錯誤轉人話', () => {
+  assert.match(L.explainTodoError('權限不足（寫入需權限 ≥ 2）'), /派工權限/);
+  assert.match(L.explainTodoError('LIFF 驗證失敗'), /重新開啟工作台/);
+  assert.match(L.explainTodoError('找不到任務'), /已被刪除或改派/);
+  assert.equal(L.explainTodoError('其他'), '其他');
 });

@@ -220,14 +220,7 @@
   }
 
   function resolveWorker() {
-    var fromUrl = '';
-    try {
-      fromUrl = String(new URLSearchParams(window.location.search).get('worker') || '').trim();
-    } catch (e) {
-      fromUrl = '';
-    }
     var ids = (state.workers || []).map(function (w) { return w && w.id; });
-    if (fromUrl && ids.indexOf(fromUrl) >= 0) return fromUrl;
     var saved = storageGet(KEY_WORKER) || '';
     if (saved && ids.indexOf(saved) >= 0) return saved;
     var names = state.user ? [state.user.displayName] : [];
@@ -236,11 +229,11 @@
 
   function saveCache() {
     var mine = L.pickMyTasks(state.tasks, state.workerId, Date.now()).map(L.slimTask);
-    storageSet(KEY_DISPATCH, L.buildDispatchCache(mine, state.workerId, state.savedAt));
+    storageSet(KEY_DISPATCH, L.buildDispatchCache(mine, state.workerId, state.savedAt, state.user && state.user.userId));
   }
 
   function showCache() {
-    var cache = L.readDispatchCache(storageGet(KEY_DISPATCH), Date.now());
+    var cache = L.readDispatchCache(storageGet(KEY_DISPATCH), Date.now(), state.user && state.user.userId);
     if (cache.state === 'fresh') {
       state.tasks = cache.tasks;
       state.savedAt = cache.savedAt;
@@ -299,6 +292,11 @@
   function toggleComplete(id) {
     var t = findTask(id);
     if (!t || state.rowBusy[id] || !state.idToken) return;
+    if (!L.isIdTokenFresh(state.idToken, Date.now(), 60)) {
+      state.rowError[id] = L.explainTodoError('LIFF 驗證失敗');
+      renderTasks();
+      return;
+    }
     var next = !t.completed;
     state.rowBusy[id] = true;
     delete state.rowError[id];
@@ -312,7 +310,7 @@
         saveCache();
       })
       .catch(function (err) {
-        state.rowError[id] = '沒成功：' + (err && err.message ? err.message : '請再按一次') + '（打卡不受影響）';
+        state.rowError[id] = '沒成功：' + L.explainTodoError(err && err.message) + '（打卡不受影響）';
       })
       .then(function () {
         delete state.rowBusy[id];
@@ -394,34 +392,46 @@
 
   // ---------------- 打卡引擎呼叫的掛鉤 ----------------
 
-  window.Workbench = {
-    onHistoryChanged: function () {
+  /** 打卡引擎呼叫的掛鉤一律吞掉錯誤：外加區壞了也不能拖垮打卡 */
+  function safe(fn) {
+    return function () {
       try {
-        renderToday();
+        return fn.apply(null, arguments);
       } catch (e) {
-        /* 外加區失敗不影響打卡 */
+        console.warn('[workbench]', e);
       }
-    },
-    onLiffMissing: function () {
+    };
+  }
+
+  window.Workbench = {
+    onHistoryChanged: safe(function () {
+      renderToday();
+    }),
+    onLiffMissing: safe(function () {
       dispatchMsg('LINE 登入設定完成後才會顯示派工。');
-    },
-    onCachedUser: function (profile) {
+    }),
+    onCachedUser: safe(function (profile) {
       state.user = profile;
       showCache();
-    },
-    onUserReady: function (profile, idToken) {
+    }),
+    onUserReady: safe(function (profile, idToken) {
+      if (state.user && state.user.userId !== profile.userId) {
+        state.tasks = [];
+        state.savedAt = 0;
+        state.workerId = '';
+      }
       state.user = profile;
       state.idToken = idToken || '';
       if (!state.savedAt) showCache();
       loadDispatch();
-      setTimeout(function () {
+      setTimeout(safe(function () {
         loadTodayFromServer(profile.userId);
-      }, 1200);
-    },
-    onUserFailed: function () {
+      }), 1200);
+    }),
+    onUserFailed: safe(function () {
       if (!state.savedAt) showCache();
       if (!state.savedAt) dispatchMsg('LINE 身分沒確認，派工暫時讀不到。打卡請看上方提示。', true);
-    }
+    })
   };
 
   try {
