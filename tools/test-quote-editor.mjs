@@ -548,3 +548,23 @@ test('accounting_api exposes quoteEditorListProjects with timeout and getHubProj
   assert.match(accountingApi, /get_hub_projects_data/);
   assert.match(accountingApi, /HUB_PROJECTS_TIMEOUT_MS/);
 });
+
+test('GB-48 quote list status chips: group, filter and count without changing search', () => {
+  const rows = HubProjectPicker.mergeProjectsWithQuoteStatus(
+    [{ id: '701', name: '甲' }, { id: '702', name: '乙' }, { id: '703', name: '丙' }, { id: '704', name: '丁' }],
+    [
+      { project_no: '701', status: 'draft' },
+      { project_no: '702', status: 'sent' },
+      { project_no: '703', status: 'confirmed' }
+    ]
+  );
+  const counts = HubProjectPicker.countByStatusGroup(rows);
+  assert.deepEqual(counts, { all: 4, has: 3, draft: 1, pending_approval: 0, sent: 1, confirmed: 1, none: 1 });
+  assert.deepEqual(HubProjectPicker.filterByStatusGroup(rows, 'has').map((r) => r.project_no), ['701', '702', '703']);
+  assert.deepEqual(HubProjectPicker.filterByStatusGroup(rows, 'none').map((r) => r.project_no), ['704']);
+  assert.equal(HubProjectPicker.filterByStatusGroup(rows, 'all').length, 4);
+  assert.equal(HubProjectPicker.filterByStatusGroup(rows, 'bogus').length, 4);
+  const both = HubProjectPicker.filterProjects(HubProjectPicker.filterByStatusGroup(rows, 'sent'), '乙');
+  assert.equal(both.length, 1);
+  assert.match(readFileSync(join(root, 'modules/projects/quote-list.html'), 'utf8'), /id="statusChips"/);
+});

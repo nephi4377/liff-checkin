@@ -104,6 +104,35 @@
     });
   }
 
+  var STATUS_GROUPS = ['all', 'has', 'draft', 'pending_approval', 'sent', 'confirmed', 'none'];
+
+  function statusGroupOf(row) {
+    var st = String((row && row.status) || '').trim();
+    if (!st) return 'none';
+    if (st === 'draft' || st === 'pending_approval' || st === 'sent' || st === 'confirmed') return st;
+    return 'draft';
+  }
+
+  function filterByStatusGroup(list, group) {
+    var g = String(group || 'all');
+    if (g === 'all' || STATUS_GROUPS.indexOf(g) < 0) return list || [];
+    return (list || []).filter(function (row) {
+      var cur = statusGroupOf(row);
+      return g === 'has' ? cur !== 'none' : cur === g;
+    });
+  }
+
+  function countByStatusGroup(list) {
+    var out = { all: 0, has: 0, draft: 0, pending_approval: 0, sent: 0, confirmed: 0, none: 0 };
+    (list || []).forEach(function (row) {
+      var g = statusGroupOf(row);
+      out.all += 1;
+      out[g] += 1;
+      if (g !== 'none') out.has += 1;
+    });
+    return out;
+  }
+
   function editorHashForProject(projectNo) {
     return '#/quote-editor?project_no=' + encodeURIComponent(String(projectNo || '').trim());
   }
@@ -123,6 +152,9 @@
     normalizeHubProject: normalizeHubProject,
     mergeProjectsWithQuoteStatus: mergeProjectsWithQuoteStatus,
     filterProjects: filterProjects,
+    statusGroupOf: statusGroupOf,
+    filterByStatusGroup: filterByStatusGroup,
+    countByStatusGroup: countByStatusGroup,
     editorHashForProject: editorHashForProject,
     esignHashForProject: esignHashForProject
   };
