@@ -2151,13 +2151,19 @@ var AccountingApi = (function () {
     /** 線上報價 QUOTE-EDITOR-3 — project-console */
     quoteEditorCatalog: function (sessionOrToken, projectNo, opts) {
       opts = opts || {};
-      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+      var catalogBody = {
         action: 'quote_editor_catalog',
         project_no: projectNo,
         q: opts.q || '',
         tab: opts.tab || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
+      };
+      // 試用（網址 trial=edit）才會帶：一次拿全部工種的細項；沒帶就和原本的請求一樣
+      if (opts.all) {
+        catalogBody.all = true;
+        if (opts.offset) catalogBody.offset = opts.offset;
+      }
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, catalogBody));
     },
     quoteEditorGet: function (sessionOrToken, projectNo) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
@@ -2176,7 +2182,7 @@ var AccountingApi = (function () {
     },
     quoteEditorAddLine: function (sessionOrToken, payload) {
       payload = payload || {};
-      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+      var addLineBody = {
         action: 'quote_editor_add_line',
         project_no: payload.project_no,
         zone_id: payload.zone_id,
@@ -2195,7 +2201,11 @@ var AccountingApi = (function () {
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
+      };
+      // 試用（網址 trial=edit）才會帶；沒帶就和原本的請求一樣
+      if (payload.client_line_key) addLineBody.client_line_key = payload.client_line_key;
+      if (payload.explicit_addon_only) addLineBody.explicit_addon_only = true;
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, addLineBody));
     },
     quoteEditorUpdateLine: function (sessionOrToken, payload) {
       payload = payload || {};
