@@ -1026,7 +1026,30 @@ test('GB-48 an add-on typed together with its new cabinet is saved in the same r
   assert.equal(statuses[statuses.length - 1].msg, '已自動暫存');
 });
 
-test('GB-48 送交核准 also waits for a reorder or move that is not saved yet', () => {
+test('GB-48 送交核准 also waits for a reorder or move that is not saved yet', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const sent = [];
+  let failLayout = true;
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', addons: [] }, { line_id: 'L2', addons: [] }] }];
+  const save = async (op) => {
+    sent.push(op.type);
+    if ((op.type === 'apply_layouts' || op.type === 'reorder') && failLayout) throw new Error('Failed to fetch');
+    return { line_id: op.line_id };
+  };
+  const a = g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, dirty: false, custom: true });
+  const b = g.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 100, dirty: false, custom: true });
+  ui.mountUnified(host, zones, reviewCtx(zones, save), g.ensureTrailingBlank([a, b]));
+  assert.equal(ui.hasUnsavedLayout(), false, 'a healthy quote is never reported as unsaved');
+  const rows = ui.getUnifiedState().rows;
+  rows.splice(0, 2, rows[1], rows[0]);
+  assert.equal(ui.hasUnsavedLayout(), true);
+  await ui.flushNow();
+  assert.equal(ui.hasUnsavedLayout(), true, 'the order save failed: sending must still be held back');
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.dirty), false, 'no row is dirty, so only this check catches it');
+  failLayout = false;
+  await ui.flushNow();
+  assert.equal(ui.hasUnsavedLayout(), false);
+  assert.ok(sent.some((t) => t === 'apply_layouts' || t === 'reorder'));
   assert.match(gridUiSrc, /hasUnsavedLayout: function \(\) \{[\s\S]{0,400}apply_layouts[\s\S]{0,60}reorder/);
   assert.match(mainJs, /hasUnsavedLayout\(\)\) \{\s*return '剛調整的順序或搬移還沒存進報價/);
 });

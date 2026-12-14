@@ -833,9 +833,10 @@
             markRowSaved(row, op, editedWhileSaving);
             st.rows.forEach(function (r) {
               if (r && isChild(r) && r.parent_row_id === op.row_id) {
+                var waitingForParent = !r.parent_line_id;
                 r.parent_line_id = res.line_id;
                 // 加購在等櫃子先存好：櫃子存好了就接著存加購，不要停在「看起來存了其實沒存」
-                if (!r.line_id) st.flushAgain = true;
+                if (!r.line_id && waitingForParent) st.flushAgain = true;
               }
             });
           } else {
@@ -1687,7 +1688,9 @@
     host.classList.add('sheet-host');
     render(st);
     bind(st);
-    if (hadTimer) schedule(st);
+    // 同一版、可編輯、且不是「重新載入」途中，才把倒數交給新表（重新載入放行時自己會補存）
+    if (hadTimer && !isLocked(st) && !autosaveHeld &&
+        (!prev.ctx || String(prev.ctx.version || '') === String(ctx.version || ''))) schedule(st);
   }
 
   /**
