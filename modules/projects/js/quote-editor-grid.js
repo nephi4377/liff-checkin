@@ -947,7 +947,7 @@
     var idMap = {};
     var localLineByRow = {};
     (localRows || []).forEach(function (r) {
-      if (r && r.row_id && r.line_id) localLineByRow[String(r.row_id)] = String(r.line_id);
+      if (r && r.row_id && r.line_id && !deleted[String(r.line_id)]) localLineByRow[String(r.row_id)] = String(r.line_id);
     });
     unsaved.forEach(function (u) {
       if (u.row_id) idMap[String(u.row_id)] = 'r' + (seq++);

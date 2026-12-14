@@ -531,7 +531,13 @@
       if (nextWrap) nextWrap.scrollLeft = keepScrollLeft;
     }
     if (focus && focus.rowId) {
-      focusCell(st.host, focus.rowId, focus.field, focus.start, focus.end);
+      // 只是把游標放回原位時，不要因為「又聚焦到品名格」就把建議清單重新打開
+      st.quietFocus = !!focus.restore;
+      try {
+        focusCell(st.host, focus.rowId, focus.field, focus.start, focus.end);
+      } finally {
+        st.quietFocus = false;
+      }
       if (focus.keepSuggest && focus.field === 'item') {
         var itemEl = st.host.querySelector('[data-row-id="' + focus.rowId + '"][data-field="item"]');
         if (itemEl) showSuggest(st, itemEl);
@@ -543,6 +549,7 @@
   function rerenderKeepingFocus(st) {
     var focus = captureFocus(st);
     var box = st.host.querySelector('.suggest');
+    if (focus) focus.restore = true;
     if (focus && box && !box.hidden) focus.keepSuggest = true;
     render(st, focus);
   }
@@ -712,6 +719,13 @@
    * 存檔失敗時顯示原因。只有「後端明確回覆正在忙、這次沒寫進去」才自動再試（最多 2 次）；
    * 連線中斷或逾時不自動重送，因為那次可能其實已經寫進去，重送會多出一列。
    */
+  function clearRetry(st) {
+    if (st && st.retryTimer) {
+      clearTimeout(st.retryTimer);
+      st.retryTimer = null;
+    }
+  }
+
   function reportSaveError(st, err, fallback) {
     var target = liveState(st) || st;
     var msg = (err && err.message) || fallback;
@@ -818,7 +832,11 @@
             row.line_id = res.line_id;
             markRowSaved(row, op, editedWhileSaving);
             st.rows.forEach(function (r) {
-              if (r && isChild(r) && r.parent_row_id === op.row_id) r.parent_line_id = res.line_id;
+              if (r && isChild(r) && r.parent_row_id === op.row_id) {
+                r.parent_line_id = res.line_id;
+                // 加購在等櫃子先存好：櫃子存好了就接著存加購，不要停在「看起來存了其實沒存」
+                if (!r.line_id) st.flushAgain = true;
+              }
             });
           } else {
             stampSavedLine(op.row_id, res.line_id, zid);
@@ -927,6 +945,7 @@
     }
     writeDraft(st);
     (liveState(st) || st).retryCount = 0;
+    clearRetry(liveState(st) || st);
     var pendingDel = false;
     if (st.unified) {
       Object.keys(st.deletedByZone || {}).forEach(function (zid) {
@@ -936,6 +955,10 @@
     if (pendingDel && st.ctx.onStatus) {
       st.ctx.onStatus('有列還沒從報價刪掉，送出前會先擋住。', 'err');
       return;
+    }
+    if (st.ctx.onStatus && blocked) {
+      // 別列存檔成功的訊息會蓋掉「請填改價原因」，最後再講一次
+      st.ctx.onStatus(blocked.message, 'err');
     }
     if (st.ctx.onStatus && !blocked) {
       // 缺欄位的列其實沒存進去，不能顯示「已自動暫存」讓人以為存好了
@@ -951,15 +974,24 @@
 
   // 「重新載入」期間先不送自動暫存：舊版號送出去一定被後端退回，會把剛載好的畫面又蓋成錯誤訊息
   var autosaveHeld = false;
+  var autosaveHoldCount = 0;
   var heldFlush = false;
 
+  function isLocked(st) {
+    return !!(st && st.ctx && st.ctx.editable === false);
+  }
+
   function holdAutosave(on) {
-    autosaveHeld = !!on;
+    // 用計數：兩次「重新載入」重疊時，要等最後一個做完才放行
+    autosaveHoldCount = on ? autosaveHoldCount + 1 : Math.max(0, autosaveHoldCount - 1);
+    autosaveHeld = autosaveHoldCount > 0;
     if (autosaveHeld) return;
     var st = states[UNIFIED_KEY];
     var wanted = heldFlush;
     heldFlush = false;
     if (!st || !grid()) return;
+    // 已鎖定的版本（待核准／已核准）不可再寫入，這台留著的舊草稿不補送
+    if (isLocked(st)) return;
     if (!wanted) {
       var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
       wanted = (plan.ops || []).some(function (op) { return op.type !== 'blocked'; });
@@ -969,6 +1001,7 @@
 
   function flushQueued(st) {
     var target = liveState(st) || st;
+    if (isLocked(target)) return;
     if (autosaveHeld) {
       heldFlush = true;
       return;
@@ -997,6 +1030,8 @@
   function schedule(st) {
     var target = liveState(st) || st;
     writeDraft(target);
+    // 人又動手改了：等一下本來就會存，不必再留著「幾秒後自動再存」
+    clearRetry(target);
     if (target.timer) clearTimeout(target.timer);
     target.timer = setTimeout(function () {
       // 計時器跑完就清掉，否則 hasPendingWrites 會永遠回報「還有東西沒存」
@@ -1009,13 +1044,14 @@
     var host = st.host;
     host.addEventListener('focusin', function (e) {
       var el = e.target;
-      if (!el || !el.getAttribute) return;
+      if (!el || !el.getAttribute || st.quietFocus) return;
       if (el.getAttribute('data-field') === 'item' && el.tagName === 'INPUT') showSuggest(st, el);
     });
     // 點建議清單時不要讓品名格失焦：失焦會重畫清單，第一下點擊就被吃掉
     host.addEventListener('mousedown', function (e) {
       var inSuggest = e.target && e.target.closest ? e.target.closest('.suggest') : null;
-      if (inSuggest && host.contains(inSuggest)) e.preventDefault();
+      // 只攔清單裡的選項；按在清單外框（捲軸）上照舊，不影響拖捲軸
+      if (inSuggest && host.contains(inSuggest) && e.target !== inSuggest) e.preventDefault();
     });
     host.addEventListener('compositionstart', function () { st.composing = true; });
     host.addEventListener('compositionend', function (e) {
@@ -1334,6 +1370,15 @@
     }
     if (idx < 0 || !act) return;
     if (act === 'delete') {
+      if (grid().isBlank(st.rows[idx])) {
+        // 空白列沒有東西可刪：不是表尾那列備用列就直接收掉
+        if (idx < st.rows.length - 1) {
+          st.rows.splice(idx, 1);
+          render(st);
+          writeDraft(st);
+        }
+        return;
+      }
       pushUndo(st, 'delete', st.rows);
       var removed = grid().deleteRow(st.rows, idx);
       st.lastRemoved = removed.removed;
@@ -1592,8 +1637,30 @@
       deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
     });
     if (!preserveRows) {
+      // 還沒選空間就打的列（或空間已被別人刪掉）不在任何空間的草稿裡，要另外撿回來，否則重新載入後就不見了
+      var knownZone = {};
+      displayZones.forEach(function (z) { if (z && z.zone_id) knownZone[String(z.zone_id)] = true; });
+      Object.keys((all && all.zones) || {}).forEach(function (zid) {
+        if (knownZone[zid]) return;
+        var orphan = all.zones[zid];
+        grid().mergeLocal([], (orphan && orphan.rows) || [], []).forEach(function (r) {
+          if (!r || grid().isBlank(r) || r.line_id) return;
+          r.zone_id = '';
+          if (r.parent_line_id) {
+            r.parent_line_id = '';
+            r.depth = 0;
+          }
+          flat.push(r);
+        });
+      });
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
+    }
+    // 舊表還在倒數的存檔要交給新表，不要留著指向舊表的計時器
+    var hadTimer = !!(prev && (prev.timer || prev.retryTimer));
+    if (prev) {
+      if (prev.timer) { clearTimeout(prev.timer); prev.timer = null; }
+      clearRetry(prev);
     }
     var st = {
       host: host,
@@ -1620,6 +1687,7 @@
     host.classList.add('sheet-host');
     render(st);
     bind(st);
+    if (hadTimer) schedule(st);
   }
 
   /**
@@ -1802,6 +1870,15 @@
       if (st) writeDraft(st);
     },
     syncUnifiedFromServer: syncUnifiedFromServer,
+    /** 畫面上的順序或跨空間搬移還沒存回報價（送出前要擋） */
+    hasUnsavedLayout: function () {
+      var st = states[UNIFIED_KEY];
+      if (!st || !grid() || isLocked(st)) return false;
+      var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
+      return (plan.ops || []).some(function (op) {
+        return op.type === 'apply_layouts' || op.type === 'reorder';
+      });
+    },
     syncZonesFromStaff: syncZonesFromStaff,
     stampSavedLine: stampSavedLine,
     knownZoneIdsOf: knownZoneIdsOf,
@@ -1818,6 +1895,7 @@
       var st = states[UNIFIED_KEY];
       if (!st) return Promise.resolve();
       if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      clearRetry(st);
       var maxSpins = Math.max(400, Math.ceil((Number(maxWaitMs) || 0) / 15));
       return new Promise(function (resolve) {
         var idle = 0;

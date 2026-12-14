@@ -872,6 +872,165 @@ test('GB-48 送交核准 saves first, then checks, then sends; the check result 
   assert.match(blocked.nodes.statusLine.textContent, /尚有需處理項目/);
 });
 
+// ---- 獨立審查後補的三個情境 ----
+
+function reviewCtx(zones, saveOp, statuses, extra) {
+  return Object.assign({
+    projectNo: '9902',
+    version: 1,
+    localOnly: false,
+    editable: true,
+    pendingZoneId: '__qe_pending_zone__',
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp,
+    onStatus: (msg, kind) => { if (statuses) statuses.push({ msg, kind }); },
+    onTotals() {}
+  }, extra || {});
+}
+
+test('GB-48 重新載入 keeps a typed row that has no space yet (and a row whose space is gone)', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] },
+    { zone_id: 'zGone', name: '被別人刪掉的空間', lines: [] }
+  ];
+  const ctx = reviewCtx(zones, async () => ({}));
+  const saved = g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, dirty: false });
+  const noZone = g.blankRow({ zone_id: '', tab: '木作工程', item: '還沒選空間的列', unit: '式', qty: 1, unit_price: '', dirty: true, custom: true });
+  const goneZone = g.blankRow({ zone_id: 'zGone', tab: '油漆工程', item: '空間被刪掉的列', unit: '式', qty: 1, unit_price: '', dirty: true, custom: true });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([saved, goneZone, noZone]));
+  ui.persistDraft();
+
+  // 重新載入：後端這時只剩「客廳」，以後端為底重建整張表
+  const serverZones = [zones[0]];
+  ui.mountUnified(host, serverZones, reviewCtx(serverZones, async () => ({})), null);
+  const items = ui.getUnifiedState().rows.map((r) => r.item).filter(Boolean);
+  assert.ok(items.includes('平釘天花板'));
+  assert.ok(items.includes('還沒選空間的列'), 'a row typed before choosing a space must survive the reload');
+  assert.ok(items.includes('空間被刪掉的列'), 'a row typed in a space that no longer exists must survive the reload');
+  const kept = ui.getUnifiedState().rows.filter((r) => /還沒選空間|空間被刪掉/.test(r.item));
+  kept.forEach((r) => {
+    assert.equal(r.zone_id, '', 'shown under 未指定空間 until the user picks a space');
+    assert.equal(r.line_id || '', '');
+  });
+  // 之後再存草稿也還在
+  ui.persistDraft();
+  assert.match(store.getItem('qe-sheet:9902:1'), /還沒選空間的列/);
+  assert.match(store.getItem('qe-sheet:9902:1'), /空間被刪掉的列/);
+});
+
+test('GB-48 a pending "retry in a few seconds" does not keep 送交核准 blocked once the save went through', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const statuses = [];
+  let calls = 0;
+  const { st } = mountOne(ui, g, host, async (op) => {
+    calls += 1;
+    if (calls === 1) {
+      const err = new Error('系統忙碌中，請稍後再試（報價寫入鎖）');
+      err.rejected = true;
+      throw err;
+    }
+    return { line_id: op.line_id };
+  }, statuses);
+  const row = st.rows.find((r) => r.line_id === 'L1');
+  row.qty = 5;
+  row.dirty = true;
+  await ui.flushNow();
+  assert.equal(calls, 1);
+  assert.equal(ui.hasPendingWrites(), true, 'a retry is waiting (real 4 s timer)');
+  // 使用者不等了，直接按送交核准：會先存一次；存成功後不能還說「還在存檔中」
+  await ui.flushNow();
+  assert.equal(calls, 2);
+  assert.equal(ui.hasPendingWrites(), false);
+  assert.equal(ui.getUnifiedState().retryTimer || null, null);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(calls, 2, 'the cancelled retry must not fire a third save');
+});
+
+test('GB-48 automatic retry stops after 2 tries', async () => {
+  const { ui, grid: g, host } = loadGridUi({ fastTimers: true });
+  const statuses = [];
+  let calls = 0;
+  const { st } = mountOne(ui, g, host, async () => {
+    calls += 1;
+    const err = new Error('系統忙碌中，請稍後再試（報價寫入鎖）');
+    err.rejected = true;
+    throw err;
+  }, statuses);
+  const row = st.rows.find((r) => r.line_id === 'L1');
+  row.qty = 5;
+  row.dirty = true;
+  await ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(calls, 3, 'first try + 2 automatic retries, then stop');
+  assert.equal(ui.hasPendingWrites(), false);
+  assert.doesNotMatch(statuses[statuses.length - 1].msg, /自動再存一次/);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, true);
+});
+
+test('GB-48 a locked version never autosaves, even with an old local draft on this computer', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const sent = [];
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  const save = async (op) => { sent.push(op.type); return { line_id: op.line_id }; };
+  const dirty = g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 9, unit_price: 3200, dirty: true });
+  ui.mountUnified(host, zones, reviewCtx(zones, save), g.ensureTrailingBlank([dirty]));
+  ui.persistDraft();
+
+  // 別人已送交核准：這台按「重新載入」
+  ui.holdAutosave(true);
+  ui.mountUnified(host, zones, reviewCtx(zones, save, null, { editable: false }), null);
+  ui.holdAutosave(false);
+  await ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(sent.length, 0, 'nothing may be written to a locked version');
+  assert.equal(ui.hasPendingWrites(), false);
+  assert.equal(ui.hasUnsavedLayout(), false);
+});
+
+test('GB-48 two overlapping reloads: autosave resumes only after the last one finishes', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const sent = [];
+  const { st } = mountOne(ui, g, host, async (op) => { sent.push(op.type); return { line_id: op.line_id }; });
+  const row = st.rows.find((r) => r.line_id === 'L1');
+  row.qty = 5;
+  row.dirty = true;
+  ui.holdAutosave(true);
+  ui.holdAutosave(true);
+  ui.holdAutosave(false);
+  await ui.flushNow();
+  assert.equal(sent.length, 0, 'still reloading');
+  ui.holdAutosave(false);
+  await ui.flushNow();
+  assert.equal(sent.join(','), 'update');
+});
+
+test('GB-48 an add-on typed together with its new cabinet is saved in the same round', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const sent = [];
+  const statuses = [];
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  let n = 0;
+  const save = async (op) => {
+    sent.push(op.type + ':' + (op.payload && op.payload.item ? op.payload.item : ''));
+    return { line_id: op.line_id || ('N' + (++n)) };
+  };
+  const cabinet = g.blankRow({ zone_id: 'zA', tab: '木作工程', item: '開門高衣櫃', unit: '尺', qty: 6, unit_price: 6100, dirty: true, custom: true });
+  const addon = g.blankRow({ zone_id: 'zA', tab: '木作工程', item: '抽屜', unit: '個', qty: 2, unit_price: 1800, dirty: true, custom: true, depth: 1, parent_row_id: cabinet.row_id });
+  ui.mountUnified(host, zones, reviewCtx(zones, save, statuses), g.ensureTrailingBlank([cabinet, addon]));
+  await ui.flushNow();
+  const rows = ui.getUnifiedState().rows.filter((r) => r.item);
+  assert.ok(sent.some((x) => /抽屜/.test(x)), 'the add-on is sent once its cabinet has a line id');
+  assert.ok(rows.every((r) => r.line_id), 'both the cabinet and its add-on are in the quote');
+  assert.equal(statuses[statuses.length - 1].msg, '已自動暫存');
+});
+
+test('GB-48 送交核准 also waits for a reorder or move that is not saved yet', () => {
+  assert.match(gridUiSrc, /hasUnsavedLayout: function \(\) \{[\s\S]{0,400}apply_layouts[\s\S]{0,60}reorder/);
+  assert.match(mainJs, /hasUnsavedLayout\(\)\) \{\s*return '剛調整的順序或搬移還沒存進報價/);
+});
+
 test('GB-48 source contracts for the small fixes', () => {
   // 計時器跑完要清掉，否則「還有東西沒存」永遠是 true，複製為新版會被誤擋
   assert.match(gridUiSrc, /target\.timer = null;\s*flushQueued\(target\);/);

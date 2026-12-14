@@ -102,6 +102,9 @@
       return '畫面上有 ' + unsaved.length + ' 列（例如「' + String(unsaved[0].item || '').trim() +
         '」）還沒存進報價，客人會看不到或看到舊的。請看上方訊息處理，或按「重新載入」後再試。';
     }
+    if (gridUi.hasUnsavedLayout && gridUi.hasUnsavedLayout()) {
+      return '剛調整的順序或搬移還沒存進報價。請等上方顯示「已自動暫存」後再按一次，或按「重新載入」。';
+    }
     return '';
   }
 
