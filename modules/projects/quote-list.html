@@ -270,6 +270,7 @@
       return !r.status && r.status_label !== '尚未建立';
     });
     elChips.hidden = !allRows.length || statusUnknown;
+    if (statusUnknown) statusGroup = 'all';
     elChips.innerHTML = '';
     CHIP_DEFS.forEach(function (def) {
       var btn = document.createElement('button');
