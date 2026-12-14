@@ -5,7 +5,8 @@
 (function (root) {
   var DEFAULT_TRADES = ['木作工程', '系統櫃', '油漆工程', '水電工程', '泥作工程', '其他', '自訂'];
   var DEFAULT_UNITS = ['式', '尺', '台尺', '坪', '才', '組', '個', '米', '樘', '處', '片', '只'];
-  var ITEM_SUGGEST_LIMIT = 120;
+  /** 0＝不截斷（E10：工種細項全進記憶體後本地篩選） */
+  var ITEM_SUGGEST_LIMIT = 0;
   var CUSTOM_ITEM_LABEL = '（自填）';
   var UNIFIED_KEY = '__unified__';
   var NEW_ZONE_OPT = '__qe_new_zone__';
@@ -607,15 +608,11 @@
     var idx = findIdx(st.rows, rowId);
     if (idx < 0 || !hit) return;
     grid().applyCatalogHit(st.rows[idx], hit);
-    var placed = grid().placeAddonIfNeeded(st.rows, idx);
     var focusId = st.rows[idx] ? st.rows[idx].row_id : rowId;
-    if (placed.moved) {
-      st.rows.forEach(function (r) { if (r.item === hit.item && isChild(r)) focusId = r.row_id; });
-    }
     render(st, { rowId: focusId, field: 'qty' });
     schedule(st);
     if (st.ctx.onStatus) {
-      st.ctx.onStatus(placed.moved ? '已掛到櫃子下面，單位和單價已帶入，仍可改' : '已帶入單位和單價，仍可改', 'ok');
+      st.ctx.onStatus('已帶入單位和單價，仍可改（加購請用櫃子列的「＋加購」）', 'ok');
     }
   }
 

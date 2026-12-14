@@ -228,7 +228,7 @@
   function suggestItems(catalog, query, tab, limit) {
     var q = String(query || '').trim().toLowerCase();
     var tabSet = String(tab || '').trim();
-    var max = limit || 8;
+    var max = limit == null || limit === 0 ? null : (limit || 8);
     if (!q && !tabSet) return [];
     var list = (catalog || []).filter(function (it) {
       if (tabSet && String(it.tab || '') !== tabSet) return false;
@@ -236,7 +236,8 @@
       var hay = (String(it.item || '') + ' ' + String(it.note || '')).toLowerCase();
       return hay.indexOf(q) !== -1;
     });
-    return list.slice(0, max).map(cleanHit);
+    if (max != null && max > 0) list = list.slice(0, max);
+    return list.map(cleanHit);
   }
 
   function applyCatalogHit(row, hit) {
@@ -255,32 +256,9 @@
     return row;
   }
 
+  /** GB-48 E8：加購只認「＋加購」按鈕（addAddonRow），價目挑選不再自動掛櫃 */
   function placeAddonIfNeeded(rows, index) {
-    var row = rows[index];
-    if (!row || !looksLikeAddon(row.item, row.note)) return { rows: rows, moved: false };
-    if (isChild(row)) return { rows: rows, moved: false };
-    var cabinets = [];
-    rows.forEach(function (r, i) {
-      // 自己不能當自己的櫃子（品名／備註同時像櫃子又像加購時會掛到自己底下，永遠存不進去）
-      if (!r || i === index || isBlank(r) || isChild(r)) return;
-      if (r.is_cabinet || looksLikeCabinet(r.item, r.unit, r.note)) cabinets.push(i);
-    });
-    if (!cabinets.length) return { rows: rows, moved: false };
-    var target = cabinets[0];
-    cabinets.forEach(function (i) { if (i < index) target = i; });
-    var parent = rows[target];
-    var item = rows.splice(index, 1)[0];
-    item.parent_row_id = parent.row_id;
-    item.parent_line_id = parent.line_id || '';
-    item.depth = 1;
-    if (!item.catalog_key) item.custom = true;
-    var pIndex = 0;
-    rows.forEach(function (r, i) { if (r.row_id === parent.row_id) pIndex = i; });
-    var insertAt = pIndex + 1;
-    while (insertAt < rows.length && isChildOf(rows[insertAt], parent)) insertAt += 1;
-    rows.splice(insertAt, 0, item);
-    ensureTrailingBlank(rows);
-    return { rows: rows, moved: true };
+    return { rows: rows, moved: false };
   }
 
   function totalsFromPretax(pretax, fees) {

@@ -248,15 +248,15 @@ test('delete, insert, and move keep addon children with the cabinet', () => {
   assert.equal(only.length, 1);
 });
 
-test('picked addon item hangs under the cabinet', () => {
+test('E8: picking catalog addon-like item does not auto-hang under cabinet', () => {
   const cab = filled({ item: '開門高衣櫃', unit: '尺', is_cabinet: true, line_id: 'cab1' });
   const row = filled({ item: '抽屜組-標準', tab: '木作工程', unit: '組' });
   const rows = grid.ensureTrailingBlank([cab, row]);
   const placed = grid.placeAddonIfNeeded(rows, 1);
-  assert.equal(placed.moved, true);
+  assert.equal(placed.moved, false);
   assert.equal(rows[1].item, '抽屜組-標準');
-  assert.equal(rows[1].parent_line_id, 'cab1');
-  assert.equal(rows[1].depth, 1);
+  assert.equal(String(rows[1].parent_line_id || ''), '');
+  assert.equal(rows[1].depth, 0);
 });
 
 test('autosave plan adds, updates, blocks a price change without a reason, and skips blanks', () => {
