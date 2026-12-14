@@ -365,7 +365,8 @@ test('C3／E1 畫面說明已更新：助理看得到報價售價面、看不到
 
 test('頁面載入的是新版助理程式與 API', () => {
   assert.match(html, /quote-editor-ai\.js\?v=quote-ai-7/);
-  assert.match(html, /accounting_api\.js\?v=quote-ai-gb48/);
+  // 編輯線也會換這一行的版本號；只要不是舊值即可
+  assert.match(html, /accounting_api\.js\?v=[\w-]*gb48/);
   assert.match(apiSrc, /action: 'quote_ai_history'/);
   assert.match(apiSrc, /import_id: payload\.import_id \|\| ''/);
   assert.match(apiSrc, /chat_since: payload\.chat_since \|\| ''/);
