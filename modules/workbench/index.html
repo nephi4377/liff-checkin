@@ -1,0 +1,1543 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">  
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>添心設計 | 個人工作台（測試版）</title>
+    <!-- 個人工作台（GB-30）：打卡段落逐字沿用舊打卡頁，tests/checkin-contract.test.cjs 鎖住；舊頁不動 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script src="./workbench-config.js?v=gb30-1"></script>
+    <script src="./workbench-logic.js?v=gb30-1"></script>
+
+    <script>
+        /** 
+         * @stable CONSTANTS - 系統核心配置 (承重牆)
+         * 除 LIFF_ID／VERSION／結束提示文字外，其餘必須與舊打卡頁相同（契約測試會比對）。
+         */
+        const CONSTANTS = {
+            LIFF_ID: '',
+            GAS_URL: 'https://script.google.com/macros/s/AKfycbz5-DUPNNciVdvE5wrOogNgxYt8EpDZppAe9f2cUh8pW9y3i29fB6n0RA5r-A5KuAiz/exec',
+            VERSION: 'workbench-gb30-1',
+            OFF_SITE_VALID_METERS: 200,
+            ANOMALY_MISSING: '離場未填說明',
+            SITE_BG_RETRY_MS: 30000,
+            /** 本頁打卡流程已結束時一律顯示（成功／失敗／定位失敗皆同） */
+            PAGE_SESSION_END_MSG: '<strong>本頁這次已不能再按打卡。</strong><br>派工區仍可使用；要再打卡請關閉視窗後重新開啟工作台。',
+            FAIL_REOPEN_STEPS: [
+                '點 LINE 視窗右上角 <strong>✕</strong> 關閉此頁',
+                '重新開啟「個人工作台」',
+                '再按一次「立即打卡」'
+            ],
+            CACHE_KEYS: {
+                PROFILE: 'checkin_user_profile_cache', // 使用者個人資料快取
+                HISTORY: 'checkin_history_records',     // 歷史打卡紀錄快取
+                QUEUE: 'checkin_offline_queue'         // 離線待發送數據隊列
+            },
+            TIMEOUTS: {
+                INIT: 10000,       // LIFF 初始化逾時時間 (10s)
+                GEO: 12000,        // GPS 座標擷取逾時時間 (12s)
+                SITE_LOAD: 10000,  // 案場清單載入逾時 (10s)，逾時後仍可打卡
+                SYNC: 30000,       // API 通訊逾時時間 (30s)
+                AUTO_CLOSE: 45000  // 工作台不自動關窗（保留欄位與舊頁對齊）
+            },
+            SITE_ANOMALY_TAG: '案場資訊異常',
+            /** 須與 backend CheckinSystem/Constants.js OFF_SITE_REASON_TAGS 同步 */
+            OFF_SITE_REASON_PRESETS: [
+                '下班打卡延遲／在他處打卡',
+                '案場資訊異常',
+                '尚未進場或缺乏案場資訊',
+                '外勤／其他地點',
+                '定位／訊號偏差',
+                '其他',
+                '臨時辦公室／倉庫',
+                '材料採購／代收',
+                '拜訪客戶／廠商',
+                '交通壅塞延遲',
+                '案場停工／未開工',
+                '天候／安全因素',
+                '設備／車輛待修',
+                '主管指派外勤'
+            ],
+            MAX_RETRY: 3,          // GPS 定位失敗時的最大重試次數
+            HISTORY_LIMIT: 15      // 前端介面顯示的歷史紀錄筆數上限
+        };
+        CONSTANTS.LIFF_ID = WorkbenchLogic.resolveLiffId(
+            window.location.search,
+            window.WORKBENCH_CONFIG && window.WORKBENCH_CONFIG.LIFF_ID
+        );
+    </script>
+
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+
+        .gradient-bg {
+            background-image: linear-gradient(to top, #f3e7e9 0%, #e3eeff 99%, #e3eeff 100%);
+        }
+
+        .btn-pulse {
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7);
+            }
+
+            70% {
+                transform: scale(1.05);
+                box-shadow: 0 0 0 10px rgba(59, 130, 246, 0);
+            }
+
+            100% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+            }
+        }
+
+        .spinner {
+            border-top-color: #3498db;
+            animation: spin 1s ease-in-out infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .status-indicator {
+            transition: all 0.3s ease;
+        }
+
+        .status-pending .status-icon {
+            color: #9ca3af;
+        }
+
+        .status-success .status-icon {
+            color: #22c55e;
+        }
+
+        .status-error .status-icon {
+            color: #ef4444;
+        }
+
+        .status-success .status-text {
+            color: #166534;
+        }
+
+        .status-error .status-text {
+            color: #991b1b;
+        }
+
+        .status-icon svg {
+            width: 1.25rem;
+            height: 1.25rem;
+        }
+
+        .off-site-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            justify-content: center;
+            margin: 0.75rem 0;
+        }
+
+        .off-site-chip {
+            font-size: 0.75rem;
+            line-height: 1.2;
+            min-height: 44px;
+            padding: 0.5rem 0.75rem;
+            border-radius: 9999px;
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            color: #475569;
+            transition: all 0.15s ease;
+        }
+
+        .off-site-chip.active {
+            border-color: #2563eb;
+            background: #eff6ff;
+            color: #1d4ed8;
+            font-weight: 700;
+        }
+
+        #offSiteReasonNote {
+            width: 100%;
+            margin-top: 0.5rem;
+            padding: 0.5rem 0.75rem;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.75rem;
+            font-size: 0.75rem;
+            resize: vertical;
+        }
+
+        .sites-sync-spinner {
+            border-top-color: #0284c7;
+            animation: spin 1s ease-in-out infinite;
+        }
+
+        /* ---------- 個人工作台外加區 ---------- */
+        /* Tailwind CDN 慢或失敗時，彈窗與外加區仍要能藏起來 */
+        .hidden { display: none !important; }
+        .wb-card { width: 100%; max-width: 28rem; margin: 1rem auto 0; background: #fff; border-radius: 1rem; box-shadow: 0 4px 16px rgba(15, 23, 42, .08); padding: 1.25rem; color: #1f2937; }
+        .wb-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+        .wb-head h2 { font-size: 1.125rem; font-weight: 800; }
+        .wb-state { font-size: .8125rem; color: #64748b; }
+        .wb-state.is-busy::before { content: ''; display: inline-block; width: .75rem; height: .75rem; margin-right: .35rem; vertical-align: -1px; border: 2px solid #cbd5e1; border-top-color: #2563eb; border-radius: 9999px; animation: spin 1s linear infinite; }
+        .wb-state.is-error { color: #b91c1c; }
+        .wb-big { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin: .25rem 0 .5rem; }
+        .wb-note { font-size: .875rem; color: #475569; line-height: 1.5; margin-top: .35rem; }
+        .wb-note.is-error { color: #b91c1c; }
+        .wb-label { display: block; font-size: .9375rem; font-weight: 700; margin-bottom: .4rem; }
+        .wb-row { display: flex; gap: .5rem; }
+        .wb-select { flex: 1; min-height: 48px; border: 1px solid #cbd5e1; border-radius: .75rem; padding: 0 .75rem; font-size: 1rem; background: #fff; }
+        .wb-btn { min-height: 48px; padding: 0 1rem; border-radius: .75rem; font-size: 1rem; font-weight: 700; border: 1px solid #cbd5e1; background: #fff; color: #1e293b; }
+        .wb-btn:disabled { opacity: .55; }
+        .wb-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+        .wb-btn-done { background: #16a34a; border-color: #16a34a; color: #fff; }
+        .wb-btn-block { display: block; width: 100%; margin-top: .6rem; }
+        .wb-link-btn { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: .75rem; border-radius: .75rem; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; font-weight: 700; font-size: 1rem; text-decoration: none; }
+        .wb-text-btn { margin-top: .75rem; font-size: .875rem; color: #475569; text-decoration: underline; min-height: 44px; }
+        .wb-list { list-style: none; margin: .5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .75rem; }
+        .wb-task { border: 1px solid #e2e8f0; border-radius: .875rem; padding: .875rem; }
+        .wb-task.is-done { background: #f8fafc; }
+        .wb-task.is-done .wb-task-title { text-decoration: line-through; color: #64748b; }
+        .wb-task-top { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: .3rem; }
+        .wb-chip { font-size: .8125rem; font-weight: 700; border-radius: 9999px; padding: .1rem .55rem; background: #eff6ff; color: #1d4ed8; }
+        .wb-chip-urgent { background: #fee2e2; color: #b91c1c; }
+        .wb-chip-due { background: #f1f5f9; color: #334155; }
+        .wb-task-title { font-size: 1.0625rem; font-weight: 700; line-height: 1.4; }
+        .wb-task-detail { font-size: .9375rem; color: #475569; margin-top: .25rem; white-space: pre-wrap; }
+        .wb-task-actions { display: flex; gap: .5rem; margin-top: .75rem; }
+        .wb-task-actions .wb-btn { flex: 1; }
+        .wb-task-err { font-size: .875rem; color: #b91c1c; margin-top: .4rem; }
+        .wb-summary { margin-top: .9rem; font-size: .9375rem; font-weight: 700; color: #334155; min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+        .wb-sheet { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); display: flex; align-items: flex-end; justify-content: center; z-index: 70; padding: 1rem; }
+        .wb-sheet-box { width: 100%; max-width: 28rem; background: #fff; border-radius: 1.25rem; padding: 1.25rem; }
+        .wb-sheet-box h3 { font-size: 1.125rem; font-weight: 800; }
+        .wb-sheet-text { font-size: 1rem; line-height: 1.6; color: #334155; margin-top: .5rem; }
+    </style>
+</head>
+
+<body class="gradient-bg flex flex-col items-center min-h-screen p-4">
+    <div class="w-full max-w-md mx-auto mb-3 rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-[12px] text-amber-900 text-center">
+        個人工作台<strong>測試版</strong>：打卡與原本打卡寫進同一份紀錄。
+    </div>
+    <!-- 主卡片容器：採用白色圓角陰影風格，提升高級感 -->
+    <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-xl p-8 text-center border-t-8 border-blue-500">
+
+        <!-- 視覺指示區塊：包含正常與離線後的琥珀色圖示切換 -->
+        <div id="ui-icons" class="mb-6">
+            <div id="icon-offline" class="hidden">
+                <svg class="mx-auto h-12 w-auto text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 16.2A4.5 4.5 0 0 0 17.5 8h-1.8A7 7 0 1 0 4 14.9" />
+                    <path d="M12 12v9" />
+                    <path d="m16 16-4-4-4 4" />
+                </svg>
+            </div>
+            <div id="icon-default">
+                <svg class="mx-auto h-12 w-auto text-blue-600" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                    stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <h1 class="text-2xl font-bold text-gray-800 mt-2 tracking-tight">添心設計</h1>
+                <p class="text-gray-400 text-[10px] font-bold uppercase tracking-[0.2em]">個人工作台 [<span
+                        id="app-version" class="text-blue-400 opacity-60">BUILD-SYNC</span>]</p>
+            </div>
+        </div>
+
+        <!-- 案場資訊同步提示（載入中顯示） -->
+        <div id="sites-sync-banner"
+            class="hidden mb-3 w-full flex items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5">
+            <div class="sites-sync-spinner w-4 h-4 border-2 border-sky-200 rounded-full flex-shrink-0"></div>
+            <svg class="w-4 h-4 text-sky-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+            </svg>
+            <span id="sites-sync-text" class="text-[10px] font-bold text-sky-800 tracking-wide">案場資訊更新中…</span>
+        </div>
+
+        <!-- 狀態進程指示：連動 LINE 身分、網路、案場與 GPS 的即時燈號 -->
+        <div class="grid grid-cols-4 gap-2 mb-8 text-center bg-gray-50 p-3 rounded-xl border border-gray-100">
+            <div id="status-line" class="status-indicator status-pending">
+                <div class="status-icon mx-auto"><svg fill="currentColor" viewBox="0 0 24 24">
+                        <path
+                            d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" />
+                        <path
+                            d="M12.01 6c-1.09 0-2.1.48-2.82 1.25l1.42 1.42C11.12 8.16 11.55 8 12.01 8c1.65 0 3 1.35 3 3s-1.35 3-3 3c-.46 0-.89-.16-1.28-.42L9.31 15.01C10.21 15.63 11.23 16 12.01 16c3.31 0 6-2.69 6-6s-2.69-6-6-6z" />
+                    </svg></div>
+                <div class="text-[10px] font-bold mt-1 text-gray-400 uppercase">身分</div>
+            </div>
+            <div id="status-network" class="status-indicator status-pending">
+                <div class="status-icon mx-auto"><svg fill="currentColor" viewBox="0 0 24 24">
+                        <path
+                            d="M12 4.5C7.31 4.5 3.19 6.34 0 9.25l2.25 2.25C4.32 9.61 7.95 8 12 8s7.68 1.61 9.75 3.5l2.25-2.25C20.81 6.34 16.69 4.5 12 4.5zM12 18c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-4-4.5C9.66 13.5 10.76 13 12 13s2.34.5 3.5 1.5l-3.5 3.5-3.5-3.5z" />
+                    </svg></div>
+                <div class="text-[10px] font-bold mt-1 text-gray-400 uppercase">網路</div>
+            </div>
+            <div id="status-sites" class="status-indicator status-pending">
+                <div class="status-icon mx-auto"><svg fill="currentColor" viewBox="0 0 24 24">
+                        <path
+                            d="M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z" />
+                    </svg></div>
+                <div class="text-[10px] font-bold mt-1 text-gray-400 uppercase">案場</div>
+            </div>
+            <div id="status-gps" class="status-indicator status-pending">
+                <div class="status-icon mx-auto"><svg fill="currentColor" viewBox="0 0 24 24">
+                        <path
+                            d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
+                    </svg></div>
+                <div class="text-[10px] font-bold mt-1 text-gray-400 uppercase">定位</div>
+            </div>
+        </div>
+
+        <!-- 交互訊息與載入顯示 -->
+        <div id="status-container"
+            class="mb-8 p-4 rounded-lg bg-gray-50 min-h-[120px] flex flex-col items-center justify-center transition-all duration-500 border border-gray-100">
+            <div id="message" class="text-gray-700 text-sm leading-relaxed">歡迎，<span id="displayName"
+                    class="font-bold text-blue-600">正在連接身分...</span>！<br>請點擊下方按鈕進行打卡動作。</div>
+            <div id="loading" class="hidden flex flex-col items-center">
+                <div class="spinner w-8 h-8 border-4 border-gray-200 rounded-full mb-2"></div>
+                <p id="loading-text" class="mt-2 text-gray-600 text-[10px] font-bold italic">系統處理中...</p>
+            </div>
+
+            <!-- 操作／打卡紀錄：預設收起 -->
+            <div id="checkin-history-container" class="mt-4 pt-3 border-t border-gray-200 w-full hidden">
+                <button type="button" id="history-toggle"
+                    class="w-full text-left text-[10px] text-gray-500 font-bold px-2 py-1 flex items-center justify-between hover:text-blue-600">
+                    <span>操作紀錄</span>
+                    <span id="history-toggle-icon">▼</span>
+                </button>
+                <ul id="checkin-history-list"
+                    class="hidden text-xs text-gray-600 font-mono space-y-2 max-h-48 overflow-y-auto text-left px-2 scrollbar-thin scrollbar-thumb-gray-200 mt-2">
+                </ul>
+            </div>
+
+            <!-- [v2026.3.28] 定位權限引導區塊：僅在授權失敗時顯示 -->
+            <div id="guide-container" class="mt-4 w-full hidden">
+                <div class="flex flex-col gap-2">
+                    <button onclick="AppUI.showGuideModal()"
+                        class="w-full bg-amber-50 text-amber-700 text-[11px] font-bold py-2 px-4 rounded-lg border border-amber-200 hover:bg-amber-100 transition-colors flex items-center justify-center">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        找不到如何開啟定位？查看教學
+                    </button>
+                    <button onclick="location.reload()"
+                        class="w-full bg-blue-50 text-blue-700 text-[11px] font-bold py-2 px-4 rounded-lg border border-blue-200 hover:bg-blue-100 transition-colors flex items-center justify-center">
+                        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
+                            </path>
+                        </svg>
+                        我已開啟權限，點此重新整理
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 離場說明（打卡已送出後、不在案場時可選填） -->
+        <div id="offSitePanel" class="hidden mb-4 w-full text-left rounded-xl border border-amber-200 bg-amber-50/80 p-4">
+            <p class="text-[11px] text-amber-900 leading-relaxed font-medium text-center">
+                打卡已送出。您不在案場範圍內，可選原因（可複選）或補充說明；不填也可直接關閉視窗。
+            </p>
+            <div id="offSiteChipWrap" class="off-site-chips"></div>
+            <textarea id="offSiteReasonNote" rows="2" placeholder="補充說明（選填）"></textarea>
+        </div>
+
+        <!-- 主要動作按鈕：內建 Pulse 動畫與 Disable 灰階邏輯 -->
+        <button id="checkin-button"
+            class="w-full bg-blue-600 text-white font-black py-5 px-6 rounded-xl text-xl hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all transform hover:scale-105 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed disabled:transform-none disabled:shadow-none btn-pulse"
+            disabled> 立即打卡 </button>
+        <button type="button" id="offSiteSkipBtn"
+            class="hidden mt-3 w-full text-[11px] font-bold text-gray-500 py-2 underline underline-offset-2 hover:text-gray-700">
+            略過離場說明
+        </button>
+    </div>
+
+    <!-- ============ 個人工作台外加區（失敗只影響本區，不擋打卡鈕） ============ -->
+    <section id="wb-today" class="wb-card" aria-labelledby="wb-today-title">
+        <div class="wb-head">
+            <h2 id="wb-today-title">今天打卡</h2>
+            <span id="wb-today-state" class="wb-state" role="status"></span>
+        </div>
+        <p id="wb-today-text" class="wb-big">今天還沒打卡</p>
+        <p id="wb-today-note" class="wb-note hidden"></p>
+        <a id="wb-appeal" class="wb-link-btn" href="#">忘了打卡？去申訴補卡</a>
+        <p class="wb-note">申訴送出後主管審核，<strong>通過才補登</strong>。</p>
+    </section>
+
+    <section id="wb-dispatch" class="wb-card" aria-labelledby="wb-dispatch-title">
+        <div class="wb-head">
+            <h2 id="wb-dispatch-title">我的派工</h2>
+            <span id="wb-dispatch-state" class="wb-state" role="status"></span>
+        </div>
+        <div id="wb-worker-pick" class="hidden">
+            <label for="wb-worker-select" class="wb-label">你在派工單上的名字是？（只問一次）</label>
+            <div class="wb-row">
+                <select id="wb-worker-select" class="wb-select"></select>
+                <button type="button" id="wb-worker-save" class="wb-btn wb-btn-primary">確定</button>
+            </div>
+        </div>
+        <p id="wb-dispatch-msg" class="wb-note"></p>
+        <ul id="wb-task-list" class="wb-list"></ul>
+        <details id="wb-done-wrap" class="hidden">
+            <summary class="wb-summary">今天已完成（<span id="wb-done-count">0</span>）</summary>
+            <ul id="wb-done-list" class="wb-list"></ul>
+        </details>
+        <button type="button" id="wb-worker-change" class="wb-text-btn hidden">不是我的派工？重選名字</button>
+    </section>
+
+    <!-- 施工回報確認：先講清楚「一次只歸一案」再開回報頁 -->
+    <div id="wb-report-sheet" class="wb-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="wb-report-title">
+        <div class="wb-sheet-box">
+            <h3 id="wb-report-title">上傳施工回報</h3>
+            <p id="wb-report-text" class="wb-sheet-text"></p>
+            <button type="button" id="wb-report-go" class="wb-btn wb-btn-primary wb-btn-block">打開施工回報</button>
+            <button type="button" id="wb-report-cancel" class="wb-btn wb-btn-block">取消</button>
+        </div>
+    </div>
+
+    <!-- 權限引導彈窗 [v2026.3.28] -->
+    <div id="guide-modal"
+        class="fixed inset-0 bg-gray-900 bg-opacity-70 hidden flex items-center justify-center z-[60] px-4 backdrop-blur-md">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 transition-all">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-xl font-black text-gray-800">如何開啟定位權限？</h3>
+                <button onclick="AppUI.closeGuideModal()" class="text-gray-400"><svg class="w-6 h-6" fill="none"
+                        stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12">
+                        </path>
+                    </svg></button>
+            </div>
+            <div class="space-y-6 text-sm">
+                <div class="bg-blue-50 p-4 rounded-2xl border border-blue-100">
+                    <p class="font-bold text-blue-800 mb-2 flex items-center"><span
+                            class="bg-blue-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center mr-2 text-[10px]">1</span>
+                        檢查 LINE 內部設定</p>
+                    <p class="text-[11px] text-blue-600/80 leading-relaxed font-medium">
+                        點擊右上角 <span class="font-black">「三個點 ⋯」</span> 或 <span class="font-black">「✕」</span>
+                        關閉此頁，重新從選單點擊打卡。若跳出詢問，請務必點選「允許」。
+                    </p>
+                </div>
+                <div class="bg-gray-50 p-4 rounded-2xl border border-gray-100">
+                    <p class="font-bold text-gray-800 mb-2 flex items-center"><span
+                            class="bg-gray-800 text-white w-5 h-5 rounded-full inline-flex items-center justify-center mr-2 text-[10px]">2</span>
+                        iPhone 使用者 (iOS)</p>
+                    <p class="text-[11px] text-gray-500 leading-relaxed font-medium">
+                        進入手機的「設定」 > 「隱私權與安全性」 > 「定位服務」 > 確保已開啟，並在下方列表中找到 「LINE」 設為 <span
+                            class="text-blue-600 font-bold underline">使用 App 期間</span>。
+                    </p>
+                </div>
+                <div class="bg-gray-50 p-4 rounded-2xl border border-gray-100">
+                    <p class="font-bold text-gray-800 mb-2 flex items-center"><span
+                            class="bg-gray-800 text-white w-5 h-5 rounded-full inline-flex items-center justify-center mr-2 text-[10px]">3</span>
+                        Android 使用者</p>
+                    <p class="text-[11px] text-gray-500 leading-relaxed font-medium">
+                        長按 LINE 圖示 > 「應用程式資訊」 > 「權限」 > 「位置」 > 設為 <span class="text-blue-600 font-bold underline">僅在使用該應用程式時允許</span>。
+                    </p>
+                </div>
+            </div>
+            <button onclick="AppUI.closeGuideModal()"
+                class="mt-8 w-full bg-blue-600 text-white font-bold py-4 rounded-2xl hover:bg-blue-700 transition-all shadow-lg shadow-blue-200">我了解了</button>
+        </div>
+    </div>
+
+    <footer class="mt-10 text-center text-[9px] text-gray-400 font-bold uppercase tracking-widest">
+        <p>PERSONAL WORKBENCH · TEST BUILD</p>
+    </footer>
+
+    <!-- =============================================================== -->
+    <!-- [v2026.1] 職責分離核心引擎 (Logic Decoupling Engine)           -->
+    <!-- 將資料、介面與通訊邏輯徹底拆分，符合開發規範。                       -->
+    <!-- =============================================================== -->
+    <script>
+        /** 
+         * [DevOps] 全域錯誤監聽器
+         * 確保在手機端發生任何 JS 崩潰時，能即時回顯於介面，免除盲猜。
+         */
+        window.onerror = function (msg, url, line) {
+            const errDisplay = `[Runtime Error] ${msg} (Line: ${line})`;
+            console.error(errDisplay);
+            if (document.getElementById('message')) {
+                document.getElementById('message').innerHTML = `<span class="text-red-600 font-black">${errDisplay}</span>`;
+            }
+        };
+
+        /** 
+         * @stable AppStorage - 資料持久化模組 (承重牆)
+         * 維護 localStorage 快取系統與離線快取規則。
+         * 功用：確保使用者身分、歷史紀錄與待發送隊列 (Offline Queue) 的資料完整性。
+         */
+        const AppStorage = {
+            save: (key, data, days = 7) => {
+                const bundle = { data, expires: Date.now() + days * 86400000 };
+                try { localStorage.setItem(key, JSON.stringify(bundle)); } catch (e) { }
+            },
+            load: (key) => {
+                const raw = localStorage.getItem(key);
+                if (!raw) return null;
+                try {
+                    const bundle = JSON.parse(raw);
+                    if (bundle.expires < Date.now()) { localStorage.removeItem(key); return null; }
+                    return bundle.data;
+                } catch (e) { return null; }
+            },
+            getHistory: () => AppStorage.load(CONSTANTS.CACHE_KEYS.HISTORY) || [],
+            addHistory: (record) => {
+                let h = AppStorage.getHistory();
+                h.unshift({ ...record, timestamp: Date.now() });
+                if (h.length > CONSTANTS.HISTORY_LIMIT) h = h.slice(0, CONSTANTS.HISTORY_LIMIT);
+                AppStorage.save(CONSTANTS.CACHE_KEYS.HISTORY, h);
+            },
+            getActionLogs: () => AppStorage.load('checkin_action_log') || [],
+            addActionLog: (record) => {
+                let h = AppStorage.getActionLogs();
+                h.unshift({ ...record, timestamp: Date.now() });
+                if (h.length > 50) h = h.slice(0, 50);
+                AppStorage.save('checkin_action_log', h, 30);
+            },
+            getQueue: () => JSON.parse(localStorage.getItem(CONSTANTS.CACHE_KEYS.QUEUE) || '[]'),
+            saveQueue: (q) => localStorage.setItem(CONSTANTS.CACHE_KEYS.QUEUE, JSON.stringify(q)),
+            addToQueue: (r) => { const q = AppStorage.getQueue(); q.push(r); AppStorage.saveQueue(q); },
+            updateQueueItem: (timestamp, updates) => {
+                const q = AppStorage.getQueue();
+                const idx = q.findIndex(item => item.timestamp === timestamp);
+                if (idx !== -1) {
+                    q[idx] = { ...q[idx], ...updates };
+                    AppStorage.saveQueue(q);
+                }
+            }
+        };
+
+        /** 
+         * @core AppGeo - 地理位置服務系統 (承重牆)
+         * 負責 GPS 座標擷取邏輯。
+         * 具備：高度精確模式 (enableHighAccuracy)、逾時控制與自動重試流程。
+         */
+        const AppGeo = {
+            cachedLocation: null,
+            isLocating: false,
+            getCoords: () => new Promise((res, rej) => {
+                if (!navigator.geolocation) return rej({ code: 'NOT_SUPPORTED', message: '瀏覽器不支援定位' });
+                navigator.geolocation.getCurrentPosition(res, (e) => rej({ code: e.code, message: e.message }), {
+                    enableHighAccuracy: true, timeout: CONSTANTS.TIMEOUTS.GEO, maximumAge: 0
+                });
+            }),
+            /** [v2026.3] 預熱定位：一啟動頁面即異步獲獲座標，減少點擊後的等待感 */
+            prewarm: async () => {
+                if (AppGeo.isLocating || AppGeo.cachedLocation) return;
+                AppGeo.isLocating = true;
+                AppUI.updateIndicator('gps', 'pending', '定位預熱');
+                try {
+                    const pos = await AppGeo.getCoords();
+                    AppGeo.cachedLocation = {
+                        coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+                        timestamp: Date.now()
+                    };
+                    AppUI.updateIndicator('gps', 'success', '定位就緒');
+                    // 座標就緒後啟用按鈕，但仍須等案場首次載入完成或已有快取（避免搶跑誤標「案場資訊異常」）
+                    AppCore.tryEnableCheckinButton();
+                    console.log('[GPS Prewarm] 座標預熱完畢', AppGeo.cachedLocation.coords);
+                } catch (e) {
+                    // [v2026.3.2] 主動偵測權限拒絕
+                    if (e.code === 1) {
+                        AppUI.updateIndicator('gps', 'error', '授權失敗');
+                        AppUI.updateMessage(
+                            '<strong>尚未開啟定位權限</strong><br>打卡需要知道您的位置，請先依下方「查看教學」開啟。<br><span class="text-[10px] text-gray-500 mt-2 block leading-relaxed">開好權限後請<strong>關閉此視窗</strong>，重新從選單開啟「打卡」。</span>',
+                            'text-red-700 font-bold'
+                        );
+                        document.getElementById('checkin-button').disabled = true;
+                        AppUI.showPermissionGuide(true);
+                        console.warn('[GPS Prewarm] 使用者拒絕授權');
+                    } else {
+                        console.warn('[GPS Prewarm] 預熱超時或未知錯誤，改為點擊時再嘗試', e);
+                        AppUI.updateIndicator('gps', 'pending', '等待重試');
+                    }
+                } finally {
+                    AppGeo.isLocating = false;
+                }
+            },
+            // [v2026.3.5] 立即啟動極速預熱，不再等待任何事件
+            turboInit: () => {
+                console.log('[GPS Turbo] 啟動極速預熱...');
+                AppGeo.prewarm();
+            },
+            /** [v2026.3] 取得有效快取座標 (TTL: 120s) */
+            getValidCache: () => {
+                if (!AppGeo.cachedLocation) return null;
+                const ageSec = (Date.now() - AppGeo.cachedLocation.timestamp) / 1000;
+                return ageSec < 120 ? AppGeo.cachedLocation : null;
+            },
+            withRetry: async (max = CONSTANTS.MAX_RETRY) => {
+                // 優先使用快取，實現瞬間打卡
+                const cache = AppGeo.getValidCache();
+                if (cache) {
+                    console.log('[GPS] 使用快取座標');
+                    return cache;
+                }
+
+                for (let i = 1; i <= max; i++) {
+                    try { return await AppGeo.getCoords(); } catch (e) {
+                        if (e.code === 1 || i === max) throw e;
+                        await new Promise(r => setTimeout(r, 1000));
+                    }
+                }
+            }
+        };
+
+        /**
+         * AppActionLog - 操作軌跡（寫入 P 欄 offSiteAnomaly 的 [軌跡] 段）
+         */
+        const AppActionLog = {
+            steps: [],
+            log(msg) {
+                const t = new Date();
+                const ts = `${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
+                AppActionLog.steps.push(`${msg}@${ts}`);
+                AppStorage.addActionLog({ type: 'action', text: msg, at: Date.now() });
+            },
+            trail() {
+                return '[軌跡]' + AppActionLog.steps.join('→');
+            },
+            stripTrailForDisplay(anomaly) {
+                if (!anomaly) return '';
+                const s = String(anomaly);
+                let idx = s.indexOf('+[軌跡]');
+                if (idx < 0) idx = s.indexOf('|[軌跡]');
+                if (idx >= 0) return s.substring(0, idx).trim();
+                if (s.indexOf('[軌跡]') === 0) return '';
+                return s;
+            },
+            buildOffSiteAnomaly(businessAnomaly) {
+                const trail = AppActionLog.trail();
+                return businessAnomaly ? `${businessAnomaly}+${trail}` : trail;
+            },
+            resolveBusinessAnomaly(isOffSite, tags, note) {
+                if (!isOffSite) return '';
+                const hasTags = tags && tags.length > 0;
+                const hasNote = note && String(note).trim().length > 0;
+                return (hasTags || hasNote) ? '' : CONSTANTS.ANOMALY_MISSING;
+            }
+        };
+
+        /**
+         * AppOffSite - 離場說明（chip 可複選 + 補充；整合 CheckinSystem/reference/checkin_offsite_liff_snippet.js）
+         */
+        const AppOffSite = {
+            sites: [],
+            presets: CONSTANTS.OFF_SITE_REASON_PRESETS.slice(),
+            selectedTags: new Set(),
+            isInitialized: false,
+            firstAttemptDone: false,
+            siteFetchState: 'idle',
+            bgRetryCount: 0,
+            bgSyncRunning: false,
+            bgRefreshPromise: null,
+            haversineMeters(lat1, lon1, lat2, lon2) {
+                const R = 6371e3;
+                const toRad = d => d * Math.PI / 180;
+                const dLat = toRad(lat2 - lat1);
+                const dLon = toRad(lon2 - lon1);
+                const a = Math.sin(dLat / 2) ** 2 +
+                    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+                return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            },
+            hasSitesData() {
+                return Array.isArray(AppOffSite.sites) && AppOffSite.sites.length > 0;
+            },
+            isOnSite(lat, lon) {
+                let min = Infinity;
+                (AppOffSite.sites || []).forEach(s => {
+                    const slat = parseFloat(s.latitude);
+                    const slon = parseFloat(s.longitude);
+                    if (isNaN(slat) || isNaN(slon)) return;
+                    const d = AppOffSite.haversineMeters(lat, lon, slat, slon);
+                    if (d < min) min = d;
+                });
+                // 無案場資料時無法判定「在案場內」，改視為離場並顯示離場說明（避免空清單誤判直接送出）
+                if (!AppOffSite.sites.length) return false;
+                return min <= CONSTANTS.OFF_SITE_VALID_METERS;
+            },
+            async loadSites() {
+                try {
+                    const data = await AppAPI.request({
+                        page: 'attendance_api',
+                        action: 'get_all_sites'
+                    });
+                    if (data && Array.isArray(data.data) && data.data.length > 0) {
+                        AppOffSite.sites = data.data;
+                        AppStorage.save('checkin_sites_cache', data.data, 30);
+                        return true;
+                    }
+                } catch (e) {
+                    console.warn('[OffSite] loadSites', e);
+                }
+                return AppOffSite.hasSitesData();
+            },
+            async fetchSitesOnce() {
+                await AppOffSite.loadSites();
+                AppOffSite.isInitialized = true;
+                return AppOffSite.hasSitesData();
+            },
+            markSitesAnomalyAuto() {
+                AppOffSite.selectedTags.clear();
+                AppOffSite.selectedTags.add(CONSTANTS.SITE_ANOMALY_TAG);
+            },
+            refreshSitesIndicator() {
+                if (AppOffSite.siteFetchState === 'refreshing' && AppOffSite.hasSitesData()) {
+                    AppUI.updateIndicator('sites', 'success', '更新中');
+                } else if (AppOffSite.hasSitesData()) {
+                    AppUI.updateIndicator('sites', 'success', '已同步');
+                } else if (AppOffSite.firstAttemptDone) {
+                    AppUI.updateIndicator('sites', 'error', '未取得');
+                } else {
+                    AppUI.updateIndicator('sites', 'pending', '更新中');
+                }
+            },
+            getSnapshot() {
+                return {
+                    hasSites: AppOffSite.hasSitesData(),
+                    firstAttemptDone: AppOffSite.firstAttemptDone,
+                    noSitesAtClick: !AppOffSite.hasSitesData()
+                };
+            },
+            /** 方案 A：有快取也背景更新（stale-while-revalidate），失敗則沿用舊快取 */
+            refreshSitesInBackground(options = {}) {
+                const silent = options.silent !== false;
+                if (!navigator.onLine) return Promise.resolve(AppOffSite.hasSitesData());
+                if (AppOffSite.bgRefreshPromise) return AppOffSite.bgRefreshPromise;
+
+                const hadData = AppOffSite.hasSitesData();
+                if (hadData) AppOffSite.siteFetchState = 'refreshing';
+                AppOffSite.refreshSitesIndicator();
+                if (!silent && !hadData) AppUI.setSitesSyncVisible(true);
+
+                AppOffSite.bgRefreshPromise = AppOffSite.fetchSitesOnce()
+                    .then((ok) => {
+                        if (ok) {
+                            AppOffSite.siteFetchState = 'ready';
+                            AppActionLog.log(hadData ? '案場背景更新' : '案場就緒');
+                        } else if (!hadData) {
+                            AppOffSite.siteFetchState = 'unreachable';
+                        } else {
+                            AppOffSite.siteFetchState = 'ready';
+                            AppActionLog.log('案場背景更新失敗沿用快取');
+                        }
+                        AppOffSite.refreshSitesIndicator();
+                        return ok || hadData;
+                    })
+                    .catch((e) => {
+                        console.warn('[OffSite] bg refresh', e);
+                        if (hadData) {
+                            AppOffSite.siteFetchState = 'ready';
+                            AppActionLog.log('案場背景更新失敗沿用快取');
+                        }
+                        AppOffSite.refreshSitesIndicator();
+                        return hadData;
+                    })
+                    .finally(() => {
+                        AppOffSite.bgRefreshPromise = null;
+                        if (!silent && !hadData) AppUI.setSitesSyncVisible(false);
+                    });
+
+                return AppOffSite.bgRefreshPromise;
+            },
+            async runFirstSiteAttempt() {
+                if (AppOffSite.hasSitesData()) {
+                    AppOffSite.firstAttemptDone = true;
+                    AppOffSite.siteFetchState = 'ready';
+                    AppActionLog.log('案場快取就緒');
+                    AppOffSite.refreshSitesIndicator();
+                    AppCore.tryEnableCheckinButton();
+                    AppOffSite.refreshSitesInBackground({ silent: true });
+                    return;
+                }
+                if (!navigator.onLine) {
+                    AppOffSite.firstAttemptDone = true;
+                    AppOffSite.siteFetchState = 'unreachable';
+                    AppActionLog.log('案場離線略過');
+                    AppOffSite.refreshSitesIndicator();
+                    AppCore.tryEnableCheckinButton();
+                    return;
+                }
+                AppOffSite.siteFetchState = 'loading';
+                AppUI.setSitesSyncVisible(true);
+                AppActionLog.log('案場第1次');
+                const loadTask = AppOffSite.fetchSitesOnce();
+                const timedOut = await Promise.race([
+                    loadTask.then(() => false),
+                    new Promise(r => setTimeout(() => r(true), CONSTANTS.TIMEOUTS.SITE_LOAD))
+                ]);
+                AppUI.setSitesSyncVisible(false);
+                AppOffSite.firstAttemptDone = true;
+                if (AppOffSite.hasSitesData()) {
+                    AppOffSite.siteFetchState = 'ready';
+                    AppActionLog.log('案場就緒');
+                } else {
+                    AppOffSite.siteFetchState = 'unreachable';
+                    AppActionLog.log(timedOut ? '案場1逾時' : '案場1失敗');
+                    AppOffSite.startBackgroundSiteSync();
+                }
+                AppOffSite.refreshSitesIndicator();
+                AppCore.tryEnableCheckinButton();
+            },
+            startBackgroundSiteSync() {
+                if (AppOffSite.bgSyncRunning) return;
+                AppOffSite.bgSyncRunning = true;
+                const loop = async () => {
+                    if (AppOffSite.hasSitesData()) {
+                        AppOffSite.siteFetchState = 'ready';
+                        AppActionLog.log('背景案場成功');
+                        AppOffSite.refreshSitesIndicator();
+                        AppOffSite.bgSyncRunning = false;
+                        return;
+                    }
+                    if (!navigator.onLine) {
+                        setTimeout(loop, CONSTANTS.SITE_BG_RETRY_MS);
+                        return;
+                    }
+                    await new Promise(r => setTimeout(r, CONSTANTS.SITE_BG_RETRY_MS));
+                    if (AppOffSite.hasSitesData()) return;
+                    AppOffSite.bgRetryCount += 1;
+                    AppActionLog.log(`案場背景第${AppOffSite.bgRetryCount}次`);
+                    AppUI.setSitesSyncVisible(true);
+                    try { await AppOffSite.fetchSitesOnce(); } catch (e) { console.warn('[OffSite] bg', e); }
+                    AppUI.setSitesSyncVisible(false);
+                    if (AppOffSite.hasSitesData()) {
+                        AppOffSite.siteFetchState = 'ready';
+                        AppActionLog.log('案場就緒');
+                        AppOffSite.refreshSitesIndicator();
+                        AppOffSite.bgSyncRunning = false;
+                        return;
+                    }
+                    loop();
+                };
+                loop();
+            },
+            startSiteSyncOnPageLoad() {
+                const cachedSites = AppStorage.load('checkin_sites_cache');
+                if (cachedSites && cachedSites.length) {
+                    AppOffSite.sites = cachedSites;
+                    AppOffSite.isInitialized = true;
+                }
+                AppOffSite.runFirstSiteAttempt().catch(e => console.warn('[OffSite] first', e));
+            },
+            renderChips() {
+                const wrap = document.getElementById('offSiteChipWrap');
+                if (!wrap) return;
+                wrap.innerHTML = '';
+                AppOffSite.presets.forEach(tag => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'off-site-chip' + (AppOffSite.selectedTags.has(tag) ? ' active' : '');
+                    btn.textContent = tag;
+                    btn.onclick = () => {
+                        if (AppOffSite.selectedTags.has(tag)) {
+                            AppOffSite.selectedTags.delete(tag);
+                            AppActionLog.log(`取消標籤:${tag}`);
+                        } else {
+                            AppOffSite.selectedTags.add(tag);
+                            AppActionLog.log(`選標籤:${tag}`);
+                        }
+                        btn.classList.toggle('active');
+                    };
+                    wrap.appendChild(btn);
+                });
+            },
+            showPanel() {
+                const panel = document.getElementById('offSitePanel');
+                if (!panel) return;
+                AppOffSite.renderChips();
+                panel.classList.remove('hidden');
+            },
+            hidePanel() {
+                const panel = document.getElementById('offSitePanel');
+                if (panel) panel.classList.add('hidden');
+            },
+            buildPrimaryPayloadParams(isOffSite) {
+                const biz = isOffSite ? CONSTANTS.ANOMALY_MISSING : '';
+                return { offSiteAnomaly: AppActionLog.buildOffSiteAnomaly(biz) };
+            },
+            buildReasonUpdateParams() {
+                const noteEl = document.getElementById('offSiteReasonNote');
+                const note = noteEl ? noteEl.value.trim() : '';
+                const tags = Array.from(AppOffSite.selectedTags);
+                const businessAnomaly = AppActionLog.resolveBusinessAnomaly(true, tags, note);
+                const out = {
+                    offSiteAnomaly: AppActionLog.buildOffSiteAnomaly(businessAnomaly || CONSTANTS.ANOMALY_MISSING)
+                };
+                if (tags.length) out.offSiteReasonTags = JSON.stringify(tags);
+                if (note) out.offSiteReasonNote = note;
+                return out;
+            },
+            reset() {
+                AppOffSite.selectedTags.clear();
+                const noteEl = document.getElementById('offSiteReasonNote');
+                if (noteEl) noteEl.value = '';
+                AppOffSite.hidePanel();
+            }
+        };
+
+        /** 
+         * @core AppAPI - 與後端通訊伺服 (承重牆)
+         * 處理所有對 Google Apps Script (GAS) 的請求。
+         * 亮點：自動判定 source (hub/richmenu)、Promise 競態防護機制。
+         */
+        const AppAPI = {
+            request: async (params) => {
+                const retryLimit = 3;
+
+                /**
+                 * 【高級斷網容錯機制】
+                 * 針對案場訊號閃斷 (1-3秒) 進行優化，若實體斷網則啟動 5 秒寬限期。
+                 */
+                if (!navigator.onLine) {
+                    AppUI.updateIndicator('network', 'error', '網路中斷');
+                    for (let i = 5; i > 0; i--) {
+                        AppUI.setLoading(true, `網路不穩，等待恢復 (${i}s)...`);
+                        await new Promise(r => setTimeout(r, 1000));
+                        if (navigator.onLine) break;
+                    }
+                    if (!navigator.onLine) throw new Error('持續斷網，進入離線模式');
+                }
+
+                const url = new URL(CONSTANTS.GAS_URL);
+                Object.entries(params).forEach(([k, v]) => url.searchParams.append(k, v));
+
+                /**
+                 * 【核心來源偵測機制】
+                 * 1. 優先擷取 URL 參數 `source` (應用場景：整合主控台=?source=hub, 生產力小助手=?source=assistant)
+                 * 2. 若無參數，則判斷是否在 LINE Client 內 (應用場景：LINE Richmenu=?richmenu)
+                 * 3. 兩者皆非則標記為 unknown (外部瀏覽器)
+                 */
+                const source = new URLSearchParams(window.location.search).get('source') || (liff.isInClient() ? 'richmenu' : 'unknown');
+                url.searchParams.append('source', source);
+
+                /**
+                 * 【三段階重試機制 (Retry Policy)】
+                 * 針對 5xx 伺服器錯誤或非預期通訊失敗進行最多 3 次自動重試。
+                 */
+                for (let attempt = 1; attempt <= retryLimit; attempt++) {
+                    try {
+                        if (attempt > 1) AppUI.setLoading(true, `通訊重試中 (${attempt}/${retryLimit})...`);
+
+                        const res = await Promise.race([
+                            fetch(url),
+                            new Promise((_, rej) => setTimeout(() => rej(new Error('伺服器無回應')), CONSTANTS.TIMEOUTS.SYNC))
+                        ]);
+
+                        if (res.ok) return await res.json();
+
+                        // 僅針對 5xx 伺服器端錯誤進行重試，4xx 通常為參數問題，不採取重試。
+                        if (res.status >= 500 && attempt < retryLimit) {
+                            await new Promise(r => setTimeout(r, 1000));
+                            continue;
+                        }
+                        throw new Error(`HTTP 錯誤: ${res.status}`);
+                    } catch (e) {
+                        // 針對網路不穩導致的 TypeError (如 DNS 失敗) 或超時，發起重試。
+                        if (attempt < retryLimit && (e instanceof TypeError || e.message.includes('無回應'))) {
+                            await new Promise(r => setTimeout(r, 1000));
+                            continue;
+                        }
+                        throw e; // 傳遞至外層進入離線暫存邏輯。
+                    }
+                }
+            },
+            /** 
+             * @core dispatch - 統一調度發送出口 (Single Sink)
+             * 全系統唯一的 API 發送點，負責排隊、鎖定與併發防護。
+             */
+            dispatch: async (payload) => {
+                if (AppAPI.isDispatching) {
+                    console.warn('[Single Sink] 請求處理中，略過重複調用');
+                    return { status: 'busy' };
+                }
+                AppAPI.isDispatching = true;
+                try {
+                    const result = await AppAPI.request(payload);
+                    return result;
+                } catch (e) {
+                    throw e;
+                } finally {
+                    AppAPI.isDispatching = false;
+                }
+            },
+            /** 同步離線隊列中的所有紀錄 */
+            syncAll: async () => {
+                if (AppAPI.isDispatching) return;
+                const q = AppStorage.getQueue(); if (!q.length) return;
+
+                // 依序透過 dispatch 發送
+                let remaining = q;
+                for (const item of q) {
+                    try {
+                        let ok = false;
+                        if (item.action === 'update_off_site_reason') {
+                            const res = await AppAPI.request(item);
+                            ok = res && res.success === true;
+                        } else {
+                            const res = await AppAPI.dispatch(item);
+                            ok = res && res.status === 'success';
+                        }
+                        if (ok) {
+                            remaining = remaining.filter(r => r.timestamp !== item.timestamp);
+                        }
+                    } catch (e) { break; }
+                }
+                AppStorage.saveQueue(remaining);
+            }
+        };
+
+        /**
+         * AppUI - 全域介面管理員 (UI Manager)
+         * 負責所有 DOM 更新、燈號切換與歷史紀錄渲染。
+         */
+        const AppUI = {
+            updateIndicator: (name, status, text) => {
+                const el = document.getElementById(`status-${name}`);
+                if (!el) return;
+                el.className = `status-indicator status-${status}`;
+                el.querySelector('div:last-child').textContent = text;
+            },
+            setSitesSyncVisible: (show, text = '案場資訊更新中…') => {
+                const banner = document.getElementById('sites-sync-banner');
+                const label = document.getElementById('sites-sync-text');
+                if (label) label.textContent = text;
+                if (banner) banner.classList.toggle('hidden', !show);
+                if (show) {
+                    AppUI.updateIndicator('sites', 'pending', '更新中');
+                } else {
+                    AppOffSite.refreshSitesIndicator();
+                }
+            },
+            setLoading: (show, text = '') => {
+                const loading = document.getElementById('loading');
+                const btn = document.getElementById('checkin-button');
+                const message = document.getElementById('message');
+                if (loading) loading.classList.toggle('hidden', !show);
+                if (document.getElementById('loading-text')) document.getElementById('loading-text').textContent = text;
+                if (message) message.classList.toggle('hidden', show);
+                if (btn) btn.disabled = show;
+            },
+            updateMessage: (html, colorClass = 'text-gray-700') => {
+                const msg = document.getElementById('message');
+                msg.innerHTML = html; msg.className = `text-center text-sm ${colorClass}`;
+            },
+            updateUserDisplay: (name) => { const el = document.getElementById('displayName'); if (el) el.textContent = name; },
+            showModal: (record) => {
+                const isFail = record.message.includes('失敗') || record.message.includes('錯誤');
+                const mod = document.getElementById('detail-modal');
+                document.getElementById('modal-title').textContent = isFail ? '打卡失敗' : '打卡詳細';
+                document.getElementById('modal-title').className = `text-2xl font-black ${isFail ? 'text-red-600' : 'text-gray-900'}`;
+                document.getElementById('modal-time').textContent = new Date(record.timestamp).toLocaleString('zh-TW', { hour12: false });
+                document.getElementById('modal-content').textContent = record.message;
+                mod.classList.remove('hidden');
+            },
+            closeModal: () => document.getElementById('detail-modal').classList.add('hidden'),
+            /** [v2026.3.28] 顯示定位引導按鈕 */
+            showPermissionGuide: (show) => {
+                const guide = document.getElementById('guide-container');
+                if (guide) guide.classList.toggle('hidden', !show);
+            },
+            showGuideModal: () => document.getElementById('guide-modal').classList.remove('hidden'),
+            closeGuideModal: () => document.getElementById('guide-modal').classList.add('hidden'),
+            toggleHistoryList: () => {
+                const list = document.getElementById('checkin-history-list');
+                const icon = document.getElementById('history-toggle-icon');
+                if (!list) return;
+                list.classList.toggle('hidden');
+                if (icon) icon.textContent = list.classList.contains('hidden') ? '▼' : '▲';
+            },
+            renderHistory: () => {
+                if (window.Workbench) window.Workbench.onHistoryChanged();
+                const h = AppStorage.getHistory();
+                const actions = AppStorage.getActionLogs();
+                const container = document.getElementById('checkin-history-container');
+                const list = document.getElementById('checkin-history-list');
+                if (!h.length && !actions.length) { container.classList.add('hidden'); return; }
+                container.classList.remove('hidden'); list.innerHTML = '';
+
+                actions.slice(0, 20).forEach(record => {
+                    const d = new Date(record.timestamp);
+                    const timeStr = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+                    const li = document.createElement('li');
+                    li.className = 'flex justify-between items-center border-b border-gray-100 p-2 text-[10px] text-slate-500';
+                    li.innerHTML = `<span>${timeStr} ${record.text || record.type}</span>`;
+                    list.appendChild(li);
+                });
+
+                h.forEach(record => {
+                    const isOffline = record.isOffline === true || (record.message && record.message.includes('離線'));
+                    const isFail = record.message && (record.message.includes('失敗') || record.message.includes('錯誤'));
+                    const d = new Date(record.timestamp);
+                    const timeStr = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+                    const dateStr = `${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getDate().toString().padStart(2, '0')}`;
+
+                    // Regex 下班預測解析 (承重牆標籤：用於 UI 視覺增強)
+                    const off = record.message && record.message.match(/預計下班：(\d{2}:\d{2})/);
+                    const offTag = off ? `<span class="bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded text-[10px] ml-1 font-bold">下班 ${off[1]}</span>` : '';
+
+                    const li = document.createElement('li');
+                    li.className = `flex justify-between items-center border-b border-gray-100 p-2 last:border-0 cursor-pointer transition-colors rounded-md ${isFail ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-gray-50'}`;
+                    li.innerHTML = `<div class="flex items-center min-w-0"><svg class="w-3 h-3 ${isFail ? 'text-red-500' : (isOffline ? 'text-amber-500' : 'text-green-500')} mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${isFail ? 'M6 18L18 6M6 6l12 12' : 'M5 13l4 4L19 7'}"/></svg><span class="text-[10px] font-bold text-gray-400">${dateStr} ${timeStr}</span> ${offTag}</div><span class="text-[9px] text-gray-400 truncate ml-2 max-w-[120px]">${(record.message || '').split('\n')[0].substring(0, 14)}</span>`;
+                    li.onclick = () => AppUI.showModal(record);
+                    list.appendChild(li);
+                });
+
+                // 判斷今日是否已打過卡，並顯示精確提示。
+                const todayRes = h.filter(r => new Date(r.timestamp).toDateString() === new Date().toDateString() && !r.message.includes('失敗'));
+                if (todayRes.length > 0) {
+                    const first = todayRes[todayRes.length - 1]; // 第一筆
+                    const d = new Date(first.timestamp);
+                    const t = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+                    const off = first.message.match(/預計下班：(\d{2}:\d{2})/);
+                    AppUI.updateMessage(`您今日已於 <span class="text-blue-600 font-black">${t}</span> 完成打卡！${off ? `<br>預計下班：<span class="text-blue-600 font-bold">${off[1]}</span>` : ''}`, 'text-green-800');
+                }
+            }
+        };
+
+        /** @core AppCore - 業務啟動與狀態機 (承重牆)
+         * 【單頁單次規則】
+         * 1. 每次開啟 LIFF 頁面 = 一次打卡機會。
+         * 2. 按「立即打卡」→ 定位 → **立即送出打卡**（第一次傳送）。
+         * 3. 若不在案場：可選填離場說明（第二次傳送）；不填亦有打卡紀錄。
+         * 4. 要再打卡必須關閉視窗後重新開啟（新 pageInstance）。
+         */
+        const AppCore = {
+            user: null, isLocked: false,
+            pageFlowStarted: false,
+            pageSessionEnded: false,
+            pageInstance: null,
+            checkinClientTimestamp: null,
+            awaitingOffSiteReason: false,
+            primaryResultMessage: '',
+            formatFailMessage: (title, reason, extraSteps) => {
+                const steps = (extraSteps && extraSteps.length) ? extraSteps : CONSTANTS.FAIL_REOPEN_STEPS;
+                const stepLines = steps.map((s, i) => `${i + 1}. ${s}`).join('<br>');
+                return `<strong class="text-base">${title}</strong>`
+                    + `<br><span class="text-sm mt-2 block leading-relaxed">原因：${reason}</span>`
+                    + `<br><br><strong class="text-sm">請您這樣做：</strong>`
+                    + `<br><span class="text-sm leading-relaxed">${stepLines}</span>`;
+            },
+            endPageSession: (detailHtml, colorClass = 'text-red-800') => {
+                AppCore.pageSessionEnded = true;
+                AppCore.isLocked = true;
+                const btn = document.getElementById('checkin-button');
+                if (btn) {
+                    btn.textContent = '請關閉視窗';
+                    btn.className = 'w-full bg-gray-200 text-gray-400 font-bold py-5 px-6 rounded-xl text-xl cursor-not-allowed transform-none shadow-none';
+                    btn.disabled = true;
+                    btn.classList.remove('btn-pulse');
+                }
+                AppUI.setLoading(false);
+                const body = detailHtml || AppCore.formatFailMessage(
+                    '打卡未完成',
+                    '本次流程已結束。',
+                    CONSTANTS.FAIL_REOPEN_STEPS
+                );
+                const tail = `<br><br><span class="text-[11px] text-gray-500 block leading-relaxed border-t border-gray-200 pt-3 mt-1">${CONSTANTS.PAGE_SESSION_END_MSG}</span>`;
+                AppUI.updateMessage(body + tail, colorClass);
+            },
+            /** 定位逾時／訊號弱：尚未送出打卡，本頁可再按，不必關 LINE */
+            restoreReadyToPunch: (detailHtml, colorClass = 'text-red-800') => {
+                AppCore.pageFlowStarted = false;
+                AppCore.isLocked = false;
+                AppCore.pageSessionEnded = false;
+                AppUI.setLoading(false);
+                const btn = document.getElementById('checkin-button');
+                if (btn) {
+                    btn.textContent = '立即打卡';
+                    btn.className = 'w-full bg-blue-600 text-white font-black py-5 px-6 rounded-xl text-xl hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all transform hover:scale-105 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed disabled:transform-none disabled:shadow-none btn-pulse';
+                    btn.disabled = false;
+                    btn.classList.add('btn-pulse');
+                }
+                AppUI.updateMessage(detailHtml, colorClass);
+            },
+            tryEnableCheckinButton: () => {
+                const btn = document.getElementById('checkin-button');
+                if (!btn || !AppCore.user || AppCore.pageSessionEnded) return;
+                if (AppOffSite.firstAttemptDone || AppOffSite.hasSitesData()) {
+                    btn.disabled = false;
+                }
+            },
+            init: async () => {
+                AppActionLog.log('開頁');
+                document.getElementById('app-version').textContent = CONSTANTS.VERSION;
+                const histToggle = document.getElementById('history-toggle');
+                if (histToggle) histToggle.onclick = () => AppUI.toggleHistoryList();
+                const skipBtn = document.getElementById('offSiteSkipBtn');
+                if (skipBtn) skipBtn.onclick = () => AppCore.skipOffSiteReason();
+                const updateNet = () => AppUI.updateIndicator('network', navigator.onLine ? 'success' : 'error', navigator.onLine ? '連線正常' : '已離線');
+                updateNet(); window.ononline = window.onoffline = updateNet;
+                AppUI.renderHistory();
+
+                // 工作台專用 LIFF 未設定：整頁不開放打卡（不借舊打卡頁身分快取）
+                if (!CONSTANTS.LIFF_ID) {
+                    AppUI.updateIndicator('line', 'error', '未設定');
+                    AppUI.updateUserDisplay('（LINE 登入未設定）');
+                    AppUI.updateMessage(
+                        '<strong>這個測試頁的 LINE 登入還沒設定好</strong><br>暫時不能在這裡打卡，請照常用原本的「打卡」。',
+                        'text-amber-800 font-bold'
+                    );
+                    if (window.Workbench) window.Workbench.onLiffMissing();
+                    return;
+                }
+                AppOffSite.startSiteSyncOnPageLoad();
+
+                // 2. 優先嘗試載入身分快取，確保「離線/弱網」下按鈕仍可運作
+                const cached = AppStorage.load(CONSTANTS.CACHE_KEYS.PROFILE);
+                if (cached) {
+                    AppCore.user = cached;
+                    AppUI.updateUserDisplay(cached.displayName);
+                    AppUI.updateIndicator('line', 'success', '身分快取');
+                    if (window.Workbench) window.Workbench.onCachedUser(cached);
+                    // 同步發起定位預熱
+                    AppGeo.prewarm();
+                }
+
+                try {
+                    AppUI.updateIndicator('line', 'pending', '身分驗證');
+
+                    // 確保 AppGeo 已經在執行，不重讀快取的話也直接調用 prewarm
+                    if (!AppGeo.cachedLocation) AppGeo.prewarm();
+
+                    // 平行化：LIFF 初始化與 120s 座標有效期偵測
+                    await Promise.race([
+                        liff.init({ liffId: CONSTANTS.LIFF_ID }),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('驗證超時')), 10000))
+                    ]);
+
+                    if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
+
+                    const p = await liff.getProfile();
+                    AppCore.user = p;
+                    AppStorage.save(CONSTANTS.CACHE_KEYS.PROFILE, p);
+                    AppUI.updateUserDisplay(p.displayName);
+                    AppUI.updateIndicator('line', 'success', '認證成功');
+
+                    // 產生本頁唯一 instance id
+                    AppCore.pageInstance = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+                    AppActionLog.log('身分成功');
+                    AppCore.tryEnableCheckinButton();
+                    AppAPI.syncAll();
+                    if (window.Workbench) {
+                        let idToken = '';
+                        try { idToken = liff.getIDToken() || ''; } catch (eTok) { idToken = ''; }
+                        window.Workbench.onUserReady(p, idToken);
+                    }
+                } catch (e) {
+                    console.error('LIFF Init Error:', e);
+                    if (!cached) {
+                        AppUI.updateIndicator('line', 'error', '身分失效');
+                        AppUI.updateMessage(
+                            AppCore.formatFailMessage(
+                                '無法連線身分',
+                                'LINE 驗證未完成，無法打卡。',
+                                ['關閉此 LINE 視窗', '重新開啟「個人工作台」', '若仍失敗請檢查網路後再試']
+                            ),
+                            'text-red-700 font-bold'
+                        );
+                    } else {
+                        AppUI.updateIndicator('line', 'success', '離線認證');
+                    }
+                    if (window.Workbench) window.Workbench.onUserFailed();
+                }
+            },
+            /** 生命週期：執行打卡動作 */
+            execute: async () => {
+                if (AppCore.pageSessionEnded || AppCore.isLocked) return;
+
+                if (AppCore.awaitingOffSiteReason) {
+                    await AppCore.submitOffSiteReason();
+                    return;
+                }
+
+                if (AppCore.pageFlowStarted) return;
+
+                const btn = document.getElementById('checkin-button');
+                AppCore.pageFlowStarted = true;
+                AppActionLog.log('點擊立即打卡');
+                AppCore.isLocked = true;
+                btn.disabled = true; btn.textContent = '定位中...'; btn.classList.remove('btn-pulse');
+                AppUI.updateIndicator('gps', 'pending', '定位中');
+                AppUI.setLoading(true, '確認經緯座標...');
+
+                try {
+                    const pos = await AppGeo.withRetry();
+                    AppUI.updateIndicator('gps', 'success', '定位成功');
+                    AppActionLog.log('定位成功');
+
+                    const lat = pos.coords.latitude;
+                    const lon = pos.coords.longitude;
+
+                    if (!AppOffSite.hasSitesData() && AppOffSite.siteFetchState === 'loading') {
+                        AppActionLog.log('打卡前等待案場');
+                        AppUI.setLoading(true, '同步案場資訊...');
+                        await Promise.race([
+                            AppOffSite.fetchSitesOnce(),
+                            new Promise(r => setTimeout(r, CONSTANTS.TIMEOUTS.SITE_LOAD))
+                        ]);
+                        AppUI.setLoading(true, '確認經緯座標...');
+                    }
+
+                    const isOffSiteFe = !AppOffSite.isOnSite(lat, lon);
+                    if (!AppOffSite.hasSitesData() && isOffSiteFe) {
+                        AppOffSite.markSitesAnomalyAuto();
+                    }
+                    AppActionLog.log(isOffSiteFe ? '判定離場-先送打卡' : '在案場內-送打卡');
+                    await AppCore.submitCheckinPrimary(pos, isOffSiteFe);
+                } catch (err) {
+                    AppActionLog.log('定位失敗');
+                    AppUI.updateIndicator('gps', 'error', '定位失敗');
+                    AppUI.showPermissionGuide(err.code === 1);
+                    let detail;
+                    if (err.code === 1) {
+                        detail = AppCore.formatFailMessage(
+                            '打卡未完成',
+                            '手機未允許 LINE 使用定位，無法取得您的位置。',
+                            [
+                                '依本頁下方「查看教學」開啟定位權限',
+                                '關閉此 LINE 視窗',
+                                '重新開啟「打卡」後再按「立即打卡」'
+                            ]
+                        );
+                        AppCore.endPageSession(detail, 'text-red-800');
+                    } else if (String(err.message || '').includes('無回應') || err.code === 3) {
+                        detail = AppCore.formatFailMessage(
+                            '打卡未完成',
+                            '定位逾時，可能是訊號弱或 GPS 尚未就緒。尚未送出打卡，不必關視窗。',
+                            [
+                                '走到戶外或窗邊讓訊號好一點',
+                                '再按一次「立即打卡」',
+                                '仍失敗才關閉視窗、從選單重開'
+                            ]
+                        );
+                        AppCore.restoreReadyToPunch(detail, 'text-red-800');
+                    } else {
+                        detail = AppCore.formatFailMessage(
+                            '打卡未完成',
+                            '無法取得定位座標。尚未送出打卡，不必關視窗。',
+                            [
+                                '再按一次「立即打卡」',
+                                '仍失敗才關閉視窗、從選單重開'
+                            ]
+                        );
+                        AppCore.restoreReadyToPunch(detail, 'text-red-800');
+                    }
+                }
+            },
+            /** 第一次傳送：定位後立即打卡（不含離場原因，離場時僅標記未填） */
+            submitCheckinPrimary: async (pos, isOffSiteFe) => {
+                if (AppCore.pageSessionEnded) return;
+
+                const btn = document.getElementById('checkin-button');
+                btn.disabled = true;
+                btn.textContent = '傳送中...';
+                btn.classList.remove('btn-pulse');
+                AppUI.setLoading(true, '正在傳送打卡...');
+                AppActionLog.log('送出打卡');
+
+                AppCore.checkinClientTimestamp = Date.now();
+                const payload = {
+                    userId: AppCore.user.userId,
+                    userName: AppCore.user.displayName,
+                    lat: pos.coords.latitude,
+                    lon: pos.coords.longitude,
+                    clientTimestamp: AppCore.checkinClientTimestamp,
+                    pageInstance: AppCore.pageInstance,
+                    ...AppOffSite.buildPrimaryPayloadParams(isOffSiteFe)
+                };
+
+                try {
+                    const result = await AppAPI.dispatch(payload);
+                    AppActionLog.log('送出成功');
+                    if (result.status !== 'success' || (result.message && result.message.includes('失敗'))) {
+                        AppCore.finalize(result);
+                        return;
+                    }
+
+                    AppCore.primaryResultMessage = result.message || '';
+                    AppStorage.addHistory({
+                        message: result.message,
+                        isOffline: false,
+                        pageInstance: AppCore.pageInstance
+                    });
+                    AppUI.renderHistory();
+
+                    const needReason = result.onSite === false;
+                    if (needReason) {
+                        AppCore.awaitingOffSiteReason = true;
+                        AppCore.isLocked = false;
+                        AppUI.setLoading(false);
+                        AppOffSite.showPanel();
+                        if (btn) {
+                            btn.disabled = false;
+                            btn.textContent = '送出離場說明';
+                            btn.classList.add('btn-pulse');
+                        }
+                        const skipBtn = document.getElementById('offSiteSkipBtn');
+                        if (skipBtn) skipBtn.classList.remove('hidden');
+                        AppUI.updateMessage(
+                            `${AppCore.primaryResultMessage}<br><br><span class="text-amber-800 font-medium">打卡已記錄。可選填離場說明，或按下方略過直接關閉。</span>`,
+                            'text-green-800'
+                        );
+                        return;
+                    }
+
+                    AppOffSite.reset();
+                    AppCore.finalize(result);
+                } catch (e) {
+                    AppActionLog.log('送出離線暫存');
+                    AppStorage.addToQueue({ ...payload, timestamp: Date.now() });
+                    AppOffSite.reset();
+                    AppCore.finalize({ status: 'success', message: '打卡成功！\n(紀錄已暫存，雲端將自動補傳)' });
+                }
+            },
+            /** 第二次傳送：補寫離場說明（選填） */
+            submitOffSiteReason: async () => {
+                if (!AppCore.awaitingOffSiteReason || AppCore.pageSessionEnded) return;
+                AppCore.isLocked = true;
+                const btn = document.getElementById('checkin-button');
+                if (btn) {
+                    btn.disabled = true;
+                    btn.textContent = '傳送中...';
+                    btn.classList.remove('btn-pulse');
+                }
+                AppUI.setLoading(true, '正在傳送離場說明...');
+                AppActionLog.log('送出離場說明');
+
+                const payload = {
+                    page: 'attendance_api',
+                    action: 'update_off_site_reason',
+                    userId: AppCore.user.userId,
+                    clientTimestamp: AppCore.checkinClientTimestamp,
+                    ...AppOffSite.buildReasonUpdateParams()
+                };
+
+                try {
+                    const res = await AppAPI.request(payload);
+                    if (res && res.success) {
+                        AppActionLog.log(res.pending ? '離場說明已排隊' : '離場說明成功');
+                    } else {
+                        AppActionLog.log('離場說明失敗');
+                    }
+                } catch (e) {
+                    AppActionLog.log('離場說明離線暫存');
+                    AppStorage.addToQueue({ ...payload, timestamp: Date.now() });
+                }
+                AppCore.completeOffSiteFlow();
+            },
+            skipOffSiteReason: () => {
+                if (!AppCore.awaitingOffSiteReason || AppCore.pageSessionEnded) return;
+                AppActionLog.log('略過離場說明');
+                AppCore.completeOffSiteFlow();
+            },
+            completeOffSiteFlow: () => {
+                AppCore.awaitingOffSiteReason = false;
+                AppCore.pageSessionEnded = true;
+                AppCore.isLocked = true;
+                AppOffSite.reset();
+                const skipBtn = document.getElementById('offSiteSkipBtn');
+                if (skipBtn) skipBtn.classList.add('hidden');
+                const btn = document.getElementById('checkin-button');
+                if (btn) {
+                    btn.textContent = '打卡完成';
+                    btn.className = 'w-full bg-gray-200 text-gray-400 font-bold py-5 px-6 rounded-xl text-xl cursor-not-allowed transform-none shadow-none';
+                    btn.disabled = true;
+                }
+                AppUI.setLoading(false);
+                AppUI.updateMessage(
+                    `${AppCore.primaryResultMessage}<br><span class="text-[11px] text-gray-500 block mt-2">${CONSTANTS.PAGE_SESSION_END_MSG}</span>`,
+                    'text-green-800'
+                );
+            },
+            /** 生命週期：處理結果與結算 */
+            finalize: (res, isSilentInit = false) => {
+                AppUI.setLoading(false);
+                const btn = document.getElementById('checkin-button');
+                const isOff = res.status === 'success' && res.message.includes('離線');
+                if (res.status === 'success') {
+                    if (!isSilentInit) {
+                        AppStorage.addHistory({ message: res.message, isOffline: isOff, pageInstance: AppCore.pageInstance });
+                    }
+                    AppUI.renderHistory();
+                    AppCore.isLocked = true;
+                    if (btn) {
+                        btn.textContent = '打卡完成';
+                        btn.className = "w-full bg-gray-200 text-gray-400 font-bold py-5 px-6 rounded-xl text-xl cursor-not-allowed transform-none shadow-none";
+                        btn.disabled = true;
+                    }
+                    if (isOff) {
+                        document.getElementById('icon-default').classList.add('hidden');
+                        document.getElementById('icon-offline').classList.remove('hidden');
+                    }
+                    let offSiteHint = '';
+                    if (res.offSiteReasonDisplay) {
+                        offSiteHint += `<br><span class="text-[10px] text-amber-800 block mt-1">離場說明：${res.offSiteReasonDisplay}</span>`;
+                    } else if (res.offSiteAnomaly) {
+                        const disp = AppActionLog.stripTrailForDisplay(res.offSiteAnomaly);
+                        if (disp) offSiteHint += `<br><span class="text-[10px] text-amber-700 block mt-1">${disp}</span>`;
+                    }
+                    AppUI.updateMessage(
+                        res.message + offSiteHint + (isSilentInit ? '' : `<br><span class="text-[11px] text-gray-500 block mt-2">${CONSTANTS.PAGE_SESSION_END_MSG}</span>`),
+                        isOff ? 'text-amber-700' : 'text-green-800'
+                    );
+                } else if (res.status === 'busy') {
+                    AppCore.endPageSession(
+                        AppCore.formatFailMessage(
+                            '打卡未完成',
+                            '上一筆資料還在傳送中，請勿連續按按鈕。',
+                            [
+                                '稍等幾秒',
+                                '關閉此 LINE 視窗',
+                                '重新開啟「打卡」再試一次'
+                            ]
+                        ),
+                        'text-red-800'
+                    );
+                } else if (res.status === 'error') {
+                    const code = res.errorCode || 'E001';
+                    const msg = res.message || '伺服器暫時無法處理';
+                    AppCore.endPageSession(
+                        AppCore.formatFailMessage(
+                            '打卡未完成',
+                            `${msg}（參考代碼：${code}）`,
+                            [
+                                '關閉此 LINE 視窗',
+                                '重新開啟「打卡」再試',
+                                '若仍失敗，請截圖此畫面聯絡管理員'
+                            ]
+                        ),
+                        'text-red-800'
+                    );
+                } else {
+                    AppCore.endPageSession(
+                        AppCore.formatFailMessage(
+                            '打卡未完成',
+                            '系統未收到成功回覆。',
+                            CONSTANTS.FAIL_REOPEN_STEPS
+                        ),
+                        'text-red-800'
+                    );
+                }
+            }
+        };
+        document.getElementById('checkin-button').onclick = AppCore.execute;
+        AppGeo.turboInit(); // [v2026.3.5] 極速啟動
+        window.onload = AppCore.init;
+    </script>
+    <script src="./workbench-ui.js?v=gb30-1"></script>
+</body>
+
+</html>

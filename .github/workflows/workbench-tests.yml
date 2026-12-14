@@ -1,0 +1,35 @@
+# 個人工作台（GB-30）：契約測試鎖住「工作台打卡 = 舊打卡頁」＋派工邏輯＋瀏覽器 E2E
+name: Personal workbench tests
+
+on:
+  pull_request:
+    paths:
+      - 'modules/workbench/**'
+      - 'modules/attendance/checkin.html'
+      - '.github/workflows/workbench-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Contract + logic tests
+        run: node --test modules/workbench/tests/checkin-contract.test.cjs modules/workbench/tests/workbench-logic.test.cjs
+      - name: Install Playwright (temp dir, no repo lockfile)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.60.0
+          npx playwright install --with-deps chromium
+      - name: Browser E2E (old page vs workbench, mocked LINE / GAS)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: node --test --test-concurrency=1 modules/workbench/tests/workbench.e2e.test.cjs
