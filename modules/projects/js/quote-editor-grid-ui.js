@@ -331,8 +331,16 @@
         if (!byZone[zid]) byZone[zid] = [];
         byZone[zid].push(r);
       });
+      var serverZoneOf = {};
+      Object.keys(st.serverIdsByZone || {}).forEach(function (zid) {
+        (st.serverIdsByZone[zid] || []).forEach(function (id) { if (id) serverZoneOf[String(id)] = zid; });
+      });
       Object.keys(byZone).forEach(function (zid) {
-        var chunk = byZone[zid].slice();
+        // 已存的列被搬到別的空間、還沒存回去：在草稿上做記號，重新載入後才知道要照這台的空間放
+        var chunk = byZone[zid].map(function (r) {
+          var was = r.line_id ? serverZoneOf[String(r.line_id)] : '';
+          return (was && was !== zid) ? Object.assign({}, r, { moved: true }) : r;
+        });
         grid().ensureTrailingBlank(chunk);
         grid().trimExtraTrailing(chunk);
         all.zones[zid] = {
@@ -1603,6 +1611,85 @@
     host.onpointercancel = function () { clearDrag(); };
   }
 
+  /**
+   * 以後端內容為底，疊上這台留著的草稿。整份報價一起對（不是一個空間一個空間對），這樣：
+   * - 已存的列在這台被搬到別的空間、或改了字還沒存回去，重新載入後仍在新空間、字也還在；
+   * - 還沒選空間就打的列、或空間已被別人刪掉的未存列，會留在「未指定空間」，不會不見。
+   * 同一空間內的先後順序以後端為準。
+   */
+  function mergeDraftAcrossZones(displayZones, all) {
+    var knownZone = {};
+    displayZones.forEach(function (z) { if (z && z.zone_id) knownZone[String(z.zone_id)] = true; });
+    var serverFlat = [];
+    displayZones.forEach(function (zone) {
+      grid().rowsFromZone(zone).forEach(function (r) {
+        if (!r || grid().isBlank(r)) return;
+        r.zone_id = zone.zone_id;
+        serverFlat.push(r);
+      });
+    });
+    var localFlat = [];
+    var deletedAll = [];
+    var pendingZoneOf = {};
+    Object.keys((all && all.zones) || {}).forEach(function (zid) {
+      var draft = all.zones[zid] || {};
+      (draft.deletedLineIds || []).forEach(function (id) { if (id) deletedAll.push(id); });
+      (draft.rows || []).forEach(function (r) {
+        if (!r || grid().isBlank(r)) return;
+        var copy = Object.assign({}, r);
+        if (knownZone[zid] && (!copy.line_id || copy.moved)) {
+          copy.zone_id = zid;
+          if (copy.line_id) pendingZoneOf[String(copy.line_id)] = zid;
+        } else if (copy.line_id) {
+          // 已存的列沒在這台搬過：放哪個空間以後端為準（別人可能剛搬過）
+          delete copy.zone_id;
+        } else {
+          copy.zone_id = '';
+        }
+        delete copy.moved;
+        localFlat.push(copy);
+      });
+    });
+    var merged = localFlat.length || deletedAll.length
+      ? grid().mergeLocal(serverFlat, localFlat, deletedAll)
+      : serverFlat;
+    merged = merged.filter(function (r) { return r && !grid().isBlank(r); });
+    var byLine = {};
+    var byRow = {};
+    merged.forEach(function (r) {
+      if (r.line_id) byLine[String(r.line_id)] = r;
+      if (r.row_id) byRow[String(r.row_id)] = r;
+    });
+    merged.forEach(function (r) {
+      if (r.line_id && pendingZoneOf[String(r.line_id)]) r.zone_id = pendingZoneOf[String(r.line_id)];
+    });
+    // 加購跟著主項的空間；主項已不在的未存加購改成一般列
+    merged.forEach(function (r) {
+      if (!r.parent_line_id && !r.parent_row_id) return;
+      var parent = (r.parent_line_id && byLine[String(r.parent_line_id)]) ||
+        (r.parent_row_id && byRow[String(r.parent_row_id)]) || null;
+      if (parent) {
+        r.zone_id = parent.zone_id;
+      } else if (!r.line_id) {
+        r.parent_line_id = '';
+        r.parent_row_id = '';
+        r.depth = 0;
+      }
+    });
+    var flat = [];
+    displayZones.forEach(function (zone) {
+      merged.forEach(function (r) {
+        if (String(r.zone_id || '') === String(zone.zone_id)) flat.push(r);
+      });
+    });
+    merged.forEach(function (r) {
+      if (knownZone[String(r.zone_id || '')]) return;
+      r.zone_id = '';
+      flat.push(r);
+    });
+    return flat;
+  }
+
   function mountUnified(host, zones, ctx, preserveRows) {
     if (!host || !grid()) return;
     ctx = ctx || {};
@@ -1629,31 +1716,10 @@
         return;
       }
       var draft = all && all.zones && all.zones[zone.zone_id];
-      var serverRows = grid().rowsFromZone(zone);
-      serverRows.forEach(function (r) { r.zone_id = zone.zone_id; });
-      var rows = draft ? grid().mergeLocal(serverRows, (draft.rows || []), draft.deletedLineIds || []) : serverRows;
-      rows.forEach(function (r) { if (!r.zone_id) r.zone_id = zone.zone_id; });
-      while (rows.length && grid().isBlank(rows[rows.length - 1])) rows.pop();
-      flat = flat.concat(rows);
       deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
     });
     if (!preserveRows) {
-      // 還沒選空間就打的列（或空間已被別人刪掉）不在任何空間的草稿裡，要另外撿回來，否則重新載入後就不見了
-      var knownZone = {};
-      displayZones.forEach(function (z) { if (z && z.zone_id) knownZone[String(z.zone_id)] = true; });
-      Object.keys((all && all.zones) || {}).forEach(function (zid) {
-        if (knownZone[zid]) return;
-        var orphan = all.zones[zid];
-        grid().mergeLocal([], (orphan && orphan.rows) || [], []).forEach(function (r) {
-          if (!r || grid().isBlank(r) || r.line_id) return;
-          r.zone_id = '';
-          if (r.parent_line_id) {
-            r.parent_line_id = '';
-            r.depth = 0;
-          }
-          flat.push(r);
-        });
-      });
+      flat = mergeDraftAcrossZones(displayZones, all);
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
     }

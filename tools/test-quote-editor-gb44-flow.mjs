@@ -920,6 +920,58 @@ test('GB-48 重新載入 keeps a typed row that has no space yet (and a row whos
   assert.match(store.getItem('qe-sheet:9902:1'), /空間被刪掉的列/);
 });
 
+test('GB-48 重新載入 keeps a saved row that was moved to another space and edited but not saved yet', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const sent = [];
+  const line = (id, item) => ({ line_id: id, tab: '木作工程', item, unit: '式', qty: 1, unit_price: 100, addons: [] });
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [line('L1', '甲'), line('L2', '乙')] },
+    { zone_id: 'zB', name: '主臥', lines: [line('L3', '丙')] }
+  ];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  ui.mountUnified(host, zones, reviewCtx(zones, save), null);
+  const rows = ui.getUnifiedState().rows;
+  // 把「乙」搬到主臥並改了對客說明；存檔被別人的修改擋下（還沒存進去）
+  const moved = rows.find((r) => r.line_id === 'L2');
+  moved.zone_id = 'zB';
+  moved.customer_note = '改放主臥';
+  moved.dirty = true;
+  // 「甲」只改字、沒搬；同時別人把「甲」搬到主臥了
+  const edited = rows.find((r) => r.line_id === 'L1');
+  edited.customer_note = '只改字';
+  edited.dirty = true;
+  ui.persistDraft();
+
+  const serverNow = [
+    { zone_id: 'zA', name: '客廳', lines: [line('L2', '乙')] },
+    { zone_id: 'zB', name: '主臥', lines: [line('L3', '丙'), line('L1', '甲')] }
+  ];
+  ui.holdAutosave(true);
+  ui.mountUnified(host, serverNow, reviewCtx(serverNow, save), null);
+  const after = ui.getUnifiedState().rows;
+  const movedAfter = after.find((r) => r.line_id === 'L2');
+  assert.equal(movedAfter.zone_id, 'zB', 'the move made on this computer is kept');
+  assert.equal(movedAfter.customer_note, '改放主臥', 'the unsaved text is kept');
+  assert.equal(movedAfter.dirty, true);
+  const editedAfter = after.find((r) => r.line_id === 'L1');
+  assert.equal(editedAfter.zone_id, 'zB', 'a row this computer did not move follows the server');
+  assert.equal(editedAfter.customer_note, '只改字');
+  assert.equal(after.filter((r) => r.line_id === 'L2').length, 1, 'no duplicate of the moved row');
+  assert.equal(after.filter((r) => r.item).length, 3);
+
+  // 放行後自動補存：改的字和搬移都送回後端
+  ui.holdAutosave(false);
+  await ui.flushNow();
+  const updates = sent.filter((op) => op.type === 'update').map((op) => op.line_id).sort();
+  assert.deepEqual(updates, ['L1', 'L2']);
+  const layout = sent.find((op) => op.type === 'apply_layouts');
+  assert.ok(layout, 'the pending move is saved as a layout change');
+  const zb = layout.layouts.find((l) => l.zone_id === 'zB');
+  assert.ok(zb.line_ids.includes('L2'));
+  assert.equal(ui.hasUnsavedLayout(), false);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.dirty), false);
+});
+
 test('GB-48 a pending "retry in a few seconds" does not keep 送交核准 blocked once the save went through', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const statuses = [];
