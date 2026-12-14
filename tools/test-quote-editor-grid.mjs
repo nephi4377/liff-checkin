@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 報價編輯器：試算表式填寫（格子、貼上、加購、即時小計、自動暫存計畫）
  * 客人列不得含單價。
  */
@@ -568,6 +568,72 @@ test('local draft keeps unsaved rows and hides rows removed on this browser', ()
   assert.equal(grid.isBlank(merged[merged.length - 1]), true);
 });
 
+test('GB-48 a cabinet whose note mentions 抽屜 is never hung under itself', () => {
+  // 品名像櫃子、備註又提到抽屜：以前會把自己當成自己的櫃子，永遠存不進去
+  const tv = filled({ item: '電視矮櫃', unit: '尺', note: '含抽屜1', line_id: '' });
+  const rows = grid.ensureTrailingBlank([tv]);
+  const alone = grid.placeAddonIfNeeded(rows, 0);
+  assert.equal(alone.moved, false);
+  assert.equal(rows[0].parent_row_id, '');
+  assert.equal(rows[0].depth, 0);
+
+  const cab = filled({ item: '開門高衣櫃', unit: '尺', is_cabinet: true, line_id: 'cab1' });
+  const tv2 = filled({ item: '電視矮櫃', unit: '尺', note: '含抽屜1', line_id: '' });
+  const rows2 = grid.ensureTrailingBlank([cab, tv2]);
+  grid.placeAddonIfNeeded(rows2, 1);
+  rows2.forEach((r) => {
+    if (r.parent_row_id) assert.notEqual(r.parent_row_id, r.row_id);
+  });
+});
+
+test('GB-48 rows that are typed but cannot be saved yet are reported, not called saved', () => {
+  const ok = filled({ item: '層板', line_id: 'l1', dirty: false });
+  const noPrice = filled({ item: '客製鐵件', unit: '式', qty: 1, unit_price: '' });
+  const noUnit = filled({ item: '玻璃隔間', unit: '', qty: 2, unit_price: 3000 });
+  const onlyTrade = grid.blankRow({ tab: '木作工程', zone_id: 'z1' });
+  const rows = grid.ensureTrailingBlank([ok, noPrice, noUnit, onlyTrade]);
+  const list = grid.incompleteRows(rows);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].item, '客製鐵件');
+  assert.equal(list[0].missing.join(','), '單價');
+  assert.equal(list[1].missing.join(','), '單位');
+  const msg = grid.incompleteMessage(rows);
+  assert.match(msg, /有 2 列還沒存進報價/);
+  assert.match(msg, /客製鐵件/);
+  assert.equal(grid.incompleteMessage(grid.ensureTrailingBlank([ok, onlyTrade])), '');
+});
+
+test('GB-48 unsaved rows restored from an earlier visit get fresh row ids', () => {
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, tab: '木作工程', addons: [] },
+      { line_id: 'l2', item: '開門高衣櫃', unit: '尺', qty: 2, unit_price: 6100, amount: 12200, tab: '木作工程', is_cabinet: true, addons: [] }
+    ]
+  };
+  const serverRows = grid.rowsFromZone(zone);
+  const serverIds = serverRows.map((r) => r.row_id);
+  // 上次留在這台的未存列：列號剛好和這次伺服器列撞號，還指著「上次的」櫃子列號
+  const staleParent = { row_id: 'old-cab', line_id: 'l2', item: '開門高衣櫃' };
+  const staleChild = filled({ item: '抽屜', unit: '組', qty: 1, unit_price: 1200, line_id: '', depth: 1 });
+  staleChild.row_id = serverIds[0];
+  staleChild.parent_row_id = 'old-cab';
+  const staleSelf = filled({ item: '電視矮櫃', unit: '尺', line_id: '', depth: 1 });
+  staleSelf.row_id = serverIds[1];
+  staleSelf.parent_row_id = serverIds[1];
+  const merged = grid.mergeLocal(serverRows, [staleParent, staleChild, staleSelf], []);
+  const ids = merged.map((r) => r.row_id);
+  assert.equal(new Set(ids).size, ids.length, 'row ids must be unique after merge');
+  const child = merged.filter((r) => r.item === '抽屜')[0];
+  assert.equal(child.parent_line_id, 'l2');
+  assert.equal(child.parent_row_id, '');
+  const self = merged.filter((r) => r.item === '電視矮櫃')[0];
+  assert.equal(self.parent_row_id, '');
+  assert.equal(self.parent_line_id, '');
+  assert.equal(self.depth, 0);
+});
+
 test('editor page wires the sheet; customer page still has no unit price column', () => {
   assert.match(editorHtml, /quote-editor-grid\.js/);
   assert.match(editorHtml, /quote-editor-grid-ui\.js/);
@@ -609,7 +675,8 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /apply_layouts/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /op\.type !== 'apply_layouts'/);
   assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /stampSavedLine_/);
-  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /資料已被更新，請重載/);
+  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /別人剛改過這份報價/);
+  assert.match(readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8'), /err\.conflict = true/);
   assert.doesNotMatch(gridUi, /QUOTE_EDITOR_ENABLED/);
   assert.doesNotMatch(readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8'), /QUOTE_EDITOR_ENABLED/);
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);

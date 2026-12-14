@@ -49,10 +49,12 @@
     var el = $('aiRelayBadge');
     if (!el) return;
     if (online) {
-      el.textContent = '中繼在線';
+      el.textContent = 'AI 可用';
+      el.title = '公司那台負責跑 AI 的電腦（中繼站）在線上';
       el.className = 'ai-relay ok';
     } else {
-      el.textContent = '中繼離線';
+      el.textContent = 'AI 電腦離線';
+      el.title = '公司那台負責跑 AI 的電腦（中繼站）沒回應；送出後會排隊，等它上線才處理';
       el.className = 'ai-relay offline';
     }
   }
@@ -62,6 +64,9 @@
     var panel = $('aiPanel');
     var toggle = $('aiPanelToggle');
     if (panel) panel.classList.toggle('is-collapsed', !panelExpanded);
+    // 給排版用：助理欄收合時，試用版寬版排版會把整頁寬度讓給報價表
+    var layout = panel && panel.parentElement;
+    if (layout && layout.classList) layout.classList.toggle('ai-collapsed', !panelExpanded);
     if (toggle) toggle.setAttribute('aria-expanded', panelExpanded ? 'true' : 'false');
   }
 
@@ -201,15 +206,20 @@
     var box = $('aiSuggestBox');
     if (!box) return;
     if (opts.raw_text && !lastSuggestions.length) {
-      box.innerHTML = '<p class="hint">模型輸出格式無法解析，僅顯示原文（不會寫入草稿）：</p>' +
-        '<pre class="ai-raw">' + escapeHtml(opts.raw_text) + '</pre>';
+      box.innerHTML = '<p class="hint">助理回了一段文字，不是可以勾選的工項清單（不會寫入草稿）：</p>' +
+        '<pre class="ai-raw">' + escapeHtml(opts.raw_text) + '</pre>' +
+        '<p class="hint">想拿到可勾選的清單，請把要加的東西講具體，例如「加一個 2 尺電器櫃」「廁所翻修 長 240 寬 135」。</p>';
       return;
     }
     if (!lastSuggestions.length) {
       box.innerHTML = '<p class="hint">尚無建議。送出圖／文字後會出現在這裡。</p>';
       return;
     }
-    box.innerHTML = lastSuggestions.map(function (it, i) {
+    var bulk = '<div class="row ai-bulk-row" style="margin:0 0 0.3rem">' +
+      '<button type="button" class="ghost" data-ai-check="all">全選</button>' +
+      '<button type="button" class="ghost" data-ai-check="none">全不選</button>' +
+      '<span class="hint">共 ' + lastSuggestions.length + ' 項，勾選要寫入的</span></div>';
+    box.innerHTML = bulk + lastSuggestions.map(function (it, i) {
       return '<label class="ai-suggest-row">' +
         '<input type="checkbox" data-i="' + i + '" data-sid="' + escapeHtml(it.suggestion_id) + '" />' +
         '<span class="ai-suggest-main">' +
@@ -220,6 +230,12 @@
         (it.note ? '<br/><span class="hint">' + escapeHtml(it.note) + '</span>' : '') +
         '</span></label>';
     }).join('');
+    box.querySelectorAll('[data-ai-check]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var on = btn.getAttribute('data-ai-check') === 'all';
+        box.querySelectorAll('input[type="checkbox"][data-i]').forEach(function (cb) { cb.checked = on; });
+      });
+    });
   }
 
   function removeImportedSuggestions(imported) {
@@ -253,11 +269,16 @@
     if (!parseOk || (!suggestions.length && res.raw_text)) {
       lastSuggestions = [];
       renderSuggestions([], { raw_text: res.raw_text || '' });
-      setAiStatus('輸出格式無法解析，已顯示原文（未寫入）', 'err');
+      setAiStatus(res.raw_text
+        ? '助理回了一段文字（不是工項清單），已顯示在下方，不會寫入草稿。'
+        : '助理這次沒有回出可用的內容，請換個說法再送一次。', res.raw_text ? '' : 'err');
       return;
     }
     renderSuggestions(suggestions);
-    setAiStatus(fallbackMsg || readyStatusMessage(res), 'ok');
+    var zoneSel = $('aiZoneSelect');
+    var noZone = !(zoneSel && zoneSel.value);
+    setAiStatus((fallbackMsg || readyStatusMessage(res)) +
+      (noZone ? '（還沒有空間：請先在左邊「新增空間」，才能寫入）' : ''), 'ok');
   }
 
   function selectedItems() {
@@ -299,7 +320,12 @@
   function pollJob(api, session, projectNo, jobId, seq) {
     stopPoll();
     var tries = 0;
+    var startedAt = Date.now();
     lastPollStatus = '';
+
+    function waited() {
+      return '已等 ' + Math.max(1, Math.round((Date.now() - startedAt) / 1000)) + ' 秒';
+    }
 
     function scheduleNext() {
       if (!isCurrentRequest(jobId, seq)) return;
@@ -311,7 +337,7 @@
       if (!isCurrentRequest(jobId, seq)) return;
       tries += 1;
       if (tries > 90) {
-        if (isCurrentRequest(jobId, seq)) setAiStatus('等候逾時，可再按送出或稍後重試', 'err');
+        if (isCurrentRequest(jobId, seq)) setAiStatus('等了 6 分鐘還沒有結果，先停止等候。可以再按一次「送出建議」，或換一個「交給誰」。', 'err');
         return;
       }
       try {
@@ -343,9 +369,11 @@
           return;
         }
         if (st === 'offline_waiting') {
-          setAiStatus('中繼站離線，已排隊等候…', 'err');
+          setAiStatus('公司那台 AI 電腦目前離線，已排隊，它上線後會自動處理（' + waited() + '）。不想等可按「丟棄」。', 'err');
+        } else if (st === 'running') {
+          setAiStatus('AI 正在想，' + waited() + '（通常約 1 分鐘）…');
         } else {
-          setAiStatus('處理中（' + (st || 'queued') + '）…');
+          setAiStatus('排隊中，' + waited() + '（通常約 1 分鐘）…');
         }
         scheduleNext();
       } catch (e) {
@@ -483,7 +511,7 @@
             applyJobResult(res);
             invalidateJobRequest();
           } else {
-            setAiStatus(res.message || '已送出，等候中繼…');
+            setAiStatus(res.message || '已送出，等 AI 回覆（通常約 1 分鐘）…');
             if (currentJobId && mySeq === requestSeq) {
               pollJob(api, session, projectNo, currentJobId, mySeq);
             }

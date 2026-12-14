@@ -261,7 +261,8 @@
     if (isChild(row)) return { rows: rows, moved: false };
     var cabinets = [];
     rows.forEach(function (r, i) {
-      if (!r || isBlank(r) || isChild(r)) return;
+      // 自己不能當自己的櫃子（品名／備註同時像櫃子又像加購時會掛到自己底下，永遠存不進去）
+      if (!r || i === index || isBlank(r) || isChild(r)) return;
       if (r.is_cabinet || looksLikeCabinet(r.item, r.unit, r.note)) cabinets.push(i);
     });
     if (!cabinets.length) return { rows: rows, moved: false };
@@ -683,6 +684,37 @@
     return true;
   }
 
+  /**
+   * 畫面上有打字、但還缺欄位所以存不進報價的列（只選了工種／單位的不算）。
+   * 回傳每列缺哪些欄位，給狀態列與送出前提醒用。
+   */
+  function incompleteRows(rows) {
+    var out = [];
+    (rows || []).forEach(function (row) {
+      if (!row || isBlank(row) || isPersistable(row)) return;
+      var typed = ['item', 'qty', 'unit_price', 'customer_note', 'internal_note'].some(function (key) {
+        return String(row[key] == null ? '' : row[key]).trim() !== '';
+      });
+      if (!typed) return;
+      var missing = [];
+      if (!String(row.item || '').trim()) missing.push('品名');
+      if (!String(row.unit || '').trim()) missing.push('單位');
+      if (!(parseNum(row.qty) > 0)) missing.push('數量');
+      if (!(parseNum(row.unit_price) > 0)) missing.push('單價');
+      out.push({ row_id: row.row_id, item: String(row.item || '').trim(), missing: missing });
+    });
+    return out;
+  }
+
+  function incompleteMessage(rows) {
+    var list = incompleteRows(rows);
+    if (!list.length) return '';
+    var first = list[0];
+    return '有 ' + list.length + ' 列還沒存進報價：' +
+      (first.item ? '「' + first.item + '」' : '其中一列') + '缺' + first.missing.join('、') +
+      (list.length > 1 ? '（其餘類似）' : '') + '。補齊後會自動存，不要的請按「刪」。';
+  }
+
   function toPayload(row, rows) {
     var pid = parentLineId(row, rows);
     var custom = !String(row.catalog_key || '').trim();
@@ -910,8 +942,32 @@
         out.push(Object.assign({}, r));
       }
     });
+    // 上次留在這台的未存列，列號是上次編的，會和這次新編的撞號（改到別列、掛到別人底下）：
+    // 一律換新列號；爸爸也是未存列就跟著換，爸爸已存就改用 line_id 找，找不到爸爸就當一般列。
+    var idMap = {};
+    var localLineByRow = {};
+    (localRows || []).forEach(function (r) {
+      if (r && r.row_id && r.line_id) localLineByRow[String(r.row_id)] = String(r.line_id);
+    });
+    unsaved.forEach(function (u) {
+      if (u.row_id) idMap[String(u.row_id)] = 'r' + (seq++);
+    });
     unsaved.forEach(function (u) {
       var copy = Object.assign({}, u);
+      var oldRowId = String(u.row_id || '');
+      var oldParent = String(copy.parent_row_id || '');
+      copy.row_id = idMap[oldRowId] || ('r' + (seq++));
+      if (oldParent) {
+        if (oldParent !== oldRowId && idMap[oldParent]) {
+          copy.parent_row_id = idMap[oldParent];
+        } else {
+          copy.parent_row_id = '';
+          if (!copy.parent_line_id && oldParent !== oldRowId && localLineByRow[oldParent]) {
+            copy.parent_line_id = localLineByRow[oldParent];
+          }
+          if (!copy.parent_line_id) copy.depth = 0;
+        }
+      }
       if (copy.parent_line_id || copy.parent_row_id) {
         var idx = -1;
         for (var i = 0; i < out.length; i++) {
@@ -960,6 +1016,8 @@
     snapshotRows: snapshotRows,
     layoutsFromRows: layoutsFromRows,
     autosavePlan: autosavePlan,
+    incompleteRows: incompleteRows,
+    incompleteMessage: incompleteMessage,
     toCustomerLines: toCustomerLines,
     rowsFromZone: rowsFromZone,
     flattenZonesToRows: flattenZonesToRows,
