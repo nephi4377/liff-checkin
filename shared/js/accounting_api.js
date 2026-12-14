@@ -2448,6 +2448,8 @@ var AccountingApi = (function () {
         action: 'ai_gateway_status',
         job_id: payload.job_id || '',
         try_fallback: payload.try_fallback ? '1' : '',
+        // 只有使用者按了「這次改用付費 AI」才會帶
+        paid_confirm: payload.paid_confirm ? '1' : '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2468,6 +2470,7 @@ var AccountingApi = (function () {
         project_no: payload.project_no,
         zone_id: payload.zone_id,
         draft_revision: payload.draft_revision,
+        import_id: payload.import_id || '',
         items: payload.items || [],
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));

@@ -109,6 +109,16 @@
       font-size: 0.82rem; max-width: 100%;
     }
     .ai-suggest-main { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+    .ai-suggest-item { border-bottom: 1px solid var(--line); padding: 0.15rem 0 0.35rem; }
+    .ai-suggest-item:last-child { border-bottom: 0; }
+    .ai-suggest-zone { margin: 0.1rem 0 0 1.55rem; font-size: 0.8rem; }
+    .ai-suggest-zone select { max-width: 11rem; font-size: 0.8rem; padding: 0.1rem 0.25rem; }
+    .ai-price-note { font-size: 0.76rem; }
+    .ai-price-note.ok { color: var(--ok); }
+    .ai-price-note.warn { color: #8a5a00; }
+    .ai-paid-box { border: 1px solid #d9b25c; background: #fff8e6; padding: 0.45rem 0.55rem; margin: 0.3rem 0; font-size: 0.84rem; }
+    .ai-paid-box[hidden] { display: none; }
+    .ai-paid-box p { margin: 0 0 0.35rem; }
     .ai-raw { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; background: #f7f7f5; border: 1px solid var(--line); padding: 0.45rem 0.55rem; margin: 0.35rem 0 0; max-height: 10rem; overflow: auto; }
     #aiPrompt { width: 100%; min-height: 2.6rem; max-height: 10rem; resize: vertical; font-size: 0.9rem; }
     #aiEngine:disabled, #aiEngine option:disabled { color: #999; }
@@ -343,7 +353,7 @@
         </button>
         <div class="ai-panel-body" id="aiPanelBody">
           <p class="hint ai-one-liner">圖／PDF／CSV／xlsx／說明 → 勾選後寫入草稿（圖＋文件合計最多 5；先裁掉門牌名片等個資）</p>
-          <p class="hint ai-one-liner">助理只會依你打的說明和附件提出「要加的工項」，目前看不到這份報價已有的內容，也不會回答問題。</p>
+          <p class="hint ai-one-liner">助理看得到這份報價目前的內容（只有售價，看不到成本），會依你的說明和附件提出「要加的工項」，不會回答問題。價目表有的品項，單價一律用價目表的。</p>
           <p class="ai-lock-banner" id="aiLockBanner">此版本已鎖定，無法直接寫入；請用下方「開新版本後寫入」。</p>
           <div class="ai-compact-row">
             <label for="aiEngine">交給誰</label>
@@ -353,13 +363,20 @@
               <option value="local">公司電腦本地模型</option>
               <option value="grok" disabled>小五郎（尚未開放）</option>
             </select>
-            <label for="aiZoneSelect">空間</label>
-            <select id="aiZoneSelect"></select>
+            <label for="aiZoneSelect" title="助理沒指定空間的項目會先放這裡；每一項都可以在下面各自改">預設空間</label>
+            <select id="aiZoneSelect" title="助理沒指定空間的項目會先放這裡；每一項都可以在下面各自改"></select>
             <div class="ai-file-cell"><input id="aiFiles" type="file" accept="image/*,.pdf,.csv,.xlsx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple /></div>
           </div>
           <div class="ai-thumbs" id="aiThumbs"></div>
           <textarea id="aiPrompt" rows="2" placeholder="可多行：每行一個需求，例如&#10;加一個2尺電器櫃&#10;報價一間廁所翻修 長240寬135"></textarea>
           <p class="ai-status" id="aiStatus" aria-live="polite"></p>
+          <div class="ai-paid-box" id="aiPaidBox" role="group" aria-label="是否改用付費 AI" hidden>
+            <p id="aiPaidText"></p>
+            <div class="row">
+              <button type="button" id="aiPaidYes">這次改用付費 AI</button>
+              <button type="button" class="secondary" id="aiPaidNo">繼續等公司電腦</button>
+            </div>
+          </div>
           <div class="row">
             <button type="button" id="aiBtnSend">送出建議</button>
             <button type="button" class="secondary" id="aiBtnDiscard">丟棄</button>
@@ -375,7 +392,7 @@
   </div>
   <script src="/modules/projects/js/quote-editor-grid.js?v=quote-trial-edit-gb48"></script>
   <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-trial-edit-gb48"></script>
-  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-6"></script>
+  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-7"></script>
   <script src="/modules/projects/js/quote-editor-main.js?v=quote-trial-edit-gb48"></script>
 </body>
 </html>
