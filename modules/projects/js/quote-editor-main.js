@@ -19,6 +19,15 @@
     catch (e) { return ''; }
   }
 
+  /**
+   * GB-48 試用連結：網址加 &trial=edit 才啟用新的編輯規則
+   * （加購只認「＋加購」、每列帶固定編號防重複、工種細項一次載完）。
+   * 沒帶就完全照現用版本，做法和 &layout=wide 一樣。
+   */
+  function editTrial_() {
+    return qs('trial') === 'edit';
+  }
+
   function setStatus(msg, kind) {
     var el = $('statusLine');
     if (!el) return;
@@ -415,7 +424,7 @@
       !op.payload
     ) return {};
     if (op.type === 'add') {
-      var res = await AccountingApi.quoteEditorAddLine(session, withDraftRevision_({
+      var addBody = {
         project_no: projectNo,
         zone_id: op.zone_id,
         catalog_key: op.payload.catalog_key || '',
@@ -430,12 +439,21 @@
         unit_price: op.payload.unit_price,
         parent_line_id: op.payload.parent_line_id || '',
         price_override_reason: op.payload.price_override_reason || ''
-      }));
+      };
+      if (editTrial_()) {
+        // 試用：加購只認明確掛在櫃子下的列；每列帶固定編號，重送時後端只回原本那一列
+        addBody.explicit_addon_only = true;
+        if (op.client_line_key) addBody.client_line_key = op.client_line_key;
+      }
+      var res = await AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody));
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       var newLineId = res.line && res.line.line_id;
+      // 後端說這一列早就存過了：照它實際所在的空間認回來，不當成新的一列
+      var savedZoneId = (res.duplicate && res.zone_id) || op.zone_id;
       if (res.staff) applyStaff(res, '');
       // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
-      stampSavedLine_(op.row_id, newLineId, op.zone_id);
+      stampSavedLine_(op.row_id, newLineId, savedZoneId);
+      if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId };
       return { line_id: newLineId };
     }
     if (op.type === 'update') {
@@ -492,6 +510,7 @@
       trades: tradeTabs.slice(),
       editable: !(staffView && staffView.editable === false),
       localOnly: !!(staffView && staffView.local_fixture),
+      trialEdit: editTrial_(),
       projectNo: projectNo,
       version: (staffView && staffView.quote && staffView.quote.version) || 1,
       getFees: readFeeInputs,
@@ -625,7 +644,7 @@
     var q = staffView.quote || {};
     var flag = staffView.feature_enabled ? '正式開放中' : (staffView.project_allowed ? '測試案可用' : '未開放');
     $('headerSub').textContent = '案號 ' + projectNo + '｜版本 v' + (q.version || 1) +
-      '｜' + statusLabel(q.status) + '｜' + flag;
+      '｜' + statusLabel(q.status) + '｜' + flag + (editTrial_() ? '｜試用：新編輯規則' : '');
     var btnAp = $('btnApprove');
     if (btnAp) btnAp.hidden = !(staffView && staffView.can_approve);
     renderCustomerLink_();
@@ -715,11 +734,13 @@
     try {
       var local = localHelper_();
       var res = null;
+      // 試用：工種和全部細項一次問完；沒開試用照舊（先問工種，再一個工種問一次）
+      var wantAll = editTrial_();
       if (preferFixture && local && local.canUseLocalFixture(projectNo)) {
         res = local.fixtureCatalogPayload();
       } else {
         try {
-          res = await AccountingApi.quoteEditorCatalog(session, projectNo, {});
+          res = await AccountingApi.quoteEditorCatalog(session, projectNo, wantAll ? { all: true } : {});
         } catch (eCat) {
           catalogErr = (eCat && eCat.message) || '標準計價表載入失敗';
           if (local && local.canUseLocalFixture(projectNo)) res = local.fixtureCatalogPayload();
@@ -746,7 +767,26 @@
       var useFixtureItems = !!(preferFixture || (staffView && staffView.local_fixture));
       if (useFixtureItems && local && local.fixtureCatalogItems) {
         items = local.fixtureCatalogItems();
+      } else if (wantAll && res.all_items) {
+        // 第一次回應就帶了全部細項。價目表大到一頁放不下時，後端會給 next_offset，接著拿到沒有為止
+        items = (res.items || []).slice();
+        var nextOffset = res.next_offset;
+        for (var page = 0; nextOffset != null && page < 50; page++) {
+          var more = null;
+          try {
+            more = await AccountingApi.quoteEditorCatalog(session, projectNo, { all: true, offset: nextOffset });
+          } catch (eMore) {
+            more = null;
+          }
+          if (!more || !more.success || !more.all_items) {
+            catalogErr = catalogErr || '工種細項只載到一部分';
+            break;
+          }
+          items = items.concat(more.items || []);
+          nextOffset = more.next_offset;
+        }
       } else if (tradeTabs.length) {
+        // 沒開試用，或後端還是舊版（不認得「一次全部」）：一個工種問一次
         var failedTabs = [];
         var lists = await Promise.all(tradeTabs.map(function (tab) {
           return AccountingApi.quoteEditorCatalog(session, projectNo, { tab: tab }).catch(function () {

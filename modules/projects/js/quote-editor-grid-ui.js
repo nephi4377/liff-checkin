@@ -582,9 +582,23 @@
     var idx = findIdx(st.rows, rowId);
     var row = st.rows[idx];
     var tab = row && row.tab;
-    var hits = grid().suggestItems(catalog, q, tab, ITEM_SUGGEST_LIMIT);
+    var hits;
+    var hidden = 0;
+    if (trialEdit(st)) {
+      // 試用：選了工種就整個工種全列，不再只給前 120 筆；沒選工種只打字時才限量，並講明還有幾項沒列
+      hits = grid().suggestItems(catalog, q, tab, Infinity);
+      if (!tab && hits.length > ITEM_SUGGEST_LIMIT) {
+        hidden = hits.length - ITEM_SUGGEST_LIMIT;
+        hits = hits.slice(0, ITEM_SUGGEST_LIMIT);
+      }
+    } else {
+      hits = grid().suggestItems(catalog, q, tab, ITEM_SUGGEST_LIMIT);
+    }
     var html = '<button type="button" class="suggest-custom" data-suggest-custom="1">' +
       esc(CUSTOM_ITEM_LABEL) + '（名稱、單位、單價手打）</button>';
+    if (hidden) {
+      html += '<div class="hint" style="padding:0.45rem">符合的還有 ' + hidden + ' 項沒列出，請先選工種或多打幾個字</div>';
+    }
     if (!tab && !hits.length) {
       html += '<div class="hint" style="padding:0.45rem">請先選工種，或點「' + esc(CUSTOM_ITEM_LABEL) + '」手打</div>';
     } else if (tab && !hits.length && q) {
@@ -607,7 +621,8 @@
     var idx = findIdx(st.rows, rowId);
     if (idx < 0 || !hit) return;
     grid().applyCatalogHit(st.rows[idx], hit);
-    var placed = grid().placeAddonIfNeeded(st.rows, idx);
+    // 試用：不看品名猜加購，選了就是獨立一列；要算加購請按櫃子的「＋加購」
+    var placed = trialEdit(st) ? { moved: false } : grid().placeAddonIfNeeded(st.rows, idx);
     var focusId = st.rows[idx] ? st.rows[idx].row_id : rowId;
     if (placed.moved) {
       st.rows.forEach(function (r) { if (r.item === hit.item && isChild(r)) focusId = r.row_id; });
@@ -615,7 +630,11 @@
     render(st, { rowId: focusId, field: 'qty' });
     schedule(st);
     if (st.ctx.onStatus) {
-      st.ctx.onStatus(placed.moved ? '已掛到櫃子下面，單位和單價已帶入，仍可改' : '已帶入單位和單價，仍可改', 'ok');
+      var pickedMsg = placed.moved ? '已掛到櫃子下面，單位和單價已帶入，仍可改' : '已帶入單位和單價，仍可改';
+      if (trialEdit(st) && hit.likely_addon) {
+        pickedMsg = '已帶入單位和單價，這是獨立一列。要算成某座櫃子的加購，請改按那座櫃子的「＋加購」';
+      }
+      st.ctx.onStatus(pickedMsg, 'ok');
     }
   }
 
@@ -695,6 +714,20 @@
     return true;
   }
 
+  /** 網址帶 trial=edit 才是 true；false 時這個檔的行為和原本完全一樣 */
+  function trialEdit(st) {
+    return !!(st && st.ctx && st.ctx.trialEdit);
+  }
+
+  /** 這一列已經確定在後端：從「這台等著要刪」的名單拿掉，免得之後又被當成要刪的列 */
+  function forgetDelete(st, lineId) {
+    if (!lineId) return;
+    Object.keys(st.deletedByZone || {}).forEach(function (zid) {
+      st.deletedByZone[zid] = (st.deletedByZone[zid] || []).filter(function (id) { return id !== lineId; });
+    });
+    if (st.deleted) st.deleted = st.deleted.filter(function (id) { return id !== lineId; });
+  }
+
   function autosaveOpts(st) {
     return {
       serverLineIdsByZone: st.unified ? st.serverIdsByZone : null,
@@ -756,6 +789,8 @@
   }
 
   async function flush(st) {
+    // 試用：先替還沒存的列發好固定編號（下面 writeDraft 會存進本機草稿），再排要送的東西
+    if (trialEdit(st)) grid().ensureClientLineKeys(st.rows);
     var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
     (plan.localDeletes || []).forEach(function (id) {
       var zid = '';
@@ -827,6 +862,7 @@
           zone_id: zid,
           payload: op.payload
         };
+        if (trialEdit(st) && op.type === 'add' && op.client_line_key) sent.client_line_key = op.client_line_key;
         var sentSig = rowSig(row);
         var res = await st.ctx.saveOp(sent);
         // saveOp 可能重畫格子：改寫「目前」狀態上的同一 row_id
@@ -835,6 +871,13 @@
         st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
         // 等後端回來的這段時間又改了同一列：剛存的是舊內容，這列要留著「還沒存」讓下一輪補存
         var editedWhileSaving = !!row && rowSig(row) !== sentSig;
+        if (res && res.duplicate && res.line_id) {
+          // 後端說「這一列早就有了」（上次其實存進去了，只是回應沒收到）：認回同一列，不會多一列。
+          // 後端那份可能是舊內容，所以當成「還沒存」，下一輪用更新把這台的內容補上去。
+          editedWhileSaving = true;
+          if (res.zone_id) zid = res.zone_id;
+          forgetDelete(st, res.line_id);
+        }
         if (res && res.line_id) {
           if (row) {
             row.line_id = res.line_id;
