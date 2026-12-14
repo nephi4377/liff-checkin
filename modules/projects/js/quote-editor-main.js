@@ -970,7 +970,10 @@
         draft_revision: draftRevision_(),
         version_note: ($('versionNote') && $('versionNote').value) || ''
       });
-      if (handleConflict_(res)) return;
+      if (res && res.conflict) {
+        setStatus((res.message || '資料已被更新') + '，請重新載入頁面後再複製', 'err');
+        return;
+      }
       if (!res || !res.success) throw new Error((res && res.message) || '開新版本失敗');
       applyStaff(res, '已複製為新草稿，原版保留', { forceServer: true });
     } catch (e) {
