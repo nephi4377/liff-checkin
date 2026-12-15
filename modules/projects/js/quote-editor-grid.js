@@ -128,6 +128,22 @@
     return rows;
   }
 
+  var SHELL_CONTENT_COLS = ['item', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason'];
+
+  /** 只選了工種／單位、什麼內容都沒打、也還沒存進報價的列（選了又放著不用的空殼） */
+  function isShellRow(row) {
+    if (!row || row.line_id || isBlank(row)) return false;
+    for (var i = 0; i < SHELL_CONTENT_COLS.length; i++) {
+      if (String(row[SHELL_CONTENT_COLS[i]] == null ? '' : row[SHELL_CONTENT_COLS[i]]).trim() !== '') return false;
+    }
+    return !isChild(row);
+  }
+
+  /** 重新載入時把空殼列丟掉（它們存在這台的草稿裡，載入後會變成「未指定空間多一列空白工種」） */
+  function dropShellRows(rows) {
+    return (rows || []).filter(function (row) { return !isShellRow(row); });
+  }
+
   function ensureTrailingBlank(rows) {
     if (!rows.length || !isBlank(rows[rows.length - 1])) rows.push(blankRow());
     return rows;
@@ -1134,6 +1150,8 @@
     autosavePlan: autosavePlan,
     incompleteRows: incompleteRows,
     incompleteMessage: incompleteMessage,
+    isShellRow: isShellRow,
+    dropShellRows: dropShellRows,
     setAllowZeroPrice: setAllowZeroPrice,
     isPricePending: isPricePending,
     toCustomerLines: toCustomerLines,

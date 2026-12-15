@@ -1815,7 +1815,7 @@
       Object.keys(deletedByZone).forEach(function (zid) {
         deletedByZone[zid] = deletedByZone[zid].filter(function (id) { return onServer[String(id)]; });
       });
-      flat = mergeDraftAcrossZones(displayZones, all);
+      flat = grid().dropShellRows(mergeDraftAcrossZones(displayZones, all));
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
     }

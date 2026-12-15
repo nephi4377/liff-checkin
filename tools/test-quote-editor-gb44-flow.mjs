@@ -1987,3 +1987,32 @@ test('GB-50 R2 PDF and Excel exports never show cost, vendor price, unit price o
     assert.ok(out.includes('床架'), 'the unpriced row is still exported');
   });
 });
+
+test('GB-50 R3 reload drops leftover trade-only rows (the blank 水電工程 row with no space) but keeps typed and saved rows', async () => {
+  const { grid: g } = loadGridUi();
+  const shell = g.blankRow({ tab: '水電工程', dirty: true });
+  const shellUnit = g.blankRow({ zone_id: 'zA', unit: '式', dirty: true });
+  const typed = g.blankRow({ zone_id: 'zA', item: '測試', dirty: true });
+  const saved = g.blankRow({ zone_id: 'zA', tab: '水電工程', line_id: 'L1' });
+  const blank = g.blankRow();
+  assert.equal(g.isShellRow(shell), true);
+  assert.equal(g.isShellRow(shellUnit), true);
+  assert.equal(g.isShellRow(typed), false);
+  assert.equal(g.isShellRow(saved), false);
+  assert.equal(g.isShellRow(blank), false);
+  const kept = g.dropShellRows([shell, typed, shellUnit, saved, blank]);
+  assert.deepEqual(kept.map((r) => r.row_id), [typed.row_id, saved.row_id, blank.row_id]);
+});
+
+test('GB-50 R3 mounting from storage: a draft with a trade-only row shows only the saved row and one trailing blank', () => {
+  const be = fakeKeyedBackend();
+  be.lines.push({ line_id: 'L1', item: '衣櫃', unit: '式', qty: 1, unit_price: 25000, tab: '木作工程' });
+  const first = mountTrial(be, true);
+  first.ui.getUnifiedState().rows.splice(1, 0, first.grid.blankRow({ tab: '水電工程', dirty: true }));
+  first.ui.persistDraft();
+  first.ui.mountUnified(first.host, be.zones(), first.ctx, null);
+  const shown = first.ui.getUnifiedState().rows;
+  assert.equal(shown.filter((r) => r.tab === '水電工程').length, 0, 'the leftover row is gone after reload');
+  assert.equal(shown.filter((r) => r.item).length, 1);
+  assert.equal(shown.filter((r) => first.grid.isBlank(r)).length, 1);
+});
