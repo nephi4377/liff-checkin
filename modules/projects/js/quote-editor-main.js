@@ -1049,6 +1049,8 @@
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
       if (quiet) {
         if (res.staff) staffView = res.staff;
+        // 試用：扣費改了「應付」，版本紀錄那一列要在存好的當下就是新金額，不是等下一次整頁更新
+        if (editTrial_()) renderVersions();
         // 試用：明細剛被擋下（別人改過）時，扣費存好的訊息不能把那則提醒蓋掉
         if (!(editTrial_() && conflictPending_)) setStatus('已自動暫存', 'ok');
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
