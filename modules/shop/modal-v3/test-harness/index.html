@@ -114,12 +114,14 @@ window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.fixture.json";
       return Promise.resolve(jsonResponse(list));
     }
     if (u.includes("/cart")) {
+      (window.__cartCalls = window.__cartCalls || []).push({ url: u, method: (opts && opts.method) || "GET", headers: Object.assign({}, (opts && opts.headers) || {}) });
+      const ids = { "Cart-Token": "tok-test", "Nonce": "nonce-test" };
       if (opts && opts.method === "POST") {
         return new Promise((resolve) => {
-          setTimeout(() => resolve(jsonResponse({ items: [{ quantity: 1 }] })), 700);
+          setTimeout(() => resolve(window.__cartAddEmpty ? jsonResponse({ items: [] }, ids) : jsonResponse({ items: [{ quantity: 1 }] }, ids)), 700);
         });
       }
-      return Promise.resolve(jsonResponse({ items: [] }));
+      return Promise.resolve(jsonResponse({ items: [] }, ids));
     }
     return jsonResponse([]);
   };
@@ -1334,7 +1336,7 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     if (!t) return;
     t.textContent = "已加入購物車 ";
     const a = document.createElement("a");
-    a.href = "https://tanxin.space/cart/";
+    a.href = (location.hostname.endsWith("tanxin.space") ? location.origin : "https://tanxin.space") + "/cart/";
     a.target = "_top";
     a.textContent = "前往購物車";
     a.style.cssText = "color:#ffd98a;text-decoration:underline;margin-left:6px;";
@@ -1363,17 +1365,19 @@ function __webcatCartEl(id){ return document.getElementById(id); }
         const vid = Number(sel.value);
         body = { id: vid || p.variations[0].id, quantity: 1 };
       }
-      await api("/cart/add-item", {
+      const added = await api("/cart/add-item", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-      await refreshCart();
+      const after = (added && added.items && added.items.length) ? added : await refreshCart();
+      const qty = ((after && after.items) || []).reduce((n, it) => n + (it.quantity || 0), 0);
+      if (!qty) throw new Error("加入後購物車仍是空的");
+      setCartCount(qty);
       toast("已加入購物車");
       showCartLink();
     } catch (err) {
-      toast("無法加入，改開啟商品頁");
-      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
+      toast("無法加入購物車：" + String((err && err.message) || err).slice(0, 80));
     } finally {
       addToCart._busy = false;
       if (btn) btn.disabled = false;
@@ -1432,7 +1436,8 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   }
   async function api(path, opts) {
     const headers = Object.assign({ "Accept": "application/json" }, (opts && opts.headers) || {});
-    if (cartToken) headers["Cart-Token"] = cartToken;
+    const cookieMode = window.WEBCAT_CART_COOKIE_MODE !== undefined ? !!window.WEBCAT_CART_COOKIE_MODE : (new URL(API).origin === location.origin);
+    if (cartToken && !cookieMode) headers["Cart-Token"] = cartToken;
     if (cartNonce) headers["Nonce"] = cartNonce;
     const res = await fetch(API + path, Object.assign({}, opts, { headers, credentials: "same-origin" }));
     const tok = res.headers.get("Cart-Token") || res.headers.get("cart-token");

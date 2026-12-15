@@ -1,0 +1,14 @@
+<!-- 備案：不改 WooCommerce 後台「商店頁」設定時，貼到 WP 全站頁尾（外觀→自訂→額外 HTML，或 Code Snippets 的 wp_footer）。
+     只改購物車頁空車的「回到商店」按鈕，連到 /shop/。後台「商店頁」改對後可移除。 -->
+<script>
+(function () {
+  if (!/^\/cart\/?$/.test(location.pathname)) return;
+  function fix() {
+    document.querySelectorAll(".return-to-shop a, a.wc-block-cart__empty-cart__return-to-shop, .wp-block-button a[href*='/cart']").forEach(function (a) {
+      if (/回到商店|返回商店|Return to shop/i.test(a.textContent)) a.href = "/shop/";
+    });
+  }
+  fix();
+  new MutationObserver(fix).observe(document.body, { childList: true, subtree: true });
+})();
+</script>

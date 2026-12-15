@@ -116,6 +116,12 @@ if (!out.includes("WEBCAT_MODAL_V3")) {
   out = out.replace("<script>\nfunction __webcatCartEl", configPreamble + "<script>\nfunction __webcatCartEl");
 }
 
+out = out.replace(
+  'if (cartToken) headers["Cart-Token"] = cartToken;',
+  `const cookieMode = window.WEBCAT_CART_COOKIE_MODE !== undefined ? !!window.WEBCAT_CART_COOKIE_MODE : (new URL(API).origin === location.origin);
+    if (cartToken && !cookieMode) headers["Cart-Token"] = cartToken;`
+);
+
 const deliverablePath = path.join(root, "deliverables/page-12886-new.html");
 fs.writeFileSync(deliverablePath, out);
 console.log("Wrote", deliverablePath, "(" + out.length + " bytes)");

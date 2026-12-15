@@ -3,7 +3,7 @@
     if (!t) return;
     t.textContent = "已加入購物車 ";
     const a = document.createElement("a");
-    a.href = "https://tanxin.space/cart/";
+    a.href = (location.hostname.endsWith("tanxin.space") ? location.origin : "https://tanxin.space") + "/cart/";
     a.target = "_top";
     a.textContent = "前往購物車";
     a.style.cssText = "color:#ffd98a;text-decoration:underline;margin-left:6px;";
@@ -32,17 +32,19 @@
         const vid = Number(sel.value);
         body = { id: vid || p.variations[0].id, quantity: 1 };
       }
-      await api("/cart/add-item", {
+      const added = await api("/cart/add-item", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
-      await refreshCart();
+      const after = (added && added.items && added.items.length) ? added : await refreshCart();
+      const qty = ((after && after.items) || []).reduce((n, it) => n + (it.quantity || 0), 0);
+      if (!qty) throw new Error("加入後購物車仍是空的");
+      setCartCount(qty);
       toast("已加入購物車");
       showCartLink();
     } catch (err) {
-      toast("無法加入，改開啟商品頁");
-      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
+      toast("無法加入購物車：" + String((err && err.message) || err).slice(0, 80));
     } finally {
       addToCart._busy = false;
       if (btn) btn.disabled = false;

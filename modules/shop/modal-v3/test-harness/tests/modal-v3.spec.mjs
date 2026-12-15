@@ -130,4 +130,22 @@ test.describe("商城小視窗 v3", () => {
     await page.waitForTimeout(3500);
     await expect(page.locator("#cart-toast.visible")).toHaveCount(1);
   });
+
+  test("同站加購不帶 Cart-Token（讓 /cart/ 吃得到 cookie 購物車）", async ({ page }) => {
+    await page.addInitScript(() => { window.WEBCAT_CART_COOKIE_MODE = true; });
+    await openProduct(page, 14010);
+    await page.locator("#add-cart").click();
+    await expect(page.locator("#cart-toast.visible a")).toBeVisible();
+    const calls = await page.evaluate(() => window.__cartCalls);
+    const add = calls.find((c) => c.url.includes("add-item"));
+    expect(add.headers["Cart-Token"]).toBeUndefined();
+    expect(add.headers["Nonce"]).toBe("nonce-test");
+  });
+
+  test("加入後購物車仍是空的要明確顯示錯誤", async ({ page }) => {
+    await page.addInitScript(() => { window.__cartAddEmpty = true; });
+    await openProduct(page, 14010);
+    await page.locator("#add-cart").click();
+    await expect(page.locator("#cart-toast.visible")).toContainText("無法加入購物車");
+  });
 });
