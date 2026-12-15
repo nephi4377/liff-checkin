@@ -736,7 +736,7 @@
         usedFixture = true;
       } else {
         try {
-          res = await AccountingApi.quoteEditorGet(session, projectNo);
+          res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
         } catch (eApi) {
           if (local && local.canUseLocalFixture(projectNo)) {
             res = local.fixtureStaffPayload(projectNo);

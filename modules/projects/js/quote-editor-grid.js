@@ -959,7 +959,34 @@
       amount: roundMoney(ln.amount),
       saved_unit_price: ln.unit_price == null || ln.unit_price === '' ? null : ln.unit_price,
       dirty: false
-    }));
+    }, qtyMinFields(ln)));
+  }
+
+  /** 後端記在已存列上的標記（重新載入後仍在）：待定價、數量被補到櫃子最低尺數 */
+  function qtyMinFields(ln) {
+    var out = {};
+    if (ln.price_pending != null) out.price_pending = !!ln.price_pending;
+    if (ln.qty_min_applied != null) {
+      out.qty_min_applied = !!ln.qty_min_applied;
+      out.qty_min = ln.qty_min || 1.5;
+    }
+    return out;
+  }
+
+  /** 列上要顯示的「未滿基本尺」提示；數量已經改掉就不顯示 */
+  function qtyMinHint(row) {
+    if (!row || !row.qty_min_applied) return '';
+    var min = parseNum(row.qty_min) || 1.5;
+    if (parseNum(row.qty) !== min) return '';
+    return '未滿基本尺，以 ' + min + ' 尺計';
+  }
+
+  /** 試用：單價 0 的列標「待定價」（含重新載入後的舊列） */
+  function pendingLabel(row) {
+    if (!allowZeroPrice_ || !row || !String(row.item || '').trim()) return '';
+    if (isPricePending(row)) return '待定價';
+    if (row.price_pending && parseNum(row.unit_price) === 0 && String(row.unit_price == null ? '' : row.unit_price).trim() !== '') return '待定價';
+    return '';
   }
 
   function rowsFromZone(zone) {
@@ -1061,10 +1088,10 @@
         out.push(merged);
       } else {
         var fresh = Object.assign({}, r);
-        // 「未滿基本尺」提示只在這台，後端再傳一次時留著（數量變了就不顯示）
-        if (local && local.qty_hint) {
-          fresh.qty_hint = local.qty_hint;
-          fresh.qty_hint_for = local.qty_hint_for;
+        // 後端這次沒帶標記（舊回應）時，沿用這台剛存時得到的「未滿基本尺」標記
+        if (local && local.qty_min_applied && fresh.qty_min_applied === undefined) {
+          fresh.qty_min_applied = true;
+          fresh.qty_min = local.qty_min;
         }
         out.push(fresh);
       }
@@ -1150,6 +1177,8 @@
     autosavePlan: autosavePlan,
     incompleteRows: incompleteRows,
     incompleteMessage: incompleteMessage,
+    qtyMinHint: qtyMinHint,
+    pendingLabel: pendingLabel,
     isShellRow: isShellRow,
     dropShellRows: dropShellRows,
     setAllowZeroPrice: setAllowZeroPrice,
