@@ -2207,11 +2207,13 @@ var AccountingApi = (function () {
       // 試用（網址 trial=edit）才會帶；沒帶就和原本的請求一樣
       if (payload.client_line_key) addLineBody.client_line_key = payload.client_line_key;
       if (payload.explicit_addon_only) addLineBody.explicit_addon_only = true;
+      if (payload.keep_qty) addLineBody.keep_qty = true;
+      if (payload.allow_zero_price) addLineBody.allow_zero_price = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, addLineBody));
     },
     quoteEditorUpdateLine: function (sessionOrToken, payload) {
       payload = payload || {};
-      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+      var updateBody = {
         action: 'quote_editor_update_line',
         project_no: payload.project_no,
         line_id: payload.line_id,
@@ -2226,7 +2228,10 @@ var AccountingApi = (function () {
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
+      };
+      if (payload.keep_qty) updateBody.keep_qty = true;
+      if (payload.allow_zero_price) updateBody.allow_zero_price = true;
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, updateBody));
     },
     quoteEditorDeleteLine: function (sessionOrToken, payload) {
       payload = payload || {};

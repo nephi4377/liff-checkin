@@ -1031,7 +1031,11 @@
     if (st.ctx.onStatus && !blocked) {
       // 缺欄位的列其實沒存進去，不能顯示「已自動暫存」讓人以為存好了
       var missMsg = grid().incompleteMessage ? grid().incompleteMessage(st.rows) : '';
-      st.ctx.onStatus(missMsg || '已自動暫存', missMsg ? 'err' : 'ok');
+      var pendingN = 0;
+      if (!missMsg && trialEdit(st) && grid().isPricePending) {
+        st.rows.forEach(function (r) { if (r && String(r.item || '').trim() && grid().isPricePending(r)) pendingN += 1; });
+      }
+      st.ctx.onStatus(missMsg || ('已自動暫存' + (pendingN ? '（' + pendingN + ' 列待定價，單價 0）' : '')), missMsg ? 'err' : 'ok');
     }
   }
 
@@ -1752,6 +1756,7 @@
   function mountUnified(host, zones, ctx, preserveRows) {
     if (!host || !grid()) return;
     ctx = ctx || {};
+    if (grid().setAllowZeroPrice) grid().setAllowZeroPrice(!!ctx.trialEdit);
     var prev = states[UNIFIED_KEY];
     var all = readAll(ctx);
     var displayZones = (zones && zones.length) ? zones.slice() : [{

@@ -1576,6 +1576,7 @@ function loadMainGb50(search, respond) {
     saveGridOp: saveGridOp,
     saveFees: saveFees,
     buildPrintRows_: buildPrintRows_,
+    buildPrintHtml_: buildPrintHtml_,
     rowsToCsv_: rowsToCsv_,
     rowsToTsv_: rowsToTsv_,
     catalogOpts_: catalogOpts_
@@ -1844,4 +1845,94 @@ test('GB-50 trial: a fee typed but not saved yet is not wiped by a reply to anot
   assert.equal(String(page.nodes.feeMeasure.value), '5000');
   await page.saveGridOp({ type: 'delete', line_id: 'B' });
   assert.equal(String(page.nodes.feeMeasure.value), '5000', 'once saved, replies show the saved value');
+});
+
+// ---- GB-50 第二輪 ----
+
+function pendingRow(g, item, unit) {
+  return g.blankRow({
+    zone_id: 'zA', tab: '雜項', item, unit, qty: 1, unit_price: 0,
+    catalog_key: '雜項::' + item, catalog_price: 0, custom: false, dirty: true
+  });
+}
+
+test('GB-50 R2 trial: unpriced rows save at 0 and do not hold back the other rows; the current version still says 缺單價', async () => {
+  for (const trial of [true, false]) {
+    const be = fakeKeyedBackend();
+    const { ui, grid: g, statuses } = mountTrial(be, trial);
+    ui.getUnifiedState().rows.splice(0, 0,
+      pendingRow(g, '完工細清', '坪'), pendingRow(g, '搬運', '式'), cabinetRow(g, 2));
+    await ui.flushNow();
+    const saved = be.lines.map((l) => l.item).sort();
+    const last = statuses[statuses.length - 1];
+    if (trial) {
+      assert.deepEqual(saved, ['完工細清', '搬運', '開門高衣櫃-D60H240內'].sort());
+      assert.equal(g.incompleteMessage(ui.getUnifiedState().rows), '');
+      assert.match(last.msg, /已自動暫存（2 列待定價/);
+      assert.equal(last.kind, 'ok');
+    } else {
+      assert.deepEqual(saved, ['開門高衣櫃-D60H240內'], 'the other row is saved; unpriced rows wait as before');
+      assert.match(last.msg, /缺單價/);
+    }
+  }
+});
+
+test('GB-50 R2 trial: an unpriced row gets its first price without a reason; changing a real price still needs one', () => {
+  const g = grid;
+  g.setAllowZeroPrice(true);
+  const pend = g.blankRow({ item: '床架', unit: '組', qty: 1, unit_price: 18000, saved_unit_price: 0, line_id: 'L1', dirty: true, catalog_key: '木作工程::床架', catalog_price: 0 });
+  assert.deepEqual(g.autosavePlan([pend], { defaultZoneId: 'zA' }).ops.map((o) => o.type).filter((t) => t === 'update' || t === 'blocked'), ['update']);
+  const real = g.blankRow({ item: '床架', unit: '組', qty: 1, unit_price: 17000, saved_unit_price: 18000, line_id: 'L1', dirty: true, catalog_key: '木作工程::床架', catalog_price: 0 });
+  assert.deepEqual(g.autosavePlan([real], { defaultZoneId: 'zA' }).ops.map((o) => o.type).filter((t) => t === 'update' || t === 'blocked'), ['blocked']);
+  const typing = g.blankRow({ item: '自己打的', unit: '式', qty: 1, unit_price: '', custom: true });
+  assert.match(g.incompleteMessage([typing]), /缺單價/, 'a custom row with no price typed yet still waits');
+  g.setAllowZeroPrice(false);
+  assert.match(g.incompleteMessage([g.blankRow({ item: '床架', unit: '組', qty: 1, unit_price: 0, catalog_key: '木作工程::床架', catalog_price: 0 })]), /缺單價/);
+});
+
+test('GB-50 R2 the trial link asks the backend to keep the typed qty and accept price 0 (add and update); the current version does not', async () => {
+  const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1' } }));
+  await trial.saveGridOp(ADD_OP);
+  assert.equal(trial.sent[0].keep_qty, true);
+  assert.equal(trial.sent[0].allow_zero_price, true);
+  const plain = loadMainWithApi('?project_no=999', async () => ({ success: true, line: { line_id: 'L1' } }));
+  await plain.saveGridOp(ADD_OP);
+  assert.equal('keep_qty' in plain.sent[0], false);
+  assert.equal('allow_zero_price' in plain.sent[0], false);
+
+  const upd = { type: 'update', line_id: 'B', payload: { item: '開門高衣櫃', unit: '尺', qty: 1, unit_price: 5200, tab: '系統櫃' } };
+  const be = fakeRevisionBackend();
+  const t2 = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  await t2.saveGridOp(upd);
+  assert.equal(t2.sent[0].keep_qty, true);
+  assert.equal(t2.sent[0].allow_zero_price, true);
+  assert.equal(t2.sent[0].qty, 1);
+  const be2 = fakeRevisionBackend();
+  const p2 = loadMainGb50('?project_no=9997', be2.respond);
+  await p2.saveGridOp(upd);
+  assert.equal('keep_qty' in p2.sent[0], false);
+});
+
+test('GB-50 R2 PDF and Excel exports never show cost, vendor price, unit price or internal notes, even if the data carries them', () => {
+  const page = loadMainGb50('?project_no=9997', async () => ({ success: true }));
+  const print = {
+    project_no: '9997',
+    zones: [{
+      name: '主臥', zone_subtotal: 5200,
+      lines: [
+        { item: '開門高櫃', tab: '系統櫃', unit: '尺', qty: 1, amount: 5200, cost_unit: 3111, vendor_price: 3222, unit_price: 5200, internal_note: '內部成本筆記', addons: [] },
+        { item: '床架', tab: '木作工程', unit: '組', qty: 1, amount: 0, cost_unit: 4333, internal_note: '等報價', addons: [] }
+      ]
+    }],
+    totals: { pretax: 5200, tax: 260, with_tax: 5460, payable: 5460 },
+    fees_received: { measure: 0, startup: 0, planning: 0 }
+  };
+  const csv = page.rowsToCsv_(page.buildPrintRows_(print));
+  const html = page.buildPrintHtml_(print);
+  [csv, html].forEach((out) => {
+    ['3111', '3222', '4333', '內部成本筆記', '等報價', 'cost', 'vendor', '單價'].forEach((bad) => {
+      assert.equal(out.includes(bad), false, bad);
+    });
+    assert.ok(out.includes('床架'), 'the unpriced row is still exported');
+  });
 });

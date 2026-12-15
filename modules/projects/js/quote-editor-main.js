@@ -472,6 +472,9 @@
         // 試用：加購只認明確掛在櫃子下的列；每列帶固定編號，重送時後端只回原本那一列
         addBody.explicit_addon_only = true;
         if (op.client_line_key) addBody.client_line_key = op.client_line_key;
+        // 數量照輸入存（不補成 1.5 尺）；單價 0 可存成待定價
+        addBody.keep_qty = true;
+        addBody.allow_zero_price = true;
       }
       var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
@@ -487,6 +490,8 @@
     if (op.type === 'update') {
       var res2 = await writeCall_(function () {
         return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
+          keep_qty: editTrial_() || undefined,
+          allow_zero_price: editTrial_() || undefined,
           project_no: projectNo,
           line_id: op.line_id,
           item: op.payload.item,
