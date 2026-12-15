@@ -119,4 +119,15 @@ test.describe("商城小視窗 v3", () => {
     const toast = page.locator("#cart-toast.visible");
     await expect(toast).toHaveCount(1);
   });
+
+  test("加入購物車後提示帶「前往購物車」連結且停留夠久", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openProduct(page, 14010);
+    await page.locator("#add-cart-mobile").click();
+    const link = page.locator("#cart-toast.visible a");
+    await expect(link).toHaveText("前往購物車");
+    await expect(link).toHaveAttribute("href", /\/cart\/?$/);
+    await page.waitForTimeout(3500);
+    await expect(page.locator("#cart-toast.visible")).toHaveCount(1);
+  });
 });

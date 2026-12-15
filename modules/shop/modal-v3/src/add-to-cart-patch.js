@@ -1,3 +1,21 @@
+  function showCartLink() {
+    const t = document.getElementById("cart-toast");
+    if (!t) return;
+    t.textContent = "已加入購物車 ";
+    const a = document.createElement("a");
+    a.href = "https://tanxin.space/cart/";
+    a.target = "_top";
+    a.textContent = "前往購物車";
+    a.style.cssText = "color:#ffd98a;text-decoration:underline;margin-left:6px;";
+    t.appendChild(a);
+    t.classList.add("visible");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove("visible"), 8000);
+    try {
+      const jq = window.jQuery;
+      if (jq) jq(document.body).trigger("wc_fragment_refresh");
+    } catch (e) {}
+  }
   async function addToCart() {
     const p = catalog[openId];
     if (!p || addToCart._busy) return;
@@ -21,6 +39,7 @@
       });
       await refreshCart();
       toast("已加入購物車");
+      showCartLink();
     } catch (err) {
       toast("無法加入，改開啟商品頁");
       if (p.permalink) window.open(p.permalink, "_blank", "noopener");
