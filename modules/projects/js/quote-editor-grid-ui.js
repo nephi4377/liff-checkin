@@ -4,7 +4,7 @@
  */
 (function (root) {
   var DEFAULT_TRADES = ['木作工程', '系統櫃', '油漆工程', '水電工程', '泥作工程', '其他', '自訂'];
-  var DEFAULT_UNITS = ['式', '尺', '台尺', '坪', '才', '組', '個', '米', '樘', '處', '片', '只'];
+  var DEFAULT_UNITS = ['式', '尺', '台尺', '坪', '才', '組', '個', '米', '樘', '處', '片', '只', '車', '工', '座', '迴', '盞'];
   var ITEM_SUGGEST_LIMIT = 120;
   var CUSTOM_ITEM_LABEL = '（自填）';
   var UNIFIED_KEY = '__unified__';
@@ -846,6 +846,48 @@
       return;
     }
     if (st.ctx.onStatus) st.ctx.onStatus(blocked ? blocked.message : '暫存中…', blocked ? 'err' : '');
+    // 刪除單獨成一步：試用時排在新增／修改前面，別列被後端退回也不會讓「刪掉」永遠送不出去
+    async function sendPendingDeletes() {
+      st = liveState(st) || st;
+      var structural = grid().autosavePlan(st.rows, autosaveOpts(st));
+      var deleteOps = structural.ops.filter(function (op) { return op.type === 'delete'; });
+      for (var d = 0; d < deleteOps.length; d++) {
+        var dop = deleteOps[d];
+        try {
+          st = liveState(st) || st;
+          var dopZone = dop.zone_id;
+          if (!dopZone) {
+            st.rows.forEach(function (r) { if (r && r.line_id === dop.line_id) dopZone = r.zone_id; });
+          }
+          if (st.ctx.saveOp) {
+            await st.ctx.saveOp({
+              type: 'delete',
+              line_id: dop.line_id,
+              zone_id: dopZone || (st.zone && st.zone.zone_id)
+            });
+          }
+          st = liveState(st) || st;
+          if (st.unified) {
+            Object.keys(st.deletedByZone || {}).forEach(function (zid) {
+              st.deletedByZone[zid] = (st.deletedByZone[zid] || []).filter(function (id) { return id !== dop.line_id; });
+            });
+            Object.keys(st.serverIdsByZone || {}).forEach(function (zid) {
+              st.serverIdsByZone[zid] = (st.serverIdsByZone[zid] || []).filter(function (id) { return id !== dop.line_id; });
+            });
+          } else {
+            st.deleted = (st.deleted || []).filter(function (id) { return id !== dop.line_id; });
+            st.serverIds = (st.serverIds || []).filter(function (id) { return id !== dop.line_id; });
+          }
+        } catch (errDel) {
+          writeDraft(st);
+          reportSaveError(st, errDel, '刪除沒有存回報價，送出前會先擋住');
+          return false;
+        }
+      }
+      return true;
+    }
+    if (trialEdit(st) && !(await sendPendingDeletes())) return;
+    var rejectedErr = null;
     for (var i = 0; i < plan.ops.length; i++) {
       var op = plan.ops[i];
       if (op.type !== 'add' && op.type !== 'update') continue;
@@ -910,46 +952,16 @@
         }
       } catch (e) {
         writeDraft(st);
+        // 試用：後端明確退回這一列（例如數量太大）時，不要擋住後面別列的存檔；最後再一起講
+        if (trialEdit(st) && e && e.rejected && !e.conflict && !/忙碌/.test(String(e.message || ''))) {
+          rejectedErr = rejectedErr || e;
+          continue;
+        }
         reportSaveError(st, e, '自動暫存失敗，這台仍留著剛才打的');
         return;
       }
     }
-    st = liveState(st) || st;
-    var structural = grid().autosavePlan(st.rows, autosaveOpts(st));
-    var deleteOps = structural.ops.filter(function (op) { return op.type === 'delete'; });
-    for (var d = 0; d < deleteOps.length; d++) {
-      var dop = deleteOps[d];
-      try {
-        st = liveState(st) || st;
-        var dopZone = dop.zone_id;
-        if (!dopZone) {
-          st.rows.forEach(function (r) { if (r && r.line_id === dop.line_id) dopZone = r.zone_id; });
-        }
-        if (st.ctx.saveOp) {
-          await st.ctx.saveOp({
-            type: 'delete',
-            line_id: dop.line_id,
-            zone_id: dopZone || (st.zone && st.zone.zone_id)
-          });
-        }
-        st = liveState(st) || st;
-        if (st.unified) {
-          Object.keys(st.deletedByZone || {}).forEach(function (zid) {
-            st.deletedByZone[zid] = (st.deletedByZone[zid] || []).filter(function (id) { return id !== dop.line_id; });
-          });
-          Object.keys(st.serverIdsByZone || {}).forEach(function (zid) {
-            st.serverIdsByZone[zid] = (st.serverIdsByZone[zid] || []).filter(function (id) { return id !== dop.line_id; });
-          });
-        } else {
-          st.deleted = (st.deleted || []).filter(function (id) { return id !== dop.line_id; });
-          st.serverIds = (st.serverIds || []).filter(function (id) { return id !== dop.line_id; });
-        }
-      } catch (errDel) {
-        writeDraft(st);
-        reportSaveError(st, errDel, '刪除沒有存回報價，送出前會先擋住');
-        return;
-      }
-    }
+    if (!(await sendPendingDeletes())) return;
     st = liveState(st) || st;
     var after = grid().autosavePlan(st.rows, autosaveOpts(st));
     var layoutOp = after.ops.filter(function (op) { return op.type === 'apply_layouts'; })[0];
@@ -998,6 +1010,10 @@
     writeDraft(st);
     (liveState(st) || st).retryCount = 0;
     clearRetry(liveState(st) || st);
+    if (rejectedErr) {
+      reportSaveError(liveState(st) || st, rejectedErr, '有一列沒存進去，其他的已存');
+      return;
+    }
     var pendingDel = false;
     if (st.unified) {
       Object.keys(st.deletedByZone || {}).forEach(function (zid) {

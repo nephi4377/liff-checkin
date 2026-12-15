@@ -704,7 +704,8 @@
 
   function priceChanged(row) {
     var next = roundMoney(parseNum(row.unit_price));
-    if (row.catalog_price != null && row.catalog_price !== '' && roundMoney(row.catalog_price) !== next) return true;
+    // 價目表沒有價格（待定價品項）時，填價不算改價
+    if (row.catalog_price != null && row.catalog_price !== '' && roundMoney(row.catalog_price) > 0 && roundMoney(row.catalog_price) !== next) return true;
     if (row.saved_unit_price != null && row.saved_unit_price !== '' && roundMoney(row.saved_unit_price) !== next) return true;
     return false;
   }

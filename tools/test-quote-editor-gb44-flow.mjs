@@ -230,6 +230,7 @@ test('P1-A: real saveGridOp from main.js reaches quoteEditorApplyZoneLayouts', a
       payload.draft_revision = sandbox.staffView.quote.draft_revision;
       return payload;
     },
+    writeCall_(fn) { return fn(); },
     handleConflict_() { return false; },
     applyStaff(res) {
       if (res && res.staff) sandbox.staffView = res.staff;
@@ -1552,4 +1553,295 @@ test('GB-48 E10 trial: opening the page asks the backend for the catalog once; t
   await oldBackend.loadTradeTabs(false);
   assert.equal(oldBackend.sent.length, 1 + tabs.length);
   assert.equal(oldBackend.catalogs[oldBackend.catalogs.length - 1].length, 360);
+});
+
+// ---- GB-50 ----
+
+function loadMainGb50(search, respond) {
+  const sent = [];
+  const fetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    sent.push(body);
+    const out = await respond(body);
+    if (out && out.__status) {
+      return { ok: false, status: out.__status, headers: { get: () => 'text/html' }, text: async () => '<html>Service Unavailable</html>' };
+    }
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(out) };
+  };
+  const apiBox = { console, setTimeout, clearTimeout, AbortController, fetch };
+  vm.runInNewContext(accountingApiSrc + '\nthis.AccountingApi = AccountingApi;', apiBox);
+  const src = mainJs.replace('  boot();', `  fixture = {
+    setStaff: function (value) { staffView = value; projectNo = '9997'; session = { auth: { user_id: 'Ustaff' } }; },
+    getStaff: function () { return staffView; },
+    saveGridOp: saveGridOp,
+    saveFees: saveFees,
+    buildPrintRows_: buildPrintRows_,
+    rowsToCsv_: rowsToCsv_,
+    rowsToTsv_: rowsToTsv_,
+    catalogOpts_: catalogOpts_
+  };`);
+  assert.notEqual(src, mainJs);
+  const gridUi = {
+    stampSavedLine() {}, setTrades() {}, setCatalog() {}, refreshSheets() {}, recalcFees() {},
+    peekUnifiedRows: () => []
+  };
+  const versionsBox = { innerHTML: '', textContent: '', querySelectorAll: () => [] };
+  const nodes = {
+    statusLine: {}, headerSub: {}, versionsBox,
+    feeMeasure: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    feeStartup: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } }
+  };
+  const ctx = {
+    fixture: null,
+    window: { QuoteEditorGridUi: gridUi },
+    QuoteEditorGridUi: gridUi,
+    AccountingApi: apiBox.AccountingApi,
+    URLSearchParams,
+    document: { getElementById: (id) => nodes[id] || null },
+    location: { origin: 'https://example.test', search },
+    navigator: {},
+    setTimeout,
+    clearTimeout
+  };
+  vm.runInNewContext(src, ctx);
+  ctx.fixture.setStaff({ quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 10 }, editable: true });
+  return Object.assign({ sent, nodes }, ctx.fixture);
+}
+
+/** 假後端：和 QuoteEditor.js 一樣，每次寫入加一版，帶舊版本號的更新／刪除會被擋；扣費不看版本號 */
+function fakeRevisionBackend(latencies) {
+  const be = { rev: 10, lines: { A: 100, B: 200, C: 300 }, conflicts: 0, fees: 0, feeObj: { measure: 0, startup: 0, planning: 0 } };
+  const staff = () => {
+    const pretax = Object.values(be.lines).reduce((a, b) => a + b, 0);
+    const withTax = Math.round(pretax * 1.05);
+    return {
+      quote: { draft_revision: be.rev, status: 'draft', quote_id: 'q1', version: 1, fees_received: Object.assign({}, be.feeObj) }, editable: true,
+      totals: { pretax, with_tax: withTax, payable: Math.max(0, withTax - be.fees) },
+      versions: [{ quote_id: 'q1', version: 1, status: 'draft', with_tax: withTax, payable: Math.max(0, withTax - be.fees) }]
+    };
+  };
+  be.respond = async (body) => {
+    const out = (() => {
+      if (body.action === 'quote_editor_set_fees') {
+        be.fees = Number((body.fees_received && body.fees_received.startup) || 0);
+        be.feeObj = Object.assign({}, body.fees_received);
+        be.rev += 1;
+        return { success: true, staff: staff() };
+      }
+      if (body.draft_revision !== be.rev) {
+        be.conflicts += 1;
+        return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+      }
+      if (body.action === 'quote_editor_update_line') be.lines[body.line_id] = Number(body.unit_price);
+      if (body.action === 'quote_editor_delete_line') delete be.lines[body.line_id];
+      be.rev += 1;
+      return { success: true, staff: staff() };
+    })();
+    // 後端立刻處理，回應在路上慢慢回來
+    await new Promise((r) => setTimeout(r, (latencies && latencies[body.action]) || 0));
+    return out;
+  };
+  return be;
+}
+
+test('GB-50 current version: a fee save that overlaps a line save makes the line save fail as "someone else changed it"', async () => {
+  const be = fakeRevisionBackend({ quote_editor_set_fees: 30 });
+  const page = loadMainGb50('?project_no=9997', be.respond);
+  const results = await Promise.allSettled([
+    page.saveFees(true),
+    page.saveGridOp({ type: 'delete', line_id: 'A' })
+  ]);
+  assert.equal(be.conflicts, 1);
+  assert.equal(results[1].status, 'rejected');
+  assert.equal(be.lines.A, 100, 'the delete was not saved');
+});
+
+test('GB-50 trial: fee saves and line saves go one after another with the newest revision, so nothing is refused and the delete is saved', async () => {
+  const be = fakeRevisionBackend({ quote_editor_set_fees: 30, quote_editor_update_line: 10 });
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  await Promise.all([
+    page.saveFees(true),
+    page.saveGridOp({ type: 'update', line_id: 'B', payload: { item: 'x', unit: '式', qty: 1, unit_price: 250, tab: '木作工程' } }),
+    page.saveGridOp({ type: 'delete', line_id: 'A' }),
+    page.saveFees(true)
+  ]);
+  assert.equal(be.conflicts, 0);
+  assert.equal('A' in be.lines, false, 'the delete reached the backend');
+  assert.equal(be.lines.B, 250);
+  assert.equal(page.getStaff().quote.draft_revision, be.rev, 'the page ends on the backend revision');
+  assert.deepEqual(page.sent.map((b) => b.action), [
+    'quote_editor_set_fees', 'quote_editor_update_line', 'quote_editor_delete_line', 'quote_editor_set_fees'
+  ], 'requests leave in the order they were asked');
+});
+
+test('GB-50 trial: a real conflict still shows the reload message and keeps showing it after a later fee save', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  be.rev += 1; // 別人在這台不知道的時候改了一次
+  await assert.rejects(page.saveGridOp({ type: 'delete', line_id: 'A' }), /別人剛改過/);
+  assert.match(page.nodes.statusLine.textContent, /別人剛改過/);
+  await page.saveFees(true);
+  assert.match(page.nodes.statusLine.textContent, /別人剛改過/, 'a fee save must not hide the warning');
+});
+
+test('GB-50 the catalog request only carries the overlay flag on the trial link', () => {
+  const plain = loadMainGb50('?project_no=9997', async () => ({ success: true }));
+  assert.deepEqual(plainJson(plain.catalogOpts_({ all: true })), { all: true });
+  const trial = loadMainGb50('?project_no=9997&trial=edit', async () => ({ success: true }));
+  assert.deepEqual(plainJson(trial.catalogOpts_({ all: true })), { all: true, overlay: true });
+  assert.match(accountingApiSrc, /catalogBody\.catalog_overlay = true/);
+});
+
+test('GB-50 Excel export: customer-safe rows with totals; formulas and quotes are escaped', () => {
+  const page = loadMainGb50('?project_no=9997', async () => ({ success: true }));
+  const print = {
+    project_no: '9997',
+    zones: [{
+      name: '客廳', zone_subtotal: 1500,
+      lines: [
+        { item: '電視牆', tab: '木作工程', unit: '式', qty: 1, amount: 1000, note: '含"燈"，不含櫃', addons: [{ item: '抽屜', unit: '組', qty: 1, amount: 500 }] },
+        { item: '=HYPERLINK("x")', tab: '雜項', unit: '式', qty: 1, amount: 0 }
+      ]
+    }],
+    totals: { pretax: 147460, tax: 7373, with_tax: 154833, payable: 154833 },
+    fees_received: { measure: 0, startup: 0, planning: 0 }
+  };
+  const rows = page.buildPrintRows_(print);
+  const csv = page.rowsToCsv_(rows);
+  assert.match(csv, /^"空間","工種","項目","單位","數量","金額","說明"/);
+  assert.match(csv, /"含""燈""，不含櫃"/);
+  assert.match(csv, /"　加購：抽屜"/);
+  assert.match(csv, /"'=HYPERLINK\(""x""\)"/, 'a leading = is neutralised');
+  assert.match(csv, /"含稅總計","","","154833"/);
+  assert.equal(/unit_price|單價/.test(csv), false, 'no unit price column');
+  const tsv = page.rowsToTsv_(rows);
+  assert.equal(tsv.split('\n')[0], '空間\t工種\t項目\t單位\t數量\t金額\t說明');
+  assert.match(tsv, /\t'=HYPERLINK\("x"\)\t/, 'the copied table neutralises formulas too');
+  ['+1', '-1', '@x'].forEach((bad) => assert.equal(page.rowsToTsv_([[bad]]), "'" + bad));
+});
+
+test('GB-50 the unit list has 車 工 座 迴 盞 and a catalog item without a price takes a typed price without a reason', () => {
+  const m = gridUiSrc.match(/var DEFAULT_UNITS = \[([^\]]*)\]/);
+  assert.ok(m);
+  ['車', '工', '座', '迴', '盞'].forEach((u) => assert.ok(m[1].indexOf("'" + u + "'") >= 0, u));
+  const pending = grid.blankRow({ item: '完工細清', unit: '式', qty: 1, unit_price: 3500, catalog_key: '雜項::完工細清', catalog_price: 0 });
+  assert.equal(grid.autosavePlan([pending], { defaultZoneId: 'zA' }).ops[0].type, 'add', 'no reason needed to fill in a price');
+  const priced = grid.blankRow({ item: '抽屜組-標準', unit: '組', qty: 1, unit_price: 900, catalog_key: '木作工程::抽屜組-標準', catalog_price: 1200 });
+  assert.equal(grid.autosavePlan([priced], { defaultZoneId: 'zA' }).ops[0].type, 'blocked', 'a real price change still needs a reason');
+});
+
+test('GB-50 trial: a row the backend refuses does not stop a delete or the other rows from being saved', async () => {
+  for (const trial of [true, false]) {
+    const be = fakeKeyedBackend();
+    const refuse = (op) => {
+      if (op.type === 'update' && op.line_id === 'L1') {
+        const err = new Error('數量不可超過 9999');
+        err.rejected = true;
+        throw err;
+      }
+    };
+    const baseSave = be.saveOp;
+    be.saveOp = async (op) => { refuse(op); return baseSave(op); };
+    be.lines = [
+      { line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100 },
+      { line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 200 },
+      { line_id: 'L3', zone_id: 'zA', tab: '木作工程', item: '丙', unit: '式', qty: 1, unit_price: 300 }
+    ];
+    const { ui, statuses } = mountTrial(be, trial);
+    const st = ui.getUnifiedState();
+    st.rows.find((r) => r.line_id === 'L1').qty = 99999;
+    st.rows.find((r) => r.line_id === 'L1').dirty = true;
+    st.rows.find((r) => r.line_id === 'L3').unit_price = 350;
+    st.rows.find((r) => r.line_id === 'L3').dirty = true;
+    st.rows.find((r) => r.line_id === 'L3').price_override_reason = '現場加料';
+    st.rows = st.rows.filter((r) => r.line_id !== 'L2');
+    st.deletedByZone.zA = ['L2'];
+    await ui.flushNow();
+    const deleted = be.calls.some((c) => c.type === 'delete' && c.line_id === 'L2');
+    const thirdSaved = be.lines.find((l) => l.line_id === 'L3');
+    if (trial) {
+      assert.equal(deleted, true, 'the delete goes out first');
+      assert.equal(Number(thirdSaved.unit_price), 350, 'the next row is still saved');
+      assert.match(statuses[statuses.length - 1].msg, /9999/, 'the refusal is still reported');
+      assert.equal(statuses[statuses.length - 1].kind, 'err');
+    } else {
+      assert.equal(deleted, false, 'current version stops at the first refused row (unchanged)');
+    }
+  }
+});
+
+test('GB-50 trial: right after each save the version list shows the new amount (line edit, delete and fee save)', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  const shown = () => {
+    const html = page.nodes.versionsBox.innerHTML;
+    const cells = [...html.matchAll(/<td>([^<]*)<\/td>/g)].map((m) => m[1]);
+    return { withTax: String(cells[2]).replace(/[^0-9]/g, ''), payable: String(cells[3]).replace(/[^0-9]/g, '') };
+  };
+  const fmt = (n) => String(n);
+  await page.saveGridOp({ type: 'update', line_id: 'B', payload: { item: 'x', unit: '式', qty: 1, unit_price: 1000, tab: '木作工程' } });
+  assert.equal(be.lines.B, 1000);
+  let withTax = Math.round((100 + 1000 + 300) * 1.05);
+  assert.match(shown().withTax, new RegExp(String(withTax)), 'after an edit');
+
+  await page.saveGridOp({ type: 'delete', line_id: 'A' });
+  withTax = Math.round((1000 + 300) * 1.05);
+  assert.match(shown().withTax, new RegExp(String(withTax)), 'after a delete');
+  assert.match(shown().payable, new RegExp(String(withTax)));
+
+  page.nodes.feeStartup.value = '500';
+  await page.saveFees(true);
+  assert.match(shown().payable, new RegExp(String(withTax - 500)), 'a fee save moves the 應付 column at once');
+  assert.match(shown().withTax, new RegExp(String(withTax)));
+  void fmt;
+});
+
+test('GB-50 duplicate rows: when the first reply is lost and the page sends the add again, only the row key stops a second row', async () => {
+  const run = async (search) => {
+    const saved = [];
+    let first = true;
+    const page = loadMainGb50(search, async (body) => {
+      if (body.action !== 'quote_editor_add_line') return { success: true };
+      const key = body.client_line_key;
+      if (!(key && saved.some((l) => l.key === key))) saved.push({ item: body.item, key });
+      if (first) { first = false; return { __status: 503 }; }
+      return { success: true, duplicate: !!key, line: { line_id: 'L' + saved.length }, zone_id: 'zA' };
+    });
+    const op = {
+      type: 'add', row_id: 'r1', zone_id: 'zA', client_line_key: 'ck_衣櫃_0123456789',
+      payload: { custom: true, item: '衣櫃', unit: '尺', tab: '木作工程', qty: 4, unit_price: 6100 }
+    };
+    if (!/trial=edit/.test(search)) delete op.client_line_key;
+    else op.client_line_key = 'ck_0123456789abcdef';
+    await page.saveGridOp(op);
+    return saved.length;
+  };
+  assert.equal(await run('?project_no=9997'), 2, 'current version: the repeat has no key, so the backend writes the cabinet twice');
+  assert.equal(await run('?project_no=9997&trial=edit'), 1, 'trial: the same key makes the repeat harmless');
+});
+
+test('GB-50 trial: a fee save waiting behind another write sends what was typed, not what the earlier reply put back', async () => {
+  const be = fakeRevisionBackend({ quote_editor_delete_line: 30 });
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  const del = page.saveGridOp({ type: 'delete', line_id: 'A' });
+  const fees = page.saveFees(true);
+  await Promise.all([del, fees]);
+  assert.equal(Number(be.feeObj.measure), 5000, 'the 5000 measuring fee is saved, not silently turned into 0');
+  assert.equal(String(page.nodes.feeMeasure.value), '5000');
+});
+
+test('GB-50 trial: a fee typed but not saved yet is not wiped by a reply to another save', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  page.nodes.feeMeasure.oninput();
+  await page.saveGridOp({ type: 'delete', line_id: 'A' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'still on screen after the delete reply');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(Number(be.feeObj.measure), 5000, 'the automatic fee save then stores it');
+  assert.equal(String(page.nodes.feeMeasure.value), '5000');
+  await page.saveGridOp({ type: 'delete', line_id: 'B' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'once saved, replies show the saved value');
 });

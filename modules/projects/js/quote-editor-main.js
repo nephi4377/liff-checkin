@@ -41,7 +41,7 @@
 
   function setBusy(on) {
     busy = !!on;
-    ['btnAddZone', 'btnSearch', 'btnPreflight', 'btnPrint', 'btnRefresh',
+    ['btnAddZone', 'btnSearch', 'btnPreflight', 'btnPrint', 'btnExportPdf', 'btnExportExcel', 'btnRefresh',
       'btnSaveFees', 'btnSend', 'btnApprove', 'btnNewVersion', 'btnAddCustom', 'btnSaveCustom'].forEach(function (id) {
       var b = $(id);
       if (b) b.disabled = busy;
@@ -69,10 +69,31 @@
     return payload;
   }
 
+  /**
+   * 試用：所有寫進報價的請求排成一條隊，一個回來才送下一個，而且送出前才讀最新版本號。
+   * 現用版同時送「扣費」和「明細」時，後送的那個拿著舊版本號，會被誤判成「別人改過」而沒存進去。
+   */
+  var writeChain_ = Promise.resolve();
+  function writeCall_(fn) {
+    if (!editTrial_()) return fn();
+    var run = writeChain_.then(function () {
+      return fn().then(function (res) {
+        // 先記下新版本號，隊伍裡下一個請求才不會拿舊的
+        if (res && res.staff && res.staff.quote) staffView = res.staff;
+        return res;
+      });
+    });
+    writeChain_ = run.then(function () {}, function () {});
+    return run;
+  }
+
   var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
+
+  var conflictPending_ = false;
 
   function handleConflict_(res) {
     if (res && res.conflict) {
+      conflictPending_ = true;
       setStatus(CONFLICT_MSG, 'err');
       return true;
     }
@@ -125,6 +146,11 @@
 
   function fillFeesFromStaff() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
+    // 試用：剛打的扣費還沒存好，別的存檔回來時不可以把欄位蓋回舊值
+    if (editTrial_() && feeEditSeq_ !== feeSavedSeq_) {
+      if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
+      return;
+    }
     if ($('feeMeasure')) $('feeMeasure').value = fees.measure != null ? fees.measure : 0;
     if ($('feeStartup')) $('feeStartup').value = fees.startup != null ? fees.startup : 0;
     if ($('feePlanning')) $('feePlanning').value = fees.planning != null ? fees.planning : 0;
@@ -299,7 +325,7 @@
       setStatus('已自動建立空間「' + DEFAULT_ZONE_NAME + '」', 'ok');
       return localId;
     }
-    var res = await AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME);
+    var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME); });
     if (!res || !res.success) throw new Error((res && res.message) || '自動建立空間失敗');
     staffView = res.staff;
     var created = quoteZones_().filter(function (z) { return z.name === DEFAULT_ZONE_NAME; })[0] || quoteZones_()[0];
@@ -324,7 +350,7 @@
       if (QuoteEditorGridUi.syncZonesFromStaff) QuoteEditorGridUi.syncZonesFromStaff(gridContext());
       return newId;
     }
-    var res = await AccountingApi.quoteEditorAddZone(session, projectNo, name);
+    var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, name); });
     if (!res || !res.success) throw new Error((res && res.message) || '新增空間失敗');
     staffView = res.staff;
     if ($('zoneName')) $('zoneName').value = '';
@@ -358,7 +384,7 @@
           setStatus('已自動建立空間「' + DEFAULT_ZONE_NAME + '」', 'ok');
           return localId;
         }
-        var res = await AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME);
+        var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME); });
         if (!res || !res.success) throw new Error((res && res.message) || '自動建立空間失敗');
         staffView = res.staff;
         var zones = (staffView.quote && staffView.quote.zones) || [];
@@ -403,7 +429,9 @@
       '已扣合計：' + money(totals.deducted) + '<br/>' +
       '應付：' + money(totals.payable) + '<br/>' +
       '<span class=\"hint\">轉合約用的含稅總價：' + money(handoff.total_with_tax) +
-      '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>';
+      '｜目前' + (editable ? '可編輯' : '已鎖定（請開新版本）') + '</span>' +
+      (editTrial_() && conflictPending_
+        ? '<br/><span class=\"hint\">畫面上的金額含還沒存進報價的修改，請先按「重新載入」。</span>' : '');
   }
 
   /** 重畫後把剛存好的 line_id 寫回目前格子（含加購掛父）。 */
@@ -445,7 +473,7 @@
         addBody.explicit_addon_only = true;
         if (op.client_line_key) addBody.client_line_key = op.client_line_key;
       }
-      var res = await AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody));
+      var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       var newLineId = res.line && res.line.line_id;
       // 後端說這一列早就存過了：照它實際所在的空間認回來，不當成新的一列
@@ -457,47 +485,55 @@
       return { line_id: newLineId };
     }
     if (op.type === 'update') {
-      var res2 = await AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
-        project_no: projectNo,
-        line_id: op.line_id,
-        item: op.payload.item,
-        customer_note: op.payload.customer_note,
-        internal_note: op.payload.internal_note,
-        note: op.payload.note,
-        unit: op.payload.unit,
-        tab: op.payload.tab,
-        qty: op.payload.qty,
-        unit_price: op.payload.unit_price,
-        price_override_reason: op.payload.price_override_reason || ''
-      }));
+      var res2 = await writeCall_(function () {
+        return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
+          project_no: projectNo,
+          line_id: op.line_id,
+          item: op.payload.item,
+          customer_note: op.payload.customer_note,
+          internal_note: op.payload.internal_note,
+          note: op.payload.note,
+          unit: op.payload.unit,
+          tab: op.payload.tab,
+          qty: op.payload.qty,
+          unit_price: op.payload.unit_price,
+          price_override_reason: op.payload.price_override_reason || ''
+        }));
+      });
       if (handleConflict_(res2) || !res2 || !res2.success) throw opError_(res2, '儲存失敗');
       if (res2.staff) applyStaff(res2, '');
       return { line_id: op.line_id };
     }
     if (op.type === 'delete') {
-      var resDel = await AccountingApi.quoteEditorDeleteLine(session, withDraftRevision_({
-        project_no: projectNo,
-        line_id: op.line_id
-      }));
+      var resDel = await writeCall_(function () {
+        return AccountingApi.quoteEditorDeleteLine(session, withDraftRevision_({
+          project_no: projectNo,
+          line_id: op.line_id
+        }));
+      });
       if (handleConflict_(resDel) || !resDel || !resDel.success) throw opError_(resDel, '刪除失敗');
       if (resDel.staff) applyStaff(resDel, '');
       return { line_id: op.line_id };
     }
     if (op.type === 'reorder') {
-      var resRe = await AccountingApi.quoteEditorReorderLines(session, withDraftRevision_({
-        project_no: projectNo,
-        zone_id: op.zone_id,
-        line_ids: op.line_ids || []
-      }));
+      var resRe = await writeCall_(function () {
+        return AccountingApi.quoteEditorReorderLines(session, withDraftRevision_({
+          project_no: projectNo,
+          zone_id: op.zone_id,
+          line_ids: op.line_ids || []
+        }));
+      });
       if (handleConflict_(resRe) || !resRe || !resRe.success) throw opError_(resRe, '排序失敗');
       if (resRe.staff) applyStaff(resRe, '');
       return {};
     }
     if (op.type === 'apply_layouts') {
-      var resLay = await AccountingApi.quoteEditorApplyZoneLayouts(session, withDraftRevision_({
-        project_no: projectNo,
-        layouts: op.layouts || []
-      }));
+      var resLay = await writeCall_(function () {
+        return AccountingApi.quoteEditorApplyZoneLayouts(session, withDraftRevision_({
+          project_no: projectNo,
+          layouts: op.layouts || []
+        }));
+      });
       if (handleConflict_(resLay) || !resLay || !resLay.success) throw opError_(resLay, '搬移／排序失敗');
       if (resLay.staff) applyStaff(resLay, '');
       return {};
@@ -521,10 +557,12 @@
       ensureZoneForRow: ensureZoneForRow,
       pickNewZone: pickNewZoneForRow,
       deleteZone: async function (zoneId) {
-        var res = await AccountingApi.quoteEditorDeleteZone(session, withDraftRevision_({
-          project_no: projectNo,
-          zone_id: zoneId
-        }));
+        var res = await writeCall_(function () {
+          return AccountingApi.quoteEditorDeleteZone(session, withDraftRevision_({
+            project_no: projectNo,
+            zone_id: zoneId
+          }));
+        });
         if (handleConflict_(res) || !res || !res.success) throw opError_(res, '刪空間失敗');
         if (res.staff) applyStaff(res, '');
         return res;
@@ -543,12 +581,16 @@
   }
 
   var feeTimer = null;
+  // 扣費欄位第幾次被改、哪一次的內容已存好（兩者不同＝畫面上有還沒存的扣費）
+  var feeEditSeq_ = 0;
+  var feeSavedSeq_ = 0;
   function watchFees() {
     ['feeMeasure', 'feeStartup', 'feePlanning'].forEach(function (id) {
       var el = $(id);
       if (!el || el._qeWatch) return;
       el._qeWatch = true;
       el.addEventListener('input', function () {
+        feeEditSeq_ += 1;
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
         if (feeTimer) clearTimeout(feeTimer);
         feeTimer = setTimeout(function () {
@@ -709,6 +751,7 @@
       // 以後端最新內容為底，再疊上這台還沒存的列（別人改的看得到，自己剛打的不會不見）
       if (gridUi && gridUi.persistDraft) gridUi.persistDraft();
       var doneMsg = usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新';
+      conflictPending_ = false;
       applyStaff(res, doneMsg, { forceServer: true });
       if (held) { gridUi.holdAutosave(false); held = false; }
       // 報價本體已可操作；工種細項清單在背景載入，不必等它才能按按鈕
@@ -728,6 +771,12 @@
     }
   }
 
+  /** 試用：價目表請求多帶一個旗標，後端才會補「完工細清／搬運」並把新增/移位插座拆開 */
+  function catalogOpts_(opts) {
+    if (editTrial_()) opts.overlay = true;
+    return opts;
+  }
+
   async function loadTradeTabs(preferFixture) {
     var sel = $('tradeSelect');
     var catalogErr = '';
@@ -740,7 +789,7 @@
         res = local.fixtureCatalogPayload();
       } else {
         try {
-          res = await AccountingApi.quoteEditorCatalog(session, projectNo, wantAll ? { all: true } : {});
+          res = await AccountingApi.quoteEditorCatalog(session, projectNo, catalogOpts_(wantAll ? { all: true } : {}));
         } catch (eCat) {
           catalogErr = (eCat && eCat.message) || '標準計價表載入失敗';
           if (local && local.canUseLocalFixture(projectNo)) res = local.fixtureCatalogPayload();
@@ -774,7 +823,7 @@
         for (var page = 0; nextOffset != null && page < 50; page++) {
           var more = null;
           try {
-            more = await AccountingApi.quoteEditorCatalog(session, projectNo, { all: true, offset: nextOffset });
+            more = await AccountingApi.quoteEditorCatalog(session, projectNo, catalogOpts_({ all: true, offset: nextOffset }));
           } catch (eMore) {
             more = null;
           }
@@ -789,7 +838,7 @@
         // 沒開試用，或後端還是舊版（不認得「一次全部」）：一個工種問一次
         var failedTabs = [];
         var lists = await Promise.all(tradeTabs.map(function (tab) {
-          return AccountingApi.quoteEditorCatalog(session, projectNo, { tab: tab }).catch(function () {
+          return AccountingApi.quoteEditorCatalog(session, projectNo, catalogOpts_({ tab: tab })).catch(function () {
             failedTabs.push(tab);
             return null;
           });
@@ -835,7 +884,7 @@
     if (!name) { setStatus('請輸入空間名稱', 'err'); return; }
     setBusy(true);
     try {
-      var res = await AccountingApi.quoteEditorAddZone(session, projectNo, name);
+      var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, name); });
       if (!res || !res.success) throw new Error((res && res.message) || '新增失敗');
       if ($('zoneName')) $('zoneName').value = '';
       applyStaff(res, '已加入空間「' + name + '」');
@@ -855,7 +904,7 @@
     setBusy(true);
     setStatus('搜尋價目表…');
     try {
-      var res = await AccountingApi.quoteEditorCatalog(session, projectNo, { q: q, tab: tab });
+      var res = await AccountingApi.quoteEditorCatalog(session, projectNo, catalogOpts_({ q: q, tab: tab }));
       if (!res || !res.success) throw new Error((res && res.message) || '搜尋失敗');
       var items = res.items || [];
       if (typeof QuoteEditorSanitize !== 'undefined') {
@@ -1000,14 +1049,25 @@
 
   async function saveFees(quiet) {
     if (!quiet) setBusy(true);
+    // 排隊時前面的存檔回來會重畫欄位：送出的必須是按下當時畫面上的扣費與日期
+    var feesNow = readFeeInputs();
+    var quoteDateNow = ($('quoteDate') && $('quoteDate').value) || '';
+    // 這份還在排隊時，別的回應也不能把欄位蓋回去
+    var seqNow = ++feeEditSeq_;
     try {
-      var res = await AccountingApi.quoteEditorSetFees(session, projectNo, readFeeInputs(), {
-        quote_date: ($('quoteDate') && $('quoteDate').value) || ''
+      var res = await writeCall_(function () {
+        return AccountingApi.quoteEditorSetFees(session, projectNo, feesNow, {
+          quote_date: quoteDateNow
+        });
       });
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
+      if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
       if (quiet) {
         if (res.staff) staffView = res.staff;
-        setStatus('已自動暫存', 'ok');
+        // 試用：扣費改了「應付」，版本紀錄那一列要在存好的當下就是新金額，不是等下一次整頁更新
+        if (editTrial_()) renderVersions();
+        // 試用：明細剛被擋下（別人改過）時，扣費存好的訊息不能把那則提醒蓋掉
+        if (!(editTrial_() && conflictPending_)) setStatus('已自動暫存', 'ok');
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
       } else {
         applyStaff(res, '已儲存扣費');
@@ -1196,52 +1256,182 @@
     }).join('');
   }
 
-  async function printPreview() {
+  /** 列印／匯出用的客人版資料（沒有單價、沒有成本），取得後再擋一次禁止欄位 */
+  async function loadPrintData_() {
+    // 試用：匯出的是「已存進報價」的內容，畫面上還有沒存的就先講，免得匯出和畫面不一樣
+    if (editTrial_()) {
+      var unsaved = await unsavedGridProblem_();
+      if (unsaved) throw new Error('匯出前請先處理：' + unsaved);
+    }
+    var res = await AccountingApi.quoteEditorPrint(session, projectNo);
+    if (!res || !res.success) throw new Error((res && res.message) || '列印失敗');
+    var print = res.print || {};
+    if (typeof QuoteEditorSanitize !== 'undefined') {
+      print = QuoteEditorSanitize.toCustomerQuote(print);
+      var leaked = QuoteEditorSanitize.payloadContainsForbiddenToken(print);
+      if (leaked) throw new Error('列印資料含禁止欄位 ' + leaked);
+      if (JSON.stringify(print).indexOf('"unit_price"') !== -1) {
+        throw new Error('列印資料含單價，已擋下');
+      }
+    }
+    return print;
+  }
+
+  function buildPrintHtml_(print) {
+    var zonesHtml = (print.zones || []).map(function (z) {
+      var trade = (z.trade_groups || []).map(function (g) {
+        return escapeHtml(g.tab) + ' ' + money(g.subtotal);
+      }).join('／');
+      return '<h3>' + escapeHtml(z.name) + '（小計 ' + money(z.zone_subtotal) +
+        (trade ? '｜' + trade : '') + '）</h3>' +
+        '<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%\">' +
+        '<tr><th>項目</th><th>單位</th><th>數量</th><th>金額</th></tr>' +
+        renderCustomerLinesByTrade(z) + '</table>';
+    }).join('');
+    var t = print.totals || {};
+    var f = print.fees_received || {};
+    var wmStyle = print.is_draft || print.watermark
+      ? '@media print{body::before{content:\"' + escapeHtml(print.watermark || '草稿') +
+        '\";position:fixed;top:40%;left:10%;font-size:72px;color:rgba(160,0,0,0.18);transform:rotate(-25deg);z-index:9999;}}'
+      : '';
+    return '<html><head><meta charset=\"utf-8\"><title>報價列印</title><style>' + wmStyle + '</style></head>' +
+      '<body style=\"font-family:sans-serif;padding:16px\">' +
+      (print.is_draft ? '<p style=\"color:#a33\"><strong>草稿</strong>（尚未送交核准）</p>' : '') +
+      '<h2>工程報價單</h2><div>案號 ' + escapeHtml(print.project_no || projectNo) + '</div>' +
+      zonesHtml +
+      '<p>未稅 ' + money(t.pretax) + '｜稅 ' + money(t.tax) + '｜含稅 ' + money(t.with_tax) + '</p>' +
+      '<p>已收丈量費 ' + money(f.measure) + '／啟動金 ' + money(f.startup) + '／規劃費 ' + money(f.planning) +
+      '<br/>已扣 ' + money(t.deducted) + '｜應付 ' + money(t.payable) + '</p></body></html>';
+  }
+
+  /**
+   * 沒有彈窗可用（LINE／內嵌頁常擋）時，改在本頁放一個看不見的框來列印，
+   * 這樣仍可在列印視窗選「另存為 PDF」。
+   */
+  function printInHiddenFrame_(html) {
+    var frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(frame);
+    var doc = frame.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(function () {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } finally {
+        setTimeout(function () { if (frame.parentNode) frame.parentNode.removeChild(frame); }, 60000);
+      }
+    }, 300);
+  }
+
+  async function printPreview(asPdf) {
+    setBusy(true);
+    // 彈窗要在按下去的當下就開，等資料回來才開會被 LINE／Safari 擋掉
+    var w = null;
+    try { w = window.open('', '_blank'); } catch (eOpen) { w = null; }
+    try {
+      var print = await loadPrintData_();
+      var html = buildPrintHtml_(print);
+      if (w && w.document) {
+        w.document.write(html);
+        w.document.close();
+        w.focus();
+        w.print();
+      } else {
+        printInHiddenFrame_(html);
+      }
+      setStatus(asPdf === true
+        ? '已開列印視窗：目的地選「另存為 PDF」即可匯出'
+        : '已開列印預覽', 'ok');
+    } catch (e) {
+      if (w && !w.closed) { try { w.close(); } catch (eClose) {} }
+      setStatus((e && e.message) || '列印失敗', 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function csvCell_(v) {
+    var text = String(v == null ? '' : v);
+    // 試算表會把開頭是 = + - @ 的文字當公式執行
+    if (/^[=+\-@]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  /** 客人版報價轉成表格列（Excel 檔和複製貼上共用） */
+  function buildPrintRows_(print) {
+    var rows = [['空間', '工種', '項目', '單位', '數量', '金額', '說明']];
+    function addLines(zoneName, lines, indent) {
+      (lines || []).forEach(function (ln) {
+        rows.push([zoneName, ln.tab || '', (indent ? '　加購：' : '') + (ln.item || ''), ln.unit || '',
+          ln.qty == null ? '' : ln.qty, ln.amount == null ? '' : ln.amount, ln.note || ln.customer_note || '']);
+        addLines(zoneName, ln.addons || [], true);
+      });
+    }
+    (print.zones || []).forEach(function (z) {
+      addLines(z.name || '', z.lines || [], false);
+      rows.push([z.name || '', '', '空間小計', '', '', z.zone_subtotal == null ? '' : z.zone_subtotal, '']);
+    });
+    var t = print.totals || {};
+    var f = print.fees_received || {};
+    rows.push([]);
+    rows.push(['', '', '未稅合計', '', '', t.pretax, '']);
+    rows.push(['', '', '稅（5%）', '', '', t.tax, '']);
+    rows.push(['', '', '含稅總計', '', '', t.with_tax, '']);
+    rows.push(['', '', '已收丈量費', '', '', f.measure, '']);
+    rows.push(['', '', '已收啟動金', '', '', f.startup, '']);
+    rows.push(['', '', '已收規劃費', '', '', f.planning, '']);
+    rows.push(['', '', '應付', '', '', t.payable, '']);
+    return rows;
+  }
+
+  function rowsToCsv_(rows) {
+    return rows.map(function (r) { return r.map(csvCell_).join(','); }).join('\r\n');
+  }
+
+  function rowsToTsv_(rows) {
+    return rows.map(function (r) {
+      return r.map(function (c) {
+        var text = String(c == null ? '' : c).replace(/[\t\r\n]+/g, ' ');
+        // 貼進試算表一樣會把 = + - @ 開頭當公式
+        return /^[=+\-@]/.test(text) ? "'" + text : text;
+      }).join('\t');
+    }).join('\n');
+  }
+
+  async function exportExcel() {
     setBusy(true);
     try {
-      var res = await AccountingApi.quoteEditorPrint(session, projectNo);
-      if (!res || !res.success) throw new Error((res && res.message) || '列印失敗');
-      var print = res.print || {};
-      if (typeof QuoteEditorSanitize !== 'undefined') {
-        print = QuoteEditorSanitize.toCustomerQuote(print);
-        var leaked = QuoteEditorSanitize.payloadContainsForbiddenToken(print);
-        if (leaked) throw new Error('列印資料含禁止欄位 ' + leaked);
-        if (JSON.stringify(print).indexOf('"unit_price"') !== -1) {
-          throw new Error('列印資料含單價，已擋下');
+      var print = await loadPrintData_();
+      var rows = buildPrintRows_(print);
+      var csv = rowsToCsv_(rows);
+      var name = '報價_' + (print.project_no || projectNo) + (print.is_draft ? '_草稿' : '') + '.csv';
+      var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+      var href = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = href;
+      a.download = name;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        URL.revokeObjectURL(href);
+      }, 4000);
+      // 手機的 LINE 瀏覽器常不能下載檔案：同時把表格文字複製起來，可直接貼進 Excel
+      var copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(rowsToTsv_(rows));
+          copied = true;
         }
-      }
-      var w = window.open('', '_blank');
-      if (!w) throw new Error('瀏覽器阻擋彈窗');
-      var zonesHtml = (print.zones || []).map(function (z) {
-        var trade = (z.trade_groups || []).map(function (g) {
-          return escapeHtml(g.tab) + ' ' + money(g.subtotal);
-        }).join('／');
-        return '<h3>' + escapeHtml(z.name) + '（小計 ' + money(z.zone_subtotal) +
-          (trade ? '｜' + trade : '') + '）</h3>' +
-          '<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%\">' +
-          '<tr><th>項目</th><th>單位</th><th>數量</th><th>金額</th></tr>' +
-          renderCustomerLinesByTrade(z) + '</table>';
-      }).join('');
-      var t = print.totals || {};
-      var f = print.fees_received || {};
-      var wmStyle = print.is_draft || print.watermark
-        ? '@media print{body::before{content:\"' + escapeHtml(print.watermark || '草稿') +
-          '\";position:fixed;top:40%;left:10%;font-size:72px;color:rgba(160,0,0,0.18);transform:rotate(-25deg);z-index:9999;}}'
-        : '';
-      w.document.write('<html><head><title>報價列印</title><style>' + wmStyle + '</style></head>' +
-        '<body style=\"font-family:sans-serif;padding:16px\">' +
-        (print.is_draft ? '<p style=\"color:#a33\"><strong>草稿</strong>（尚未送交核准）</p>' : '') +
-        '<h2>工程報價單</h2><div>案號 ' + escapeHtml(print.project_no || projectNo) + '</div>' +
-        zonesHtml +
-        '<p>未稅 ' + money(t.pretax) + '｜稅 ' + money(t.tax) + '｜含稅 ' + money(t.with_tax) + '</p>' +
-        '<p>已收丈量費 ' + money(f.measure) + '／啟動金 ' + money(f.startup) + '／規劃費 ' + money(f.planning) +
-        '<br/>已扣 ' + money(t.deducted) + '｜應付 ' + money(t.payable) + '</p></body></html>');
-      w.document.close();
-      w.focus();
-      w.print();
-      setStatus('已開列印預覽', 'ok');
+      } catch (eCopy) { copied = false; }
+      setStatus('已匯出 ' + name + (copied ? '（同時複製了表格內容，可直接貼進 Excel）' : '；若沒有開始下載，請改用「列印預覽」另存 PDF'), 'ok');
     } catch (e) {
-      setStatus((e && e.message) || '列印失敗', 'err');
+      setStatus((e && e.message) || '匯出失敗', 'err');
     } finally {
       setBusy(false);
     }
@@ -1290,7 +1480,9 @@
   if ($('btnAddZone')) $('btnAddZone').onclick = addZone;
   if ($('btnSearch')) $('btnSearch').onclick = searchCatalog;
   if ($('btnPreflight')) $('btnPreflight').onclick = preflight;
-  if ($('btnPrint')) $('btnPrint').onclick = printPreview;
+  if ($('btnPrint')) $('btnPrint').onclick = function () { printPreview(false); };
+  if ($('btnExportPdf')) $('btnExportPdf').onclick = function () { printPreview(true); };
+  if ($('btnExportExcel')) $('btnExportExcel').onclick = exportExcel;
   if ($('btnRefresh')) $('btnRefresh').onclick = refresh;
   watchFees();
   // 按鈕點擊會把事件物件當第一個參數傳進來，不能直接當 quiet 用
