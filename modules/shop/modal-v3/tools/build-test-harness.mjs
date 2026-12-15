@@ -49,12 +49,14 @@ window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.fixture.json";
       return Promise.resolve(jsonResponse(list));
     }
     if (u.includes("/cart")) {
+      (window.__cartCalls = window.__cartCalls || []).push({ url: u, method: (opts && opts.method) || "GET", headers: Object.assign({}, (opts && opts.headers) || {}) });
+      const ids = { "Cart-Token": "tok-test", "Nonce": "nonce-test" };
       if (opts && opts.method === "POST") {
         return new Promise((resolve) => {
-          setTimeout(() => resolve(jsonResponse({ items: [{ quantity: 1 }] })), 700);
+          setTimeout(() => resolve(window.__cartAddEmpty ? jsonResponse({ items: [] }, ids) : jsonResponse({ items: [{ quantity: 1 }] }, ids)), 700);
         });
       }
-      return Promise.resolve(jsonResponse({ items: [] }));
+      return Promise.resolve(jsonResponse({ items: [] }, ids));
     }
     return jsonResponse([]);
   };
