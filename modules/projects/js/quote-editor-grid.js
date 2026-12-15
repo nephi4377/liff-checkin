@@ -702,11 +702,28 @@
     return '';
   }
 
+  // GB-50 試用：單價 0 可以存（待定價）。只有試用連結會打開，現用版照舊要求單價 > 0
+  var allowZeroPrice_ = false;
+  function setAllowZeroPrice(on) { allowZeroPrice_ = !!on; }
+
+  /** 試用：單價明確是 0（或價目表本來就沒價格）的列算「待定價」，可以存 */
+  function isPricePending(row) {
+    if (!allowZeroPrice_ || !row) return false;
+    var raw = String(row.unit_price == null ? '' : row.unit_price).trim();
+    if (parseNum(row.unit_price) !== 0) return false;
+    if (raw !== '') return true;
+    return !!String(row.catalog_key || '').trim() && !(roundMoney(row.catalog_price) > 0);
+  }
+
   function priceChanged(row) {
     var next = roundMoney(parseNum(row.unit_price));
     // 價目表沒有價格（待定價品項）時，填價不算改價
     if (row.catalog_price != null && row.catalog_price !== '' && roundMoney(row.catalog_price) > 0 && roundMoney(row.catalog_price) !== next) return true;
-    if (row.saved_unit_price != null && row.saved_unit_price !== '' && roundMoney(row.saved_unit_price) !== next) return true;
+    if (row.saved_unit_price != null && row.saved_unit_price !== '' && roundMoney(row.saved_unit_price) !== next) {
+      // 試用：待定價的列第一次填價不算改價
+      if (allowZeroPrice_ && !(roundMoney(row.saved_unit_price) > 0)) return false;
+      return true;
+    }
     return false;
   }
 
@@ -720,7 +737,7 @@
     if (!String(row.item || '').trim()) return false;
     if (!String(row.unit || '').trim()) return false;
     if (!(parseNum(row.qty) > 0)) return false;
-    if (!(parseNum(row.unit_price) > 0)) return false;
+    if (!(parseNum(row.unit_price) > 0) && !isPricePending(row)) return false;
     return true;
   }
 
@@ -1027,7 +1044,13 @@
         merged.row_id = r.row_id;
         out.push(merged);
       } else {
-        out.push(Object.assign({}, r));
+        var fresh = Object.assign({}, r);
+        // 「未滿基本尺」提示只在這台，後端再傳一次時留著（數量變了就不顯示）
+        if (local && local.qty_hint) {
+          fresh.qty_hint = local.qty_hint;
+          fresh.qty_hint_for = local.qty_hint_for;
+        }
+        out.push(fresh);
       }
     });
     // 上次留在這台的未存列，列號是上次編的，會和這次新編的撞號（改到別列、掛到別人底下）：
@@ -1111,6 +1134,8 @@
     autosavePlan: autosavePlan,
     incompleteRows: incompleteRows,
     incompleteMessage: incompleteMessage,
+    setAllowZeroPrice: setAllowZeroPrice,
+    isPricePending: isPricePending,
     toCustomerLines: toCustomerLines,
     rowsFromZone: rowsFromZone,
     flattenZonesToRows: flattenZonesToRows,

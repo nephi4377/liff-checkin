@@ -472,6 +472,8 @@
         // 試用：加購只認明確掛在櫃子下的列；每列帶固定編號，重送時後端只回原本那一列
         addBody.explicit_addon_only = true;
         if (op.client_line_key) addBody.client_line_key = op.client_line_key;
+        // 單價 0 可存成待定價
+        addBody.allow_zero_price = true;
       }
       var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
@@ -482,11 +484,12 @@
       // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
       stampSavedLine_(op.row_id, newLineId, savedZoneId);
       if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId };
-      return { line_id: newLineId };
+      return { line_id: newLineId, server_qty: res.line ? res.line.qty : null };
     }
     if (op.type === 'update') {
       var res2 = await writeCall_(function () {
         return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
+          allow_zero_price: editTrial_() || undefined,
           project_no: projectNo,
           line_id: op.line_id,
           item: op.payload.item,
@@ -502,7 +505,7 @@
       });
       if (handleConflict_(res2) || !res2 || !res2.success) throw opError_(res2, '儲存失敗');
       if (res2.staff) applyStaff(res2, '');
-      return { line_id: op.line_id };
+      return { line_id: op.line_id, server_qty: res2.line ? res2.line.qty : null };
     }
     if (op.type === 'delete') {
       var resDel = await writeCall_(function () {
