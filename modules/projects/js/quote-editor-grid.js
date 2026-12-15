@@ -1044,7 +1044,13 @@
         merged.row_id = r.row_id;
         out.push(merged);
       } else {
-        out.push(Object.assign({}, r));
+        var fresh = Object.assign({}, r);
+        // 「未滿基本尺」提示只在這台，後端再傳一次時留著（數量變了就不顯示）
+        if (local && local.qty_hint) {
+          fresh.qty_hint = local.qty_hint;
+          fresh.qty_hint_for = local.qty_hint_for;
+        }
+        out.push(fresh);
       }
     });
     // 上次留在這台的未存列，列號是上次編的，會和這次新編的撞號（改到別列、掛到別人底下）：

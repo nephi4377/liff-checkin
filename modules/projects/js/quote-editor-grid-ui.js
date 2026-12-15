@@ -215,7 +215,10 @@
       '<td>' + selectHtml(row, 'tab', '工種', trades) + '</td>' +
       '<td class="item-cell">' + textHtml(row, 'item', child ? '加購名稱' : '品名') + '</td>' +
       '<td>' + selectHtml(row, 'unit', '單位', DEFAULT_UNITS) + '</td>' +
-      '<td>' + textHtml(row, 'qty', '數量') + '</td>' +
+      '<td>' + textHtml(row, 'qty', '數量') +
+        (row.qty_hint && String(row.qty) === String(row.qty_hint_for)
+          ? '<div class="hint" data-qty-hint-for="' + esc(row.row_id) + '">' + esc(row.qty_hint) + '</div>' : '') +
+      '</td>' +
       '<td>' + textHtml(row, 'unit_price', '單價（同事）') + '</td>' +
       '<td class="amt" data-amount-for="' + esc(row.row_id) + '">' + amountText + bundle + '</td>' +
       '<td>' + textHtml(row, 'customer_note', '對客說明') + '</td>' +
@@ -743,6 +746,21 @@
     return SIG_FIELDS.map(function (key) { return String(row[key] == null ? '' : row[key]); }).join('\u0001');
   }
 
+  /**
+   * 試用：後端照計價規則調整了數量（櫃子未滿 1.5 尺以 1.5 尺計），畫面改成後端實存的數量，
+   * 小計、合計、版本紀錄才會一致。回傳有沒有改。
+   */
+  function adoptServerQty(row, serverQty) {
+    if (serverQty == null || serverQty === '') return false;
+    var saved = Number(serverQty);
+    var typed = grid().parseNum(row.qty);
+    if (!isFinite(saved) || saved === typed) return false;
+    row.qty = saved;
+    row.qty_hint = saved > typed ? '未滿基本尺，以 ' + saved + ' 尺計' : '';
+    row.qty_hint_for = saved;
+    return true;
+  }
+
   function markRowSaved(row, op, editedWhileSaving) {
     if (!editedWhileSaving) {
       row.dirty = false;
@@ -888,6 +906,7 @@
     }
     if (trialEdit(st) && !(await sendPendingDeletes())) return;
     var rejectedErr = null;
+    var qtyAdjusted = false;
     for (var i = 0; i < plan.ops.length; i++) {
       var op = plan.ops[i];
       if (op.type !== 'add' && op.type !== 'update') continue;
@@ -941,6 +960,7 @@
           markRowSaved(row, op, editedWhileSaving);
         }
         if (editedWhileSaving) st.flushAgain = true;
+        if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;
         if (row && row.line_id) {
           if (st.unified) {
             st.serverIdsByZone = st.serverIdsByZone || {};
@@ -960,6 +980,10 @@
         reportSaveError(st, e, '自動暫存失敗，這台仍留著剛才打的');
         return;
       }
+    }
+    if (qtyAdjusted) {
+      st = liveState(st) || st;
+      render(st, captureFocus(st));
     }
     if (!(await sendPendingDeletes())) return;
     st = liveState(st) || st;

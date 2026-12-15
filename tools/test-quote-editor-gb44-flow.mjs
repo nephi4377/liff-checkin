@@ -1890,27 +1890,78 @@ test('GB-50 R2 trial: an unpriced row gets its first price without a reason; cha
   assert.match(g.incompleteMessage([g.blankRow({ item: '床架', unit: '組', qty: 1, unit_price: 0, catalog_key: '木作工程::床架', catalog_price: 0 })]), /缺單價/);
 });
 
-test('GB-50 R2 the trial link asks the backend to keep the typed qty and accept price 0 (add and update); the current version does not', async () => {
-  const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1' } }));
-  await trial.saveGridOp(ADD_OP);
-  assert.equal(trial.sent[0].keep_qty, true);
+test('GB-50 R2 the trial link accepts price 0 and passes back the qty the backend saved; the 1.5 尺 rule is not switched off', async () => {
+  const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1', qty: 1.5 } }));
+  const out = await trial.saveGridOp(ADD_OP);
   assert.equal(trial.sent[0].allow_zero_price, true);
+  assert.equal('keep_qty' in trial.sent[0], false);
+  assert.equal(out.server_qty, 1.5);
   const plain = loadMainWithApi('?project_no=999', async () => ({ success: true, line: { line_id: 'L1' } }));
   await plain.saveGridOp(ADD_OP);
-  assert.equal('keep_qty' in plain.sent[0], false);
   assert.equal('allow_zero_price' in plain.sent[0], false);
+  assert.equal('keep_qty' in plain.sent[0], false);
 
-  const upd = { type: 'update', line_id: 'B', payload: { item: '開門高衣櫃', unit: '尺', qty: 1, unit_price: 5200, tab: '系統櫃' } };
-  const be = fakeRevisionBackend();
-  const t2 = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  const upd = { type: 'update', line_id: 'B', payload: { item: '開門高櫃', unit: '尺', qty: 1, unit_price: 5200, tab: '系統櫃' } };
+  const t2 = loadMainGb50('?project_no=9997&trial=edit', fakeRevisionBackend().respond);
   await t2.saveGridOp(upd);
-  assert.equal(t2.sent[0].keep_qty, true);
   assert.equal(t2.sent[0].allow_zero_price, true);
+  assert.equal('keep_qty' in t2.sent[0], false);
   assert.equal(t2.sent[0].qty, 1);
-  const be2 = fakeRevisionBackend();
-  const p2 = loadMainGb50('?project_no=9997', be2.respond);
-  await p2.saveGridOp(upd);
-  assert.equal('keep_qty' in p2.sent[0], false);
+});
+
+/** 假後端照公司計價規則：櫃子單位尺、未滿 1.5 尺以 1.5 尺存，並在回應帶實存數量 */
+function clampingBackend() {
+  const be = fakeKeyedBackend();
+  const save = be.saveOp;
+  be.saveOp = async (op) => {
+    if ((op.type === 'add' || op.type === 'update') && op.payload && op.payload.unit === '尺' && /櫃/.test(op.payload.item || '')) {
+      const q = Number(op.payload.qty);
+      if (q > 0 && q < 1.5) op = Object.assign({}, op, { payload: Object.assign({}, op.payload, { qty: 1.5 }) });
+    }
+    const res = await save(op);
+    const line = be.lines.find((l) => l.line_id === res.line_id);
+    return Object.assign({}, res, line ? { server_qty: line.qty } : {});
+  };
+  return be;
+}
+
+test('GB-50 R2 trial: a 系統櫃 cabinet typed as 1 shows 1.5 after saving, with the 基本尺 hint, and the 9997 gap is gone (screen subtotal = total)', async () => {
+  const be = clampingBackend();
+  const { ui, grid: g, ctx, host } = mountTrial(be, true);
+  const totals = [];
+  ctx.onTotals = (t) => totals.push(t);
+  const wardrobe = g.blankRow({ zone_id: 'zA', tab: '木作工程', item: '衣櫃', unit: '式', qty: 1, unit_price: 352660, custom: true, dirty: true });
+  const cab = g.blankRow({ zone_id: 'zA', tab: '系統櫃', item: '開門高櫃-D40H240內', unit: '尺', qty: 1, unit_price: 5200, catalog_key: '系統櫃::開門高櫃-D40H240內', catalog_price: 5200, custom: false, is_cabinet: true, dirty: true });
+  ui.getUnifiedState().rows.splice(0, 0, wardrobe, cab);
+  await ui.flushNow();
+
+  const row = ui.getUnifiedState().rows.find((r) => r.item === '開門高櫃-D40H240內');
+  assert.equal(row.qty, 1.5, 'the screen shows what was saved');
+  assert.equal(row.amount, 7800);
+  assert.equal(row.dirty, false, 'not sent again');
+  const html = host.innerHTML;
+  assert.ok(html.includes('data-qty-hint-for="' + row.row_id + '">未滿基本尺，以 1.5 尺計</div>'), 'the row has a hint');
+  assert.ok(html.includes('data-row-id="' + row.row_id + '" data-field="qty" aria-label="數量" value="1.5"'), 'the qty cell shows 1.5');
+
+  const screenSum = ui.getUnifiedState().rows.reduce((a, r) => a + (String(r.item || '').trim() ? Number(r.amount) || 0 : 0), 0);
+  assert.equal(be.pretax(), 360460, 'what the backend totals');
+  assert.equal(screenSum, 360460, 'screen subtotal equals the total (was 357,860 vs 360,460)');
+  assert.equal(totals[totals.length - 1].pretax, be.pretax());
+  assert.equal(be.calls.filter((c) => c.type === 'update').length, 0, 'adopting the saved qty does not write again');
+
+  // another save keeps the hint; typing a new qty drops it
+  be.ui.syncUnifiedFromServer(be.zones(), be.ctx);
+  const again = ui.getUnifiedState().rows.find((r) => r.item === '開門高櫃-D40H240內');
+  assert.equal(again.qty_hint, '未滿基本尺，以 1.5 尺計');
+});
+
+test('GB-50 R2 the current version (no trial link) keeps its old behaviour: the typed qty stays on screen', async () => {
+  const be = clampingBackend();
+  const { ui, grid: g } = mountTrial(be, false);
+  ui.getUnifiedState().rows.splice(0, 0, g.blankRow({ zone_id: 'zA', tab: '木作工程', item: '開門高櫃-D40H240內', unit: '尺', qty: 1, unit_price: 5200, catalog_key: 'k', catalog_price: 5200, custom: false, is_cabinet: true, dirty: true }));
+  await ui.flushNow();
+  assert.equal(be.lines[0].qty, 1.5);
+  assert.equal(Number(ui.getUnifiedState().rows.find((r) => r.item).qty), 1);
 });
 
 test('GB-50 R2 PDF and Excel exports never show cost, vendor price, unit price or internal notes, even if the data carries them', () => {
