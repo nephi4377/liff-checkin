@@ -756,6 +756,17 @@
       var doneMsg = usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新';
       conflictPending_ = false;
       applyStaff(res, doneMsg, { forceServer: true });
+      // 後端資料換新了，但這台還有存不進去的列：不能只寫「已更新」讓人以為都存好了
+      var stuckNote = '';
+      if (window.QuoteEditorGrid && QuoteEditorGrid.incompleteMessage && gridUi && gridUi.peekUnifiedRows) {
+        stuckNote = QuoteEditorGrid.incompleteMessage(gridUi.peekUnifiedRows() || []);
+      }
+      var doneKind = 'ok';
+      if (stuckNote && !usedFixture) {
+        doneMsg = '資料已更新，但' + stuckNote;
+        doneKind = 'err';
+        setStatus(doneMsg, 'err');
+      }
       if (held) { gridUi.holdAutosave(false); held = false; }
       // 報價本體已可操作；工種細項清單在背景載入，不必等它才能按按鈕
       setBusy(false);
@@ -764,7 +775,7 @@
       var statusEl = $('statusLine');
       if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
-      if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, 'ok');
+      if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
     } finally {
