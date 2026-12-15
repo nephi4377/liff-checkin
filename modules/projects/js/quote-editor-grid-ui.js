@@ -184,6 +184,18 @@
       '" value="' + esc(value) + '"' + (sheetEditable ? '' : ' disabled') + ' />';
   }
 
+  function qtyHintHtml(row) {
+    var text = grid().qtyMinHint ? grid().qtyMinHint(row) : '';
+    return '<div class="hint" data-qty-hint-for="' + esc(row.row_id) + '">' + esc(text) + '</div>';
+  }
+
+  function pendingTagHtml(row) {
+    var text = grid().pendingLabel ? grid().pendingLabel(row) : '';
+    if (!text) return '';
+    return '<div class="pending-tag" data-pending-for="' + esc(row.row_id) +
+      '" style="display:inline-block;margin-top:2px;padding:0 6px;border-radius:8px;background:#fff3cd;color:#8a5a00;font-size:12px">' + esc(text) + '</div>';
+  }
+
   function rowHtml(row, st) {
     var child = isChild(row);
     var noteHay = String(row.customer_note || '') + ' ' + String(row.internal_note || '');
@@ -215,12 +227,9 @@
       '<td>' + selectHtml(row, 'tab', '工種', trades) + '</td>' +
       '<td class="item-cell">' + textHtml(row, 'item', child ? '加購名稱' : '品名') + '</td>' +
       '<td>' + selectHtml(row, 'unit', '單位', DEFAULT_UNITS) + '</td>' +
-      '<td>' + textHtml(row, 'qty', '數量') +
-        (row.qty_hint && String(row.qty) === String(row.qty_hint_for)
-          ? '<div class="hint" data-qty-hint-for="' + esc(row.row_id) + '">' + esc(row.qty_hint) + '</div>' : '') +
-      '</td>' +
+      '<td>' + textHtml(row, 'qty', '數量') + qtyHintHtml(row) + '</td>' +
       '<td>' + textHtml(row, 'unit_price', '單價（同事）') + '</td>' +
-      '<td class="amt" data-amount-for="' + esc(row.row_id) + '">' + amountText + bundle + '</td>' +
+      '<td class="amt" data-amount-for="' + esc(row.row_id) + '">' + amountText + bundle + pendingTagHtml(row) + '</td>' +
       '<td>' + textHtml(row, 'customer_note', '對客說明') + '</td>' +
       '<td>' + textHtml(row, 'internal_note', '內部備註') + '</td>' +
       '<td>' + textHtml(row, 'price_override_reason', '改價原因') + '</td>' +
@@ -428,7 +437,9 @@
       var cabinet = !child && row.is_cabinet;
       var bundle = cabinet && row.line_subtotal && row.line_subtotal !== row.amount
         ? '<div class="hint">含加購 ' + money(row.line_subtotal) + '</div>' : '';
-      cell.innerHTML = text + bundle;
+      cell.innerHTML = text + bundle + pendingTagHtml(row);
+      var hintEl = st.host.querySelector('[data-qty-hint-for="' + row.row_id + '"]');
+      if (hintEl) hintEl.textContent = grid().qtyMinHint ? grid().qtyMinHint(row) : '';
     });
     reportTotals();
     return result;
@@ -756,8 +767,8 @@
     var typed = grid().parseNum(row.qty);
     if (!isFinite(saved) || saved === typed) return false;
     row.qty = saved;
-    row.qty_hint = saved > typed ? '未滿基本尺，以 ' + saved + ' 尺計' : '';
-    row.qty_hint_for = saved;
+    row.qty_min_applied = saved > typed;
+    row.qty_min = saved;
     return true;
   }
 

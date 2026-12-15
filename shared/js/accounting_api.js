@@ -2167,12 +2167,15 @@ var AccountingApi = (function () {
       if (opts.overlay) catalogBody.catalog_overlay = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, catalogBody));
     },
-    quoteEditorGet: function (sessionOrToken, projectNo) {
-      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+    quoteEditorGet: function (sessionOrToken, projectNo, opts) {
+      var getBody = {
         action: 'quote_editor_get',
         project_no: projectNo,
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
-      }));
+      };
+      // 試用連結：請後端把舊的待定價列補上現在的單位
+      if (opts && opts.trial) getBody.catalog_overlay = true;
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, getBody));
     },
     quoteEditorAddZone: function (sessionOrToken, projectNo, zoneName) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {

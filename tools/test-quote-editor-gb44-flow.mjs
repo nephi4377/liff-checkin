@@ -1952,7 +1952,8 @@ test('GB-50 R2 trial: a 系統櫃 cabinet typed as 1 shows 1.5 after saving, wit
   // another save keeps the hint; typing a new qty drops it
   be.ui.syncUnifiedFromServer(be.zones(), be.ctx);
   const again = ui.getUnifiedState().rows.find((r) => r.item === '開門高櫃-D40H240內');
-  assert.equal(again.qty_hint, '未滿基本尺，以 1.5 尺計');
+  assert.equal(again.qty_min_applied, true);
+  assert.equal(g.qtyMinHint(again), '未滿基本尺，以 1.5 尺計');
 });
 
 test('GB-50 R2 the current version (no trial link) keeps its old behaviour: the typed qty stays on screen', async () => {
@@ -2015,4 +2016,49 @@ test('GB-50 R3 mounting from storage: a draft with a trade-only row shows only t
   assert.equal(shown.filter((r) => r.tab === '水電工程').length, 0, 'the leftover row is gone after reload');
   assert.equal(shown.filter((r) => r.item).length, 1);
   assert.equal(shown.filter((r) => first.grid.isBlank(r)).length, 1);
+});
+
+// ---- GB-50 第四輪：重新載入後也要有標籤與提示 ----
+
+function savedZones() {
+  return [{
+    zone_id: 'zA', name: '主臥',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '床架', unit: '組', qty: 1, unit_price: 0, amount: 0, price_pending: true, catalog_key: '木作工程::床架', custom: false, addons: [] },
+      { line_id: 'L2', tab: '系統櫃', item: '開門高櫃-D40H240內', unit: '尺', qty: 1.5, unit_price: 5200, amount: 7800, is_cabinet: true, qty_min_applied: true, qty_min: 1.5, price_pending: false, catalog_key: '系統櫃::開門高櫃-D40H240內', custom: false, addons: [] },
+      { line_id: 'L3', tab: '系統櫃', item: '開門矮櫃', unit: '尺', qty: 1.5, unit_price: 4000, amount: 6000, is_cabinet: true, qty_min_applied: false, qty_min: 1.5, price_pending: false, custom: true, addons: [] }
+    ]
+  }];
+}
+
+test('GB-50 R4 reload: saved lines come back with the 待定價 tag and the 未滿基本尺 hint (from the stored marks), not just in the session that saved them', () => {
+  for (const trial of [true, false]) {
+    const loaded = loadGridUi();
+    const statuses = [];
+    const ctx = reviewCtx(savedZones(), async () => ({}), statuses, { trialEdit: trial, getZones: () => savedZones() });
+    loaded.ui.mountUnified(loaded.host, savedZones(), ctx, null);
+    const rows = loaded.ui.getUnifiedState().rows;
+    const bed = rows.find((r) => r.item === '床架');
+    const cab = rows.find((r) => r.item === '開門高櫃-D40H240內');
+    const exact = rows.find((r) => r.item === '開門矮櫃');
+    const html = loaded.host.innerHTML;
+    assert.equal(html.includes('data-pending-for="' + bed.row_id + '"'), trial, 'pending tag only on the trial link');
+    assert.equal(html.includes('data-pending-for="' + cab.row_id + '"'), false, 'a priced row has no tag');
+    assert.ok(html.includes('data-qty-hint-for="' + cab.row_id + '">未滿基本尺，以 1.5 尺計</div>'), 'the hint comes back after reload');
+    assert.ok(html.includes('data-qty-hint-for="' + exact.row_id + '"></div>'), 'a typed 1.5 has no hint');
+    assert.equal(loaded.grid.qtyMinHint(Object.assign({}, cab, { qty: 4 })), '', 'once the qty is changed the hint goes away');
+  }
+});
+
+test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
+  const api = { sent: [] };
+  const fetchBox = async (_u, opts) => { api.sent.push(JSON.parse(opts.body)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"success":true}' }; };
+  const box = { console, setTimeout, clearTimeout, AbortController, fetch: fetchBox };
+  vm.runInNewContext(accountingApiSrc + '\nthis.AccountingApi = AccountingApi;', box);
+  await box.AccountingApi.quoteEditorGet({ auth: { user_id: 'U' } }, '9997', { trial: true });
+  await box.AccountingApi.quoteEditorGet({ auth: { user_id: 'U' } }, '9997', { trial: false });
+  await box.AccountingApi.quoteEditorGet({ auth: { user_id: 'U' } }, '9997');
+  assert.equal(api.sent[0].catalog_overlay, true);
+  assert.equal('catalog_overlay' in api.sent[1], false);
+  assert.equal('catalog_overlay' in api.sent[2], false);
 });
