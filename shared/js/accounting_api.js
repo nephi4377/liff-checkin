@@ -2163,6 +2163,8 @@ var AccountingApi = (function () {
         catalogBody.all = true;
         if (opts.offset) catalogBody.offset = opts.offset;
       }
+      // 試用才會帶：補「完工細清／搬運」、把新增/移位插座拆成兩項
+      if (opts.overlay) catalogBody.catalog_overlay = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, catalogBody));
     },
     quoteEditorGet: function (sessionOrToken, projectNo) {
