@@ -1588,9 +1588,9 @@ function loadMainGb50(search, respond) {
   const versionsBox = { innerHTML: '', textContent: '', querySelectorAll: () => [] };
   const nodes = {
     statusLine: {}, headerSub: {}, versionsBox,
-    feeMeasure: { value: '0', addEventListener() {} },
-    feeStartup: { value: '0', addEventListener() {} },
-    feePlanning: { value: '0', addEventListener() {} }
+    feeMeasure: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    feeStartup: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } }
   };
   const ctx = {
     fixture: null,
@@ -1611,12 +1611,12 @@ function loadMainGb50(search, respond) {
 
 /** 假後端：和 QuoteEditor.js 一樣，每次寫入加一版，帶舊版本號的更新／刪除會被擋；扣費不看版本號 */
 function fakeRevisionBackend(latencies) {
-  const be = { rev: 10, lines: { A: 100, B: 200, C: 300 }, conflicts: 0, fees: 0 };
+  const be = { rev: 10, lines: { A: 100, B: 200, C: 300 }, conflicts: 0, fees: 0, feeObj: { measure: 0, startup: 0, planning: 0 } };
   const staff = () => {
     const pretax = Object.values(be.lines).reduce((a, b) => a + b, 0);
     const withTax = Math.round(pretax * 1.05);
     return {
-      quote: { draft_revision: be.rev, status: 'draft', quote_id: 'q1', version: 1 }, editable: true,
+      quote: { draft_revision: be.rev, status: 'draft', quote_id: 'q1', version: 1, fees_received: Object.assign({}, be.feeObj) }, editable: true,
       totals: { pretax, with_tax: withTax, payable: Math.max(0, withTax - be.fees) },
       versions: [{ quote_id: 'q1', version: 1, status: 'draft', with_tax: withTax, payable: Math.max(0, withTax - be.fees) }]
     };
@@ -1625,6 +1625,7 @@ function fakeRevisionBackend(latencies) {
     const out = (() => {
       if (body.action === 'quote_editor_set_fees') {
         be.fees = Number((body.fees_received && body.fees_received.startup) || 0);
+        be.feeObj = Object.assign({}, body.fees_received);
         be.rev += 1;
         return { success: true, staff: staff() };
       }
@@ -1716,6 +1717,8 @@ test('GB-50 Excel export: customer-safe rows with totals; formulas and quotes ar
   assert.equal(/unit_price|單價/.test(csv), false, 'no unit price column');
   const tsv = page.rowsToTsv_(rows);
   assert.equal(tsv.split('\n')[0], '空間\t工種\t項目\t單位\t數量\t金額\t說明');
+  assert.match(tsv, /\t'=HYPERLINK\("x"\)\t/, 'the copied table neutralises formulas too');
+  ['+1', '-1', '@x'].forEach((bad) => assert.equal(page.rowsToTsv_([[bad]]), "'" + bad));
 });
 
 test('GB-50 the unit list has 車 工 座 迴 盞 and a catalog item without a price takes a typed price without a reason', () => {
@@ -1816,4 +1819,29 @@ test('GB-50 duplicate rows: when the first reply is lost and the page sends the 
   };
   assert.equal(await run('?project_no=9997'), 2, 'current version: the repeat has no key, so the backend writes the cabinet twice');
   assert.equal(await run('?project_no=9997&trial=edit'), 1, 'trial: the same key makes the repeat harmless');
+});
+
+test('GB-50 trial: a fee save waiting behind another write sends what was typed, not what the earlier reply put back', async () => {
+  const be = fakeRevisionBackend({ quote_editor_delete_line: 30 });
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  const del = page.saveGridOp({ type: 'delete', line_id: 'A' });
+  const fees = page.saveFees(true);
+  await Promise.all([del, fees]);
+  assert.equal(Number(be.feeObj.measure), 5000, 'the 5000 measuring fee is saved, not silently turned into 0');
+  assert.equal(String(page.nodes.feeMeasure.value), '5000');
+});
+
+test('GB-50 trial: a fee typed but not saved yet is not wiped by a reply to another save', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997&trial=edit', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  page.nodes.feeMeasure.oninput();
+  await page.saveGridOp({ type: 'delete', line_id: 'A' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'still on screen after the delete reply');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(Number(be.feeObj.measure), 5000, 'the automatic fee save then stores it');
+  assert.equal(String(page.nodes.feeMeasure.value), '5000');
+  await page.saveGridOp({ type: 'delete', line_id: 'B' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'once saved, replies show the saved value');
 });

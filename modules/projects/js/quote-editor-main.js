@@ -146,6 +146,11 @@
 
   function fillFeesFromStaff() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
+    // 試用：剛打的扣費還沒存好，別的存檔回來時不可以把欄位蓋回舊值
+    if (editTrial_() && feeEditSeq_ !== feeSavedSeq_) {
+      if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
+      return;
+    }
     if ($('feeMeasure')) $('feeMeasure').value = fees.measure != null ? fees.measure : 0;
     if ($('feeStartup')) $('feeStartup').value = fees.startup != null ? fees.startup : 0;
     if ($('feePlanning')) $('feePlanning').value = fees.planning != null ? fees.planning : 0;
@@ -576,12 +581,16 @@
   }
 
   var feeTimer = null;
+  // 扣費欄位第幾次被改、哪一次的內容已存好（兩者不同＝畫面上有還沒存的扣費）
+  var feeEditSeq_ = 0;
+  var feeSavedSeq_ = 0;
   function watchFees() {
     ['feeMeasure', 'feeStartup', 'feePlanning'].forEach(function (id) {
       var el = $(id);
       if (!el || el._qeWatch) return;
       el._qeWatch = true;
       el.addEventListener('input', function () {
+        feeEditSeq_ += 1;
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
         if (feeTimer) clearTimeout(feeTimer);
         feeTimer = setTimeout(function () {
@@ -1040,13 +1049,19 @@
 
   async function saveFees(quiet) {
     if (!quiet) setBusy(true);
+    // 排隊時前面的存檔回來會重畫欄位：送出的必須是按下當時畫面上的扣費與日期
+    var feesNow = readFeeInputs();
+    var quoteDateNow = ($('quoteDate') && $('quoteDate').value) || '';
+    // 這份還在排隊時，別的回應也不能把欄位蓋回去
+    var seqNow = ++feeEditSeq_;
     try {
       var res = await writeCall_(function () {
-        return AccountingApi.quoteEditorSetFees(session, projectNo, readFeeInputs(), {
-          quote_date: ($('quoteDate') && $('quoteDate').value) || ''
+        return AccountingApi.quoteEditorSetFees(session, projectNo, feesNow, {
+          quote_date: quoteDateNow
         });
       });
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
+      if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
       if (quiet) {
         if (res.staff) staffView = res.staff;
         // 試用：扣費改了「應付」，版本紀錄那一列要在存好的當下就是新金額，不是等下一次整頁更新
@@ -1379,7 +1394,11 @@
 
   function rowsToTsv_(rows) {
     return rows.map(function (r) {
-      return r.map(function (c) { return String(c == null ? '' : c).replace(/[\t\r\n]+/g, ' '); }).join('\t');
+      return r.map(function (c) {
+        var text = String(c == null ? '' : c).replace(/[\t\r\n]+/g, ' ');
+        // 貼進試算表一樣會把 = + - @ 開頭當公式
+        return /^[=+\-@]/.test(text) ? "'" + text : text;
+      }).join('\t');
     }).join('\n');
   }
 
