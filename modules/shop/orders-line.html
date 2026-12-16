@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.16.1-relogin" />
+  <meta name="shop-orders-build" content="26.12.16.3-order-ops-line" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -59,7 +59,10 @@
     .quote-box { margin-top: 10px; padding: 10px; background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; }
     .quote-box label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .quote-box input { width: 100%; max-width: 180px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .order-ops { margin-top: 10px; }
+    .ops-title { font-size: 12px; font-weight: 700; margin: 0 0 6px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .line-missing { flex-basis: 100%; font-size: 12px; color: var(--muted); margin: 0; font-weight: 500; }
     button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
     button.primary { background: var(--teal); color: #fff; border-color: var(--teal); }
     button.quote { background: var(--blue); color: #fff; border-color: var(--blue); }
@@ -86,7 +89,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.11.13.5"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.16.3"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -530,7 +533,7 @@
             '<div class="detail" id="detail-' + esc(o.order_number) + '">' +
             '<div class="detail-status"></div><div class="detail-body"></div></div>' +
             '<div class="quote-box" style="display:none"></div>' +
-            '<div class="actions"></div>' +
+            '<div class="order-ops"><div class="ops-title">訂單操作</div><div class="actions"></div></div>' +
             '<p class="hint">匯款說明僅在報價後寄出；確認收款後才標記已付款／訂單成立。</p>';
 
           var head = el.querySelector('.card-head');
@@ -540,6 +543,23 @@
 
           var actions = el.querySelector('.actions');
           var quoteBox = el.querySelector('.quote-box');
+          var btnLine = document.createElement('button');
+          btnLine.type = 'button';
+          btnLine.textContent = '連到這位客人的 LINE';
+          var lineUid = String(o.line_user_id || '').trim();
+          if (!lineUid) {
+            btnLine.disabled = true;
+            var lineNote = document.createElement('p');
+            lineNote.className = 'line-missing';
+            lineNote.textContent = '這筆還沒記下客人的 LINE。這個按鈕不會打開對話，也不會寄出訊息。';
+            actions.appendChild(btnLine);
+            actions.appendChild(lineNote);
+          } else {
+            btnLine.onclick = function () {
+              window.open('https://line.me/R/ti/p/' + encodeURIComponent(lineUid), '_blank', 'noopener');
+            };
+            actions.appendChild(btnLine);
+          }
 
           if (stage === 'awaiting_quote') {
             quoteBox.style.display = 'block';

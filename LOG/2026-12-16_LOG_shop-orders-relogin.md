@@ -4,7 +4,8 @@
 權限 3 從 LINE 重開主控台後，官網商店訂單仍只有說明、沒有訂單列。清單沒去問官網，因為登入票是空的。關掉視窗不會清掉過期的票。在 LINE 裡點知識庫去重新登入，也只是重整，LINE 會用同一張舊票再進來。他看得到主控台，是因為通行票還有效。訂單頁在登入票是空的時候改帶這張通行票。後端要另上線才會認。兩張都沒有才請人換登入。
 
 ## 技術
-- `modules/shop/orders-line.html`、`spa/app.js`、`shared/js/shop_api.js`
+- `modules/shop/orders-line.html`、`spa/app.js`、`shared/js/shop_api.js`、`index.html`
+- 訂單操作裡加「連到這位客人的 LINE」。沒有記下客人 LINE 時按鈕停用，不打開、不寄出。
 - 沒有改訂單、沒有寄匯款說明、沒有部署
 
 ## 驗證
