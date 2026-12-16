@@ -170,7 +170,12 @@
           if (!e || !e.data) return;
           if (e.origin && window.location && e.origin !== window.location.origin) return;
           if (type === 'request_hub_liff_token' && e.data.type === 'hub_liff_token') {
-            finish({ replied: true, token: e.data.token || '', started: false });
+            finish({
+              replied: true,
+              token: e.data.token || '',
+              accessToken: e.data.access_token || '',
+              started: false
+            });
             return;
           }
           if (type === 'request_hub_liff_relogin' && e.data.type === 'hub_liff_relogin_result') {
@@ -198,14 +203,18 @@
      * 回 { token, hubRepliedEmpty }。
      */
     function requestHubLiffToken() {
-      if (!hubWindow()) return Promise.resolve({ token: '', hubRepliedEmpty: false });
+      if (!hubWindow()) return Promise.resolve({ token: '', accessToken: '', hubRepliedEmpty: false });
       var attempts = 4;
       var sawEmpty = false;
+      var accessToken = '';
       function step(i) {
         return askHubOnce('request_hub_liff_token', null, 2500).then(function (r) {
-          if (r.token) return { token: r.token, hubRepliedEmpty: false };
+          if (r.accessToken) accessToken = r.accessToken;
+          if (r.token || accessToken) {
+            return { token: r.token || '', accessToken: accessToken, hubRepliedEmpty: false };
+          }
           if (r.replied) sawEmpty = true;
-          if (i + 1 >= attempts) return { token: '', hubRepliedEmpty: sawEmpty };
+          if (i + 1 >= attempts) return { token: '', accessToken: '', hubRepliedEmpty: sawEmpty };
           return new Promise(function (resolve) {
             setTimeout(function () { resolve(step(i + 1)); }, 700);
           });
@@ -239,6 +248,7 @@
       return requestHubLiffToken().then(function (got) {
         return {
           liff_id_token: (got && got.token) || '',
+          line_access_token: (got && got.accessToken) || '',
           user_id: qsParam('uid') || '',
           staff_name: qsParam('name') || 'hub_staff',
           hubRepliedEmpty: !!(got && got.hubRepliedEmpty)
@@ -456,7 +466,7 @@
       status.textContent = '正在確認登入…';
       buildStaffAuth().then(function (auth) {
         window.__shopStaffAuth = auth;
-        if (!auth.liff_id_token && !qsParam('shop_mock')) {
+        if (!auth.liff_id_token && !auth.line_access_token && !qsParam('shop_mock')) {
           if (auth.hubRepliedEmpty) {
             status.textContent = '登入票已過期。關掉視窗重開不會換新票，正在重新登入…';
             requestHubRelogin(false).then(function (started) {

@@ -1196,11 +1196,21 @@ const App = {
                         if (tok && !isHubIdTokenFresh(tok)) tok = '';
                     } catch (e2) { /* ignore */ }
                 }
-                if (!tok) {
-                    console.warn('[Hub] iframe 索取 LIFF token 但主控台目前為空或已過期（請重新從 LINE 開啟）');
+                let access = '';
+                try {
+                    if (typeof liff !== 'undefined' && liff.getAccessToken && liff.isLoggedIn && liff.isLoggedIn()) {
+                        access = liff.getAccessToken() || '';
+                    }
+                } catch (eAccess) { /* ignore */ }
+                if (!tok && !access) {
+                    console.warn('[Hub] iframe 索取登入票，登入票與通行票目前都沒有');
                 }
                 if (event.source && typeof event.source.postMessage === 'function') {
-                    event.source.postMessage({ type: 'hub_liff_token', token: tok }, event.origin || '*');
+                    event.source.postMessage({
+                        type: 'hub_liff_token',
+                        token: tok,
+                        access_token: access
+                    }, event.origin || '*');
                 }
                 return;
             }
