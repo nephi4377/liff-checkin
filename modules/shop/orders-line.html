@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.11.13.5-imgproxy" />
+  <meta name="shop-orders-build" content="26.12.16.3-order-ops-line" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -59,7 +59,10 @@
     .quote-box { margin-top: 10px; padding: 10px; background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; }
     .quote-box label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .quote-box input { width: 100%; max-width: 180px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .order-ops { margin-top: 10px; }
+    .ops-title { font-size: 12px; font-weight: 700; margin: 0 0 6px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .line-missing { flex-basis: 100%; font-size: 12px; color: var(--muted); margin: 0; font-weight: 500; }
     button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
     button.primary { background: var(--teal); color: #fff; border-color: var(--teal); }
     button.quote { background: var(--blue); color: #fff; border-color: var(--blue); }
@@ -86,7 +89,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.11.13.5"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.16.3"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -139,44 +142,120 @@
         return '';
       }
     }
-    /** 向 Hub 父層索取 LIFF id_token（與會計 iframe 相同） */
-    function requestHubLiffToken() {
+    function hubWindow() {
+      try {
+        if (window.top && window.top !== window) return window.top;
+      } catch (eTop) {}
+      if (window.parent && window.parent !== window) return window.parent;
+      return null;
+    }
+    /**
+     * 問主控台一次。
+     * 回 { replied, token, started }。空票也算 replied：主控台在聽，但票過期或還沒登入完。
+     * 沒回覆才是逾時（主控台還沒掛上）。
+     */
+    function askHubOnce(type, extra, timeoutMs) {
       return new Promise(function (resolve) {
-        if (window.parent === window) {
-          resolve('');
+        var target = hubWindow();
+        if (!target) {
+          resolve({ replied: false, token: '', started: false });
           return;
         }
         var done = false;
-        function finish(tok) {
+        function finish(v) {
           if (done) return;
           done = true;
+          clearTimeout(timer);
           window.removeEventListener('message', onMsg);
-          resolve(tok || '');
+          resolve(v);
         }
         function onMsg(e) {
-          if (!e.data || e.data.type !== 'hub_liff_token') return;
-          finish(e.data.token || '');
+          if (!e || !e.data) return;
+          if (e.origin && window.location && e.origin !== window.location.origin) return;
+          if (type === 'request_hub_liff_token' && e.data.type === 'hub_liff_token') {
+            finish({
+              replied: true,
+              token: e.data.token || '',
+              accessToken: e.data.access_token || '',
+              started: false
+            });
+            return;
+          }
+          if (type === 'request_hub_liff_relogin' && e.data.type === 'hub_liff_relogin_result') {
+            finish({ replied: true, token: '', started: !!e.data.started });
+          }
         }
+        var timer = setTimeout(function () {
+          finish({ replied: false, token: '', started: false });
+        }, timeoutMs || 2500);
         window.addEventListener('message', onMsg);
         try {
-          window.parent.postMessage({ type: 'request_hub_liff_token' }, '*');
+          var msg = { type: type };
+          if (extra) {
+            Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
+          }
+          target.postMessage(msg, window.location.origin);
         } catch (err) {
-          finish('');
-          return;
+          finish({ replied: false, token: '', started: false });
         }
-        setTimeout(function () {
-          finish('');
-        }, 8000);
       });
     }
+    /**
+     * 主控台一被問到就會回，票還沒好時回的是空的。
+     * 空票不能立刻放棄，否則主控台還在登入、或舊票剛被丟掉時，清單永遠不會去問官網。
+     * 回 { token, hubRepliedEmpty }。
+     */
+    function requestHubLiffToken() {
+      if (!hubWindow()) return Promise.resolve({ token: '', accessToken: '', hubRepliedEmpty: false });
+      var attempts = 4;
+      var sawEmpty = false;
+      var accessToken = '';
+      function step(i) {
+        return askHubOnce('request_hub_liff_token', null, 2500).then(function (r) {
+          if (r.accessToken) accessToken = r.accessToken;
+          if (r.token || accessToken) {
+            return { token: r.token || '', accessToken: accessToken, hubRepliedEmpty: false };
+          }
+          if (r.replied) sawEmpty = true;
+          if (i + 1 >= attempts) return { token: '', accessToken: '', hubRepliedEmpty: sawEmpty };
+          return new Promise(function (resolve) {
+            setTimeout(function () { resolve(step(i + 1)); }, 700);
+          });
+        });
+      }
+      return step(0);
+    }
+    function requestHubRelogin(force) {
+      return askHubOnce('request_hub_liff_relogin', { force: !!force }, 3000).then(function (r) {
+        return !!r.started;
+      });
+    }
+    function showReloginButton(status) {
+      status.textContent = '登入票已過期。只關掉 LINE 視窗不會換新票。請按重新登入。';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'primary';
+      btn.style.marginTop = '8px';
+      btn.textContent = '重新登入';
+      btn.onclick = function () {
+        btn.disabled = true;
+        status.textContent = '正在重新登入…';
+        requestHubRelogin(true).then(function (started) {
+          if (!started) showReloginButton(status);
+        });
+      };
+      status.appendChild(document.createElement('br'));
+      status.appendChild(btn);
+    }
     function buildStaffAuth() {
-      return requestHubLiffToken().then(function (tok) {
-        var auth = {
-          liff_id_token: tok || '',
+      return requestHubLiffToken().then(function (got) {
+        return {
+          liff_id_token: (got && got.token) || '',
+          line_access_token: (got && got.accessToken) || '',
           user_id: qsParam('uid') || '',
-          staff_name: qsParam('name') || 'hub_staff'
+          staff_name: qsParam('name') || 'hub_staff',
+          hubRepliedEmpty: !!(got && got.hubRepliedEmpty)
         };
-        return auth;
       });
     }
     /** Jetpack photon → 原站路徑，避免 LINE WebView 擋 i0.wp.com */
@@ -387,13 +466,21 @@
     function render() {
       var status = document.getElementById('status');
       var list = document.getElementById('list');
-      status.textContent = '載入訂單中…';
+      status.textContent = '正在確認登入…';
       buildStaffAuth().then(function (auth) {
         window.__shopStaffAuth = auth;
-        if (!auth.liff_id_token && !qsParam('shop_mock')) {
+        if (!auth.liff_id_token && !auth.line_access_token && !qsParam('shop_mock')) {
+          if (auth.hubRepliedEmpty) {
+            status.textContent = '登入票已過期。關掉視窗重開不會換新票，正在重新登入…';
+            requestHubRelogin(false).then(function (started) {
+              if (!started) showReloginButton(status);
+            });
+            return null;
+          }
           status.textContent = '請從主控台開啟（需已登入且權限 ≥3；若已在主控台請重新從 LINE 開一次）';
           return null;
         }
+        status.textContent = '載入訂單中…';
         return ShopApi.listOrdersStaff(auth);
       }).then(function (res) {
         if (!res) return;
@@ -446,7 +533,7 @@
             '<div class="detail" id="detail-' + esc(o.order_number) + '">' +
             '<div class="detail-status"></div><div class="detail-body"></div></div>' +
             '<div class="quote-box" style="display:none"></div>' +
-            '<div class="actions"></div>' +
+            '<div class="order-ops"><div class="ops-title">訂單操作</div><div class="actions"></div></div>' +
             '<p class="hint">匯款說明僅在報價後寄出；確認收款後才標記已付款／訂單成立。</p>';
 
           var head = el.querySelector('.card-head');
@@ -456,6 +543,23 @@
 
           var actions = el.querySelector('.actions');
           var quoteBox = el.querySelector('.quote-box');
+          var btnLine = document.createElement('button');
+          btnLine.type = 'button';
+          btnLine.textContent = '連到這位客人的 LINE';
+          var lineUid = String(o.line_user_id || '').trim();
+          if (!lineUid) {
+            btnLine.disabled = true;
+            var lineNote = document.createElement('p');
+            lineNote.className = 'line-missing';
+            lineNote.textContent = '這筆還沒記下客人的 LINE。這個按鈕不會打開對話，也不會寄出訊息。';
+            actions.appendChild(btnLine);
+            actions.appendChild(lineNote);
+          } else {
+            btnLine.onclick = function () {
+              window.open('https://line.me/R/ti/p/' + encodeURIComponent(lineUid), '_blank', 'noopener');
+            };
+            actions.appendChild(btnLine);
+          }
 
           if (stage === 'awaiting_quote') {
             quoteBox.style.display = 'block';

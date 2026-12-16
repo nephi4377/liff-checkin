@@ -208,6 +208,17 @@
     });
   }
 
+  function staffIdentity_(auth) {
+    var body = {
+      liff_id_token: (auth && auth.liff_id_token) || '',
+      user_id: (auth && auth.user_id) || ''
+    };
+    if (!body.liff_id_token && auth && auth.line_access_token) {
+      body.line_access_token = auth.line_access_token;
+    }
+    return body;
+  }
+
   var ShopApi = {
     UNPAID_EXPIRE_DAYS: UNPAID_EXPIRE_DAYS,
     expireInfo: expireInfo,
@@ -216,11 +227,7 @@
 
     listOrdersStaff: function (auth) {
       if (useMock()) return mockOk({ orders: MOCK_ORDERS.slice() });
-      return postAction({
-        action: 'shop_orders_list',
-        liff_id_token: (auth && auth.liff_id_token) || '',
-        user_id: (auth && auth.user_id) || ''
-      });
+      return postAction(Object.assign({ action: 'shop_orders_list' }, staffIdentity_(auth)));
     },
 
     listMyOrders: function (auth) {
@@ -245,12 +252,10 @@
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
         return mockOk({ order: hit, expire: expireInfo(hit) });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_get',
-        order_number: orderNumber,
-        liff_id_token: (auth && auth.liff_id_token) || '',
-        user_id: (auth && auth.user_id) || ''
-      });
+        order_number: orderNumber
+      }, staffIdentity_(auth)));
     },
 
     createOrder: function (auth, payload) {
@@ -312,13 +317,12 @@
           line_notify: 'Notify #2 匯款說明（示意）'
         });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_quote_and_notify_transfer',
         order_number: orderNumber,
         shipping_fee: quote.shipping_fee,
-        payable_total: quote.payable_total,
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+        payable_total: quote.payable_total
+      }, staffIdentity_(auth)));
     },
 
     /** 確認收款 → 訂單成立（標記已付款） */
@@ -339,11 +343,10 @@
         hit.marked_paid_by = (auth && auth.staff_name) || 'staff';
         return mockOk({ order: hit, message: '訂單已成立' });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_mark_paid',
-        order_number: orderNumber,
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+        order_number: orderNumber
+      }, staffIdentity_(auth)));
     },
 
     cancelOrder: function (auth, orderNumber, role) {
@@ -377,11 +380,10 @@
           line_notify: '已重送需付款通知（示意）'
         });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_notify_pay',
-        order_number: orderNumber,
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+        order_number: orderNumber
+      }, staffIdentity_(auth)));
     },
 
     /**
@@ -458,12 +460,10 @@
         });
       }
 
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_thumbs',
-        urls: uniq.slice(0, 24),
-        liff_id_token: (auth && auth.liff_id_token) || '',
-        user_id: (auth && auth.user_id) || ''
-      }).then(function (res) {
+        urls: uniq.slice(0, 24)
+      }, staffIdentity_(auth))).then(function (res) {
         if (res && res.success && res.data && res.data.thumbs) return res;
         // GAS 失敗時仍試 photon（桌機／非 LINE）
         return Promise.all(
