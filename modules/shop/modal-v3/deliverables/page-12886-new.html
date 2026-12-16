@@ -1739,17 +1739,29 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     if (!SERIES.some(function (s) { return s.key === key; })) return null;
     return key;
   }
+  function readProductFromHash() {
+    var h = String(location.hash || "");
+    var m = h.match(/product=(\d+)/);
+    if (!m) return "";
+    return m[1];
+  }
   function applyDefaultCat() {
     restoreShopHashFromCart();
     const fromHash = readCatFromHash();
     currentKey = fromHash ? fromHash : DEFAULT_CAT;
     jiajuSeries = (currentKey === "jiaju") ? readSeriesFromHash() : null;
+    /* openId 這時還是空的。改網址若呼叫 updateUrl，會把網址上的 product 清掉，小視窗就不會開。 */
+    var keptProduct = openId || readProductFromHash();
     if (!fromHash) {
       try {
-        history.replaceState(null, "", location.pathname + location.search + "#cat=" + DEFAULT_CAT);
+        history.replaceState(null, "", location.pathname + location.search + shopHash(keptProduct));
       } catch (e) {}
-    } else if (currentKey === "jiaju" && jiajuSeries) {
-      updateUrl();
+    } else if (currentKey === "jiaju") {
+      if (jiajuSeries) {
+        try {
+          history.replaceState(null, "", location.pathname + location.search + shopHash(keptProduct));
+        } catch (e) {}
+      }
     }
     rememberShopReturn();
   }

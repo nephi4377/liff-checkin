@@ -171,6 +171,19 @@ test.describe("商城小視窗 v3", () => {
     expect(body).toContain("product_id=140111");
   });
 
+  test("家具系列商品連結重整後仍開啟小視窗", async ({ page }) => {
+    await page.goto("/#cat=jiaju&series=hy&product=88801", { waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await expect(page.locator("#detail-title")).toContainText("家具示範");
+    await expect(page).toHaveURL(/#cat=jiaju&series=hy&product=88801/);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await expect(page.locator("#detail-title")).toContainText("家具示範");
+    await expect(page).toHaveURL(/#cat=jiaju&series=hy&product=88801/);
+    expect(page.url()).not.toContain("product-category");
+    expect(page.url()).not.toContain("shop-archive");
+  });
+
   test("家具系列代號留在店內", async ({ page }) => {
     await page.goto("/#cat=jiaju", { waitUntil: "networkidle" });
     await expect(page.locator("#jiaju-series button[data-series=hy]")).toContainText("HY");
