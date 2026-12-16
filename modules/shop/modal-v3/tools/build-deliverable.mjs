@@ -74,7 +74,6 @@ out = removeFunction(out, "hideDetail");
 out = removeFunction(out, "showDetail");
 out = removeFunction(out, "chosenVariationId");
 out = removeFunction(out, "resolveCartItemId", { asyncFn: true });
-out = removeFunction(out, "addViaStoreApi", { asyncFn: true });
 out = removeFunction(out, "addViaWcAjax", { asyncFn: true });
 out = removeFunction(out, "addToCart", { asyncFn: true });
 out = out.replace(

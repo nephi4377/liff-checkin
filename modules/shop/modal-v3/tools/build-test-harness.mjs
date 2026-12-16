@@ -35,6 +35,11 @@ window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.fixture.json";
   }
   window.fetch = function (url, opts) {
     const u = String(url);
+    if (u.includes("wc-ajax=add_to_cart")) {
+      return new Promise((resolve) => {
+        setTimeout(() => resolve(jsonResponse({ fragments: {} })), 700);
+      });
+    }
     if (!u.includes(API_MARKER)) return native(url, opts);
     if (u.includes("/products/categories")) return Promise.resolve(jsonResponse(CATEGORIES));
     const one = u.match(/\\/products\\/(\\d+)(?:\\?|$)/);

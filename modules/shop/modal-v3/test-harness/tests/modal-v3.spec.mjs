@@ -109,19 +109,21 @@ test.describe("商城小視窗 v3", () => {
     await expect(page.locator("#detail-desc-wrap")).toBeHidden();
   });
 
-  test("商店介面加購失敗時改走原本的加入方式，不另開商品頁", async ({ page }) => {
+  test("加入購物車寫進正式購物車頁看得到的那一份", async ({ page }) => {
     await page.goto("/#cat=jingshui&product=14010", { waitUntil: "networkidle" });
     await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
     await page.evaluate(() => {
       window.__opened = false;
+      window.__storeCalled = false;
       window.open = function () { window.__opened = true; return null; };
       const orig = window.fetch;
       window.fetch = function (url, opts) {
         const u = String(url);
         if (u.indexOf("/cart/add-item") !== -1) {
-          return Promise.resolve(new Response(JSON.stringify({ code: "woocommerce_rest_missing_nonce" }), {
-            status: 401,
-            headers: { "Content-Type": "application/json", "Nonce": "test-nonce" }
+          window.__storeCalled = true;
+          return Promise.resolve(new Response(JSON.stringify({ items: [{ quantity: 1 }] }), {
+            status: 201,
+            headers: { "Content-Type": "application/json", "Cart-Token": "tok" }
           }));
         }
         if (u.indexOf("wc-ajax=add_to_cart") !== -1) {
@@ -137,8 +139,10 @@ test.describe("商城小視窗 v3", () => {
     await page.locator("#add-cart").click();
     await expect(page.locator("#cart-toast")).toHaveText("已加入購物車");
     const opened = await page.evaluate(() => window.__opened);
+    const storeCalled = await page.evaluate(() => window.__storeCalled);
     const body = await page.evaluate(() => window.__wcBody || "");
     expect(opened).toBeFalsy();
+    expect(storeCalled).toBeFalsy();
     expect(body).toContain("product_id=14010");
     expect(page.url()).toContain("#cat=jingshui");
     expect(page.url()).not.toContain("shop-archive");
@@ -151,11 +155,11 @@ test.describe("商城小視窗 v3", () => {
       const orig = window.fetch;
       window.fetch = function (url, opts) {
         const u = String(url);
-        if (u.indexOf("/cart/add-item") !== -1) {
-          window.__storeBody = (opts && opts.body) || "";
-          return Promise.resolve(new Response(JSON.stringify({ items: [{ quantity: 1 }] }), {
+        if (u.indexOf("wc-ajax=add_to_cart") !== -1) {
+          window.__wcBody = (opts && opts.body) || "";
+          return Promise.resolve(new Response(JSON.stringify({ fragments: {} }), {
             status: 200,
-            headers: { "Content-Type": "application/json", "Nonce": "ok", "Cart-Token": "tok" }
+            headers: { "Content-Type": "application/json" }
           }));
         }
         return orig.apply(this, arguments);
@@ -163,8 +167,8 @@ test.describe("商城小視窗 v3", () => {
     });
     await page.locator("#add-cart").click();
     await expect(page.locator("#cart-toast")).toHaveText("已加入購物車");
-    const body = await page.evaluate(() => window.__storeBody || "");
-    expect(JSON.parse(body).id).toBe(140111);
+    const body = await page.evaluate(() => window.__wcBody || "");
+    expect(body).toContain("product_id=140111");
   });
 
   test("家具系列代號留在店內", async ({ page }) => {

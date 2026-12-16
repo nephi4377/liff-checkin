@@ -35,14 +35,6 @@
     }
     return chosenVariationId(p);
   }
-  async function addViaStoreApi(itemId) {
-    await refreshCart();
-    await api("/cart/add-item", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: itemId, quantity: 1 })
-    });
-  }
   async function addViaWcAjax(itemId) {
     var params = new URLSearchParams();
     params.set("product_id", String(itemId));
@@ -69,14 +61,7 @@
     try {
       var itemId = await resolveCartItemId(p);
       if (!itemId) throw new Error("no-id");
-      var added = false;
-      try {
-        await addViaStoreApi(itemId);
-        added = true;
-      } catch (storeErr) {
-        added = false;
-      }
-      if (!added) await addViaWcAjax(itemId);
+      await addViaWcAjax(itemId);
       await refreshCart();
       rememberShopReturn();
       toast("已加入購物車");

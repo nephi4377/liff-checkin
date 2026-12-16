@@ -100,6 +100,11 @@ window.WEBCAT_OFFICIAL_JSON = "./fixtures/official-pages.fixture.json";
   }
   window.fetch = function (url, opts) {
     const u = String(url);
+    if (u.includes("wc-ajax=add_to_cart")) {
+      return new Promise((resolve) => {
+        setTimeout(() => resolve(jsonResponse({ fragments: {} })), 700);
+      });
+    }
     if (!u.includes(API_MARKER)) return native(url, opts);
     if (u.includes("/products/categories")) return Promise.resolve(jsonResponse(CATEGORIES));
     const one = u.match(/\/products\/(\d+)(?:\?|$)/);
@@ -1385,14 +1390,6 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     }
     return chosenVariationId(p);
   }
-  async function addViaStoreApi(itemId) {
-    await refreshCart();
-    await api("/cart/add-item", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: itemId, quantity: 1 })
-    });
-  }
   async function addViaWcAjax(itemId) {
     var params = new URLSearchParams();
     params.set("product_id", String(itemId));
@@ -1419,14 +1416,7 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     try {
       var itemId = await resolveCartItemId(p);
       if (!itemId) throw new Error("no-id");
-      var added = false;
-      try {
-        await addViaStoreApi(itemId);
-        added = true;
-      } catch (storeErr) {
-        added = false;
-      }
-      if (!added) await addViaWcAjax(itemId);
+      await addViaWcAjax(itemId);
       await refreshCart();
       rememberShopReturn();
       toast("已加入購物車");
@@ -1534,12 +1524,10 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   }
   async function api(path, opts) {
     const headers = Object.assign({ "Accept": "application/json" }, (opts && opts.headers) || {});
-    if (cartToken) headers["Cart-Token"] = cartToken;
+    /* 不帶 Cart-Token。那個代號是另一份購物車，/cart/ 頁讀不到，人會以為沒加進去。 */
     if (cartNonce) headers["Nonce"] = cartNonce;
     const res = await fetch(API + path, Object.assign({}, opts, { headers, credentials: "same-origin" }));
-    const tok = res.headers.get("Cart-Token") || res.headers.get("cart-token");
     const non = res.headers.get("Nonce") || res.headers.get("nonce");
-    if (tok) cartToken = tok;
     if (non) cartNonce = non;
     if (!res.ok) {
       let body = "";
