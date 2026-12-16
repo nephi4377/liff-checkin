@@ -1,0 +1,31 @@
+<!--
+  貼到哪：WordPress → WPCode → 全站頁尾，或購物車頁（頁面 12887）的自訂 HTML。
+  不要改 WooCommerce「商店頁面」（目前是頁面 28647／商品目錄 Woo 歸檔）。
+  改那個設定可能讓 /shop/ 變成系統歸檔模板，前台自訂商店會壞。
+  這段只改「回到商店」的連結，讓它回 /shop/（有記住分類就連同 #cat=）。
+  程式與 cart-return-snippet.js 相同，貼這一份即可。
+-->
+<script>
+(function () {
+  var fallback = "/shop/";
+  var dest = fallback;
+  try {
+    var saved = sessionStorage.getItem("txShopReturn") || "";
+    var u = new URL(saved, location.origin);
+    var path = u.pathname || "";
+    var ok = false;
+    if (u.origin === location.origin) {
+      if (path === "/shop" || path === "/shop/") ok = true;
+    }
+    if (ok) {
+      if (path.indexOf("shop-archive") === -1 && (u.hash || "").indexOf("product-category") === -1) {
+        dest = path + u.search + u.hash;
+      }
+    }
+  } catch (e) {}
+  var nodes = document.querySelectorAll("a.wc-backward, .return-to-shop a, a[href*='shop-archive-woo']");
+  nodes.forEach(function (a) {
+    a.setAttribute("href", dest);
+  });
+})();
+</script>

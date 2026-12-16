@@ -58,7 +58,7 @@
   }
 
   function pushModalHistory() {
-    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    const hash = shopHash(openId);
     const url = location.pathname + location.search + hash;
     try {
       if (!modalHistoryPushed) {
@@ -68,12 +68,14 @@
         history.replaceState({ webcatModal: true, openId: openId }, "", url);
       }
     } catch (e) {}
+    rememberShopReturn();
   }
 
   function updateUrl() {
     if (WEBCAT_MODAL_V3 && modalHistoryPushed) return;
-    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    const hash = shopHash(openId);
     try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+    rememberShopReturn();
   }
 
   function hideDetail(clearUrl) {
@@ -90,8 +92,9 @@
     setLightbox(false);
     if (WEBCAT_MODAL_V3) {
       if (clearUrl !== false) {
-        const hash = "#cat=" + currentKey;
+        const hash = shopHash();
         try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+        rememberShopReturn();
       }
     } else if (clearUrl !== false) {
       updateUrl();

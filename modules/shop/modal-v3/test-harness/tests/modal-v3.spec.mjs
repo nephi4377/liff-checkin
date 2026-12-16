@@ -109,6 +109,106 @@ test.describe("商城小視窗 v3", () => {
     await expect(page.locator("#detail-desc-wrap")).toBeHidden();
   });
 
+  test("加入購物車寫進正式購物車頁看得到的那一份", async ({ page }) => {
+    await page.goto("/#cat=jingshui&product=14010", { waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await page.evaluate(() => {
+      window.__opened = false;
+      window.__storeCalled = false;
+      window.open = function () { window.__opened = true; return null; };
+      const orig = window.fetch;
+      window.fetch = function (url, opts) {
+        const u = String(url);
+        if (u.indexOf("/cart/add-item") !== -1) {
+          window.__storeCalled = true;
+          return Promise.resolve(new Response(JSON.stringify({ items: [{ quantity: 1 }] }), {
+            status: 201,
+            headers: { "Content-Type": "application/json", "Cart-Token": "tok" }
+          }));
+        }
+        if (u.indexOf("wc-ajax=add_to_cart") !== -1) {
+          window.__wcBody = (opts && opts.body) || "";
+          return Promise.resolve(new Response(JSON.stringify({ fragments: { ".widget_shopping_cart_content": "" } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+          }));
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+    await page.locator("#add-cart").click();
+    await expect(page.locator("#cart-toast")).toHaveText("已加入購物車");
+    const opened = await page.evaluate(() => window.__opened);
+    const storeCalled = await page.evaluate(() => window.__storeCalled);
+    const body = await page.evaluate(() => window.__wcBody || "");
+    expect(opened).toBeFalsy();
+    expect(storeCalled).toBeFalsy();
+    expect(body).toContain("product_id=14010");
+    expect(page.url()).toContain("#cat=jingshui");
+    expect(page.url()).not.toContain("shop-archive");
+  });
+
+  test("有規格時加入的是規格編號", async ({ page }) => {
+    await page.goto("/#cat=jingshui&product=14011", { waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await page.evaluate(() => {
+      const orig = window.fetch;
+      window.fetch = function (url, opts) {
+        const u = String(url);
+        if (u.indexOf("wc-ajax=add_to_cart") !== -1) {
+          window.__wcBody = (opts && opts.body) || "";
+          return Promise.resolve(new Response(JSON.stringify({ fragments: {} }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+          }));
+        }
+        return orig.apply(this, arguments);
+      };
+    });
+    await page.locator("#add-cart").click();
+    await expect(page.locator("#cart-toast")).toHaveText("已加入購物車");
+    const body = await page.evaluate(() => window.__wcBody || "");
+    expect(body).toContain("product_id=140111");
+  });
+
+  test("家具系列商品連結重整後仍開啟小視窗", async ({ page }) => {
+    await page.goto("/#cat=jiaju&series=hy&product=88801", { waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await expect(page.locator("#detail-title")).toContainText("家具示範");
+    await expect(page).toHaveURL(/#cat=jiaju&series=hy&product=88801/);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector("#modal-backdrop.visible", { timeout: 20000 });
+    await expect(page.locator("#detail-title")).toContainText("家具示範");
+    await expect(page).toHaveURL(/#cat=jiaju&series=hy&product=88801/);
+    expect(page.url()).not.toContain("product-category");
+    expect(page.url()).not.toContain("shop-archive");
+  });
+
+  test("家具系列代號留在店內", async ({ page }) => {
+    await page.goto("/#cat=jiaju", { waitUntil: "networkidle" });
+    await expect(page.locator("#jiaju-series button[data-series=hy]")).toContainText("HY");
+    await expect(page.locator("#jiaju-series button[data-series=b]")).toContainText("B");
+    await expect(page.locator("#jiaju-series button[data-series=hj]")).toContainText("HJ");
+    await expect(page.locator("#jiaju-series a")).toHaveCount(0);
+    await page.locator("#jiaju-series button[data-series=hy]").click();
+    await expect(page).toHaveURL(/#cat=jiaju&series=hy/);
+    const href = page.url();
+    expect(href).not.toContain("product-category");
+    expect(href).not.toContain("shop-archive");
+    const saved = await page.evaluate(() => sessionStorage.getItem("txShopReturn"));
+    expect(saved).toBe("/shop/#cat=jiaju&series=hy");
+  });
+
+  test("回到商店連結回到 /shop/ 而不是歸檔頁", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => {
+      sessionStorage.setItem("txShopReturn", "/shop/#cat=jiaju&series=hy");
+      document.body.innerHTML = '<p class="return-to-shop"><a class="button wc-backward" href="https://tanxin.space/shop-archive-woo/">回到商店</a></p>';
+    });
+    await page.addScriptTag({ path: new URL("../../../cart-return-snippet.js", import.meta.url).pathname });
+    await expect(page.locator("a.wc-backward")).toHaveAttribute("href", "/shop/#cat=jiaju&series=hy");
+  });
+
   test("手機加購防連點", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openProduct(page, 14010);
