@@ -206,6 +206,15 @@ body.woocommerce nav.woocommerce-breadcrumb,
 #webcat-v2-real-root .row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center; }
 #webcat-v2-real-root .row:last-child { margin-bottom:0; }
 #webcat-v2-real-root .row .tag { font-size:12px; color:#666; margin-right:2px; font-weight:600; }
+#webcat-v2-real-root .row button.series-btn {
+  font-weight:700; letter-spacing:.02em;
+}
+#webcat-v2-real-root .row button.series-btn .cnt {
+  color:#666 !important; -webkit-text-fill-color:#666 !important; font-weight:500; font-size:12px !important; margin-left:4px;
+}
+#webcat-v2-real-root .row button.series-btn.active .cnt {
+  color:#6b5420 !important; -webkit-text-fill-color:#6b5420 !important;
+}
 #webcat-v2-real-root .row button,
 #webcat-v2-real-root .chips button {
   border:1px solid #d0cbc3; background:#fff; padding:7px 12px; border-radius:999px;
@@ -792,6 +801,12 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     { key: "jingshui", name: "淨水器", id: 140 },
     { key: "weiyu", name: "衛浴", id: 138 }
   ];
+  /* 家具系列代號：店內篩選（hash series=hy|b|hj）；WC 分類 hy/b/hj 保留不刪 */
+  const SERIES = [
+    { key: "hy", code: "HY", id: 255 },
+    { key: "b",  code: "B",  id: 206 },
+    { key: "hj", code: "HJ", id: 237 }
+  ];
   const SPACES = [
     { key: "all", label: "不限" },
     { key: "bedroom", label: "臥室", words: ["床", "床頭", "化妝", "衣櫃"] },
@@ -806,6 +821,7 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   let byParent = {};
   let currentKey = "wujin";
   let jiajuSpace = "all";
+  let jiajuSeries = null;
   let chipCatId = null;
   let query = "";
   let searchAll = false;
@@ -1219,7 +1235,7 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   }
 
   function pushModalHistory() {
-    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    const hash = shopHash(openId);
     const url = location.pathname + location.search + hash;
     try {
       if (!modalHistoryPushed) {
@@ -1229,12 +1245,14 @@ function __webcatCartEl(id){ return document.getElementById(id); }
         history.replaceState({ webcatModal: true, openId: openId }, "", url);
       }
     } catch (e) {}
+    rememberShopReturn();
   }
 
   function updateUrl() {
     if (WEBCAT_MODAL_V3 && modalHistoryPushed) return;
-    const hash = openId ? "#cat=" + currentKey + "&product=" + openId : "#cat=" + currentKey;
+    const hash = shopHash(openId);
     try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+    rememberShopReturn();
   }
 
   function hideDetail(clearUrl) {
@@ -1251,8 +1269,9 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     setLightbox(false);
     if (WEBCAT_MODAL_V3) {
       if (clearUrl !== false) {
-        const hash = "#cat=" + currentKey;
+        const hash = shopHash();
         try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+        rememberShopReturn();
       }
     } else if (clearUrl !== false) {
       updateUrl();
@@ -1329,32 +1348,90 @@ function __webcatCartEl(id){ return document.getElementById(id); }
       else if (document.getElementById("modal-backdrop").classList.contains("visible")) hideDetail();
     });
   }
+  function chosenVariationId(p) {
+    var sel = document.getElementById("spec");
+    var chosen = 0;
+    if (sel) chosen = Number(sel.value);
+    if (chosen) return chosen;
+    var vars = p.variations || [];
+    if (!vars.length) return 0;
+    var first = vars[0];
+    if (typeof first === "number") return first;
+    if (first && first.id) return Number(first.id) || 0;
+    return 0;
+  }
+  async function resolveCartItemId(p) {
+    if (p.type !== "variable") return p.id;
+    var id = chosenVariationId(p);
+    if (id) return id;
+    var list = [];
+    try {
+      list = await api("/products?type=variation&parent=" + encodeURIComponent(String(p.id)) + "&per_page=20");
+    } catch (e) {
+      list = [];
+    }
+    if (!Array.isArray(list) || !list.length) return 0;
+    p.variations = list;
+    catalog[p.id] = p;
+    var sel = document.getElementById("spec");
+    if (sel && !Number(sel.value)) {
+      sel.innerHTML = list.map(function (v) {
+        var label = (v.attributes || []).map(function (a) {
+          return decodeName(a.value || a.name || "");
+        }).join(" / ");
+        if (!label) label = "#" + v.id;
+        return '<option value="' + v.id + '">' + label + "</option>";
+      }).join("");
+    }
+    return chosenVariationId(p);
+  }
+  async function addViaStoreApi(itemId) {
+    await refreshCart();
+    await api("/cart/add-item", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: itemId, quantity: 1 })
+    });
+  }
+  async function addViaWcAjax(itemId) {
+    var params = new URLSearchParams();
+    params.set("product_id", String(itemId));
+    params.set("quantity", "1");
+    var res = await fetch("/?wc-ajax=add_to_cart", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+      body: params.toString()
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.error) throw new Error("wc-ajax");
+    return data;
+  }
   async function addToCart() {
-    const p = catalog[openId];
+    var p = catalog[openId];
     if (!p || addToCart._busy) return;
     addToCart._busy = true;
-    const btn = document.getElementById("add-cart");
-    const btnM = document.getElementById("add-cart-mobile");
+    var btn = document.getElementById("add-cart");
+    var btnM = document.getElementById("add-cart-mobile");
     if (btn) btn.disabled = true;
     if (btnM) btnM.disabled = true;
     try {
-      await refreshCart();
-      let body = { id: p.id, quantity: 1 };
-      if (p.type === "variable" && p.variations && p.variations.length) {
-        const sel = document.getElementById("spec");
-        const vid = Number(sel.value);
-        body = { id: vid || p.variations[0].id, quantity: 1 };
+      var itemId = await resolveCartItemId(p);
+      if (!itemId) throw new Error("no-id");
+      var added = false;
+      try {
+        await addViaStoreApi(itemId);
+        added = true;
+      } catch (storeErr) {
+        added = false;
       }
-      await api("/cart/add-item", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
+      if (!added) await addViaWcAjax(itemId);
       await refreshCart();
+      rememberShopReturn();
       toast("已加入購物車");
     } catch (err) {
-      toast("無法加入，改開啟商品頁");
-      if (p.permalink) window.open(p.permalink, "_blank", "noopener");
+      toast("無法加入購物車，請再試一次");
     } finally {
       addToCart._busy = false;
       if (btn) btn.disabled = false;
@@ -1399,6 +1476,50 @@ function __webcatCartEl(id){ return document.getElementById(id); }
       groups[n].count += Number(c.count) || 0;
     });
     return Object.keys(groups).sort((a, b) => a.localeCompare(b, "zh-Hant")).map(k => groups[k]);
+  }
+  function shopHash(id) {
+    var series = "";
+    if (currentKey === "jiaju") {
+      if (jiajuSeries) series = "&series=" + jiajuSeries;
+    }
+    return "#cat=" + currentKey + series + (id ? "&product=" + id : "");
+  }
+  function rememberShopReturn() {
+    try {
+      var path = location.pathname || "/";
+      if (path.indexOf("shop-archive") !== -1) return;
+      if (path.indexOf("product-category") !== -1) return;
+      var hash = location.hash || "";
+      if (hash.indexOf("cat=") === -1) return;
+      var stored = "/shop/" + hash;
+      if (path === "/shop" || path === "/shop/") stored = path + location.search + hash;
+      sessionStorage.setItem("txShopReturn", stored);
+    } catch (e) {}
+  }
+  function restoreShopHashFromCart() {
+    var h = String(location.hash || "");
+    if (h.indexOf("cat=") !== -1) return;
+    var ref = String(document.referrer || "");
+    if (ref.indexOf("/cart") === -1) return;
+    var saved = "";
+    try { saved = sessionStorage.getItem("txShopReturn") || ""; } catch (e) { return; }
+    var i = saved.indexOf("#");
+    if (i === -1) return;
+    var hash = saved.slice(i);
+    if (hash.indexOf("cat=") === -1) return;
+    if (hash.indexOf("product-category") !== -1) return;
+    if (hash.indexOf("shop-archive") !== -1) return;
+    try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
+  }
+  function seriesByKey(key) {
+    return SERIES.find(function (s) { return s.key === key; }) || null;
+  }
+  function seriesLeafIds(seriesKey) {
+    var s = seriesByKey(seriesKey);
+    if (!s) return null;
+    var leaves = childrenOf(s.id).filter(function (c) { return Number(c.count) > 0; });
+    if (leaves.length) return leaves.map(function (c) { return c.id; }).join(",");
+    return String(s.id);
   }
   function toast(msg) {
     const t = document.getElementById("cart-toast");
@@ -1469,20 +1590,39 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     let html = "";
     if (t.key === "jiaju") {
       const top = allCats.find(c => c.id === 205);
+      const activeSeries = seriesByKey(jiajuSeries);
       html += '<p class="layer">第二層 · 家具細分類</p>';
+      html += '<div class="row series" id="jiaju-series"><span class="tag">系列代號</span>' +
+        SERIES.map(function (s) {
+          const cat = allCats.find(function (c) { return c.id === s.id; });
+          const cnt = cat ? '<span class="cnt">(' + Number(cat.count).toLocaleString("zh-Hant") + ")</span>" : "";
+          const active = jiajuSeries === s.key ? ' class="series-btn active"' : ' class="series-btn"';
+          return '<button type="button" data-series="' + s.key + '"' + active + ">" + s.code + cnt + "</button>";
+        }).join("") + "</div>";
       html += '<div class="row optional" id="jiaju-space"><span class="tag">空間（選用）</span>' +
         SPACES.map(s =>
           '<button type="button" data-space="' + s.key + '"' +
           (s.key === jiajuSpace ? ' class="active"' : "") + ">" + s.label + "</button>"
         ).join("") + "</div>";
-      const groups = furnitureGroups();
       html += '<div class="chips" id="tier2-chips">';
-      html += chipBtn(String(t.id), "全部", top ? top.count : null, !chipCatId);
-      groups.forEach(g => {
-        const ids = g.ids.join(",");
-        const active = chipCatId && String(chipCatId) === ids;
-        html += chipBtn(ids, g.name, g.count, active);
-      });
+      if (activeSeries) {
+        const leaves = childrenOf(activeSeries.id).filter(function (c) { return Number(c.count) > 0; });
+        const seriesAllIds = seriesLeafIds(activeSeries.key);
+        const seriesCat = allCats.find(function (c) { return c.id === activeSeries.id; });
+        html += chipBtn(seriesAllIds || String(activeSeries.id), "全部", seriesCat ? seriesCat.count : null, !chipCatId);
+        leaves.forEach(function (c) {
+          const active = String(chipCatId) === String(c.id);
+          html += chipBtn(String(c.id), decodeName(c.name), c.count, active);
+        });
+      } else {
+        const groups = furnitureGroups();
+        html += chipBtn(String(t.id), "全部", top ? top.count : null, !chipCatId);
+        groups.forEach(g => {
+          const ids = g.ids.join(",");
+          const active = chipCatId && String(chipCatId) === ids;
+          html += chipBtn(ids, g.name, g.count, active);
+        });
+      }
       html += "</div>";
     } else {
       const top = allCats.find(c => c.id === t.id);
@@ -1503,6 +1643,12 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     const t = TOP.find(x => x.key === currentKey);
     if (!t) return null;
     if (chipCatId) return String(chipCatId);
+    if (t.key === "jiaju") {
+      if (jiajuSeries) {
+        const ids = seriesLeafIds(jiajuSeries);
+        if (ids) return ids;
+      }
+    }
     return String(t.id);
   }
   async function loadProducts() {
@@ -1619,11 +1765,13 @@ function __webcatCartEl(id){ return document.getElementById(id); }
   function selectCat(key) {
     currentKey = key;
     chipCatId = null;
+    jiajuSeries = null;
     page = 1;
     hideDetail(false);
     renderCards();
     renderSubnav();
     loadProducts();
+    updateUrl();
   }
 
   document.getElementById("main-cats").addEventListener("click", e => {
@@ -1684,6 +1832,18 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     loadProducts();
   });
   document.getElementById("subnav").addEventListener("click", e => {
+    const seriesBtn = e.target.closest("#jiaju-series button[data-series]");
+    if (seriesBtn) {
+      const key = seriesBtn.dataset.series;
+      if (jiajuSeries === key) jiajuSeries = null;
+      else jiajuSeries = key;
+      chipCatId = null;
+      page = 1;
+      updateUrl();
+      renderSubnav();
+      loadProducts();
+      return;
+    }
     const spaceBtn = e.target.closest("#jiaju-space button[data-space]");
     if (spaceBtn) {
       jiajuSpace = spaceBtn.dataset.space;
@@ -1696,7 +1856,8 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     if (chip) {
       const ids = chip.dataset.ids;
       const t = TOP.find(x => x.key === currentKey);
-      if (!ids || (t && ids === String(t.id))) chipCatId = null;
+      const seriesAll = jiajuSeries ? seriesLeafIds(jiajuSeries) : null;
+      if (!ids || (t && ids === String(t.id)) || (seriesAll && ids === seriesAll)) chipCatId = null;
       else chipCatId = ids;
       page = 1;
       renderSubnav();
@@ -1716,14 +1877,27 @@ function __webcatCartEl(id){ return document.getElementById(id); }
     if (!TOP.some(function(t){ return t.key === m[1]; })) return null;
     return m[1];
   }
+  function readSeriesFromHash() {
+    const h = String(location.hash || "");
+    const m = h.match(/series=([a-z]+)/i);
+    if (!m) return null;
+    const key = String(m[1] || "").toLowerCase();
+    if (!SERIES.some(function (s) { return s.key === key; })) return null;
+    return key;
+  }
   function applyDefaultCat() {
+    restoreShopHashFromCart();
     const fromHash = readCatFromHash();
     currentKey = fromHash ? fromHash : DEFAULT_CAT;
+    jiajuSeries = (currentKey === "jiaju") ? readSeriesFromHash() : null;
     if (!fromHash) {
       try {
         history.replaceState(null, "", location.pathname + location.search + "#cat=" + DEFAULT_CAT);
       } catch (e) {}
+    } else if (currentKey === "jiaju" && jiajuSeries) {
+      updateUrl();
     }
+    rememberShopReturn();
   }
   /* === back-to-top-2026-11-04 === */
   const btt = document.getElementById("back-to-top");
