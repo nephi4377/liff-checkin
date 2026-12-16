@@ -3,29 +3,49 @@
   不要改 WooCommerce「商店頁面」（目前是頁面 28647／商品目錄 Woo 歸檔）。
   改那個設定可能讓 /shop/ 變成系統歸檔模板，前台自訂商店會壞。
   這段只改「回到商店」的連結，讓它回 /shop/（有記住分類就連同 #cat=）。
+  刪光商品後按鈕是事後才出現的，這段會再改一次，不用整頁重新整理。
   程式與 cart-return-snippet.js 相同，貼這一份即可。
 -->
 <script>
 (function () {
   var fallback = "/shop/";
-  var dest = fallback;
-  try {
-    var saved = sessionStorage.getItem("txShopReturn") || "";
-    var u = new URL(saved, location.origin);
-    var path = u.pathname || "";
-    var ok = false;
-    if (u.origin === location.origin) {
-      if (path === "/shop" || path === "/shop/") ok = true;
-    }
-    if (ok) {
-      if (path.indexOf("shop-archive") === -1 && (u.hash || "").indexOf("product-category") === -1) {
-        dest = path + u.search + u.hash;
+  function dest() {
+    var target = fallback;
+    try {
+      var saved = sessionStorage.getItem("txShopReturn") || "";
+      var u = new URL(saved, location.origin);
+      var path = u.pathname || "";
+      var ok = false;
+      if (u.origin === location.origin) {
+        if (path === "/shop" || path === "/shop/") ok = true;
       }
-    }
-  } catch (e) {}
-  var nodes = document.querySelectorAll("a.wc-backward, .return-to-shop a, a[href*='shop-archive-woo']");
-  nodes.forEach(function (a) {
-    a.setAttribute("href", dest);
-  });
+      if (ok) {
+        if (path.indexOf("shop-archive") === -1 && (u.hash || "").indexOf("product-category") === -1) {
+          target = path + u.search + u.hash;
+        }
+      }
+    } catch (e) {}
+    return target;
+  }
+  function apply() {
+    var target = dest();
+    var nodes = document.querySelectorAll("a.wc-backward, .return-to-shop a, a[href*='shop-archive-woo']");
+    nodes.forEach(function (a) {
+      if (a.getAttribute("href") !== target) a.setAttribute("href", target);
+    });
+  }
+  apply();
+  if (window.MutationObserver) {
+    var queued = false;
+    var obs = new MutationObserver(function () {
+      if (queued) return;
+      queued = true;
+      setTimeout(function () {
+        queued = false;
+        apply();
+      }, 0);
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+  }
 })();
 </script>

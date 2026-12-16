@@ -209,6 +209,21 @@ test.describe("商城小視窗 v3", () => {
     await expect(page.locator("a.wc-backward")).toHaveAttribute("href", "/shop/#cat=jiaju&series=hy");
   });
 
+  test("稍後才出現的回到商店也回到 /shop/", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => {
+      sessionStorage.setItem("txShopReturn", "/shop/#cat=jiaju&series=hy");
+    });
+    await page.addScriptTag({ path: new URL("../../../cart-return-snippet.js", import.meta.url).pathname });
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<p class="return-to-shop"><a class="button wc-backward" href="https://tanxin.space/shop-archive-woo/">回到商店</a></p>'
+      );
+    });
+    await expect(page.locator("a.wc-backward")).toHaveAttribute("href", "/shop/#cat=jiaju&series=hy");
+  });
+
   test("手機加購防連點", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openProduct(page, 14010);
