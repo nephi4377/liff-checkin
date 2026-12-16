@@ -200,10 +200,12 @@
     function requestHubLiffToken() {
       if (!hubWindow()) return Promise.resolve({ token: '', hubRepliedEmpty: false });
       var attempts = 4;
+      var sawEmpty = false;
       function step(i) {
         return askHubOnce('request_hub_liff_token', null, 2500).then(function (r) {
           if (r.token) return { token: r.token, hubRepliedEmpty: false };
-          if (i + 1 >= attempts) return { token: '', hubRepliedEmpty: !!r.replied };
+          if (r.replied) sawEmpty = true;
+          if (i + 1 >= attempts) return { token: '', hubRepliedEmpty: sawEmpty };
           return new Promise(function (resolve) {
             setTimeout(function () { resolve(step(i + 1)); }, 700);
           });
@@ -226,7 +228,9 @@
       btn.onclick = function () {
         btn.disabled = true;
         status.textContent = '正在重新登入…';
-        requestHubRelogin(true);
+        requestHubRelogin(true).then(function (started) {
+          if (!started) showReloginButton(status);
+        });
       };
       status.appendChild(document.createElement('br'));
       status.appendChild(btn);

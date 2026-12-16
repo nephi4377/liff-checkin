@@ -9,7 +9,8 @@ const html = fs.readFileSync(path.join(__dirname, '../orders-line.html'), 'utf8'
 
 assert(html.includes('function askHubOnce'), 'asks the hub one reply at a time');
 assert(html.includes('var attempts = 4'), 'retries when the ticket is empty');
-assert(html.includes('hubRepliedEmpty'), 'remembers an explicit empty reply');
+assert(html.includes('var sawEmpty = false'), 'an earlier empty reply still counts if the last try times out');
+assert(html.includes('requestHubRelogin(true).then'), 'manual sign-in waits to see if it started');
 assert(html.includes("'request_hub_liff_relogin'"), 'asks the hub to mint a new ticket');
 assert(html.includes('正在重新登入'), 'tells the person a reopen will not refresh the ticket');
 assert(!/finish\(e\.data\.token \|\| ''\)/.test(html), 'an empty reply must not end the wait immediately');
