@@ -99,6 +99,7 @@ var CustomerFinanceBind = (function () {
     var outcomeNames = { attempted: '嘗試掛載', verified: '已確認', failed: '失敗', unknown_menu: '未知選單，待人工核對',
       unreachable: '無法取得個人資料，請確認已加官方好友且未封鎖' };
     var stageNames = { message_check: '私訊檢查', group_message_check: '客戶群組發言檢查', follow_check: '加好友檢查', guest_precondition: '四格前置',
+      guest_migrate_legacy: '舊客戶選單升級',
       existing_member: '既有六格', member_after_binding: '綁定升六格', guest_rollout: '批次補四格',
       guest_inventory: '批次盤點', member_reconcile: '同步六格', guest_after_revoke: '解除後同步四格' };
     container.querySelectorAll('[data-menu-status], [data-menu-sync]').forEach(function (btn) {
