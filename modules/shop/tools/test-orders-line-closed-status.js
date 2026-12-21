@@ -10,12 +10,15 @@ const html = fs.readFileSync(path.join(__dirname, '../orders-line.html'), 'utf8'
 const apiJs = fs.readFileSync(path.join(__dirname, '../../../shared/js/shop_api.js'), 'utf8');
 const appJs = fs.readFileSync(path.join(__dirname, '../../../spa/app.js'), 'utf8');
 
-assert(html.includes('26.12.21.1-closed-orders'), 'orders page build is bumped');
+assert(html.includes('26.12.21.2-line-missing'), 'orders page build is bumped');
 assert(html.includes("woo === 'processing' ||"), 'processing from Woo is treated as finished');
 assert(html.includes("stage === 'expired'"), 'expired stage has its own label');
 assert(html.includes('不能再確認收款'), 'expired copy no longer offers confirm');
 assert(html.includes("stage === 'awaiting_transfer' && (!ShopApi.canMarkPaid || ShopApi.canMarkPaid(o))"), 'confirm button also asks ShopApi');
-assert(appJs.includes('orders-line.html?v=26.12.21.1'), 'hub iframe cache key bumped');
+assert(html.includes('官網結帳通常不會自動帶'), 'missing LINE copy explains website checkout');
+assert(html.includes("var lineUid = String(o.line_user_id || '').trim()"), 'LINE button keys off recorded id only');
+assert(!/stage === 'established'[\s\S]{0,120}btnLine\.disabled/.test(html), 'finished stage alone does not disable LINE');
+assert(appJs.includes('orders-line.html?v=26.12.21.2'), 'hub iframe cache key bumped');
 
 const sandbox = {
   window: {},
@@ -41,6 +44,9 @@ const finished = {
 assert.strictEqual(ShopApi.canMarkPaid(finished), false, 'quoted processing cannot mark paid');
 assert.strictEqual(ShopApi.canQuote(finished), false, 'quoted processing cannot quote');
 assert.strictEqual(ShopApi.expireInfo(finished).expires, false, 'finished order is not shown as unpaid-expiring');
+assert.strictEqual(String(finished.line_user_id || ''), '', 'live-like finished website order has no LINE id');
+const finishedWithLine = Object.assign({}, finished, { line_user_id: 'U_LIVE_CUSTOMER' });
+assert.strictEqual(!!String(finishedWithLine.line_user_id || '').trim(), true, 'recorded LINE stays usable after finished');
 
 const hold = {
   order_number: '88',

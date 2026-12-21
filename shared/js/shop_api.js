@@ -154,7 +154,7 @@
       total: 2100,
       currency: 'TWD',
       created_at: new Date(Date.now() - 10 * 86400 * 1000).toISOString(),
-      line_user_id: 'U_MOCK_CUSTOMER',
+      line_user_id: '',
       items_summary: '官網已完結示範 ×1',
       items: [{
         name: '官網已完結示範',
