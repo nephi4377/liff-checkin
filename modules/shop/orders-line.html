@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.16.3-order-ops-line" />
+  <meta name="shop-orders-build" content="26.12.21.1-closed-orders" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -27,6 +27,7 @@
     .st.awaiting_quote { background: #eff6ff; color: var(--blue); }
     .st.awaiting_transfer, .st.pending { background: #fff7ed; color: var(--amber); }
     .st.established, .st.paid { background: #ecfdf5; color: var(--teal); }
+    .st.cancelled, .st.expired { background: #f1f5f9; color: #475569; }
     .meta { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
     .expire { font-size: 12px; color: #9a3412; margin-top: 8px; }
     .detail { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
@@ -89,7 +90,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.16.3"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.21.1"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -113,16 +114,46 @@
     }
     var SHOP_THUMB_PLACEHOLDER =
       'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    function wooStatusOf(o) {
+      var st = String((o && (o.woo_status || '')) || '').toLowerCase().trim();
+      if (st.indexOf('wc-') === 0) st = st.slice(3);
+      return st.replace(/_/g, '-');
+    }
     function stageOf(o) {
-      if (o.status === 'paid' || o.established || o.stage === 'established') return 'established';
+      var woo = wooStatusOf(o);
+      if (
+        o.status === 'paid' ||
+        o.established ||
+        o.stage === 'established' ||
+        woo === 'processing' ||
+        woo === 'completed'
+      ) {
+        return 'established';
+      }
+      if (
+        o.stage === 'cancelled' ||
+        o.status === 'cancelled' ||
+        woo === 'cancelled' ||
+        woo === 'refunded' ||
+        woo === 'trash'
+      ) {
+        return 'cancelled';
+      }
+      if (o.expired || o.stage === 'expired' || o.status === 'expired') return 'expired';
+      var ex = ShopApi.expireInfo ? ShopApi.expireInfo(o) : null;
+      if (ex && ex.expired) return 'expired';
       if (o.quoted || o.status === 'awaiting_transfer' || o.stage === 'awaiting_transfer') {
         return 'awaiting_transfer';
       }
       return 'awaiting_quote';
     }
-    function stageLabel(stage) {
-      if (stage === 'established') return '已成立（已付款）';
+    function stageLabel(stage, o) {
+      if (stage === 'established') {
+        return wooStatusOf(o) === 'completed' ? '已完結（已成立）' : '已成立（已付款）';
+      }
       if (stage === 'awaiting_transfer') return '待匯款（未成立）';
+      if (stage === 'cancelled') return '已取消';
+      if (stage === 'expired') return '已到期（未成立）';
       return '待報價（未成立）';
     }
     function fmtWhen(iso) {
@@ -390,7 +421,7 @@
     }
     function orderMetaHtml(o) {
       return dlRows([
-        ['狀態', stageLabel(stageOf(o)) + (o.woo_status ? '（Woo：' + o.woo_status + '）' : '')],
+        ['狀態', stageLabel(stageOf(o), o) + (o.woo_status ? '（Woo：' + o.woo_status + '）' : '')],
         ['下單時間', fmtWhen(o.created_at)],
         ['帳單聯絡人', o.customer_name || ''],
         ['帳單電話', o.customer_phone || ''],
@@ -516,7 +547,7 @@
           el.innerHTML =
             '<button type="button" class="card-head" aria-expanded="false" aria-controls="detail-' + esc(o.order_number) + '">' +
             '<div class="row"><span class="ono">訂單編號 ' + esc(o.order_number) + '</span>' +
-            '<span class="st ' + stage + '">' + stageLabel(stage) + '</span></div>' +
+            '<span class="st ' + stage + '">' + stageLabel(stage, o) + '</span></div>' +
             cardThumbsHtml(o.items) +
             '<div class="meta">' + esc(o.items_summary || '') +
             (o.shipping_name
@@ -529,7 +560,9 @@
             (o.marked_paid_by ? '<br>成立確認：' + esc(o.marked_paid_by) : '') + '</div>' +
             '<div class="toggle-hint">點此查看詳情</div>' +
             '</button>' +
-            (ex.expires && stage !== 'established' ? '<div class="expire">' + esc(ex.message) + '</div>' : '') +
+            (stage === 'expired'
+              ? '<div class="expire">已超過 ' + ShopApi.UNPAID_EXPIRE_DAYS + ' 天未付款，此單已到期，不能再確認收款。</div>'
+              : (ex.expires && stage !== 'established' && stage !== 'cancelled' ? '<div class="expire">' + esc(ex.message) + '</div>' : '')) +
             '<div class="detail" id="detail-' + esc(o.order_number) + '">' +
             '<div class="detail-status"></div><div class="detail-body"></div></div>' +
             '<div class="quote-box" style="display:none"></div>' +
@@ -561,7 +594,7 @@
             actions.appendChild(btnLine);
           }
 
-          if (stage === 'awaiting_quote') {
+          if (stage === 'awaiting_quote' && (!ShopApi.canQuote || ShopApi.canQuote(o))) {
             quoteBox.style.display = 'block';
             quoteBox.innerHTML =
               '<label>運費（NT$）</label>' +
@@ -589,7 +622,7 @@
             actions.appendChild(btnQuote);
           }
 
-          if (stage === 'awaiting_transfer') {
+          if (stage === 'awaiting_transfer' && (!ShopApi.canMarkPaid || ShopApi.canMarkPaid(o))) {
             var btnPay = document.createElement('button');
             btnPay.className = 'primary';
             btnPay.textContent = '確認收款／訂單成立';
