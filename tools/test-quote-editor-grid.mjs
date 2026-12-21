@@ -771,3 +771,81 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);
   assert.match(viewHtml, /金額/);
 });
+
+// ---- GB-53 R3：基本尺提示、待定價、稅額與合計、內部備註邊界（純邏輯）----
+
+test('GB-53 R3 基本尺提示：只在被補到 1.5 且數量還是 1.5 時顯示；改過數量、沒標記、未帶 qty_min 的邊界', () => {
+  assert.equal(grid.qtyMinHint({ qty_min_applied: true, qty_min: 1.5, qty: 1.5 }), '未滿基本尺，以 1.5 尺計');
+  assert.equal(grid.qtyMinHint({ qty_min_applied: true, qty: '1.5' }), '未滿基本尺，以 1.5 尺計', 'qty_min 沒帶時以 1.5 為準，數量字串也算');
+  assert.equal(grid.qtyMinHint({ qty_min_applied: true, qty_min: 1.5, qty: 2 }), '', '數量改掉就不再提示');
+  assert.equal(grid.qtyMinHint({ qty_min_applied: true, qty_min: 1.5, qty: 1 }), '', '還沒存回來的 1 不顯示');
+  assert.equal(grid.qtyMinHint({ qty_min_applied: false, qty: 1.5 }), '', '本來就輸入 1.5 不提示');
+  assert.equal(grid.qtyMinHint({ qty: 1.5 }), '');
+  assert.equal(grid.qtyMinHint(null), '');
+});
+
+test('GB-53 R3 待定價：只有試用開關開著、有品名、單價是 0 才標；有價、空白單價、沒品名都不標', () => {
+  try {
+    grid.setAllowZeroPrice(true);
+    const zero = filled({ item: '床架', unit: '組', qty: 1, unit_price: 0 });
+    assert.equal(grid.isPricePending(zero), true);
+    assert.equal(grid.pendingLabel(zero), '待定價');
+    assert.equal(grid.pendingLabel(filled({ unit_price: '0' })), '待定價', '字串 0 也算');
+    assert.equal(grid.pendingLabel(filled({ unit_price: 500 })), '');
+    assert.equal(grid.isPricePending(filled({ unit_price: '' })), false, '還沒填單價不是待定價');
+    assert.equal(grid.pendingLabel(filled({ item: '  ', unit_price: 0 })), '', '沒品名不標');
+    assert.equal(grid.isPricePending(filled({ unit_price: '', catalog_key: '木作工程::床架', catalog_price: 0 })), true, '價目表本來就沒價');
+    assert.equal(grid.isPricePending(filled({ unit_price: '', catalog_key: '木作工程::層板', catalog_price: 500 })), false);
+    grid.setAllowZeroPrice(false);
+    assert.equal(grid.isPricePending(zero), false, '目前版本（開關關）不標待定價');
+    assert.equal(grid.pendingLabel(zero), '');
+  } finally {
+    grid.setAllowZeroPrice(false);
+  }
+});
+
+test('GB-53 R3 合計：待定價 0 元列金額為 0、列數照算；稅額 5% 四捨五入、含稅與應付逐項對得上', () => {
+  const rows = [
+    filled({ tab: '木作工程', item: '開門高衣櫃', unit: '尺', qty: 1.5, unit_price: 6100 }),
+    filled({ tab: '木作工程', item: '床架', unit: '組', qty: 1, unit_price: 0 }),
+    filled({ tab: '其他', item: '現場加做', unit: '式', qty: 3, unit_price: 0 }),
+    filled({ tab: '其他', item: '清運', unit: '式', qty: 1, unit_price: 1001 }),
+  ];
+  const out = grid.recalc(rows, {});
+  assert.deepEqual(rows.map((r) => r.amount), [9150, 0, 0, 1001]);
+  assert.equal(out.zone_subtotal, 10151);
+  assert.deepEqual(out.groups.map((g) => [g.tab, g.subtotal, g.line_count]), [['木作工程', 9150, 2], ['其他', 1001, 2]]);
+  assert.equal(out.totals.pretax, 10151);
+  assert.equal(out.totals.tax, 508, '507.55 進位');
+  assert.equal(out.totals.with_tax, 10659);
+  assert.equal(out.totals.payable, 10659);
+  assert.equal(out.totals.pretax + out.totals.tax, out.totals.with_tax);
+
+  assert.deepEqual(['tax', 'with_tax'].map((k) => grid.totalsFromPretax(0)[k]), [0, 0], '全部待定價時稅額與總計為 0');
+  assert.equal(grid.totalsFromPretax(10).tax, 1, '0.5 進位');
+  assert.equal(grid.totalsFromPretax(9).tax, 0, '0.45 捨去');
+  assert.equal(grid.totalsFromPretax(1650).tax, 83);
+  assert.equal(grid.totalsFromPretax(1650).with_tax, 1733);
+  const fees = grid.totalsFromPretax(1000, { measure: 500, startup: 400, planning: 300 });
+  assert.equal(fees.deducted, 1200);
+  assert.equal(fees.payable, 0, '已收費用超過含稅總額，應付不會是負數');
+});
+
+test('GB-53 R3 對客行：待定價列保留、金額 0；內部備註、改價原因、成本不進對客資料', () => {
+  const rows = [
+    filled({ item: '層板', qty: 2, unit_price: 500, customer_note: '白色', internal_note: '內部秘密', price_override_reason: '內部改價', cost_unit: 137 }),
+    filled({ item: '床架', unit: '組', qty: 1, unit_price: 0, internal_note: '內部秘密-待報價' }),
+  ];
+  grid.recalc(rows, {});
+  const lines = grid.toCustomerLines(rows);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1].amount, 0);
+  assert.equal(lines[0].customer_note, '白色');
+  const text = JSON.stringify(lines);
+  assert.equal(/內部|internal_note|price_override_reason|cost_unit|137|unit_price/.test(text), false);
+});
+
+test('GB-53 R3 AI 助理前端：不讀也不送內部備註、成本、改價原因（報價內容由後端白名單組字）', () => {
+  const aiSrc = readFileSync(join(root, 'modules/projects/js/quote-editor-ai.js'), 'utf8');
+  assert.doesNotMatch(aiSrc, /internal_note|cost_unit|vendor_price|price_override_reason/);
+});
