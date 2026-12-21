@@ -13,4 +13,11 @@
 ## 驗證
 - [x] `node modules/shop/tools/test-orders-line-closed-status.js`
 - [x] `node modules/shop/tools/test-orders-line-token-wait.js`
-- [ ] 上線後：已完結單沒有確認收款鈕；沒記下 LINE 的單按鈕仍灰（預期）
+- [x] 上線後：Pages 綠；build 26.12.21.2；示意自測通過（見截圖 after-deploy-）
+
+## 部署
+- 合併：liff-checkin #453 → `cb7fcf54`（2026-12-21 15:29 Asia/Taipei）
+- Pages：run 50751665656 成功
+- 正式站 build：`26.12.21.2-line-missing`（info.tanxin.space 已讀到）
+- 自測：示意頁 37475 已成立、無確認收款、LINE 灰；到期單無確認收款；待匯款單仍有確認收款
+- 截圖：`/cursor/stores/bc-d19b3ef0-82b4-446e-8016-9d87e5589e85/media/shop-orders/after-deploy-*.png`
