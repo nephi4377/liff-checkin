@@ -354,7 +354,7 @@
       liff_id_token: (auth && auth.liff_id_token) || '',
       user_id: (auth && auth.user_id) || ''
     };
-    if (!body.liff_id_token && auth && auth.line_access_token) {
+    if (auth && auth.line_access_token) {
       body.line_access_token = auth.line_access_token;
     }
     return body;

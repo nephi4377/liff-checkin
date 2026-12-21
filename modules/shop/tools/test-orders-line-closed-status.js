@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(__dirname, '../orders-line.html'), 'utf8'
 const apiJs = fs.readFileSync(path.join(__dirname, '../../../shared/js/shop_api.js'), 'utf8');
 const appJs = fs.readFileSync(path.join(__dirname, '../../../spa/app.js'), 'utf8');
 
-assert(html.includes('26.12.21.2-line-missing'), 'orders page build is bumped');
+assert(html.includes('26.12.21.3-staff-roster'), 'orders page build is bumped');
 assert(html.includes("woo === 'processing' ||"), 'processing from Woo is treated as finished');
 assert(html.includes("stage === 'expired'"), 'expired stage has its own label');
 assert(html.includes('不能再確認收款'), 'expired copy no longer offers confirm');
