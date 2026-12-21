@@ -137,8 +137,115 @@
       customer_note: '請先電話聯絡',
       paid_at: new Date(Date.now() - 1 * 86400 * 1000).toISOString(),
       marked_paid_by: 'staff_mock'
+    },
+    {
+      order_number: '37475',
+      woo_id: 37475,
+      status: 'paid',
+      status_label: '已成立（已付款）',
+      woo_status: 'processing',
+      stage: 'established',
+      established: true,
+      expired: false,
+      quoted: true,
+      product_total: 1800,
+      shipping_fee: 300,
+      payable_total: 2100,
+      total: 2100,
+      currency: 'TWD',
+      created_at: new Date(Date.now() - 10 * 86400 * 1000).toISOString(),
+      line_user_id: '',
+      items_summary: '官網已完結示範 ×1',
+      items: [{
+        name: '官網已完結示範',
+        quantity: 1,
+        price: 1800,
+        total: 1800,
+        sku: 'DONE-01',
+        image_url: ''
+      }],
+      customer_name: '已完結客人',
+      customer_phone: '',
+      customer_email: '',
+      billing_address: '',
+      shipping_name: '已完結客人',
+      shipping_phone: '',
+      shipping_company: '',
+      shipping_address: '',
+      shipping_address_1: '',
+      shipping_address_2: '',
+      shipping_city: '',
+      shipping_state: '',
+      shipping_postcode: '',
+      shipping_country: 'TW',
+      customer_note: '',
+      paid_at: null,
+      marked_paid_by: null
+    },
+    {
+      order_number: 'TXS-10009',
+      woo_id: 10009,
+      status: 'expired',
+      status_label: '已到期（未成立）',
+      woo_status: 'on-hold',
+      stage: 'expired',
+      established: false,
+      expired: true,
+      quoted: true,
+      product_total: 900,
+      shipping_fee: 300,
+      payable_total: 1200,
+      total: 1200,
+      currency: 'TWD',
+      created_at: new Date(Date.now() - 9 * 86400 * 1000).toISOString(),
+      line_user_id: '',
+      items_summary: '過期未付示範 ×1',
+      items: [{
+        name: '過期未付示範',
+        quantity: 1,
+        price: 900,
+        total: 900,
+        sku: 'OLD-01',
+        image_url: ''
+      }],
+      customer_name: '過期客人',
+      customer_phone: '',
+      customer_email: '',
+      billing_address: '',
+      shipping_name: '',
+      shipping_phone: '',
+      shipping_company: '',
+      shipping_address: '',
+      shipping_address_1: '',
+      shipping_address_2: '',
+      shipping_city: '',
+      shipping_state: '',
+      shipping_postcode: '',
+      shipping_country: 'TW',
+      customer_note: '',
+      paid_at: null,
+      marked_paid_by: null
     }
   ];
+
+  function wooStatusOf(order) {
+    var st = String((order && (order.woo_status || order.status)) || '')
+      .toLowerCase()
+      .trim();
+    if (st.indexOf('wc-') === 0) st = st.slice(3);
+    return st.replace(/_/g, '-');
+  }
+
+  function isFinishedWoo(order) {
+    var st = wooStatusOf(order);
+    return st === 'processing' || st === 'completed';
+  }
+
+  function isClosedWoo(order) {
+    var st = wooStatusOf(order);
+    return st === 'cancelled' || st === 'refunded' || st === 'trash' ||
+      (order && (order.stage === 'cancelled' || order.status === 'cancelled'));
+  }
 
   function cfg() {
     return (global.CONFIG && global.CONFIG) || {};
@@ -157,8 +264,20 @@
   }
 
   function expireInfo(order) {
-    if (!order || order.status === 'paid' || order.status === 'cancelled') {
-      return { expires: false, message: '', ms_left: null };
+    if (
+      !order ||
+      order.status === 'paid' ||
+      order.status === 'cancelled' ||
+      order.status === 'expired' ||
+      order.established ||
+      order.stage === 'established' ||
+      order.stage === 'cancelled' ||
+      order.stage === 'expired' ||
+      order.expired ||
+      isFinishedWoo(order) ||
+      isClosedWoo(order)
+    ) {
+      return { expires: false, expired: !!(order && (order.expired || order.stage === 'expired' || order.status === 'expired')), message: '', ms_left: null };
     }
     var created = Date.parse(order.created_at || '') || Date.now();
     var deadline = created + UNPAID_EXPIRE_DAYS * 86400 * 1000;
@@ -170,13 +289,29 @@
       message:
         left > 0
           ? '超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款（且後台未標記已付款），訂單將到期並刪除。'
-          : '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，此單應已到期刪除。'
+          : '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，此單已到期，不能再確認收款。',
+      expired: left <= 0
     };
   }
 
+  function isExpiredUnpaid(order) {
+    if (!order) return false;
+    if (order.expired || order.stage === 'expired' || order.status === 'expired') return true;
+    var ex = expireInfo(order);
+    return !!(ex && ex.expired);
+  }
+
   function canMarkPaid(order) {
-    if (!order || order.established || order.status === 'paid') return false;
+    if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
+    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
     return order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer' || order.quoted;
+  }
+
+  function canQuote(order) {
+    if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
+    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
+    if (order.quoted || order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer') return false;
+    return true;
   }
 
   /** 標記已付款＝確認收款後訂單成立 */
@@ -184,8 +319,14 @@
     if (canMarkPaid(order)) {
       return { action: 'mark_paid', label: '確認收款／訂單成立', enabled: true };
     }
-    if (order && (order.established || order.status === 'paid')) {
+    if (order && (order.established || order.status === 'paid' || order.stage === 'established' || isFinishedWoo(order))) {
       return { action: null, label: '已成立', enabled: false };
+    }
+    if (order && (isClosedWoo(order) || order.stage === 'cancelled')) {
+      return { action: null, label: '已取消', enabled: false };
+    }
+    if (order && isExpiredUnpaid(order)) {
+      return { action: null, label: '已到期', enabled: false };
     }
     return { action: 'quote', label: '待報價', enabled: false };
   }
@@ -223,6 +364,7 @@
     UNPAID_EXPIRE_DAYS: UNPAID_EXPIRE_DAYS,
     expireInfo: expireInfo,
     canMarkPaid: canMarkPaid,
+    canQuote: canQuote,
     staffPrimaryAction: staffPrimaryAction,
 
     listOrdersStaff: function (auth) {
@@ -298,6 +440,9 @@
           return o.order_number === orderNumber;
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
+        if (!canQuote(hit)) {
+          return Promise.resolve({ success: false, message: '這筆不能再報價' });
+        }
         var ship = Number(quote.shipping_fee);
         if (isNaN(ship) || ship < 0) {
           return Promise.resolve({ success: false, message: '運費無效' });
@@ -332,8 +477,8 @@
           return o.order_number === orderNumber;
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
-        if (hit.stage !== 'awaiting_transfer' && hit.status !== 'awaiting_transfer' && !hit.quoted) {
-          return Promise.resolve({ success: false, message: '請先報價並寄匯款說明' });
+        if (!canMarkPaid(hit)) {
+          return Promise.resolve({ success: false, message: '這筆不能確認收款' });
         }
         hit.status = 'paid';
         hit.status_label = '已成立（已付款）';
