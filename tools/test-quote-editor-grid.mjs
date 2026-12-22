@@ -818,6 +818,14 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   assert.equal(merged[0].qty, 9);
   assert.equal(merged[0].price, 1);
   assert.deepEqual(merged[0].status_logs, ['kept']);
+  const statusOnly = grid.mergeInspectionHandoff(
+    [{ inspection_key: 'L-a', line_id: 'L-a', name: '已完工名稱', qty: 4, price: 9, completion_percent: '100%', status: 'COMPLETED' }],
+    handoff
+  );
+  assert.equal(statusOnly[0].name, '已完工名稱');
+  assert.equal(statusOnly[0].qty, 4);
+  assert.equal(statusOnly[0].price, 9);
+  assert.equal(statusOnly[0].accepted_locked, true);
 });
 
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {

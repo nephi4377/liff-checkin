@@ -75,6 +75,16 @@
     };
   }
 
+  /** 已驗收：打勾、進度大於 0（含「100%」），或狀態已完工。 */
+  function inspectionAccepted(row) {
+    if (!row) return false;
+    if (row.verification && row.verification.is_ok) return true;
+    var pct = parseFloat(row.completion_percent);
+    if (!isNaN(pct) && pct > 0) return true;
+    var st = String(row.status || '').toUpperCase();
+    return st === 'COMPLETED' || st === 'DONE';
+  }
+
   function mergeInspectionHandoff(existingItems, incoming) {
     var oldByKey = {};
     (existingItems || []).forEach(function (it) {
@@ -88,7 +98,7 @@
       var key = String((it && (it.inspection_key || it.line_id || it.id)) || '');
       var old = key ? oldByKey[key] : null;
       var next = old ? Object.assign({}, old) : {};
-      var accepted = !!(old && ((old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0));
+      var accepted = inspectionAccepted(old);
       if (!accepted) {
         ['id', 'line_id', 'inspection_key', 'origin_type', 'zone', 'zone_id', 'name', 'spec', 'qty', 'unit', 'price', 'parent_line_id', 'voided', 'confirm_status'].forEach(function (k) {
           if (it && Object.prototype.hasOwnProperty.call(it, k)) next[k] = it[k];
@@ -108,8 +118,7 @@
     Object.keys(oldByKey).forEach(function (key) {
       if (seen[key]) return;
       var old = oldByKey[key];
-      var accepted = !!(old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0;
-      if (accepted) {
+      if (inspectionAccepted(old)) {
         var kept = Object.assign({}, old);
         kept.quote_line_missing = true;
         kept.accepted_locked = true;
