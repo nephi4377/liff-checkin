@@ -2365,6 +2365,65 @@ test('GB-56 clearing a fee, saving it, then reloading does not later overwrite a
   assert.equal(Number(be.feeObj.startup), 250);
 });
 
+test('GB-56 typing a fee before the first load finishes does not save the other fees as 0', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 150, startup: 200, planning: 50 };
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') {
+      await new Promise((r) => setTimeout(r, 40));
+      return { success: true, staff: staffFromFees(be) };
+    }
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    if (body.action === 'quote_editor_set_fees' && body.draft_revision !== be.rev) {
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  page.setStaff(null);
+  const loading = page.refresh();
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'do not save fees before the first load');
+  assert.equal(await loading, true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'an untouched fee is filled from the server');
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the fee typed during load stays');
+  assert.equal(String(page.nodes.feePlanning.value), '50');
+  assert.equal(Number(be.feeObj.measure), 150, 'loading must not write the default 0 over the server fee');
+  assert.equal(Number(be.feeObj.startup), 300);
+  assert.equal(Number(be.feeObj.planning), 50);
+});
+
+test('GB-56 a fee save conflict then reload keeps the colleague fee this computer did not edit', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') return { success: true, staff: staffFromFees(be) };
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    if (body.action === 'quote_editor_set_fees' && Number(body.draft_revision) !== Number(be.rev)) {
+      be.conflicts += 1;
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.measure = 150;
+  be.rev += 1;
+  await page.saveFees(true);
+  assert.equal(be.conflicts, 1);
+  assert.equal(Number(be.feeObj.measure), 150);
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'the untouched fee follows the colleague after the conflict');
+  assert.equal(String(page.nodes.feeStartup.value), '300');
+  await page.saveFees(false);
+  assert.equal(Number(be.feeObj.measure), 150, 'saving the local fee must not write the old measure back');
+  assert.equal(Number(be.feeObj.startup), 300);
+});
+
 test('GB-56 while the restore question is open, fees and a new space are not saved', async () => {
   const be = fakeRevisionBackend();
   be.feeObj = { measure: 100, startup: 200, planning: 50 };

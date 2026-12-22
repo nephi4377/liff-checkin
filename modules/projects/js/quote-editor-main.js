@@ -833,6 +833,17 @@
     feeDirty_.quote_date = false;
     feeSameFieldConflict_ = false;
   }
+  /** 存檔進行中只護住這台真的改過的欄。沒改的欄位不能一起標成改過，否則重新載入會留著舊數字。 */
+  function markChangedFeeFields_() {
+    [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+      var el = $(pair[1]);
+      if (!el) return;
+      if (!feeTextSame_(el.value, feeBaseline_[pair[0]], pair[0])) feeDirty_[pair[0]] = true;
+    });
+    if ($('quoteDate') && String($('quoteDate').value || '') !== String(feeBaseline_.quote_date || '')) {
+      feeDirty_.quote_date = true;
+    }
+  }
   function watchFees() {
     [['feeMeasure', 'measure'], ['feeStartup', 'startup'], ['feePlanning', 'planning'], ['quoteDate', 'quote_date']].forEach(function (pair) {
       var el = $(pair[0]);
@@ -850,6 +861,7 @@
             return;
           }
           if (restoreChoicePending_) return;
+          if (!feesLoadedOnce_) return;
           if (feeSameFieldConflict_) {
             setStatus(feeConflictMessage_(), 'err');
             return;
@@ -1360,12 +1372,20 @@
       setSyncState_('unsynced', '扣費還沒存');
       return;
     }
+    // 第一次載入完成前，畫面上的 0 還不是後端數字。這時送出會把沒改的扣費存成 0。
+    if (!feesLoadedOnce_) {
+      if (!(staffView && staffView.quote)) {
+        setStatus('報價還在載入，載入完成後再存扣費。', 'err');
+        setSyncState_('unsynced', '扣費還沒存');
+        if (!quiet) setBusy(false);
+        return;
+      }
+      feesLoadedOnce_ = true;
+      rememberFeeBaseline_();
+    }
     if (!quiet) setBusy(true);
-    // 排隊時前面的存檔回來會重畫欄位：送出的必須是按下當時畫面上的扣費與日期
-    feeDirty_.measure = true;
-    feeDirty_.startup = true;
-    feeDirty_.planning = true;
-    feeDirty_.quote_date = true;
+    // 排隊時前面的存檔回來會重畫欄位：只護住這台改過的欄，沒改的欄位重新載入時要能換成後端最新值
+    markChangedFeeFields_();
     var feesNow = readFeeInputs();
     var quoteDateNow = ($('quoteDate') && $('quoteDate').value) || '';
     // 這份還在排隊時，別的回應也不能把欄位蓋回去
