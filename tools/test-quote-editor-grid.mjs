@@ -793,6 +793,22 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   cleared.internal_note = '';
   assert.equal(grid.toPayload(cleared, []).internal_note, '');
   assert.equal(grid.toPayload(cleared, []).note, '');
+  const picked = grid.blankRow();
+  grid.applyCatalogHit(picked, {
+    item: '矽酸鈣/石膏天花板-水泥漆',
+    unit: '坪',
+    price: 1650,
+    tab: '油漆工程',
+    note: 'AB膠/二批/二面漆',
+    catalog_key: '油漆工程::矽酸鈣/石膏天花板-水泥漆'
+  });
+  grid.touchCell([picked], 0, 'internal_note', '');
+  assert.equal(picked.internal_note, '');
+  assert.equal(String(picked.note || ''), '');
+  assert.equal(grid.toPayload(picked, [picked]).internal_note, '');
+  assert.equal(grid.toPayload(picked, [picked]).note, '');
+  picked.qty = 2;
+  assert.equal(grid.toPayload(picked, [picked]).note, '');
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {

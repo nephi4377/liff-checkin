@@ -293,7 +293,14 @@
   function touchCell(rows, index, field, value) {
     var row = rows[index];
     if (!row) return { rows: rows, added: false };
+    var prevInternal = String(row.internal_note || '').trim();
     row[field] = value;
+    // 內部備註清空時，若 note 只是同一段規格說明，一起拿掉。否則還沒重開就改數量，會把已清空的字再送回去。
+    if (field === 'internal_note' && !String(value || '').trim()) {
+      var noteNow = String(row.note || '').trim();
+      var customer = String(row.customer_note || '').trim();
+      if (noteNow && noteNow !== customer && (!prevInternal || noteNow === prevInternal)) row.note = '';
+    }
     row.dirty = true;
     var added = false;
     if (index === rows.length - 1 && !isBlank(row)) {
@@ -394,11 +401,19 @@
     parsed.matrix.forEach(function (cells) {
       if (r >= rows.length) rows.push(blankRow());
       var row = rows[r];
+      var prevInternal = String(row.internal_note || '').trim();
+      var pastedInternal = false;
       cells.forEach(function (val, c) {
         var field = parsed.fields ? parsed.fields[c] : COLS[startCol + c];
         if (!field) return;
+        if (field === 'internal_note') pastedInternal = true;
         row[field] = cleanPasted(field, val);
       });
+      if (pastedInternal && !String(row.internal_note || '').trim()) {
+        var noteNow = String(row.note || '').trim();
+        var customer = String(row.customer_note || '').trim();
+        if (noteNow && noteNow !== customer && (!prevInternal || noteNow === prevInternal)) row.note = '';
+      }
       if (!row.catalog_key) row.custom = true;
       row.dirty = true;
       r += 1;
