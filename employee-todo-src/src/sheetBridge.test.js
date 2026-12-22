@@ -26,6 +26,11 @@ describe('sheet-bridge nologin contract', () => {
     expect(bridge).toContain('purgeMantleTaskCache();');
     expect(bridge).toContain('mockSheet');
   });
+
+  it('returns 503 for a later refresh failure after a successful list load', () => {
+    expect(bridge).toContain('return jsonResponse(stale, 503)');
+    expect(bridge).not.toContain('return jsonResponse(stale, 200)');
+  });
 });
 
 describe('Mantle bundle seed and role patches', () => {

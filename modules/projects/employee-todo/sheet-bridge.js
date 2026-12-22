@@ -730,15 +730,15 @@
   }
 
   /**
-   * Mantle 只吃 HTTP 200 的 JSON；401／503 會被當成讀取失敗，畫面繼續用內建舊示範單。
-   * 未登入或尚未成功讀過試算表時，改回 200＋空清單＋示範單刪除標記。
+   * 尚未成功讀過試算表時，401／503 會讓畫面退回內建舊示範單，所以改回 200＋空清單。
+   * 已經成功讀過之後若再失敗，改回 503，讓畫面保留上次真單並顯示同步失敗。
    */
   function pullErrorResponse(message) {
     if (sessionListVerified && lastRemote) {
       var stale = JSON.parse(JSON.stringify(withSeedTombstones(lastRemote)));
       stale.syncError = message || '無法載入待辦';
       stale.syncStale = true;
-      return jsonResponse(stale, 200);
+      return jsonResponse(stale, 503);
     }
     purgeMantleTaskCache();
     return jsonResponse(authBlockedDoc(message), 200);

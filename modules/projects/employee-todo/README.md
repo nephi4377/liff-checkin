@@ -15,6 +15,6 @@
 | 未登入 | 清單空白＋綠鈕請用 LINE 登入；**不**再顯示 751 補土等舊示範單 |
 | 模擬登入 | `?mockSheet=1` **僅 localhost**，假真單可勾完成，不打正式試算表 |
 | 登入取消 | 綠鈕 **fromUser** 會清一次性旗標再 `liff.login`，不會被卡住 |
-| 換包標記 | **`et-build=20261222edit`**；改 bridge 後跑 `ET_BUILD=20261222edit npm run build:pwa --prefix employee-todo-src` |
+| 換包標記 | **`et-build=20261222sync`**；改 bridge 後跑 `ET_BUILD=20261222sync npm run build:pwa --prefix employee-todo-src` |
 
 正式舊站 `/employee-todo/` 仍為 Mantle 只讀回滾；勿對 Mantle POST。
