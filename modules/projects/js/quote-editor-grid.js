@@ -6,6 +6,22 @@
   var COLS = ['zone_id', 'tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason'];
   var BLANK_COLS = ['tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason'];
   var seq = 1;
+  var loadedCatalog = [];
+
+  function rememberCatalog(items) {
+    loadedCatalog = items || [];
+  }
+
+  function catalogNoteOfKey_(key) {
+    var want = String(key || '').trim();
+    if (!want) return '';
+    for (var i = 0; i < loadedCatalog.length; i++) {
+      var it = loadedCatalog[i] || {};
+      var got = String(it.catalog_key || ((it.tab || '') + '::' + (it.item || ''))).trim();
+      if (got === want) return String(it.note || '').trim();
+    }
+    return '';
+  }
 
   function normalizeNumericText(raw) {
     var s = String(raw == null ? '' : raw);
@@ -314,7 +330,7 @@
     var itemChanged = !!keyItem && itemNow !== keyItem;
     var tabChanged = !!keyTab && !!tabNow && tabNow !== '自訂' && tabNow !== keyTab;
     if (!itemChanged && !tabChanged) return;
-    var catalogNote = String(row.catalog_note || '').trim();
+    var catalogNote = String(row.catalog_note || '').trim() || catalogNoteOfKey_(key);
     row.catalog_key = '';
     row.custom = true;
     row.catalog_price = null;
@@ -1418,6 +1434,7 @@
     parseClipboard: parseClipboard,
     applyClipboard: applyClipboard,
     suggestItems: suggestItems,
+    rememberCatalog: rememberCatalog,
     applyCatalogHit: applyCatalogHit,
     placeAddonIfNeeded: placeAddonIfNeeded,
     totalsFromPretax: totalsFromPretax,

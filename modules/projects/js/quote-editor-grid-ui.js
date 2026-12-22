@@ -859,6 +859,31 @@
    * 試用：後端照計價規則調整了數量（櫃子未滿 1.5 尺以 1.5 尺計），畫面改成後端實存的數量，
    * 小計、合計、版本紀錄才會一致。回傳有沒有改。
    */
+  function savedLineFromReply_(res, row) {
+    var lineId = row && row.line_id;
+    var zones = res && res.staff && res.staff.quote && res.staff.quote.zones;
+    if (lineId && zones) {
+      for (var z = 0; z < zones.length; z++) {
+        var lines = (zones[z] && zones[z].lines) || [];
+        for (var i = 0; i < lines.length; i++) {
+          if (String(lines[i].line_id) === String(lineId)) return lines[i];
+          var addons = lines[i].addons || [];
+          for (var a = 0; a < addons.length; a++) {
+            if (String(addons[a].line_id) === String(lineId)) return addons[a];
+          }
+        }
+      }
+    }
+    return res && res.line;
+  }
+
+  function internalFromSavedLine_(line) {
+    var internal = String((line && line.internal_note) || '').trim();
+    if (internal) return internal;
+    // 後端存檔時若內部備註和 note 相同，回應可能只留 note。空白不能當成使用者清空。
+    return String((line && line.note) || '').trim();
+  }
+
   function adoptServerQty(row, serverQty) {
     if (serverQty == null || serverQty === '') return false;
     var saved = Number(serverQty);
@@ -1124,15 +1149,24 @@
           if (grid().rememberBase) grid().rememberBase(row);
         }
         // 改品名後後端可能拿掉舊規格並改數量。畫面改成實存內容，下次存檔才不會把舊規格再送回去。
-        if (row && !editedWhileSaving && res && res.line && op.type === 'update') {
-          if (res.line.qty != null) row.qty = res.line.qty;
-          if (res.line.catalog_key != null) row.catalog_key = res.line.catalog_key || '';
-          if (res.line.custom != null) row.custom = !!res.line.custom;
-          row.internal_note = res.line.internal_note || '';
-          row.note = res.line.note || '';
-          if (res.line.is_cabinet != null) row.is_cabinet = !!res.line.is_cabinet;
-          if (res.line.amount != null) row.amount = res.line.amount;
-          if (grid().rememberBase) grid().rememberBase(row);
+        // 存檔途中若只改了數量、沒改備註，仍採用後端拿掉的備註；這台剛打的數量留著。
+        if (row && res && res.line && op.type === 'update') {
+          var savedLine = savedLineFromReply_(res, row) || res.line;
+          var sent = op.payload || {};
+          var notesUntouched = String(row.internal_note || '').trim() === String(sent.internal_note || '').trim()
+            && String(row.customer_note || '').trim() === String(sent.customer_note || '').trim();
+          if (!editedWhileSaving || notesUntouched) {
+            if (savedLine.catalog_key != null) row.catalog_key = savedLine.catalog_key || '';
+            if (savedLine.custom != null) row.custom = !!savedLine.custom;
+            row.internal_note = internalFromSavedLine_(savedLine);
+            row.note = savedLine.note || row.internal_note || '';
+            if (savedLine.is_cabinet != null) row.is_cabinet = !!savedLine.is_cabinet;
+          }
+          if (!editedWhileSaving) {
+            if (savedLine.qty != null) row.qty = savedLine.qty;
+            if (savedLine.amount != null) row.amount = savedLine.amount;
+            if (grid().rememberBase) grid().rememberBase(row);
+          }
         }
         if (row && row.line_id) {
           if (st.unified) {
@@ -2191,6 +2225,7 @@
 
   function setCatalog(items) {
     catalog = items || [];
+    if (grid().rememberCatalog) grid().rememberCatalog(catalog);
   }
 
   function setTrades(list) {

@@ -3247,3 +3247,99 @@ test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loa
   assert.equal('catalog_overlay' in api.sent[1], false);
   assert.equal('catalog_overlay' in api.sent[2], false);
 });
+
+test('GB-56 two saves keep an internal note when the reply only has note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 3, unit_price: 100, amount: 300,
+      tab: '木作工程', customer_note: '白色', internal_note: '跟師傅確認過 8/1', note: '跟師傅確認過 8/1', addons: []
+    }]
+  }];
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      return {
+        success: true,
+        line: {
+          line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+          amount: op.payload.qty * 100, tab: '木作工程', customer_note: op.payload.customer_note,
+          note: '跟師傅確認過 8/1', catalog_key: '', custom: true
+        },
+        staff: { quote: { draft_revision: 2 + sent.length, zones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().qty = 4;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().internal_note, '跟師傅確認過 8/1');
+  live().customer_note = '白色改';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].internal_note, '跟師傅確認過 8/1');
+  assert.equal(live().internal_note, '跟師傅確認過 8/1');
+});
+
+test('GB-56 rename save that finishes after a qty edit does not send the old catalog note again', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  ui.setCatalog([{ tab: '木作工程', item: '側板層板', unit: '尺', price: 3000, note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  const sent = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      if (sent.length === 1) await gate;
+      const savedZones = [{
+        zone_id: 'zA',
+        name: '客廳',
+        lines: [{
+          line_id: 'L1', item: op.payload.item, unit: '尺', qty: op.payload.qty, unit_price: 3000,
+          amount: Number(op.payload.qty) * 3000, tab: '木作工程', customer_note: '',
+          internal_note: '', note: '', catalog_key: '', custom: true, is_cabinet: false, addons: []
+        }]
+      }];
+      return {
+        success: true,
+        line: savedZones[0].lines[0],
+        staff: { quote: { draft_revision: 3, zones: savedZones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'item', '門檻條');
+  const first = ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  live().qty = 1;
+  live().dirty = true;
+  release();
+  await first;
+  assert.equal(live().internal_note, '');
+  await ui.flushNow();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].internal_note, '');
+  assert.equal(Number(sent[1].qty), 1);
+});

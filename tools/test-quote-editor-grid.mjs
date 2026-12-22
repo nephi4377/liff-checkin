@@ -1022,6 +1022,17 @@ test('GB-56 renaming a catalog line drops the old catalog key and leftover minim
   row.catalog_key = '木作工程::側板層板';
   grid.touchCell([row, grid.blankRow()], 0, 'item', '線板');
   assert.equal(row.internal_note, '自己寫的');
+
+  grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const reloaded = grid.blankRow({
+    line_id: 'L2', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺', custom: false
+  });
+  delete reloaded.catalog_note;
+  grid.touchCell([reloaded, grid.blankRow()], 0, 'item', '門檻條');
+  assert.equal(reloaded.catalog_key, '');
+  assert.equal(reloaded.internal_note, '');
+  assert.equal(grid.toPayload(reloaded, [reloaded]).internal_note, '');
 });
 
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
