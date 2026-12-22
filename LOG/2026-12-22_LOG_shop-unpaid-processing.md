@@ -9,9 +9,13 @@
 - 已取消、已退款優先於已成立
 - 未收款的處理中單可依報價與到期規則操作
 - build `26.12.22.1-unpaid-processing`
-- 沒有部署
+- 合併前先併入 main，衝突只在版號與測試句；兩邊修正都留
+- 合併：[#458](https://github.com/nephi4377/liff-checkin/pull/458) → `86c11b27`（2026-12-22 10:06 台北）
+- Pages：[50950766711](https://github.com/nephi4377/liff-checkin/actions/runs/50950766711) success；正式頁 build `26.12.22.1-unpaid-processing`
 
 ## 驗證
 - [x] `node modules/shop/tools/test-orders-line-closed-status.js`
 - [x] `node modules/shop/tools/test-orders-line-token-wait.js`
 - [x] 本機示意頁：build 26.12.22.1；37475 顯示已到期（未成立）；TXS-10002 仍已成立
+- [x] 正式站：處理中不再當成已成立；有通行票就帶上
+- [ ] 請開主控台看 28652、28124 是否為已到期（未成立）
