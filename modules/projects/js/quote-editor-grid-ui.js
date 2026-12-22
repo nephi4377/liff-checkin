@@ -1009,6 +1009,11 @@
           payload: op.payload
         };
         if (op.type === 'add' && op.client_line_key) sent.client_line_key = op.client_line_key;
+        // 排隊輪到這一列時，用畫面上現在的內容重做要送的資料，避免送出排隊開始時的舊數量
+        if (grid().toPayload) {
+          sent.payload = grid().toPayload(row, st.rows);
+          op.payload = sent.payload;
+        }
         var sentSig = rowSig(row);
         var res = await st.ctx.saveOp(sent);
         // saveOp 可能重畫格子：改寫「目前」狀態上的同一 row_id
@@ -1043,6 +1048,13 @@
           }
         } else if (row) {
           markRowSaved(row, op, editedWhileSaving);
+        }
+        if (res && res.duplicate && row && res.line && grid().rememberBase) {
+          // 後端回的是上次已存的舊列。比對基準要用那份舊內容，重新載入才留得住這台後來改的字。
+          var serverView = Object.assign({}, row, res.line);
+          grid().rememberBase(serverView);
+          row.base = serverView.base;
+          row.dirty = true;
         }
         if (editedWhileSaving) st.flushAgain = true;
         if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;

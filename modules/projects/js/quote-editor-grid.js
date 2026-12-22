@@ -1343,7 +1343,8 @@
     rowsFromZone: rowsFromZone,
     flattenZonesToRows: flattenZonesToRows,
     mergeLocal: mergeLocal,
-    rememberBase: rememberBase
+    rememberBase: rememberBase,
+    toPayload: toPayload
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

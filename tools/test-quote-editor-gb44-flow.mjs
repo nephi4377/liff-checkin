@@ -677,6 +677,92 @@ test('GB-48 a row edited while its save is in flight is saved again with the lat
   assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
 });
 
+test('GB-56 a later row edited while an earlier row is saving is sent with the new quantity', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', item: '天花板', unit: '坪', qty: 3, unit_price: 3200, tab: '木作工程', addons: [] },
+      { line_id: 'L2', item: '層板', unit: '才', qty: 2, unit_price: 500, tab: '木作工程', addons: [] }
+    ]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(JSON.parse(JSON.stringify(op)));
+      if (op.line_id === 'L1') {
+        const later = ui.getUnifiedState().rows.find((r) => r.line_id === 'L2');
+        later.qty = 7;
+        later.dirty = true;
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const st = ui.getUnifiedState();
+  st.rows.find((r) => r.line_id === 'L1').dirty = true;
+  st.rows.find((r) => r.line_id === 'L1').customer_note = '先存這列';
+  st.rows.find((r) => r.line_id === 'L2').dirty = true;
+  await ui.flushNow();
+  const second = sent.filter((op) => op.line_id === 'L2');
+  assert.equal(second.length >= 1, true);
+  assert.equal(Number(second[0].payload.qty), 7);
+  assert.equal(st.rows.find((r) => r.line_id === 'L2').dirty, false);
+});
+
+test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 5, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_dup_row_01'
+  });
+  const updates = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        // 補存還沒送出前先停住，才能核對「後端舊數量」有沒有被當成這台的基準
+        ui.holdAutosave(true);
+        return {
+          line_id: 'L9',
+          duplicate: true,
+          zone_id: 'zA',
+          line: { line_id: 'L9', item: '層板', unit: '才', qty: 1, unit_price: 500, tab: '木作工程', customer_note: '', internal_note: '' }
+        };
+      }
+      updates.push(JSON.parse(JSON.stringify(op)));
+      return { line_id: op.line_id || 'L9' };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  try {
+    await ui.flushNow();
+    const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_dup_row_01');
+    assert.equal(Number(live.qty), 5);
+    assert.equal(Number(live.base.qty), 1);
+    const serverRows = g.rowsFromZone({
+      zone_id: 'zA',
+      name: '客廳',
+      lines: [{ line_id: 'L9', item: '層板', unit: '才', qty: 1, unit_price: 500, tab: '木作工程', addons: [] }]
+    });
+    const merged = g.mergeLocal(serverRows, [live], []);
+    assert.equal(Number(merged.find((r) => r.line_id === 'L9').qty), 5);
+  } finally {
+    ui.holdAutosave(false);
+  }
+  await ui.flushNow();
+  assert.equal(updates.length >= 1, true);
+  assert.equal(Number(updates[0].payload.qty), 5);
+});
+
 test('GB-48 autosave waits while the page reloads, then saves', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const sent = [];
@@ -1493,7 +1579,7 @@ test('GB-48 E9 trial: main.js treats the backend answer "already have this row" 
   const dup = loadMainWithApi('?project_no=999&trial=edit', async () => ({
     success: true, duplicate: true, line: { line_id: 'L7' }, zone_id: 'zB'
   }));
-  assert.deepEqual(plainJson(await dup.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zB' });
+  assert.deepEqual(plainJson(await dup.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zB', line: { line_id: 'L7' } });
   assert.deepEqual(plainJson(dup.stamped), [{ rowId: 'r7', lineId: 'L7', zoneId: 'zB' }],
     'the row is tied to the saved line in the space the backend has it in');
 
@@ -1524,7 +1610,7 @@ test('GB-56 a lost reply that comes back after someone else wrote is a conflict,
     zone_id: 'zA',
     staff: { quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 4, zones: [] }, editable: true }
   }));
-  assert.deepEqual(plainJson(await own.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zA' });
+  assert.deepEqual(plainJson(await own.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zA', line: { line_id: 'L7' } });
   assert.equal(own.getStaff().quote.draft_revision, 4);
 });
 

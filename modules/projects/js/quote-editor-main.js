@@ -707,7 +707,7 @@
       if (res.staff) applyStaff(res, '');
       // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
       stampSavedLine_(op.row_id, newLineId, savedZoneId);
-      if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId };
+      if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId, line: res.line || null };
       return { line_id: newLineId, server_qty: res.line ? res.line.qty : null };
     }
     if (op.type === 'update') {
