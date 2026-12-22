@@ -117,12 +117,10 @@
         copy.parent_line_id = r.parent_line_id;
         copy.depth = r.depth;
       } else {
+        // 剛刪掉的列不在畫面上。刪除前若還不知道存了沒，送出紀錄要留著，重新載入才不會改用舊數字或蓋掉同事。
+        // 後端已經刪掉的列，下面 reviveRowsForServer 會清掉這些紀錄再重新建立。
         copy = Object.assign({}, r);
-        // 復原快照裡的舊送出紀錄不能帶回來。成功存過之後，那些紀錄已經清掉。
-        delete copy.addUncertain;
-        delete copy.updateUncertain;
-        delete copy.sentSnap;
-        delete copy.sentSnaps;
+        if (r.sentSnaps) copy.sentSnaps = r.sentSnaps.slice();
       }
       st.rows.push(copy);
     });

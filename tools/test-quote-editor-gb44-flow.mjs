@@ -3164,6 +3164,51 @@ test('GB-56 undo keeps a lost update on the other row instead of the snapshot qu
   assert.equal(!!jia().updateUncertain, true);
 });
 
+test('GB-56 delete then undo keeps an uncertain send record on that same row', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] }]
+  }];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') throw new Error('offline');
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.ok(jia().updateUncertain || (jia().sentSnaps && jia().sentSnaps.length), 'lost update left a send record');
+  jia().qty = 1;
+  jia().dirty = true;
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return jia().row_id;
+      return null;
+    }
+  }) } });
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 1);
+  assert.equal(!!jia().updateUncertain, true, 'undo of the same row must keep the uncertain flag');
+  assert.ok((jia().sentSnaps || []).some((snap) => Number(snap.qty) === 5), 'undo must keep the lost send quantity');
+});
+
 
 test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
   const api = { sent: [] };
