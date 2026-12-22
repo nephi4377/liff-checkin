@@ -331,6 +331,8 @@
   function writeDraft(st) {
     var store = storage();
     if (!store) return;
+    // 還沒選恢復或放棄時，畫面上是後端內容，寫回去會把未同步草稿蓋掉
+    if (st && st.ctx && st.ctx.restoreDecided === false && localDraftNeedsChoice_(readAll(st.ctx))) return;
     var all = readAll(st.ctx) || { zones: {} };
     if (!all.zones) all.zones = {};
     if (st.unified) {

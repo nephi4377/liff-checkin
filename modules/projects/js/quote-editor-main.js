@@ -37,6 +37,7 @@
 
   var restoreDecided_ = false;
   var discardLocalDraft_ = false;
+  var skipPersistForRestore_ = false;
   var SYNC_LABEL = {
     unsynced: '未同步草稿',
     syncing: '同步中',
@@ -560,7 +561,7 @@
         // 單價 0 可存成待定價
         addBody.allow_zero_price = true;
       }
-      var addKey = 'add:' + (op.row_id || op.client_line_key || '');
+      var addKey = 'add:' + (op.row_id || op.client_line_key || '') + ':' + JSON.stringify(addBody);
       var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody, addKey)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       forgetRequestId_(addKey);
@@ -574,7 +575,7 @@
       return { line_id: newLineId, server_qty: res.line ? res.line.qty : null };
     }
     if (op.type === 'update') {
-      var updKey = 'update:' + op.line_id;
+      var updKey = 'update:' + op.line_id + ':' + JSON.stringify(op.payload || {});
       var res2 = await writeCall_(function () {
         return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
           allow_zero_price: editTrial_() || undefined,
@@ -848,7 +849,8 @@
       }
       if (!res || !res.success) throw new Error((res && res.message) || '載入失敗');
       // 以後端最新內容為底，再疊上這台還沒存的列（別人改的看得到，自己剛打的不會不見）
-      if (gridUi && gridUi.persistDraft && restoreDecided_) gridUi.persistDraft();
+      if (gridUi && gridUi.persistDraft && restoreDecided_ && !skipPersistForRestore_) gridUi.persistDraft();
+      skipPersistForRestore_ = false;
       var doneMsg = usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新';
       conflictPending_ = false;
       applyStaff(res, doneMsg, { forceServer: true });
@@ -872,7 +874,7 @@
         doneKind = 'err';
         setStatus(doneMsg, 'err');
       }
-      if (held && restoreDecided_) { gridUi.holdAutosave(false); held = false; }
+      if (held) { gridUi.holdAutosave(false); held = false; }
       // 報價本體已可操作；工種細項清單在背景載入，不必等它才能按按鈕
       setBusy(false);
       unlocked = true;
@@ -1182,11 +1184,11 @@
         return AccountingApi.quoteEditorSetFees(session, projectNo, feesNow, {
           quote_date: quoteDateNow,
           draft_revision: draftRevision_(),
-          request_id: requestIdFor_('fees')
+          request_id: requestIdFor_('fees:' + JSON.stringify(feesNow) + ':' + quoteDateNow)
         });
       });
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
-      forgetRequestId_('fees');
+      forgetRequestId_('fees:' + JSON.stringify(feesNow) + ':' + quoteDateNow);
       if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
       if (quiet) {
         if (res.staff) staffView = res.staff;
@@ -1617,6 +1619,7 @@
   if ($('btnRestoreDraft')) $('btnRestoreDraft').onclick = function () {
     restoreDecided_ = true;
     discardLocalDraft_ = false;
+    skipPersistForRestore_ = true;
     hideRestoreOffer_();
     setStatus('已恢復這台還沒同步的草稿，會自動補存', 'ok');
     if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
@@ -1628,6 +1631,10 @@
     restoreDecided_ = true;
     discardLocalDraft_ = true;
     hideRestoreOffer_();
+    if (window.QuoteEditorGridUi && QuoteEditorGridUi.clearLocalDraft) {
+      QuoteEditorGridUi.clearLocalDraft(gridContext());
+    }
+    discardLocalDraft_ = false;
     if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
     refresh();
   };

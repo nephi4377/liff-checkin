@@ -1659,6 +1659,15 @@ test('GB-56 failed add keeps the same request_id so a retry does not create a se
   await page.saveGridOp(ADD_OP);
   assert.equal(page.sent.length, 2);
   assert.equal(page.sent[0].request_id, page.sent[1].request_id);
+  const changed = loadMainWithApi('?project_no=999', async (_body, n) => {
+    if (n === 1) return { success: false, retryable: true, message: '系統忙碌中，請稍後再試（報價寫入鎖）' };
+    return { success: true, line: { line_id: 'L1', unit_price: 1200 }, staff: { quote: { draft_revision: 4 } } };
+  });
+  const first = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1000 }) });
+  const second = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1200 }) });
+  await assert.rejects(changed.saveGridOp(first), /忙碌/);
+  await changed.saveGridOp(second);
+  assert.notEqual(changed.sent[0].request_id, changed.sent[1].request_id);
 });
 
 test('GB-56 unsynced local draft is offered before it replaces the server rows; restore keeps line_id', () => {
