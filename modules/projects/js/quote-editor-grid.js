@@ -1094,9 +1094,14 @@
       unit_price: ln.unit_price == null ? '' : ln.unit_price,
       customer_note: ln.customer_note || '',
       internal_note: ln.internal_note || (ln.note && !ln.customer_note ? ln.note : '') || '',
-      note: (ln.note && String(ln.note).trim() && String(ln.note).trim() !== String(ln.customer_note || '').trim())
-        ? ln.note
-        : (ln.customer_note || ''),
+      note: (function () {
+        var spec = String(ln.note || '').trim();
+        var customer = String(ln.customer_note || '').trim();
+        var internal = String(ln.internal_note || '').trim();
+        // 後端常把內部備註也放在 note。那不是另一段規格說明；留著的話，清空內部備註時舊字會再送回去。
+        if (spec && spec !== customer && spec !== internal) return ln.note;
+        return ln.customer_note || '';
+      })(),
       price_override_reason: ln.price_override_reason || '',
       catalog_key: ln.catalog_key || '',
       custom: !!ln.custom,

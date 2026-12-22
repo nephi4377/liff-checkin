@@ -771,6 +771,17 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   }).find((r) => r.line_id === 'p1');
   assert.equal(loaded.note, 'AB膠/二批/二面漆');
   assert.equal(grid.toPayload(loaded, []).note, 'AB膠/二批/二面漆');
+  const cleared = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'n1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '向師傅殺價', note: '向師傅殺價', addons: []
+    }]
+  }).find((r) => r.line_id === 'n1');
+  cleared.internal_note = '';
+  assert.equal(grid.toPayload(cleared, []).internal_note, '');
+  assert.equal(grid.toPayload(cleared, []).note, '');
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {
