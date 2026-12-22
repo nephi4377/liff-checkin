@@ -1017,8 +1017,9 @@
         // 重做之後再檢查一次：打到一半、或缺改價原因的內容先不要送
         if (grid().isPersistable && !grid().isPersistable(row)) continue;
         if (grid().needsReason && grid().needsReason(row)) continue;
-        // 新增列送出前先記下這次送的內容。回應沒收到就重新載入時，才分得出這台後來有沒有再改
-        if (op.type === 'add' && grid().rememberBase) grid().rememberBase(row);
+        // 新增列第一次送出前記下當時內容。重送不要改掉這個基準，否則後來改的數量會被當成沒改
+        if (op.type === 'add' && grid().rememberBase && !row.base) grid().rememberBase(row);
+        if (op.type === 'add') writeDraft(st);
         var sentSig = rowSig(row);
         var res = await st.ctx.saveOp(sent);
         // saveOp 可能重畫格子：改寫「目前」狀態上的同一 row_id
