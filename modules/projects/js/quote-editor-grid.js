@@ -1213,7 +1213,15 @@
         var edited = false;
         if (adopted.base) {
           BASE_FIELDS.forEach(function (k) {
-            if (!fieldChanged(adopted, adopted.base, k)) return;
+            var changed = fieldChanged(adopted, adopted.base, k);
+            // 新增的回應沒收到：後來改回第一次送出的數字，也算這台的內容
+            if (!changed && (adopted.addUncertain || adopted.updateUncertain)) {
+              var snaps = (adopted.sentSnaps && adopted.sentSnaps.length) ? adopted.sentSnaps : (adopted.sentSnap ? [adopted.sentSnap] : []);
+              for (var si = 0; si < snaps.length; si++) {
+                if (snaps[si] && fieldChanged(adopted, snaps[si], k)) { changed = true; break; }
+              }
+            }
+            if (!changed) return;
             // 這台沒填空間時不要把同事剛放好的空間清掉
             if (k === 'zone_id' && !String(adopted.zone_id || '').trim()) return;
             kept[k] = adopted[k];

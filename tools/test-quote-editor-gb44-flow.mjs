@@ -1038,6 +1038,32 @@ test('GB-56 a price saved while typing a note does not overwrite a later colleag
   assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 500);
 });
 
+test('GB-56 a new row reverted after a lost reply stays reverted after reload', () => {
+  const key = 'ck_new_revert_01';
+  const local = grid.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100,
+    dirty: true, custom: true, client_line_key: key, addUncertain: true
+  });
+  grid.rememberBase(Object.assign({}, local, { qty: 1 }));
+  local.base = Object.assign({}, local.base);
+  local.sentSnaps = [
+    { qty: 1, unit_price: 100, customer_note: '', internal_note: '', item: '甲', unit: '才', tab: '木作工程', zone_id: 'zA', price_override_reason: '' },
+    { qty: 2, unit_price: 100, customer_note: '', internal_note: '', item: '甲', unit: '才', tab: '木作工程', zone_id: 'zA', price_override_reason: '' }
+  ];
+  const serverRows = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: key, item: '甲', unit: '才', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = grid.mergeLocal(serverRows, [local], []);
+  const kept = merged.find((r) => r.line_id === 'Lnew');
+  assert.equal(Number(kept.qty), 1);
+  assert.equal(kept.dirty, true);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
