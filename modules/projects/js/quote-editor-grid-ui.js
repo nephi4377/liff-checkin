@@ -113,6 +113,7 @@
         if (live.addUncertain) copy.addUncertain = true;
         if (live.updateUncertain) copy.updateUncertain = true;
         if (live.sentSnap) copy.sentSnap = live.sentSnap;
+        if (live.sentSnaps) copy.sentSnaps = live.sentSnaps.slice();
       }
       st.rows.push(copy);
     });
@@ -1042,9 +1043,9 @@
         if (grid().needsReason && grid().needsReason(row)) continue;
         // 新增列第一次送出前記下當時內容。重送不要改掉這個基準，否則後來改的數量會被當成沒改
         if (op.type === 'add' && grid().rememberBase && !row.base) grid().rememberBase(row);
-        // 同一列若又送出一次，要比對這次送出的內容。只記第一次的話，後來改回原值會被當成沒改過。
+        // 不知道存了沒的每一次送出都留著。只留最後一次的話，改回原值再斷線會被當成沒改過。
         var uncertainBefore = !!row.updateUncertain;
-        var snapBefore = row.sentSnap ? Object.assign({}, row.sentSnap) : null;
+        var snapsBefore = (row.sentSnaps || []).slice();
         if (op.type === 'add' || op.type === 'update') {
           row.sentSnap = {
             qty: row.qty,
@@ -1057,6 +1058,7 @@
             zone_id: row.zone_id,
             price_override_reason: row.price_override_reason
           };
+          row.sentSnaps = snapsBefore.concat([row.sentSnap]);
         }
         if (op.type === 'add') writeDraft(st);
         var sentSig = rowSig(row);
@@ -1105,6 +1107,7 @@
         if (row && op.type === 'update' && !editedWhileSaving) {
           delete row.updateUncertain;
           delete row.sentSnap;
+          delete row.sentSnaps;
         }
         if (editedWhileSaving) st.flushAgain = true;
         if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;
@@ -1130,10 +1133,15 @@
           // 衝突或後端明確退回，代表這次沒寫進去。只有斷線、回 HTML 這種不知道存了沒，才標成不確定。
           if (failedRow && op.type === 'update' && !(e && (e.rejected || e.conflict))) {
             failedRow.updateUncertain = true;
-          } else if (failedRow && op.type === 'update' && uncertainBefore) {
-            // 這次被衝突或退回，沒寫進去。比對基準留上一次可能已存進去的內容。
-            if (snapBefore) failedRow.sentSnap = snapBefore;
-            else delete failedRow.sentSnap;
+          } else if (failedRow && op.type === 'update') {
+            // 這次被衝突或退回，沒寫進去。只留先前不知道存了沒的送出內容。
+            if (snapsBefore.length) {
+              failedRow.sentSnaps = snapsBefore;
+              failedRow.sentSnap = snapsBefore[snapsBefore.length - 1];
+            } else {
+              delete failedRow.sentSnaps;
+              delete failedRow.sentSnap;
+            }
           }
         }
         writeDraft(st);

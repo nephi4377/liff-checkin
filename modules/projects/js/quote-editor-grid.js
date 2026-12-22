@@ -1243,7 +1243,12 @@
           if (local[k] == null) return;
           var changed = fieldChanged(local, local.base, k);
           // 更新的回應沒收到：後來改回原值也算這台的內容，不能因為跟舊基準一樣就改用後端
-          if (!changed && local.updateUncertain && local.sentSnap && fieldChanged(local, local.sentSnap, k)) changed = true;
+          if (!changed && local.updateUncertain) {
+            var snaps = (local.sentSnaps && local.sentSnaps.length) ? local.sentSnaps : (local.sentSnap ? [local.sentSnap] : []);
+            for (var si = 0; si < snaps.length; si++) {
+              if (snaps[si] && fieldChanged(local, snaps[si], k)) { changed = true; break; }
+            }
+          }
           if (changed) merged[k] = local[k];
         });
         merged.dirty = true;

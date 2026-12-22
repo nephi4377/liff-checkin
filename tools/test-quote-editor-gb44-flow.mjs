@@ -901,6 +901,46 @@ test('GB-56 two lost update replies still keep the price typed back after reload
   assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 100);
 });
 
+test('GB-56 a reverted price whose save reply is also lost stays after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => { throw new Error('回應沒收到'); },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().unit_price = 900;
+  live().price_override_reason = '客人改價';
+  live().dirty = true;
+  await ui.flushNow();
+  live().unit_price = 100;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().updateUncertain, true);
+  assert.equal((live().sentSnaps || []).some((snap) => Number(snap.unit_price) === 900), true);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 900, amount: 900,
+      tab: '木作工程', customer_note: '', internal_note: '', price_override_reason: '客人改價', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 100);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
