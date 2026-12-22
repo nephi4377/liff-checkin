@@ -826,6 +826,16 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   assert.equal(statusOnly[0].qty, 4);
   assert.equal(statusOnly[0].price, 9);
   assert.equal(statusOnly[0].accepted_locked, true);
+  const noKey = grid.mergeInspectionHandoff(
+    [
+      { name: '沒編號但已驗收', qty: 2, price: 8, verification: { is_ok: true } },
+      { inspection_key: 'L-a', line_id: 'L-a', name: '先出現但未驗收', qty: 1, price: 1 },
+      { inspection_key: 'L-a', line_id: 'L-a', name: '後出現且已驗收', qty: 7, price: 3, verification: { is_ok: true } }
+    ],
+    handoff
+  );
+  assert.ok(noKey.some((row) => row.name === '沒編號但已驗收' && row.accepted_locked));
+  assert.equal(noKey.find((row) => row.line_id === 'L-a').name, '後出現且已驗收');
 });
 
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {

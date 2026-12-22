@@ -1597,6 +1597,7 @@ function loadMainGb50(search, respond) {
     getStaff: function () { return staffView; },
     saveGridOp: saveGridOp,
     saveFees: saveFees,
+    addZone: addZone,
     sendQuote: sendQuote,
     newVersion: newVersion,
     refresh: refresh,
@@ -1621,7 +1622,8 @@ function loadMainGb50(search, respond) {
     feeStartup: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
     feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
     syncState: { textContent: '', className: '' },
-    btnRetrySync: { hidden: true }
+    btnRetrySync: { hidden: true },
+    zoneName: { value: '書房' }
   };
   const ctx = {
     fixture: null,
@@ -2321,6 +2323,38 @@ test('GB-56 reload stops when the same fee was changed on both sides', async () 
   assert.equal(Number(be.feeObj.startup), 400);
   assert.match(page.nodes.statusLine.textContent, /同一筆扣費/);
   assert.match(page.nodes.syncState.textContent, /未同步草稿/);
+  assert.match(page.nodes.statusLine.textContent, /同事是 400/);
+
+  page.nodes.feePlanning.value = '80';
+  page.nodes.feePlanning.oninput();
+  await page.saveFees(true);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'editing another fee must not auto-save the conflicted one');
+  assert.equal(Number(be.feeObj.startup), 400);
+});
+
+test('GB-56 first load uses the server fee even if the browser filled an old number back in', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 150, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  page.nodes.feeMeasure.value = '100';
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150');
+});
+
+test('GB-56 while the restore question is open, fees and a new space are not saved', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+  page.setRestorePending(true);
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  await page.addZone();
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_add_zone'), false);
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  page.setRestorePending(false);
 });
 
 test('GB-56 after a row save finishes, the sync state settles on 已同步', async () => {

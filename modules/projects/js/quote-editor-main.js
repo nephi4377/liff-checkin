@@ -177,7 +177,19 @@
 
   var writeChain_ = Promise.resolve();
   function writeCall_(fn) {
+    if (restoreChoicePending_) {
+      return Promise.resolve({
+        success: false,
+        message: '請先選要恢復還是放棄這台的草稿，再存檔。'
+      });
+    }
     var run = writeChain_.then(function () {
+      if (restoreChoicePending_) {
+        return {
+          success: false,
+          message: '請先選要恢復還是放棄這台的草稿，再存檔。'
+        };
+      }
       var sentRev = Number(draftRevision_());
       return fn().then(function (res) {
         var got = res && res.staff && res.staff.quote && res.staff.quote.draft_revision;
@@ -281,6 +293,24 @@
   function fillFeesFromStaff() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
     feeSameFieldConflict_ = false;
+    feeConflictNote_ = '';
+    // 第一次載入一律用後端值。瀏覽器可能先把舊表單填回來，不能當成這台改過。
+    if (!feesLoadedOnce_) {
+      [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+        var el = $(pair[1]);
+        if (!el) return;
+        var serverVal = feeServerText_(fees, pair[0]);
+        if (!feeDirty_[pair[0]]) el.value = serverVal;
+        feeBaseline_[pair[0]] = serverVal;
+      });
+      if ($('quoteDate')) {
+        var firstDate = feeServerText_(fees, 'quote_date');
+        if (!feeDirty_.quote_date) $('quoteDate').value = firstDate;
+        feeBaseline_.quote_date = firstDate;
+      }
+      feesLoadedOnce_ = true;
+      return;
+    }
     // 只留這台改過的扣費欄。沒改的欄位改用後端最新值，重新載入後補存才不會蓋掉別人的扣費。
     [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
       var el = $(pair[1]);
@@ -291,6 +321,7 @@
       if (localChanged) {
         if (String(feeBaseline_[pair[0]]) !== serverVal && String(el.value) !== serverVal) {
           feeSameFieldConflict_ = true;
+          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + feeFieldLabel_(pair[0]) + '同事是 ' + serverVal + '，這台是 ' + el.value;
         }
         return;
       }
@@ -304,12 +335,25 @@
       if (dateChanged) {
         if (String(feeBaseline_.quote_date) !== serverDate && String(dateEl.value) !== serverDate) {
           feeSameFieldConflict_ = true;
+          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + '報價日期同事是 ' + serverDate + '，這台是 ' + dateEl.value;
         }
       } else {
         dateEl.value = serverDate;
         feeBaseline_.quote_date = serverDate;
       }
     }
+  }
+
+  function feeFieldLabel_(key) {
+    if (key === 'measure') return '丈量費';
+    if (key === 'startup') return '啟動金';
+    if (key === 'planning') return '規劃費';
+    return key;
+  }
+
+  function feeConflictMessage_() {
+    return '別人也改了同一筆扣費。' + (feeConflictNote_ ? feeConflictNote_ + '。' : '') +
+      '請先核對，再按「儲存扣費」。';
   }
 
   function fillCustomParentOptions(preferZoneId) {
@@ -770,6 +814,8 @@
   var feeDirty_ = { measure: false, startup: false, planning: false, quote_date: false };
   var feeBaseline_ = { measure: '0', startup: '0', planning: '0', quote_date: '' };
   var feeSameFieldConflict_ = false;
+  var feeConflictNote_ = '';
+  var feesLoadedOnce_ = false;
   function clearFeeDirty_() {
     feeDirty_.measure = false;
     feeDirty_.startup = false;
@@ -793,7 +839,7 @@
             setStatus('已自動暫存', 'ok');
             return;
           }
-          saveFees(true);
+          if (!feeSameFieldConflict_ && !restoreChoicePending_) saveFees(true);
         }, 700);
       });
     });
@@ -990,7 +1036,7 @@
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
       if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
         if (feeSameFieldConflict_) {
-          setStatus('別人也改了同一筆扣費。請先核對畫面上的數字，再按「儲存扣費」。', 'err');
+          setStatus(feeConflictMessage_(), 'err');
           setSyncState_('unsynced', '扣費還沒存');
         } else {
           await saveFees(true);
@@ -1291,8 +1337,22 @@
   }
 
   async function saveFees(quiet) {
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再存扣費。', 'err');
+      if (!quiet) setBusy(false);
+      return;
+    }
+    if (quiet && feeSameFieldConflict_) {
+      setStatus(feeConflictMessage_(), 'err');
+      setSyncState_('unsynced', '扣費還沒存');
+      return;
+    }
     if (!quiet) setBusy(true);
     // 排隊時前面的存檔回來會重畫欄位：送出的必須是按下當時畫面上的扣費與日期
+    feeDirty_.measure = true;
+    feeDirty_.startup = true;
+    feeDirty_.planning = true;
+    feeDirty_.quote_date = true;
     var feesNow = readFeeInputs();
     var quoteDateNow = ($('quoteDate') && $('quoteDate').value) || '';
     // 這份還在排隊時，別的回應也不能把欄位蓋回去
@@ -1756,6 +1816,14 @@
   if ($('btnExportExcel')) $('btnExportExcel').onclick = exportExcel;
   if ($('btnRefresh')) $('btnRefresh').onclick = refresh;
   if ($('btnRetrySync')) $('btnRetrySync').onclick = function () {
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再存檔。', 'err');
+      return;
+    }
+    if (feeSameFieldConflict_) {
+      setStatus(feeConflictMessage_(), 'err');
+      return;
+    }
     if (feeEditSeq_ !== feeSavedSeq_) saveFees(true);
     if (window.QuoteEditorGridUi && QuoteEditorGridUi.retryFailedSave) QuoteEditorGridUi.retryFailedSave();
   };

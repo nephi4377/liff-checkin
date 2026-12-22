@@ -8,7 +8,7 @@
   <!-- 主控台 iframe：須先載入 OperatorContext，AccountingApi 才能讀 uid／permission（見 SPEC/19） -->
   <script src="/shared/js/operator_context.js?v=3"></script>
   <!-- 勿載 shared/js/config.js（ES module）；AccountingApi 已內建 GAS URL -->
-  <script src="/shared/js/accounting_api.js?v=quote-gb56e"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-gb56f"></script>
   <!-- 入口判斷擋在共用登入前面：沒身分不跳 LINE（本頁不在回跳清單） -->
   <script src="/modules/projects/js/quote-editor-entry.js?v=1"></script>
   <script src="/modules/projects/js/quote-editor-sanitize.js?v=quote-editor-3"></script>
@@ -310,15 +310,15 @@
           <div class="zone-title">已收扣費</div>
           <div class="row">
             <label>丈量費</label>
-            <input id="feeMeasure" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feeMeasure" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
             <label>啟動金</label>
-            <input id="feeStartup" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feeStartup" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
             <label>規劃費</label>
-            <input id="feePlanning" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feePlanning" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
           </div>
           <div class="row">
             <label>報價日期</label>
-            <input id="quoteDate" type="date" style="width:10rem" />
+            <input id="quoteDate" type="date" autocomplete="off" style="width:10rem" />
             <button type="button" class="secondary" id="btnSaveFees">儲存扣費</button>
           </div>
         </div>
@@ -402,9 +402,9 @@
       </aside>
     </div>
   </div>
-  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-gb56e"></script>
-  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-gb56e"></script>
+  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-gb56f"></script>
+  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-gb56f"></script>
   <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-8"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-gb56e"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-gb56f"></script>
 </body>
 </html>

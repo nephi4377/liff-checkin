@@ -87,10 +87,16 @@
 
   function mergeInspectionHandoff(existingItems, incoming) {
     var oldByKey = {};
+    var keptNoKey = [];
     (existingItems || []).forEach(function (it) {
       if (!it) return;
       var key = String(it.inspection_key || it.line_id || it.id || '');
-      if (key) oldByKey[key] = it;
+      if (!key) {
+        if (inspectionAccepted(it)) keptNoKey.push(it);
+        return;
+      }
+      var prev = oldByKey[key];
+      if (!prev || (!inspectionAccepted(prev) && inspectionAccepted(it))) oldByKey[key] = it;
     });
     var out = [];
     var seen = {};
@@ -124,6 +130,12 @@
         kept.accepted_locked = true;
         out.push(kept);
       }
+    });
+    keptNoKey.forEach(function (old) {
+      var kept = Object.assign({}, old);
+      kept.quote_line_missing = true;
+      kept.accepted_locked = true;
+      out.push(kept);
     });
     return out;
   }
