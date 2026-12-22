@@ -72,6 +72,8 @@
       r.line_id = '';
       r.dirty = true;
       r.saved_unit_price = null;
+      delete r.base;
+      delete r.addUncertain;
     });
     // 加購若父列已變成新列，改掛 parent_row_id，清掉失效的 parent_line_id
     (rows || []).forEach(function (r) {
@@ -1062,6 +1064,7 @@
           row.base = serverView.base;
           row.dirty = true;
         }
+        if (row && op.type === 'add' && row.line_id) delete row.addUncertain;
         if (editedWhileSaving) st.flushAgain = true;
         if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;
         if (row && row.line_id) {
@@ -1074,13 +1077,15 @@
           }
         }
       } catch (e) {
-        // 後端明確退回、這一列還沒存進去：丟掉這次的比對基準。下次送出的內容才是基準。
-        // 回應沒收到時不能丟，因為後端可能已經存了第一次送出的內容。
-        if (op.type === 'add' && e && (e.rejected || e.conflict)) {
+        // 只有「確定還沒存進去」才丟掉基準。若更早一次回應沒收到，後端可能已經存了，基準要留著。
+        if (op.type === 'add') {
           st = liveState(st) || st;
           var failedAdd = null;
           st.rows.forEach(function (r) { if (r.row_id === op.row_id) failedAdd = r; });
-          if (failedAdd && !failedAdd.line_id) delete failedAdd.base;
+          if (failedAdd && !failedAdd.line_id) {
+            if (e && (e.rejected || e.conflict) && !failedAdd.addUncertain) delete failedAdd.base;
+            else failedAdd.addUncertain = true;
+          }
         }
         writeDraft(st);
         // 試用：後端明確退回這一列（例如數量太大）時，不要擋住後面別列的存檔；最後再一起講

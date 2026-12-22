@@ -821,6 +821,34 @@ test('GB-56 a rejected add does not keep the rejected quantity as the reload bas
   assert.equal(Number(live.base.qty), 9);
 });
 
+test('GB-56 a conflict after a lost add reply keeps the first sent base', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_uncertain_row_01'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_uncertain_row_01');
+  assert.equal(Number(live.base.qty), 1);
+  assert.equal(live.addUncertain, true);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
