@@ -95,16 +95,16 @@
     if (!grid || !grid.inspectionHandoff) return;
     var rows = ui && ui.peekUnifiedRows ? ui.peekUnifiedRows() : [];
     var quote = (staffView && staffView.quote) || {};
-    if (ui && ui.hasUnsyncedLocal && ui.hasUnsyncedLocal()) {
-      setStatus('還有沒存進報價的列。對照檔先用已存好的內容，存完再下載一次。', 'err');
-    }
+    var unsyncedExport = !!(ui && ui.hasUnsyncedLocal && ui.hasUnsyncedLocal());
     var payload = (staffView && staffView.inspection_handoff) || grid.inspectionHandoff(quote, rows);
     var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'quote-inspection-' + (projectNo || 'quote') + '.json';
     a.click();
-    setStatus('已下載驗收對照檔（不含成本）。已驗收的紀錄之後匯入時不會被蓋掉。', 'ok');
+    setStatus(unsyncedExport
+      ? '已下載驗收對照檔，但還有沒存進報價的列。存完再下載一次。'
+      : '已下載驗收對照檔（不含成本）。已驗收的紀錄之後匯入時不會被蓋掉。', unsyncedExport ? 'err' : 'ok');
   }
 
   function money(n) {
@@ -263,17 +263,53 @@
       .replace(/"/g, '&quot;');
   }
 
+  function feeServerText_(fees, key) {
+    if (key === 'quote_date') {
+      return String((staffView && staffView.quote && staffView.quote.quote_date) || '');
+    }
+    return String(fees && fees[key] != null ? fees[key] : 0);
+  }
+
+  function rememberFeeBaseline_() {
+    var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
+    feeBaseline_.measure = feeServerText_(fees, 'measure');
+    feeBaseline_.startup = feeServerText_(fees, 'startup');
+    feeBaseline_.planning = feeServerText_(fees, 'planning');
+    feeBaseline_.quote_date = feeServerText_(fees, 'quote_date');
+  }
+
   function fillFeesFromStaff() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
-    // 試用：剛打的扣費還沒存好，別的存檔回來時不可以把欄位蓋回舊值
-    if (feeEditSeq_ !== feeSavedSeq_) {
-      if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
-      return;
+    feeSameFieldConflict_ = false;
+    // 只留這台改過的扣費欄。沒改的欄位改用後端最新值，重新載入後補存才不會蓋掉別人的扣費。
+    [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+      var el = $(pair[1]);
+      if (!el) return;
+      var serverVal = feeServerText_(fees, pair[0]);
+      // 打過字，或畫面上的數字已經和上次載入時不同，都算這台改過
+      var localChanged = feeDirty_[pair[0]] || String(el.value) !== String(feeBaseline_[pair[0]]);
+      if (localChanged) {
+        if (String(feeBaseline_[pair[0]]) !== serverVal && String(el.value) !== serverVal) {
+          feeSameFieldConflict_ = true;
+        }
+        return;
+      }
+      el.value = serverVal;
+      feeBaseline_[pair[0]] = serverVal;
+    });
+    if ($('quoteDate')) {
+      var serverDate = feeServerText_(fees, 'quote_date');
+      var dateEl = $('quoteDate');
+      var dateChanged = feeDirty_.quote_date || String(dateEl.value) !== String(feeBaseline_.quote_date);
+      if (dateChanged) {
+        if (String(feeBaseline_.quote_date) !== serverDate && String(dateEl.value) !== serverDate) {
+          feeSameFieldConflict_ = true;
+        }
+      } else {
+        dateEl.value = serverDate;
+        feeBaseline_.quote_date = serverDate;
+      }
     }
-    if ($('feeMeasure')) $('feeMeasure').value = fees.measure != null ? fees.measure : 0;
-    if ($('feeStartup')) $('feeStartup').value = fees.startup != null ? fees.startup : 0;
-    if ($('feePlanning')) $('feePlanning').value = fees.planning != null ? fees.planning : 0;
-    if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
   }
 
   function fillCustomParentOptions(preferZoneId) {
@@ -731,12 +767,23 @@
   // 扣費欄位第幾次被改、哪一次的內容已存好（兩者不同＝畫面上有還沒存的扣費）
   var feeEditSeq_ = 0;
   var feeSavedSeq_ = 0;
+  var feeDirty_ = { measure: false, startup: false, planning: false, quote_date: false };
+  var feeBaseline_ = { measure: '0', startup: '0', planning: '0', quote_date: '' };
+  var feeSameFieldConflict_ = false;
+  function clearFeeDirty_() {
+    feeDirty_.measure = false;
+    feeDirty_.startup = false;
+    feeDirty_.planning = false;
+    feeDirty_.quote_date = false;
+    feeSameFieldConflict_ = false;
+  }
   function watchFees() {
-    ['feeMeasure', 'feeStartup', 'feePlanning'].forEach(function (id) {
-      var el = $(id);
+    [['feeMeasure', 'measure'], ['feeStartup', 'startup'], ['feePlanning', 'planning'], ['quoteDate', 'quote_date']].forEach(function (pair) {
+      var el = $(pair[0]);
       if (!el || el._qeWatch) return;
       el._qeWatch = true;
       el.addEventListener('input', function () {
+        feeDirty_[pair[1]] = true;
         feeEditSeq_ += 1;
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
         setSyncState_('unsynced', '扣費還沒存');
@@ -942,7 +989,15 @@
       await loadTradeTabs(usedFixture);
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
       if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
-        await saveFees(true);
+        if (feeSameFieldConflict_) {
+          setStatus('別人也改了同一筆扣費。請先核對畫面上的數字，再按「儲存扣費」。', 'err');
+          setSyncState_('unsynced', '扣費還沒存');
+        } else {
+          await saveFees(true);
+        }
+      } else if (!restoreChoicePending_) {
+        var gridPending = window.QuoteEditorGridUi && QuoteEditorGridUi.hasUnsyncedLocal && QuoteEditorGridUi.hasUnsyncedLocal();
+        setSyncState_(gridPending || feeEditSeq_ !== feeSavedSeq_ ? 'unsynced' : 'synced');
       }
       return true;
     } catch (e) {
@@ -1252,7 +1307,15 @@
       });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       forgetRequestId_('fees');
-      if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
+      if (seqNow === feeEditSeq_) {
+        feeSavedSeq_ = seqNow;
+        clearFeeDirty_();
+        if (res.staff && res.staff.quote) {
+          staffView = staffView || {};
+          staffView.quote = res.staff.quote;
+        }
+        rememberFeeBaseline_();
+      }
       if (quiet) {
         if (res.staff) staffView = res.staff;
         // 試用：扣費改了「應付」，版本紀錄那一列要在存好的當下就是新金額，不是等下一次整頁更新

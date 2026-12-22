@@ -397,7 +397,12 @@
     for (var k = 0; k < keys.length; k++) {
       if ((dels[keys[k]] || []).length) return true;
     }
-    return !!(st.deleted && st.deleted.length);
+    if (st.deleted && st.deleted.length) return true;
+    if (!grid()) return false;
+    var plan = grid().autosavePlan(st.rows || [], autosaveOpts(st));
+    return (plan.ops || []).some(function (op) {
+      return op.type === 'apply_layouts' || op.type === 'reorder';
+    });
   }
 
   function draftHasUnsynced_(st) {
@@ -876,6 +881,7 @@
         ? msg + '（這台留著你剛改的，幾秒後自動再存一次）'
         : msg, 'err');
     }
+    target.lastSaveFailed = !willRetry;
     setSyncState_(target, willRetry ? 'syncing' : 'failed', msg);
   }
 
@@ -905,9 +911,7 @@
           await resolveRowZone(st, rowZ);
         } catch (eZone) {
           writeDraft(st);
-          if (st.ctx.onStatus) {
-            st.ctx.onStatus((eZone && eZone.message) || '建立空間失敗，這台仍留著剛才打的', 'err');
-          }
+          reportSaveError(st, eZone, '建立空間失敗，這台仍留著剛才打的');
           return;
         }
       }
@@ -916,12 +920,11 @@
         await st.ctx.ensureZone(st);
       } catch (eZone2) {
         writeDraft(st);
-        if (st.ctx.onStatus) {
-          st.ctx.onStatus((eZone2 && eZone2.message) || '建立空間失敗，這台仍留著剛才打的', 'err');
-        }
+        reportSaveError(st, eZone2, '建立空間失敗，這台仍留著剛才打的');
         return;
       }
     }
+    st.lastSaveFailed = false;
     writeDraft(st);
     setSyncState_(st, 'syncing');
     if (st.ctx.localOnly) {
@@ -1196,6 +1199,10 @@
           cur.flushAgain = false;
         }
         if (again) flushQueued(cur || target);
+        else if (cur && !cur.lastSaveFailed && !cur.retryTimer) {
+          // 存檔當下 flushing 還是 true，畫面會被算成「還沒存」。旗標清掉後再報一次。
+          setSyncState_(cur, draftHasPendingRows_(cur) ? 'unsynced' : 'synced');
+        }
       });
   }
 

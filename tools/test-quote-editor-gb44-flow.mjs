@@ -2260,6 +2260,132 @@ test('GB-50 R4 reload: saved lines come back with the 待定價 tag and the 未�
   }
 });
 
+function staffFromFees(be) {
+  return {
+    quote: {
+      draft_revision: be.rev, status: 'draft', quote_id: 'q1', version: 1,
+      fees_received: Object.assign({}, be.feeObj), zones: []
+    },
+    editable: true,
+    totals: {},
+    versions: []
+  };
+}
+
+function loadPageWithFees(be) {
+  return loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') return { success: true, staff: staffFromFees(be) };
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    return be.respond(body);
+  });
+}
+
+test('GB-56 reload keeps a colleague fee this computer did not edit, then saves the local fee with that new value', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '100');
+  assert.equal(String(page.nodes.feeStartup.value), '200');
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.measure = 150;
+  be.rev += 1;
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'the untouched fee follows the colleague');
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the fee typed on this computer stays');
+  const feeSaves = page.sent.filter((body) => body.action === 'quote_editor_set_fees');
+  assert.ok(feeSaves.length >= 1, 'the local fee is saved after the reload');
+  const last = feeSaves[feeSaves.length - 1];
+  assert.equal(Number(last.fees_received.measure), 150);
+  assert.equal(Number(last.fees_received.startup), 300);
+  assert.equal(Number(be.feeObj.measure), 150, 'saving the local fee must not write the old measure back');
+});
+
+test('GB-56 reload stops when the same fee was changed on both sides', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.startup = 400;
+  be.rev += 1;
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the number on screen stays for the person to check');
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'do not auto-save over the colleague');
+  assert.equal(Number(be.feeObj.startup), 400);
+  assert.match(page.nodes.statusLine.textContent, /同一筆扣費/);
+  assert.match(page.nodes.syncState.textContent, /未同步草稿/);
+});
+
+test('GB-56 after a row save finishes, the sync state settles on 已同步', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const states = [];
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  const ctx = reviewCtx(zones, async (op) => ({ line_id: op.line_id }), null, {
+    onSyncState: (state) => { states.push(state); }
+  });
+  const row = g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, dirty: false });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const edited = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  edited.qty = 4;
+  edited.dirty = true;
+  await ui.flushNow();
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
+  assert.equal(states[states.length - 1], 'synced');
+  assert.equal(ui.hasUnsyncedLocal(), false);
+});
+
+test('GB-56 an unsaved reorder counts as a local draft that is not synced yet', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const line = (id, item) => ({ line_id: id, tab: '木作工程', item, unit: '式', qty: 1, unit_price: 100, addons: [] });
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [line('L1', '甲'), line('L2', '乙')] }];
+  const rows = [
+    g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, dirty: false }),
+    g.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 100, dirty: false })
+  ];
+  ui.mountUnified(host, zones, reviewCtx(zones, async () => ({})), g.ensureTrailingBlank(rows));
+  const live = ui.getUnifiedState().rows;
+  const first = live.findIndex((r) => r.line_id === 'L1');
+  const second = live.findIndex((r) => r.line_id === 'L2');
+  const swap = live[first];
+  live[first] = live[second];
+  live[second] = swap;
+  ui.persistDraft();
+  assert.equal(ui.hasUnsyncedLocal(), true);
+  assert.equal(JSON.parse(store.getItem('qe-sheet:9902:1')).unsynced, true);
+});
+
+test('GB-56 a failed space create shows 同步失敗 and can be retried', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const states = [];
+  let fails = 1;
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const ctx = reviewCtx(zones, async () => ({ line_id: 'Lnew' }), null, {
+    onSyncState: (state) => { states.push(state); },
+    ensureZoneForRow: async () => {
+      if (fails > 0) {
+        fails -= 1;
+        throw new Error('建立空間失敗');
+      }
+      return 'zA';
+    }
+  });
+  const row = g.blankRow({ zone_id: '', tab: '木作工程', item: '還沒空間的列', unit: '式', qty: 1, unit_price: 100, dirty: true, custom: true });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  assert.equal(states.includes('failed'), true);
+  assert.equal(ui.hasUnsyncedLocal(), true);
+  ui.retryFailedSave();
+  await ui.flushNow();
+  assert.equal(states[states.length - 1], 'synced');
+});
+
 test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
   const api = { sent: [] };
   const fetchBox = async (_u, opts) => { api.sent.push(JSON.parse(opts.body)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"success":true}' }; };
