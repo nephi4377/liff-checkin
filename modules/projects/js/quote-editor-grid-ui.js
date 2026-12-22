@@ -93,8 +93,29 @@
   function applyUndo(st) {
     if (!st.undoStack || !st.undoStack.length) return false;
     var snap = st.undoStack.pop();
+    var liveByKey = {};
+    var liveByRow = {};
+    (st.rows || []).forEach(function (r) {
+      if (!r) return;
+      if (r.row_id) liveByRow[String(r.row_id)] = r;
+      if (r.client_line_key) liveByKey[String(r.client_line_key)] = r;
+    });
     st.rows.length = 0;
-    (snap.rows || []).forEach(function (r) { st.rows.push(Object.assign({}, r)); });
+    (snap.rows || []).forEach(function (r) {
+      var copy = Object.assign({}, r);
+      var live = (copy.row_id && liveByRow[String(copy.row_id)]) ||
+        (copy.client_line_key ? liveByKey[String(copy.client_line_key)] : null);
+      // 復原別列時，不要丟掉這一列已經送出、但回應沒收到的狀態
+      if (live) {
+        if (live.client_line_key) copy.client_line_key = live.client_line_key;
+        if (live.line_id) copy.line_id = live.line_id;
+        if (live.base) copy.base = live.base;
+        if (live.addUncertain) copy.addUncertain = true;
+        if (live.updateUncertain) copy.updateUncertain = true;
+        if (live.sentSnap) copy.sentSnap = live.sentSnap;
+      }
+      st.rows.push(copy);
+    });
     reviveRowsForServer(st, st.rows);
     if (snap.deletedByZone) {
       // 已送出刪除的 id 不再掛在待刪清單（改走重新建立）
@@ -1021,6 +1042,19 @@
         if (grid().needsReason && grid().needsReason(row)) continue;
         // 新增列第一次送出前記下當時內容。重送不要改掉這個基準，否則後來改的數量會被當成沒改
         if (op.type === 'add' && grid().rememberBase && !row.base) grid().rememberBase(row);
+        if ((op.type === 'add' || op.type === 'update') && !row.updateUncertain) {
+          row.sentSnap = {
+            qty: row.qty,
+            unit_price: row.unit_price,
+            customer_note: row.customer_note,
+            internal_note: row.internal_note,
+            item: row.item,
+            unit: row.unit,
+            tab: row.tab,
+            zone_id: row.zone_id,
+            price_override_reason: row.price_override_reason
+          };
+        }
         if (op.type === 'add') writeDraft(st);
         var sentSig = rowSig(row);
         var res = await st.ctx.saveOp(sent);
@@ -1065,6 +1099,10 @@
           row.dirty = true;
         }
         if (row && op.type === 'add' && row.line_id) delete row.addUncertain;
+        if (row && op.type === 'update' && !editedWhileSaving) {
+          delete row.updateUncertain;
+          delete row.sentSnap;
+        }
         if (editedWhileSaving) st.flushAgain = true;
         if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;
         if (row && row.line_id) {
@@ -1078,13 +1116,16 @@
         }
       } catch (e) {
         // 只有「確定還沒存進去」才丟掉基準。若更早一次回應沒收到，後端可能已經存了，基準要留著。
-        if (op.type === 'add') {
+        if (op.type === 'add' || op.type === 'update') {
           st = liveState(st) || st;
-          var failedAdd = null;
-          st.rows.forEach(function (r) { if (r.row_id === op.row_id) failedAdd = r; });
-          if (failedAdd && !failedAdd.line_id) {
-            if (e && (e.rejected || e.conflict) && !failedAdd.addUncertain) delete failedAdd.base;
-            else failedAdd.addUncertain = true;
+          var failedRow = null;
+          st.rows.forEach(function (r) { if (r.row_id === op.row_id) failedRow = r; });
+          if (failedRow && op.type === 'add' && !failedRow.line_id) {
+            if (e && (e.rejected || e.conflict) && !failedRow.addUncertain) delete failedRow.base;
+            else failedRow.addUncertain = true;
+          }
+          if (failedRow && op.type === 'update' && !(e && e.rejected && !e.conflict)) {
+            failedRow.updateUncertain = true;
           }
         }
         writeDraft(st);

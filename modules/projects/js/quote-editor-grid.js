@@ -1237,11 +1237,14 @@
         rememberBase(kept);
         if (r) kept.base = rememberBase(Object.assign({}, r));
         out.push(kept);
-      } else if (local && local.dirty) {
+      } else if (local && (local.dirty || local.updateUncertain)) {
         var merged = Object.assign({}, r);
         BASE_FIELDS.forEach(function (k) {
           if (local[k] == null) return;
-          if (fieldChanged(local, local.base, k)) merged[k] = local[k];
+          var changed = fieldChanged(local, local.base, k);
+          // 更新的回應沒收到：後來改回原值也算這台的內容，不能因為跟舊基準一樣就改用後端
+          if (!changed && local.updateUncertain && local.sentSnap && fieldChanged(local, local.sentSnap, k)) changed = true;
+          if (changed) merged[k] = local[k];
         });
         merged.dirty = true;
         merged.line_id = r.line_id;

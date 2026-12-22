@@ -2247,7 +2247,10 @@ test('GB-50 duplicate rows: when the first reply is lost and the page sends the 
       payload: { custom: true, item: '衣櫃', unit: '尺', tab: '木作工程', qty: 4, unit_price: 6100 }
     };
     op.client_line_key = 'ck_0123456789abcdef';
-    await page.saveGridOp(op);
+    try { await page.saveGridOp(op); } catch (err) {
+      // 報價寫入遇到網頁錯誤不再自動重送。頁面稍後用同一個列編號再送。
+      await page.saveGridOp(op);
+    }
     return saved.length;
   };
   assert.equal(await run('?project_no=9997'), 1, 'current version: the repeat keeps the key, so the backend writes the cabinet once');

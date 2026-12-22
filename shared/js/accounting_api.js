@@ -139,6 +139,10 @@ var AccountingApi = (function () {
       if (actionName === 'accounting_ledger_recent' || actionName === 'ledger_review_bundle') {
         maxAttempts = 1;
       }
+      // 報價寫入若第一次其實已存、重試才看到衝突，畫面會以為這次沒存，重載後蓋掉同事。
+      if (/^quote_editor_(add_line|update_line|delete_line|add_zone|set_fees|reorder_lines|apply_zone_layouts|delete_zone)$/.test(actionName)) {
+        maxAttempts = 1;
+      }
       while (attempt < maxAttempts) {
         attempt += 1;
         res = await fetch(apiUrl, opts);
