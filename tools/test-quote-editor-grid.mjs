@@ -118,6 +118,7 @@ test('catalog suggestion fills unit and price and stays editable', () => {
     tab: '木作工程',
     note: '含門片',
     catalog_key: '木作工程::開門高衣櫃-D60H240內',
+    note: '基本尺是1.5尺',
     cost_unit: 9999,
     likely_cabinet: true
   }, {
@@ -143,6 +144,16 @@ test('catalog suggestion fills unit and price and stays editable', () => {
   assert.equal(row.tab, '木作工程');
   assert.equal(row.catalog_key, '木作工程::開門高衣櫃-D60H240內');
   assert.equal(row.note, '先寫的說明');
+  const fresh = grid.blankRow();
+  grid.applyCatalogHit(fresh, hits[0]);
+  assert.equal(fresh.note, '基本尺是1.5尺');
+  assert.equal(fresh.internal_note, '基本尺是1.5尺');
+  assert.equal(grid.toPayload(fresh, [fresh]).internal_note, '基本尺是1.5尺');
+  grid.applyCatalogHit(fresh, { item: '矽酸鈣天花板', unit: '坪', price: 1650, tab: '油漆工程', note: 'AB膠', catalog_key: '油漆工程::矽酸鈣天花板' });
+  assert.equal(fresh.internal_note, 'AB膠');
+  fresh.internal_note = '自己寫的';
+  grid.applyCatalogHit(fresh, hits[0]);
+  assert.equal(fresh.internal_note, '自己寫的');
   grid.touchCell([row, grid.blankRow()], 0, 'unit_price', '5000');
   assert.equal(row.unit_price, '5000');
   assert.equal(row.catalog_price, 6100);
@@ -707,6 +718,8 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
 
   // 那次送出之後這台又改了數量：字留著，標成還沒存，之後走「更新」而不是再新增
   const editedLocal = Object.assign({}, localCab, { qty: 9, customer_note: '左牆' });
+  grid.rememberBase(Object.assign({}, localCab, { qty: 8 }));
+  editedLocal.base = Object.assign({}, localCab.base);
   const merged2 = grid.mergeLocal(grid.rowsFromZone(zone), [editedLocal], []);
   const kept = merged2.find((r) => r.line_id === 'l-cab');
   assert.equal(kept.qty, 9);
@@ -721,6 +734,163 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   delete noKey.client_line_key;
   const merged3 = grid.mergeLocal(grid.rowsFromZone(zone), [noKey], []);
   assert.equal(merged3.filter((r) => r.item === CABINET.item).length, 2);
+
+  // 送出時數量是 8，回應沒收到。同事改成 4 並加了說明。這台沒再改，重載要留同事的
+  const sentBase = Object.assign({}, localCab, { qty: 8 });
+  grid.rememberBase(sentBase);
+  const colleagueZone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l-cab', client_line_key: key, catalog_key: CABINET.catalog_key, item: CABINET.item, unit: '尺', qty: 4, unit_price: 6100, amount: 24400, tab: '木作工程', customer_note: '同事改的', is_cabinet: true, addons: [] }
+    ]
+  };
+  const mergedColleague = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [sentBase], []);
+  const keptColleague = mergedColleague.find((r) => r.line_id === 'l-cab');
+  assert.equal(Number(keptColleague.qty), 4);
+  assert.equal(keptColleague.customer_note, '同事改的');
+  assert.equal(keptColleague.dirty, false);
+
+  const editedAfterSend = Object.assign({}, sentBase, { qty: 9, base: Object.assign({}, sentBase.base) });
+  const mergedMine = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [editedAfterSend], []);
+  const mineHit = mergedMine.find((r) => r.line_id === 'l-cab');
+  assert.equal(Number(mineHit.qty), 4);
+  assert.equal(mineHit.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(mineHit.fieldConflicts[0].local), 9);
+
+  const movedZone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l-cab', client_line_key: key, catalog_key: CABINET.catalog_key, item: CABINET.item, unit: '尺', qty: 4, unit_price: 6100, amount: 24400, tab: '木作工程', customer_note: '同事搬來', is_cabinet: true, addons: [] }
+    ]
+  };
+  const blankZoneLocal = Object.assign({}, sentBase, { zone_id: '', base: Object.assign({}, sentBase.base, { zone_id: '' }) });
+  const mergedMove = grid.mergeLocal(grid.rowsFromZone(movedZone), [blankZoneLocal], []);
+  assert.equal(mergedMove.find((r) => r.line_id === 'l-cab').zone_id, 'z1');
+  const payload = grid.toPayload(filled({ qty: '１', unit_price: '1,200' }), []);
+  assert.equal(payload.qty, 1);
+  assert.equal(payload.unit_price, 1200);
+  const catalogPayload = grid.toPayload(filled({
+    customer_note: '白色',
+    internal_note: '',
+    note: 'AB膠/二批/二面漆'
+  }), []);
+  assert.equal(catalogPayload.note, 'AB膠/二批/二面漆');
+  const loaded = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'p1', item: '矽酸鈣/石膏天花板-水泥漆', unit: '坪', qty: 1, unit_price: 1650, amount: 1650,
+      tab: '油漆工程', customer_note: '白色', note: 'AB膠/二批/二面漆', addons: []
+    }]
+  }).find((r) => r.line_id === 'p1');
+  assert.equal(loaded.note, 'AB膠/二批/二面漆');
+  assert.equal(grid.toPayload(loaded, []).note, 'AB膠/二批/二面漆');
+  const cleared = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'n1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '向師傅殺價', note: '向師傅殺價', addons: []
+    }]
+  }).find((r) => r.line_id === 'n1');
+  cleared.internal_note = '';
+  assert.equal(grid.toPayload(cleared, []).internal_note, '');
+  assert.equal(grid.toPayload(cleared, []).note, '');
+  const picked = grid.blankRow();
+  grid.applyCatalogHit(picked, {
+    item: '矽酸鈣/石膏天花板-水泥漆',
+    unit: '坪',
+    price: 1650,
+    tab: '油漆工程',
+    note: 'AB膠/二批/二面漆',
+    catalog_key: '油漆工程::矽酸鈣/石膏天花板-水泥漆'
+  });
+  grid.touchCell([picked], 0, 'internal_note', '');
+  assert.equal(picked.internal_note, '');
+  assert.equal(String(picked.note || ''), '');
+  assert.equal(grid.toPayload(picked, [picked]).internal_note, '');
+  assert.equal(grid.toPayload(picked, [picked]).note, '');
+  picked.qty = 2;
+  assert.equal(grid.toPayload(picked, [picked]).note, '');
+});
+
+test('GB-56 clearing an unsaved catalog note one character at a time does not send the old spec', () => {
+  const spec = '基本尺是1.5尺';
+  const row = grid.blankRow();
+  grid.applyCatalogHit(row, {
+    item: '側板層板',
+    unit: '尺',
+    price: 3000,
+    tab: '木作工程',
+    note: spec,
+    catalog_key: '木作工程::側板層板'
+  });
+  for (let n = spec.length - 1; n >= 0; n--) {
+    grid.touchCell([row], 0, 'internal_note', spec.slice(0, n));
+  }
+  assert.equal(row.internal_note, '');
+  assert.equal(String(row.note || ''), '');
+  assert.equal(grid.toPayload(row, [row]).note, '');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '');
+  row.internal_note = '自己寫的';
+  row.note = spec;
+  grid.touchCell([row], 0, 'internal_note', '');
+  assert.equal(grid.toPayload(row, [row]).note, '');
+});
+
+test('GB-56 a stored amount stays on the page until qty or unit price changes', () => {
+  const rows = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lamt', item: '長料', unit: '式', qty: 1000, unit_price: 13, amount: 12500,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  });
+  const shown = grid.recalc(rows, {});
+  assert.equal(rows.find((r) => r.line_id === 'Lamt').amount, 12500);
+  assert.equal(shown.totals.pretax, 12500);
+  const live = rows.find((r) => r.line_id === 'Lamt');
+  live.qty = 1001;
+  const changed = grid.recalc(rows, {});
+  assert.equal(live.amount, 13013);
+  assert.equal(changed.totals.pretax, 13013);
+});
+
+test('GB-56 clearing a note after re-pick or rename does not send the earlier catalog spec', () => {
+  const wardrobe = '基本尺是1.5尺';
+  const row = grid.blankRow();
+  const rows = [row, grid.blankRow()];
+  grid.applyCatalogHit(row, {
+    item: '衣櫃A', unit: '尺', price: 3000, tab: '木作工程',
+    note: wardrobe, catalog_key: '木作工程::衣櫃A'
+  });
+  grid.touchCell(rows, 0, 'internal_note', '自己寫的');
+  grid.applyCatalogHit(row, {
+    item: '踢腳板', unit: '尺', price: 500, tab: '木作工程',
+    note: '', catalog_key: '木作工程::踢腳板'
+  });
+  grid.touchCell(rows, 0, 'internal_note', '');
+  grid.touchCell(rows, 0, 'qty', 1);
+  assert.equal(row.internal_note, '');
+  assert.equal(String(row.note || ''), '');
+  assert.equal(grid.toPayload(row, rows).note, '');
+  assert.equal(grid.toPayload(row, rows).internal_note, '');
+
+  const renamed = grid.blankRow();
+  const renamedRows = [renamed, grid.blankRow()];
+  grid.applyCatalogHit(renamed, {
+    item: '天花漆', unit: '坪', price: 800, tab: '油漆工程',
+    note: '二批二面', catalog_key: '油漆工程::天花漆'
+  });
+  grid.touchCell(renamedRows, 0, 'internal_note', '自己寫的');
+  grid.touchCell(renamedRows, 0, 'item', '天花漆特');
+  grid.touchCell(renamedRows, 0, 'internal_note', '');
+  assert.equal(renamed.internal_note, '');
+  assert.equal(String(renamed.note || ''), '');
+  assert.equal(grid.toPayload(renamed, renamedRows).note, '');
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {
@@ -770,4 +940,586 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.doesNotMatch(readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8'), /QUOTE_EDITOR_ENABLED/);
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);
   assert.match(viewHtml, /金額/);
+});
+
+test('GB-56 parseNum keeps 1,200 / fullwidth / 元; negative price is not persistable', () => {
+  assert.equal(grid.parseNum('1,200'), 1200);
+  assert.equal(grid.parseNum('１２００'), 1200);
+  assert.equal(grid.parseNum('1200元'), 1200);
+  assert.equal(grid.parseNum('１，２００'), 1200);
+  assert.equal(grid.parseNum('NT$1,200'), 1200);
+  assert.equal(grid.roundMoney('1,200'), 1200);
+  assert.equal(grid.roundMoney('１２００'), 1200);
+  const row = filled({ unit_price: -5, qty: 1 });
+  assert.match(grid.incompleteMessage([row]), /單價不可為負數/);
+});
+
+test('GB-56 line_id stays after reorder and local restore; inspection export protects accepted rows', () => {
+  const a = filled({ line_id: 'L-a', item: '甲', zone_id: 'z1', dirty: false });
+  const b = filled({ line_id: 'L-b', item: '乙', zone_id: 'z1', dirty: false });
+  const rows = [a, b];
+  grid.moveRow(rows, 0, 1);
+  assert.equal(rows.find((r) => r.item === '甲').line_id, 'L-a');
+  const restoredLocal = grid.blankRow({ line_id: 'L-a', item: '甲改', zone_id: 'z1', dirty: true });
+  restoredLocal.base = { line_id: 'L-a', item: '甲', zone_id: 'z1' };
+  const restored = grid.mergeLocal(
+    [grid.blankRow({ line_id: 'L-a', item: '甲', zone_id: 'z1' })],
+    [restoredLocal],
+    []
+  );
+  const kept = restored.find((r) => r.line_id === 'L-a');
+  assert.equal(kept.line_id, 'L-a');
+  assert.equal(kept.item, '甲改');
+
+  const quote = { quote_id: 'q1', version: 1, draft_revision: 3, project_no: '999', status: 'draft' };
+  const handoff = grid.inspectionHandoff(quote, [
+    filled({ line_id: 'L-a', item: '甲', zone_id: 'z1', origin_type: 'contract', qty: 2, unit_price: 500 })
+  ]);
+  assert.equal(handoff.quote_id, 'q1');
+  assert.equal(handoff.draft_revision, 3);
+  assert.equal(handoff.items[0].line_id, 'L-a');
+  assert.equal(handoff.items[0].inspection_key, 'L-a');
+  assert.equal(handoff.items[0].origin_type, 'contract');
+  const keptAmount = grid.inspectionHandoff(quote, [
+    filled({
+      line_id: 'L-amt', item: '泥作', zone_id: 'z1', qty: 1000, unit_price: 13,
+      saved_qty: 1000, saved_unit_price: 13, saved_amount: 12500, amount: 12500
+    })
+  ]);
+  assert.equal(keptAmount.items[0].price, 12500);
+  const changedQty = grid.inspectionHandoff(quote, [
+    filled({
+      line_id: 'L-amt', item: '泥作', zone_id: 'z1', qty: 1001, unit_price: 13,
+      saved_qty: 1000, saved_unit_price: 13, saved_amount: 12500
+    })
+  ]);
+  assert.equal(changedQty.items[0].price, 13013);
+  const merged = grid.mergeInspectionHandoff(
+    [{ inspection_key: 'L-a', line_id: 'L-a', name: '已驗收名稱', qty: 9, price: 1, completion_percent: 80, verification: { is_ok: true }, status: 'DONE', status_logs: ['kept'] }],
+    handoff
+  );
+  assert.equal(merged[0].verification.is_ok, true);
+  assert.equal(merged[0].completion_percent, 80);
+  assert.equal(merged[0].name, '已驗收名稱');
+  assert.equal(merged[0].qty, 9);
+  assert.equal(merged[0].price, 1);
+  assert.deepEqual(merged[0].status_logs, ['kept']);
+  const statusOnly = grid.mergeInspectionHandoff(
+    [{ inspection_key: 'L-a', line_id: 'L-a', name: '已完工名稱', qty: 4, price: 9, completion_percent: '100%', status: 'COMPLETED' }],
+    handoff
+  );
+  assert.equal(statusOnly[0].name, '已完工名稱');
+  assert.equal(statusOnly[0].qty, 4);
+  assert.equal(statusOnly[0].price, 9);
+  assert.equal(statusOnly[0].accepted_locked, true);
+  const noKey = grid.mergeInspectionHandoff(
+    [
+      { name: '沒編號但已驗收', qty: 2, price: 8, verification: { is_ok: true } },
+      { inspection_key: 'L-a', line_id: 'L-a', name: '先出現但未驗收', qty: 1, price: 1 },
+      { inspection_key: 'L-a', line_id: 'L-a', name: '後出現且已驗收', qty: 7, price: 3, verification: { is_ok: true } }
+    ],
+    handoff
+  );
+  assert.ok(noKey.some((row) => row.name === '沒編號但已驗收' && row.accepted_locked));
+  assert.equal(noKey.find((row) => row.line_id === 'L-a').name, '後出現且已驗收');
+});
+
+test('GB-56 conflict reload keeps only the fields this browser changed', () => {
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  };
+  const localRows = grid.rowsFromZone(zone).map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const edited = localRows.find((r) => r.line_id === 'l1');
+  edited.customer_note = '左牆';
+  edited.dirty = true;
+  const colleague = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 4, unit_price: 250, amount: 1000,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const merged = grid.mergeLocal(colleague, localRows, []);
+  const hit = merged.find((r) => r.line_id === 'l1');
+  assert.equal(hit.customer_note, '左牆');
+  assert.equal(Number(hit.qty), 4);
+  assert.equal(Number(hit.unit_price), 250);
+  assert.equal(hit.dirty, true);
+  const update = grid.autosavePlan(merged, { serverLineIdsByZone: { z1: ['l1'] } }).ops.find((op) => op.type === 'update');
+  assert.equal(Number(update.payload.qty), 4);
+  assert.equal(Number(update.payload.unit_price), 250);
+  assert.equal(update.payload.customer_note, '左牆');
+
+  const localQty = grid.rowsFromZone(zone).map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const qtyRow = localQty.find((r) => r.line_id === 'l1');
+  qtyRow.qty = 2;
+  qtyRow.dirty = true;
+  const mergedQty = grid.mergeLocal(colleague, localQty, []);
+  const keptQty = mergedQty.find((r) => r.line_id === 'l1');
+  assert.equal(Number(keptQty.qty), 4);
+  assert.equal(Number(keptQty.unit_price), 250);
+  assert.equal(keptQty.fieldConflicts.length, 1);
+  assert.equal(keptQty.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(keptQty.fieldConflicts[0].local), 2);
+  assert.equal(Number(keptQty.fieldConflicts[0].server), 4);
+  assert.equal(grid.autosavePlan(mergedQty, { serverLineIdsByZone: { z1: ['l1'] } }).ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(keptQty, 'qty', 'local'), true);
+  assert.equal(Number(keptQty.qty), 2);
+  assert.equal(!!keptQty.dirty, true);
+  assert.equal(keptQty.fieldConflicts, undefined);
+
+  const againLocal = Object.assign({}, keptQty, {
+    qty: 4,
+    dirty: true,
+    fieldConflicts: [{ field: 'qty', local: 2, server: 4 }],
+    base: Object.assign({}, keptQty.base)
+  });
+  againLocal.customer_note = '這台說明';
+  const mergedAgain = grid.mergeLocal(colleague, [againLocal], []);
+  const keptAgain = mergedAgain.find((r) => r.line_id === 'l1');
+  assert.equal(Number(keptAgain.qty), 4);
+  assert.equal(keptAgain.fieldConflicts.length, 1);
+  assert.equal(Number(keptAgain.fieldConflicts[0].local), 2);
+  assert.equal(Number(keptAgain.fieldConflicts[0].server), 4);
+  assert.equal(grid.autosavePlan(mergedAgain, { serverLineIdsByZone: { z1: ['l1'] } }).ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(keptAgain, 'qty', 'server'), true);
+  assert.equal(Number(keptAgain.qty), 4);
+
+  const zoneStart = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const zoneLocal = zoneStart.map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const zoneRow = zoneLocal.find((r) => r.line_id === 'l1');
+  zoneRow.zone_id = 'zB';
+  zoneRow.customer_note = '改放主臥';
+  zoneRow.dirty = true;
+  const zoneServer = grid.rowsFromZone({
+    zone_id: 'zC',
+    name: '書房',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const zoneMerged = grid.mergeLocal(zoneServer, zoneLocal, []);
+  const zoneHit = zoneMerged.find((r) => r.line_id === 'l1');
+  assert.equal(zoneHit.zone_id, 'zC');
+  assert.equal(zoneHit.fieldConflicts.some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  zoneHit.zone_id = 'zB';
+  const zonePlan = grid.autosavePlan(zoneMerged, {
+    serverLineIdsByZone: { zA: [], zB: [], zC: ['l1'] },
+    knownZoneIds: ['zA', 'zB', 'zC']
+  });
+  assert.equal(zonePlan.ops.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(zonePlan.ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(zoneHit, 'zone_id', 'server'), true);
+  assert.equal(zoneHit.zone_id, 'zC');
+
+  const moveOnlyLocal = zoneStart.map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : rememberBaseCopy(r) }));
+  function rememberBaseCopy(row) {
+    return { zone_id: row.zone_id, tab: row.tab, item: row.item, unit: row.unit, qty: row.qty, unit_price: row.unit_price, customer_note: row.customer_note, internal_note: row.internal_note, price_override_reason: row.price_override_reason, catalog_key: row.catalog_key, custom: row.custom };
+  }
+  const moveOnlyRow = moveOnlyLocal.find((r) => r.line_id === 'l1');
+  moveOnlyRow.zone_id = 'zB';
+  moveOnlyRow.moved = true;
+  moveOnlyRow.dirty = false;
+  const moveOnlyMerged = grid.mergeLocal(zoneServer, moveOnlyLocal, []);
+  const moveOnlyHit = moveOnlyMerged.find((r) => r.line_id === 'l1');
+  assert.equal(moveOnlyHit.zone_id, 'zC');
+  assert.equal((moveOnlyHit.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  const moveOnlyPlan = grid.autosavePlan(moveOnlyMerged, {
+    serverLineIdsByZone: { zA: [], zB: [], zC: ['l1'] },
+    knownZoneIds: ['zA', 'zB', 'zC']
+  });
+  assert.equal(moveOnlyPlan.ops.some((op) => op.type === 'apply_layouts'), false);
+
+  const moved = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 9, unit_price: 3500, amount: 31500,
+      tab: '木作工程', customer_note: '同事改的說明', addons: []
+    }]
+  });
+  const stale = grid.blankRow({
+    line_id: 'l1', zone_id: 'z1', tab: '木作工程', item: '層板', unit: '才',
+    qty: 4, unit_price: 3200, customer_note: '', dirty: true
+  });
+  delete stale.base;
+  const staleMerged = grid.mergeLocal(moved, [stale], []);
+  const staleHit = staleMerged.find((r) => r.line_id === 'l1');
+  assert.equal(Number(staleHit.qty), 9);
+  assert.equal(Number(staleHit.unit_price), 3500);
+  assert.equal(staleHit.customer_note, '同事改的說明');
+  assert.equal(!!staleHit.dirty, false);
+
+  const sameRev = grid.blankRow({
+    line_id: 'l1', zone_id: 'z1', tab: '木作工程', item: '層板', unit: '才',
+    qty: 2, unit_price: 100, customer_note: '', dirty: true
+  });
+  delete sameRev.base;
+  const sameMerged = grid.mergeLocal(colleague, [sameRev], [], { draftRevision: 3, serverRevision: 3 });
+  const sameHit = sameMerged.find((r) => r.line_id === 'l1');
+  assert.equal(Number(sameHit.qty), 2);
+  assert.equal(Number(sameHit.unit_price), 100);
+});
+
+test('GB-56 renaming a catalog line drops the old catalog key and leftover minimum note', () => {
+  const row = grid.blankRow();
+  grid.applyCatalogHit(row, {
+    item: '側板層板', unit: '尺', price: 3000, tab: '木作工程',
+    note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板', likely_cabinet: true
+  });
+  row.qty = 2;
+  row.line_id = 'L1';
+  grid.touchCell([row, grid.blankRow()], 0, 'item', '踢腳板');
+  assert.equal(row.item, '踢腳板');
+  assert.equal(row.catalog_key, '');
+  assert.equal(row.custom, true);
+  assert.equal(row.internal_note, '');
+  assert.equal(grid.toPayload(row, [row]).catalog_key, '');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '');
+  row.internal_note = '自己寫的';
+  row.catalog_note = '基本尺是1.5尺';
+  row.catalog_key = '木作工程::側板層板';
+  grid.touchCell([row, grid.blankRow()], 0, 'item', '線板');
+  assert.equal(row.internal_note, '自己寫的');
+
+  grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const reloaded = grid.blankRow({
+    line_id: 'L2', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺', custom: false
+  });
+  delete reloaded.catalog_note;
+  grid.touchCell([reloaded, grid.blankRow()], 0, 'item', '門檻條');
+  assert.equal(reloaded.catalog_key, '');
+  assert.equal(reloaded.internal_note, '');
+  assert.equal(grid.toPayload(reloaded, [reloaded]).internal_note, '');
+});
+
+test('GB-56 reloading then switching catalog item replaces the previous catalog spec', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' },
+    { tab: '木作工程', item: '線板', note: '白色噴漆', catalog_key: '木作工程::線板' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '基本尺是1.5尺', note: '', custom: false
+  });
+  grid.applyCatalogHit(row, {
+    item: '線板', unit: '尺', price: 120, tab: '木作工程',
+    note: '白色噴漆', catalog_key: '木作工程::線板'
+  });
+  assert.equal(row.internal_note, '白色噴漆');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '白色噴漆');
+});
+
+test('GB-56 a later self-cleared note is not restored just because the item was renamed earlier', () => {
+  const server = [{
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺',
+    qty: 2, unit_price: 2500, customer_note: '', internal_note: '裝在衣櫃旁', note: '裝在衣櫃旁',
+    catalog_key: '', custom: true
+  }];
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺',
+    qty: 2, unit_price: 3000, customer_note: '', internal_note: '', note: '',
+    catalog_key: '', custom: true, dirty: true,
+    catalog_restore: { key: '木作工程::側板層板', item: '側板層板', tab: '木作工程', note: '基本尺是1.5尺', cleared: true }
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '裝在衣櫃旁', price_override_reason: '', catalog_key: '', custom: true
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.internal_note, '');
+  assert.equal(Number(hit.unit_price), 2500);
+});
+
+test('GB-56 a catalog spec filled by the system does not overwrite a colleague note', () => {
+  const server = [{
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺',
+    qty: 2, unit_price: 3000, customer_note: '', internal_note: '同事註', note: '同事註',
+    catalog_key: '木作工程::側板層板', custom: false
+  }];
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '線板', unit: '尺',
+    qty: 2, unit_price: 120, customer_note: '', internal_note: '白色噴漆', note: '白色噴漆',
+    catalog_key: '木作工程::線板', custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '基本尺是1.5尺', price_override_reason: '',
+    catalog_key: '木作工程::側板層板', custom: false
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '線板');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 typing a catalog item name back restores the catalog note', () => {
+  grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const reloaded = grid.blankRow({
+    line_id: 'L3', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺', custom: false
+  });
+  delete reloaded.catalog_note;
+  const rows = [reloaded, grid.blankRow()];
+  grid.touchCell(rows, 0, 'item', '側板層');
+  assert.equal(reloaded.internal_note, '');
+  grid.touchCell(rows, 0, 'item', '側板層板');
+  assert.equal(reloaded.item, '側板層板');
+  assert.equal(reloaded.catalog_key, '木作工程::側板層板');
+  assert.equal(reloaded.internal_note, '基本尺是1.5尺');
+  assert.equal(grid.toPayload(reloaded, rows).internal_note, '基本尺是1.5尺');
+});
+
+test('GB-56 typing a catalog item name back does not restore a note that was already cleared', () => {
+  grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const reloaded = grid.blankRow({
+    line_id: 'L4', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '', note: '', custom: false
+  });
+  delete reloaded.catalog_note;
+  const rows = [reloaded, grid.blankRow()];
+  grid.touchCell(rows, 0, 'item', '側板層');
+  grid.touchCell(rows, 0, 'item', '側板層板');
+  assert.equal(reloaded.catalog_key, '木作工程::側板層板');
+  assert.equal(reloaded.internal_note, '');
+  assert.equal(grid.toPayload(reloaded, rows).internal_note, '');
+});
+
+test('GB-56 changing a customer note does not send the old customer text as an internal note', () => {
+  const row = grid.blankRow({
+    line_id: 'L5', tab: '木作工程', item: '踢腳', unit: '尺', qty: 3, unit_price: 100,
+    customer_note: '裝在衣櫃旁', internal_note: '', note: '裝在衣櫃旁', custom: true
+  });
+  grid.rememberBase(row);
+  const rows = [row, grid.blankRow()];
+  grid.touchCell(rows, 0, 'customer_note', '靠牆');
+  assert.equal(row.internal_note, '');
+  assert.equal(grid.toPayload(row, rows).note, '');
+  assert.equal(grid.toPayload(row, rows).internal_note, '');
+});
+
+test('GB-56 reload keeps a system-filled spec when the row already has a customer note', () => {
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      customer_note: '白色', internal_note: '', note: '白色', custom: true
+    }]
+  };
+  const server = grid.rowsFromZone(zone);
+  const loaded = server.find((r) => r.line_id === 'L1');
+  assert.equal(loaded.note, '白色');
+  assert.equal(loaded.internal_note, '');
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '收邊條', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '白色', internal_note: '含收邊', note: '含收邊',
+    custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '白色', internal_note: '', price_override_reason: '', catalog_key: '', custom: true
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '收邊條');
+  assert.equal(hit.internal_note, '含收邊');
+  assert.equal(hit.note_auto, 'filled');
+});
+
+test('GB-56 a second conflict still yields a system-filled spec to the colleague note', () => {
+  const firstServer = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 3, unit_price: 3000, amount: 9000,
+      customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false
+    }]
+  });
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '線板', unit: '尺', qty: 2, unit_price: 120,
+    customer_note: '', internal_note: '白色噴漆', note: '白色噴漆',
+    catalog_key: '木作工程::線板', custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '基本尺是1.5尺', price_override_reason: '',
+    catalog_key: '木作工程::側板層板', custom: false
+  };
+  const once = grid.mergeLocal(firstServer, [local], []);
+  const kept = once.find((r) => r.line_id === 'L1');
+  assert.equal(kept.internal_note, '白色噴漆');
+  assert.equal(kept.note_auto, 'filled');
+  const secondServer = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 3, unit_price: 3000, amount: 9000,
+      customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::側板層板', custom: false
+    }]
+  });
+  const twice = grid.mergeLocal(secondServer, once, []);
+  const hit = twice.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '線板');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 switching catalog item keeps a saved hand-typed internal note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' },
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', catalog_note: '基本尺是1.5尺',
+    internal_note: '客戶指定霧面', note: '客戶指定霧面', custom: false
+  });
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '客戶指定霧面');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '客戶指定霧面');
+});
+
+test('GB-56 picking the same catalog item twice still yields to a colleague note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '', internal_note: '', note: '', custom: true
+  });
+  grid.rememberBase(row);
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'filled');
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'filled');
+  const server = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      customer_note: '', internal_note: '同事註', note: '同事註', custom: true
+    }]
+  });
+  const merged = grid.mergeLocal(server, [row], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '收邊條');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 retyping the item name then picking it again still yields to a colleague note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '', internal_note: '', note: '', custom: true
+  });
+  grid.rememberBase(row);
+  const rows = [row, grid.blankRow()];
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  grid.touchCell(rows, 0, 'item', '收邊');
+  grid.touchCell(rows, 0, 'item', '收邊條');
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'restored');
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'restored');
+  const server = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      customer_note: '', internal_note: '同事註', note: '同事註', custom: true
+    }]
+  });
+  const merged = grid.mergeLocal(server, [row], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '收邊條');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 renaming after a catalog item with no spec still yields to a colleague note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' },
+    { tab: '木作工程', item: '踢腳板', note: '', catalog_key: '木作工程::踢腳板' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '收邊條', unit: '尺', qty: 2, unit_price: 80,
+    customer_note: '', internal_note: '含收邊', note: '含收邊',
+    catalog_key: '木作工程::收邊條', catalog_note: '含收邊', custom: false
+  });
+  grid.rememberBase(row);
+  const rows = [row, grid.blankRow()];
+  grid.applyCatalogHit(row, {
+    item: '踢腳板', unit: '尺', price: 100, tab: '木作工程',
+    note: '', catalog_key: '木作工程::踢腳板'
+  });
+  assert.equal(row.internal_note, '');
+  assert.equal(row.note_auto, 'cleared');
+  grid.touchCell(rows, 0, 'item', '踢腳板加高');
+  assert.equal(row.internal_note, '');
+  assert.equal(row.note_auto, 'cleared');
+  const server = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '收邊條', unit: '尺', qty: 2, unit_price: 80, amount: 160,
+      customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::收邊條', custom: false
+    }]
+  });
+  const merged = grid.mergeLocal(server, [row], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '踢腳板加高');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
+  const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
+  assert.match(editorHtml, /id="syncState"/);
+  assert.match(editorHtml, /未同步草稿|syncState/);
+  assert.match(editorHtml, /btnRestoreDraft/);
+  assert.match(editorHtml, /btnDiscardDraft/);
+  assert.match(editorHtml, /btnRetrySync/);
+  assert.match(editorHtml, /btnExportInspection/);
+  assert.match(gridUi, /beforeunload/);
+  assert.match(gridUi, /saved_at/);
+  assert.match(gridUi, /source_revision/);
+  assert.match(main, /request_id/);
+  assert.match(main, /再試一次同步|btnRetrySync/);
 });

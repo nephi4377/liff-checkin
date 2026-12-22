@@ -677,6 +677,482 @@ test('GB-48 a row edited while its save is in flight is saved again with the lat
   assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
 });
 
+test('GB-56 a later row edited while an earlier row is saving is sent with the new quantity', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', item: '天花板', unit: '坪', qty: 3, unit_price: 3200, tab: '木作工程', addons: [] },
+      { line_id: 'L2', item: '層板', unit: '才', qty: 2, unit_price: 500, tab: '木作工程', addons: [] }
+    ]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(JSON.parse(JSON.stringify(op)));
+      if (op.line_id === 'L1') {
+        const later = ui.getUnifiedState().rows.find((r) => r.line_id === 'L2');
+        later.qty = 7;
+        later.dirty = true;
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const st = ui.getUnifiedState();
+  st.rows.find((r) => r.line_id === 'L1').dirty = true;
+  st.rows.find((r) => r.line_id === 'L1').customer_note = '先存這列';
+  st.rows.find((r) => r.line_id === 'L2').dirty = true;
+  await ui.flushNow();
+  const second = sent.filter((op) => op.line_id === 'L2');
+  assert.equal(second.length >= 1, true);
+  assert.equal(Number(second[0].payload.qty), 7);
+  assert.equal(st.rows.find((r) => r.line_id === 'L2').dirty, false);
+});
+
+test('GB-56 a half-typed price on a queued row is not saved before the reason is filled', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', item: '天花板', unit: '坪', qty: 3, unit_price: 3200, tab: '木作工程', addons: [] },
+      { line_id: 'L2', item: '層板', unit: '才', qty: 2, unit_price: 500, tab: '木作工程', custom: true, addons: [] }
+    ]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(JSON.parse(JSON.stringify(op)));
+      if (op.line_id === 'L1') {
+        const later = ui.getUnifiedState().rows.find((r) => r.line_id === 'L2');
+        later.unit_price = 12;
+        later.dirty = true;
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const st = ui.getUnifiedState();
+  st.rows.find((r) => r.line_id === 'L1').dirty = true;
+  st.rows.find((r) => r.line_id === 'L1').customer_note = '先存這列';
+  st.rows.find((r) => r.line_id === 'L2').dirty = true;
+  await ui.flushNow();
+  const second = sent.filter((op) => op.line_id === 'L2');
+  assert.equal(second.some((op) => Number(op.payload.unit_price) === 12), false);
+  assert.equal(st.rows.find((r) => r.line_id === 'L2').dirty, true);
+});
+
+test('GB-56 a later quantity survives when the add is resent and fails again', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 8, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_retry_row_01'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) {
+        const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_retry_row_01');
+        live.qty = 9;
+        live.dirty = true;
+      }
+      throw new Error('回應沒收到');
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_retry_row_01');
+  assert.equal(Number(live.qty), 9);
+  assert.equal(Number(live.base.qty), 8);
+  const snap = ui.localDraftSnapshot(ctx);
+  const saved = ((snap.zones.zA && snap.zones.zA.rows) || []).find((r) => r.client_line_key === 'ck_retry_row_01');
+  assert.equal(Number(saved.base.qty), 8);
+});
+
+test('GB-56 a rejected add does not keep the rejected quantity as the reload base', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 8, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_reject_row_01'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error('資料已被更新，請重載');
+        err.conflict = true;
+        throw err;
+      }
+      const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+      live.qty = 9;
+      live.dirty = true;
+      throw new Error('回應沒收到');
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  const afterReject = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+  assert.equal(afterReject.base, undefined);
+  afterReject.qty = 9;
+  afterReject.dirty = true;
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+  assert.equal(Number(live.qty), 9);
+  assert.equal(Number(live.base.qty), 9);
+});
+
+test('GB-56 a conflict after a lost add reply keeps the first sent base', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_uncertain_row_01'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_uncertain_row_01');
+  assert.equal(Number(live.base.qty), 1);
+  assert.equal(live.addUncertain, true);
+});
+
+test('GB-56 two lost update replies still keep the price typed back after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      if (calls === 2) throw new Error('回應沒收到');
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().customer_note = '先改說明';
+  live().dirty = true;
+  await ui.flushNow();
+  live().unit_price = 900;
+  live().price_override_reason = '客人改價';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().updateUncertain, true);
+  assert.equal(Number(live().sentSnap.unit_price), 900);
+  live().unit_price = 100;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(Number(live().sentSnap.unit_price), 900);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 900, amount: 900,
+      tab: '木作工程', customer_note: '先改說明', internal_note: '', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 100);
+});
+
+test('GB-56 a reverted price whose save reply is also lost stays after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => { throw new Error('回應沒收到'); },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().unit_price = 900;
+  live().price_override_reason = '客人改價';
+  live().dirty = true;
+  await ui.flushNow();
+  live().unit_price = 100;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().updateUncertain, true);
+  assert.equal((live().sentSnaps || []).some((snap) => Number(snap.unit_price) === 900), true);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 900, amount: 900,
+      tab: '木作工程', customer_note: '', internal_note: '', price_override_reason: '客人改價', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 100);
+});
+
+test('GB-56 after a successful save, reload keeps a colleague quantity', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '新列', unit: '才', qty: 8, unit_price: 50,
+    dirty: true, custom: true, client_line_key: 'ck_saved_then_colleague'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      if (calls === 2) return { line_id: 'Lnew' };
+      throw new Error('回應沒收到');
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_saved_then_colleague');
+  await ui.flushNow();
+  live().qty = 9;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().line_id, 'Lnew');
+  assert.equal(live().sentSnaps, undefined);
+  live().customer_note = '註';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().updateUncertain, true);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: 'ck_saved_then_colleague', item: '新列', unit: '才',
+      qty: 4, unit_price: 50, amount: 200, tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  const kept = merged.find((r) => r.line_id === 'Lnew');
+  assert.equal(Number(kept.qty), 4);
+  assert.equal(kept.customer_note, '註');
+});
+
+test('GB-56 a price saved while typing a note does not overwrite a later colleague price', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      if (calls === 2) {
+        const liveRow = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+        liveRow.customer_note = '註';
+        liveRow.dirty = true;
+        return { line_id: 'L1' };
+      }
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().unit_price = 900;
+  live().price_override_reason = '議價';
+  live().dirty = true;
+  await ui.flushNow();
+  live().unit_price = 800;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().sentSnaps, undefined);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '才', qty: 1, unit_price: 500, amount: 500,
+      tab: '木作工程', customer_note: '', internal_note: '', price_override_reason: '同事', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 500);
+});
+
+test('GB-56 a new row reverted after a lost reply stays reverted after reload', () => {
+  const key = 'ck_new_revert_01';
+  const local = grid.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100,
+    dirty: true, custom: true, client_line_key: key, addUncertain: true
+  });
+  grid.rememberBase(Object.assign({}, local, { qty: 1 }));
+  local.base = Object.assign({}, local.base);
+  local.sentSnaps = [
+    { qty: 1, unit_price: 100, customer_note: '', internal_note: '', item: '甲', unit: '才', tab: '木作工程', zone_id: 'zA', price_override_reason: '' },
+    { qty: 2, unit_price: 100, customer_note: '', internal_note: '', item: '甲', unit: '才', tab: '木作工程', zone_id: 'zA', price_override_reason: '' }
+  ];
+  const serverRows = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: key, item: '甲', unit: '才', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = grid.mergeLocal(serverRows, [local], []);
+  const kept = merged.find((r) => r.line_id === 'Lnew');
+  assert.equal(Number(kept.qty), 1);
+  assert.equal(kept.dirty, true);
+});
+
+test('GB-56 a rejected new-row edit does not overwrite a colleague after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100,
+    dirty: true, custom: true, client_line_key: 'ck_add_conflict_revert'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_add_conflict_revert');
+  await ui.flushNow();
+  live().qty = 2;
+  live().dirty = true;
+  await ui.flushNow();
+  live().qty = 1;
+  live().dirty = true;
+  assert.equal((live().sentSnaps || []).some((snap) => Number(snap.qty) === 2), false);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: 'ck_add_conflict_revert', item: '甲', unit: '才',
+      qty: 5, unit_price: 100, amount: 500, tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'Lnew').qty), 5);
+});
+
+test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 5, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_dup_row_01'
+  });
+  const updates = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        // 補存還沒送出前先停住，才能核對「後端舊數量」有沒有被當成這台的基準
+        ui.holdAutosave(true);
+        return {
+          line_id: 'L9',
+          duplicate: true,
+          zone_id: 'zA',
+          line: { line_id: 'L9', item: '層板', unit: '才', qty: 1, unit_price: 500, tab: '木作工程', customer_note: '', internal_note: '' }
+        };
+      }
+      updates.push(JSON.parse(JSON.stringify(op)));
+      return { line_id: op.line_id || 'L9' };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  try {
+    await ui.flushNow();
+    const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_dup_row_01');
+    assert.equal(Number(live.qty), 5);
+    assert.equal(Number(live.base.qty), 1);
+    const serverRows = g.rowsFromZone({
+      zone_id: 'zA',
+      name: '客廳',
+      lines: [{ line_id: 'L9', item: '層板', unit: '才', qty: 1, unit_price: 500, tab: '木作工程', addons: [] }]
+    });
+    const merged = g.mergeLocal(serverRows, [live], []);
+    assert.equal(Number(merged.find((r) => r.line_id === 'L9').qty), 5);
+  } finally {
+    ui.holdAutosave(false);
+  }
+  await ui.flushNow();
+  assert.equal(updates.length >= 1, true);
+  assert.equal(Number(updates[0].payload.qty), 5);
+});
+
 test('GB-48 autosave waits while the page reloads, then saves', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const sent = [];
@@ -1240,13 +1716,10 @@ test('GB-48 E9 trial: two cabinets of the same item in one space are both saved,
     assert.equal(onScreen.some((r) => r.dirty), false);
     const adds = be.calls.filter((c) => c.type === 'add');
     assert.equal(adds.length, 2);
-    if (trial) {
-      assert.match(adds[0].client_line_key, /^[A-Za-z0-9_-]{8,64}$/);
-      assert.notEqual(adds[0].client_line_key, adds[1].client_line_key);
-      assert.deepEqual(be.lines.map((l) => l.client_line_key), adds.map((c) => c.client_line_key));
-    } else {
-      adds.forEach((c) => assert.equal('client_line_key' in c, false, 'the current version sends no key'));
-    }
+    assert.match(adds[0].client_line_key, /^[A-Za-z0-9_-]{8,64}$/);
+    assert.notEqual(adds[0].client_line_key, adds[1].client_line_key);
+    assert.deepEqual(be.lines.map((l) => l.client_line_key), adds.map((c) => c.client_line_key));
+    void trial;
     // 存好之後再跑一次暫存：什麼都不用送
     const before = be.calls.length;
     await ui.flushNow();
@@ -1310,7 +1783,7 @@ test('GB-48 E9 trial: after a lost reply and a reload, the saved row is recognis
   assert.equal(be.calls.some((c) => c.type === 'delete'), false);
 });
 
-test('GB-48 E9: without the trial link a lost reply still behaves as it does today (no key is sent)', async () => {
+test('GB-48 E9: without the trial link a lost reply still keeps the same row key, so the resend does not add a second row', async () => {
   const be = fakeKeyedBackend();
   const { ui, grid: g } = mountTrial(be, false);
   ui.getUnifiedState().rows.splice(0, 0, cabinetRow(g, 8));
@@ -1318,9 +1791,10 @@ test('GB-48 E9: without the trial link a lost reply still behaves as it does tod
   await ui.flushNow();
   await ui.flushNow();
   const adds = be.calls.filter((c) => c.type === 'add');
-  assert.equal(adds.length, 2);
-  adds.forEach((c) => assert.equal('client_line_key' in c, false));
-  assert.equal(ui.getUnifiedState().rows.filter((r) => r.item).some((r) => r.client_line_key), false);
+  assert.ok(adds.length >= 1);
+  adds.forEach((c) => assert.match(c.client_line_key, /^[A-Za-z0-9_-]{8,64}$/));
+  assert.equal(new Set(adds.map((c) => c.client_line_key)).size, 1, 'the resend carries the same key');
+  assert.equal(be.lines.length, 1);
 });
 
 /** 會記住事件處理函式的假畫面，用來真的觸發「品名格下拉清單」與「點選一項」 */
@@ -1426,6 +1900,7 @@ function loadMainWithApi(search, respond) {
 
   const src = mainJs.replace('  boot();', `  fixture = {
     setStaff: function (value) { staffView = value; projectNo = '999'; session = { auth: { user_id: 'Ustaff' } }; },
+    getStaff: function () { return staffView; },
     saveGridOp: saveGridOp,
     loadTradeTabs: loadTradeTabs,
     gridContext: gridContext
@@ -1469,16 +1944,16 @@ const ADD_OP = {
   payload: { catalog_key: CABINET_KEY, custom: false, item: '開門高衣櫃-D60H240內', unit: '尺', tab: '木作工程', qty: 8, unit_price: 6100, parent_line_id: '', price_override_reason: '' }
 };
 
-test('GB-48 the trial link switches the new rules on; without it the request is exactly what the current version sends', async () => {
+test('GB-48 the trial link still switches add-on and zero-price rules on; the current version also sends the row key', async () => {
   const plain = loadMainWithApi('?project_no=999&layout=wide', async () => ({ success: true, line: { line_id: 'L1' } }));
   assert.equal(plain.gridContext().trialEdit, false);
   assert.deepEqual(plainJson(await plain.saveGridOp(ADD_OP)), { line_id: 'L1' });
   assert.equal(plain.sent[0].action, 'quote_editor_add_line');
-  assert.equal('client_line_key' in plain.sent[0], false);
+  assert.equal(plain.sent[0].client_line_key, 'ck_0123456789abcdef');
   assert.equal('explicit_addon_only' in plain.sent[0], false);
   assert.deepEqual(Object.keys(plain.sent[0]).sort(), [
-    'action', 'auth', 'catalog_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
-    'price_override_reason', 'project_no', 'qty', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
+    'action', 'auth', 'catalog_key', 'client_line_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
+    'price_override_reason', 'project_no', 'qty', 'request_id', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
   ]);
 
   const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1' } }));
@@ -1494,7 +1969,7 @@ test('GB-48 E9 trial: main.js treats the backend answer "already have this row" 
   const dup = loadMainWithApi('?project_no=999&trial=edit', async () => ({
     success: true, duplicate: true, line: { line_id: 'L7' }, zone_id: 'zB'
   }));
-  assert.deepEqual(plainJson(await dup.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zB' });
+  assert.deepEqual(plainJson(await dup.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zB', line: { line_id: 'L7' } });
   assert.deepEqual(plainJson(dup.stamped), [{ rowId: 'r7', lineId: 'L7', zoneId: 'zB' }],
     'the row is tied to the saved line in the space the backend has it in');
 
@@ -1504,6 +1979,29 @@ test('GB-48 E9 trial: main.js treats the backend answer "already have this row" 
   await assert.rejects(() => stale.saveGridOp(ADD_OP), (err) => err.conflict === true && /重新載入/.test(err.message));
   assert.equal(stale.stamped.length, 0);
   assert.match(stale.nodes.statusLine.textContent, /重新載入/);
+});
+
+test('GB-56 a lost reply that comes back after someone else wrote is a conflict, and the page keeps its old revision', async () => {
+  const jumped = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: true,
+    duplicate: true,
+    line: { line_id: 'L7' },
+    zone_id: 'zA',
+    staff: { quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 6, zones: [] }, editable: true }
+  }));
+  await assert.rejects(() => jumped.saveGridOp(ADD_OP), (err) => err.conflict === true && /重新載入/.test(err.message));
+  assert.equal(jumped.getStaff().quote.draft_revision, 3, 'the newer sheet is not adopted');
+  assert.equal(jumped.stamped.length, 0);
+
+  const own = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: true,
+    duplicate: true,
+    line: { line_id: 'L7' },
+    zone_id: 'zA',
+    staff: { quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 4, zones: [] }, editable: true }
+  }));
+  assert.deepEqual(plainJson(await own.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zA', line: { line_id: 'L7' } });
+  assert.equal(own.getStaff().quote.draft_revision, 4);
 });
 
 test('GB-48 E10 trial: opening the page asks the backend for the catalog once; the current version still asks once per trade', async () => {
@@ -1575,6 +2073,13 @@ function loadMainGb50(search, respond) {
     getStaff: function () { return staffView; },
     saveGridOp: saveGridOp,
     saveFees: saveFees,
+    addZone: addZone,
+    sendQuote: sendQuote,
+    newVersion: newVersion,
+    refresh: refresh,
+    setRestorePending: function (on) { restoreChoicePending_ = !!on; },
+    approveQuote: approveQuote,
+    ui: window.QuoteEditorGridUi,
     buildPrintRows_: buildPrintRows_,
     buildPrintHtml_: buildPrintHtml_,
     rowsToCsv_: rowsToCsv_,
@@ -1591,11 +2096,14 @@ function loadMainGb50(search, respond) {
     statusLine: {}, headerSub: {}, versionsBox,
     feeMeasure: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
     feeStartup: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
-    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } }
+    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    syncState: { textContent: '', className: '' },
+    btnRetrySync: { hidden: true },
+    zoneName: { value: '書房' }
   };
   const ctx = {
     fixture: null,
-    window: { QuoteEditorGridUi: gridUi },
+    window: { QuoteEditorGridUi: gridUi, confirm: () => true },
     QuoteEditorGridUi: gridUi,
     AccountingApi: apiBox.AccountingApi,
     URLSearchParams,
@@ -1646,16 +2154,222 @@ function fakeRevisionBackend(latencies) {
   return be;
 }
 
-test('GB-50 current version: a fee save that overlaps a line save makes the line save fail as "someone else changed it"', async () => {
+test('GB-56 failed add keeps the same request_id so a retry does not create a second line', async () => {
+  let failOnce = true;
+  const page = loadMainWithApi('?project_no=999', async () => {
+    if (failOnce) {
+      failOnce = false;
+      return { success: false, retryable: true, message: '系統忙碌中，請稍後再試（報價寫入鎖）' };
+    }
+    return { success: true, line: { line_id: 'L1' }, staff: { quote: { draft_revision: 4 } } };
+  });
+  await assert.rejects(page.saveGridOp(ADD_OP), /忙碌/);
+  await page.saveGridOp(ADD_OP);
+  assert.equal(page.sent.length, 2);
+  assert.equal(page.sent[0].request_id, page.sent[1].request_id);
+  const changed = loadMainWithApi('?project_no=999', async (_body, n) => {
+    if (n === 1) return { success: false, retryable: true, message: '系統忙碌中，請稍後再試（報價寫入鎖）' };
+    return { success: true, line: { line_id: 'L1', unit_price: 1200 }, staff: { quote: { draft_revision: 4 } } };
+  });
+  const first = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1000 }) });
+  const second = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1200 }) });
+  await assert.rejects(changed.saveGridOp(first), /忙碌/);
+  await changed.saveGridOp(second);
+  assert.notEqual(changed.sent[0].request_id, changed.sent[1].request_id);
+  const back = loadMainWithApi('?project_no=999', async (_body, n) => {
+    if (n === 1) return { success: false, retryable: true, message: '系統忙碌中，請稍後再試（報價寫入鎖）' };
+    return { success: true, line: { line_id: 'L1' }, staff: { quote: { draft_revision: 4 } } };
+  });
+  const priceA = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1000 }) });
+  const priceB = Object.assign({}, ADD_OP, { payload: Object.assign({}, ADD_OP.payload, { unit_price: 1200 }) });
+  await assert.rejects(back.saveGridOp(priceA), /忙碌/);
+  await back.saveGridOp(priceB);
+  await back.saveGridOp(priceA);
+  assert.notEqual(back.sent[0].request_id, back.sent[2].request_id, 'changing back to the earlier price must not reuse the old request');
+});
+
+test('GB-56 unsynced local draft is offered before it replaces the server rows; restore keeps line_id', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  store.setItem('qe-sheet:9901:1', JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  let offered = null;
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    restoreDecided: false,
+    localOnly: false,
+    editable: true,
+    getZones: () => zones,
+    getFees: () => ({}),
+    getDraftRevision: () => 2,
+    saveOp: async () => ({}),
+    onRestoreOffer: (all) => { offered = all; },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx);
+  assert.ok(offered && offered.saved_at);
+  assert.equal(offered.source_revision, 2);
+  const shown = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(shown.item, '平釘天花板', 'before the choice, the server row stays');
+  ctx.restoreDecided = true;
+  ui.mountUnified(host, zones, ctx);
+  const restored = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(restored.line_id, 'L1');
+  assert.equal(restored.item, '天花板改');
+
+  const moved = loadGridUi();
+  moved.store.setItem('qe-sheet:9901:1', JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [moved.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  const movedZones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3500, customer_note: '同事改的', addons: [] }] }];
+  const movedCtx = {
+    projectNo: '9901', version: 1, restoreDecided: true, localOnly: false, editable: true,
+    getZones: () => movedZones, getFees: () => ({}), getDraftRevision: () => 3,
+    saveOp: async () => ({}), onStatus() {}, onTotals() {}
+  };
+  moved.ui.mountUnified(moved.host, movedZones, movedCtx);
+  const kept = moved.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(kept.item, '平釘天花板');
+  assert.equal(Number(kept.unit_price), 3500);
+  assert.equal(kept.customer_note, '同事改的');
+});
+
+test('GB-56 a failed save can be retried with the retry button path', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  let calls = 0;
+  const { st } = mountOne(ui, g, host, async (op) => {
+    calls += 1;
+    if (calls === 1) {
+      const err = new Error('Failed to fetch');
+      err.retryable = true;
+      throw err;
+    }
+    return { line_id: op.line_id };
+  });
+  const row = st.rows.find((r) => r.line_id === 'L1');
+  row.qty = 5;
+  row.dirty = true;
+  await ui.flushNow();
+  assert.equal(calls, 1);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, true);
+  ui.retryFailedSave();
+  await ui.flushNow();
+  assert.equal(calls, 2);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
+});
+
+test('GB-56 while the restore question is open, the table stays locked and the local draft is not overwritten', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  const draftKey = 'qe-sheet:9901:1';
+  store.setItem(draftKey, JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  let pending = true;
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    restoreDecided: false,
+    localOnly: false,
+    editable: false,
+    isRestoreChoicePending: () => pending,
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp: async () => ({}),
+    onRestoreOffer() {},
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx);
+  assert.match(host.innerHTML, /disabled/);
+  const shown = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  shown.item = '問的時候打的字';
+  shown.dirty = true;
+  ui.persistDraft();
+  const kept = JSON.parse(store.getItem(draftKey));
+  assert.equal(kept.zones.zA.rows[0].item, '天花板改', 'typing during the question must not replace the saved draft');
+});
+
+test('GB-56 current version: a fee typed but not saved yet is not wiped by a reply to another save', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  page.nodes.feeMeasure.oninput();
+  await page.saveGridOp({ type: 'delete', line_id: 'A' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'still on screen after the delete reply');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(Number(be.feeObj.measure), 5000, 'the automatic fee save then stores it');
+});
+
+test('GB-56 current version: a fee save that hits a conflict shows the reload message', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_set_fees') {
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  page.nodes.feeMeasure.value = '1200';
+  await page.saveFees(true);
+  assert.match(page.nodes.statusLine.textContent, /別人剛改過/);
+});
+
+test('GB-56 current version: a fee save that overlaps a line save waits in line, so the delete is saved', async () => {
   const be = fakeRevisionBackend({ quote_editor_set_fees: 30 });
   const page = loadMainGb50('?project_no=9997', be.respond);
   const results = await Promise.allSettled([
     page.saveFees(true),
     page.saveGridOp({ type: 'delete', line_id: 'A' })
   ]);
-  assert.equal(be.conflicts, 1);
-  assert.equal(results[1].status, 'rejected');
-  assert.equal(be.lines.A, 100, 'the delete was not saved');
+  assert.equal(be.conflicts, 0);
+  assert.equal(results[1].status, 'fulfilled');
+  assert.equal('A' in be.lines, false, 'the delete reached the backend');
+});
+
+test('GB-56 restore question blocks send and copy, and a fee save does not claim every row is synced', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', be.respond);
+  page.setRestorePending(true);
+  await page.sendQuote();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_send'), false);
+  await page.newVersion();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  await page.approveQuote();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_approve'), false);
+  page.setRestorePending(false);
+
+  page.ui.hasUnsyncedLocal = () => true;
+  await page.saveFees(true);
+  assert.match(page.nodes.syncState.textContent, /未同步草稿/);
 });
 
 test('GB-50 trial: fee saves and line saves go one after another with the newest revision, so nothing is refused and the delete is saved', async () => {
@@ -1813,12 +2527,14 @@ test('GB-50 duplicate rows: when the first reply is lost and the page sends the 
       type: 'add', row_id: 'r1', zone_id: 'zA', client_line_key: 'ck_衣櫃_0123456789',
       payload: { custom: true, item: '衣櫃', unit: '尺', tab: '木作工程', qty: 4, unit_price: 6100 }
     };
-    if (!/trial=edit/.test(search)) delete op.client_line_key;
-    else op.client_line_key = 'ck_0123456789abcdef';
-    await page.saveGridOp(op);
+    op.client_line_key = 'ck_0123456789abcdef';
+    try { await page.saveGridOp(op); } catch (err) {
+      // 報價寫入遇到網頁錯誤不再自動重送。頁面稍後用同一個列編號再送。
+      await page.saveGridOp(op);
+    }
     return saved.length;
   };
-  assert.equal(await run('?project_no=9997'), 2, 'current version: the repeat has no key, so the backend writes the cabinet twice');
+  assert.equal(await run('?project_no=9997'), 1, 'current version: the repeat keeps the key, so the backend writes the cabinet once');
   assert.equal(await run('?project_no=9997&trial=edit'), 1, 'trial: the same key makes the repeat harmless');
 });
 
@@ -2050,6 +2766,475 @@ test('GB-50 R4 reload: saved lines come back with the 待定價 tag and the 未�
   }
 });
 
+function staffFromFees(be) {
+  return {
+    quote: {
+      draft_revision: be.rev, status: 'draft', quote_id: 'q1', version: 1,
+      fees_received: Object.assign({}, be.feeObj), zones: []
+    },
+    editable: true,
+    totals: {},
+    versions: []
+  };
+}
+
+function loadPageWithFees(be) {
+  return loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') return { success: true, staff: staffFromFees(be) };
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    return be.respond(body);
+  });
+}
+
+test('GB-56 reload keeps a colleague fee this computer did not edit, then saves the local fee with that new value', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '100');
+  assert.equal(String(page.nodes.feeStartup.value), '200');
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.measure = 150;
+  be.rev += 1;
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'the untouched fee follows the colleague');
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the fee typed on this computer stays');
+  const feeSaves = page.sent.filter((body) => body.action === 'quote_editor_set_fees');
+  assert.ok(feeSaves.length >= 1, 'the local fee is saved after the reload');
+  const last = feeSaves[feeSaves.length - 1];
+  assert.equal(Number(last.fees_received.measure), 150);
+  assert.equal(Number(last.fees_received.startup), 300);
+  assert.equal(Number(be.feeObj.measure), 150, 'saving the local fee must not write the old measure back');
+});
+
+test('GB-56 reload stops when the same fee was changed on both sides', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.startup = 400;
+  be.rev += 1;
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the number on screen stays for the person to check');
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'do not auto-save over the colleague');
+  assert.equal(Number(be.feeObj.startup), 400);
+  assert.match(page.nodes.statusLine.textContent, /同一筆扣費/);
+  assert.match(page.nodes.syncState.textContent, /未同步草稿/);
+  assert.match(page.nodes.statusLine.textContent, /同事是 400/);
+
+  page.nodes.feePlanning.value = '80';
+  page.nodes.feePlanning.oninput();
+  await page.saveFees(true);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'editing another fee must not auto-save the conflicted one');
+  assert.equal(Number(be.feeObj.startup), 400);
+});
+
+test('GB-56 first load uses the server fee even if the browser filled an old number back in', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 150, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  page.nodes.feeMeasure.value = '100';
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150');
+});
+
+test('GB-56 clearing a fee, saving it, then reloading does not later overwrite a colleague fee with 0', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeMeasure.value = '';
+  page.nodes.feeMeasure.oninput();
+  await page.saveFees(true);
+  assert.equal(Number(be.feeObj.measure), 0);
+  assert.equal(String(page.nodes.feeMeasure.value), '0');
+
+  be.feeObj.measure = 3000;
+  be.rev += 1;
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '3000', 'a cleared fee that was already saved follows the colleague');
+
+  page.nodes.feeStartup.value = '250';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  assert.equal(Number(be.feeObj.measure), 3000, 'saving another fee must not write the cleared 0 back');
+  assert.equal(Number(be.feeObj.startup), 250);
+});
+
+test('GB-56 typing a fee before the first load finishes does not save the other fees as 0', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 150, startup: 200, planning: 50 };
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') {
+      await new Promise((r) => setTimeout(r, 40));
+      return { success: true, staff: staffFromFees(be) };
+    }
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    if (body.action === 'quote_editor_set_fees' && body.draft_revision !== be.rev) {
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  page.setStaff(null);
+  const loading = page.refresh();
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false, 'do not save fees before the first load');
+  assert.equal(await loading, true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'an untouched fee is filled from the server');
+  assert.equal(String(page.nodes.feeStartup.value), '300', 'the fee typed during load stays');
+  assert.equal(String(page.nodes.feePlanning.value), '50');
+  assert.equal(Number(be.feeObj.measure), 150, 'loading must not write the default 0 over the server fee');
+  assert.equal(Number(be.feeObj.startup), 300);
+  assert.equal(Number(be.feeObj.planning), 50);
+});
+
+test('GB-56 a fee save conflict then reload keeps the colleague fee this computer did not edit', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_get') return { success: true, staff: staffFromFees(be) };
+    if (body.action === 'quote_editor_catalog') return { success: true, tabs: [], items: [] };
+    if (body.action === 'quote_editor_set_fees' && Number(body.draft_revision) !== Number(be.rev)) {
+      be.conflicts += 1;
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  be.feeObj.measure = 150;
+  be.rev += 1;
+  await page.saveFees(true);
+  assert.equal(be.conflicts, 1);
+  assert.equal(Number(be.feeObj.measure), 150);
+
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '150', 'the untouched fee follows the colleague after the conflict');
+  assert.equal(String(page.nodes.feeStartup.value), '300');
+  await page.saveFees(false);
+  assert.equal(Number(be.feeObj.measure), 150, 'saving the local fee must not write the old measure back');
+  assert.equal(Number(be.feeObj.startup), 300);
+});
+
+test('GB-56 while the restore question is open, fees and a new space are not saved', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+  page.setRestorePending(true);
+  page.nodes.feeStartup.value = '300';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  await page.addZone();
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_set_fees'), false);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_add_zone'), false);
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  page.setRestorePending(false);
+});
+
+test('GB-56 after a row save finishes, the sync state settles on 已同步', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const states = [];
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  const ctx = reviewCtx(zones, async (op) => ({ line_id: op.line_id }), null, {
+    onSyncState: (state) => { states.push(state); }
+  });
+  const row = g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, dirty: false });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const edited = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  edited.qty = 4;
+  edited.dirty = true;
+  await ui.flushNow();
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
+  assert.equal(states[states.length - 1], 'synced');
+  assert.equal(ui.hasUnsyncedLocal(), false);
+});
+
+test('GB-56 an unsaved reorder counts as a local draft that is not synced yet', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const line = (id, item) => ({ line_id: id, tab: '木作工程', item, unit: '式', qty: 1, unit_price: 100, addons: [] });
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [line('L1', '甲'), line('L2', '乙')] }];
+  const rows = [
+    g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, dirty: false }),
+    g.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 100, dirty: false })
+  ];
+  ui.mountUnified(host, zones, reviewCtx(zones, async () => ({})), g.ensureTrailingBlank(rows));
+  const live = ui.getUnifiedState().rows;
+  const first = live.findIndex((r) => r.line_id === 'L1');
+  const second = live.findIndex((r) => r.line_id === 'L2');
+  const swap = live[first];
+  live[first] = live[second];
+  live[second] = swap;
+  ui.persistDraft();
+  assert.equal(ui.hasUnsyncedLocal(), true);
+  assert.equal(JSON.parse(store.getItem('qe-sheet:9902:1')).unsynced, true);
+});
+
+test('GB-56 a failed space create shows 同步失敗 and can be retried', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const states = [];
+  let fails = 1;
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const ctx = reviewCtx(zones, async () => ({ line_id: 'Lnew' }), null, {
+    onSyncState: (state) => { states.push(state); },
+    ensureZoneForRow: async () => {
+      if (fails > 0) {
+        fails -= 1;
+        throw new Error('建立空間失敗');
+      }
+      return 'zA';
+    }
+  });
+  const row = g.blankRow({ zone_id: '', tab: '木作工程', item: '還沒空間的列', unit: '式', qty: 1, unit_price: 100, dirty: true, custom: true });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  assert.equal(states.includes('failed'), true);
+  assert.equal(ui.hasUnsyncedLocal(), true);
+  ui.retryFailedSave();
+  await ui.flushNow();
+  assert.equal(states[states.length - 1], 'synced');
+});
+
+test('GB-56 undo after a successful save does not bring back old send records', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  let failUpdate = true;
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update' && failUpdate) throw new Error('offline');
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.ok(jia().updateUncertain || (jia().sentSnaps && jia().sentSnaps.length), 'the failed save left a send record');
+
+  failUpdate = false;
+  jia().qty = 3;
+  jia().dirty = true;
+  const delBtn = {
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  };
+  handlers.click({ target: { closest: () => delBtn } });
+  await loaded.ui.flushNow();
+  assert.equal(jia().qty, 3);
+  assert.equal(!!jia().updateUncertain, false);
+  assert.equal((jia().sentSnaps || []).length, 0);
+
+  const undoBtn = { getAttribute: (name) => (name === 'data-act' ? 'undo' : null) };
+  handlers.click({ target: { closest: () => undoBtn } });
+  assert.equal(jia().qty, 3, 'undo of the other row keeps the saved quantity');
+  assert.equal(!!jia().updateUncertain, false, 'undo must not restore the cleared uncertain flag');
+  assert.equal((jia().sentSnaps || []).length, 0, 'undo must not restore cleared send records');
+  assert.equal(!!jia().sentSnap, false);
+});
+
+test('GB-56 undo of another row keeps a quantity saved after the snapshot', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  const saved = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'add') {
+      zones[0].lines.push({ line_id: 'N1', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] });
+      return { line_id: 'N1' };
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+      saved.push({ id: op.line_id, qty: op.payload && op.payload.qty });
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  const delBtn = {
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  };
+  handlers.click({ target: { closest: () => delBtn } });
+  await loaded.ui.flushNow();
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.equal(Number(zones[0].lines.find((line) => line.line_id === 'L1').qty), 5);
+
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 5, 'undo of the deleted row must not rewind the other row');
+  await loaded.ui.flushNow();
+  assert.equal(Number(zones[0].lines.find((line) => line.line_id === 'L1').qty), 5);
+  assert.equal(saved.some((item) => item.id === 'L1' && Number(item.qty) === 1), false);
+});
+
+test('GB-56 undo keeps a lost update on the other row instead of the snapshot quantity', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  let dropUpdate = false;
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'add') return { line_id: 'N1' };
+    if (op.type === 'update' && dropUpdate) {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+      throw new Error('offline');
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  dropUpdate = true;
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.equal(Number(jia().qty), 5);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 5, 'undo must keep the quantity whose save reply was lost');
+  assert.equal(!!jia().updateUncertain, true);
+});
+
+test('GB-56 delete then undo keeps an uncertain send record on that same row', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] }]
+  }];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') throw new Error('offline');
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.ok(jia().updateUncertain || (jia().sentSnaps && jia().sentSnaps.length), 'lost update left a send record');
+  jia().qty = 1;
+  jia().dirty = true;
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return jia().row_id;
+      return null;
+    }
+  }) } });
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 1);
+  assert.equal(!!jia().updateUncertain, true, 'undo of the same row must keep the uncertain flag');
+  assert.ok((jia().sentSnaps || []).some((snap) => Number(snap.qty) === 5), 'undo must keep the lost send quantity');
+});
+
+
 test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
   const api = { sent: [] };
   const fetchBox = async (_u, opts) => { api.sent.push(JSON.parse(opts.body)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"success":true}' }; };
@@ -2061,4 +3246,1549 @@ test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loa
   assert.equal(api.sent[0].catalog_overlay, true);
   assert.equal('catalog_overlay' in api.sent[1], false);
   assert.equal('catalog_overlay' in api.sent[2], false);
+});
+
+test('GB-56 two saves keep an internal note when the reply only has note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 3, unit_price: 100, amount: 300,
+      tab: '木作工程', customer_note: '白色', internal_note: '跟師傅確認過 8/1', note: '跟師傅確認過 8/1', addons: []
+    }]
+  }];
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      return {
+        success: true,
+        line: {
+          line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+          amount: op.payload.qty * 100, tab: '木作工程', customer_note: op.payload.customer_note,
+          note: '跟師傅確認過 8/1', catalog_key: '', custom: true
+        },
+        staff: { quote: { draft_revision: 2 + sent.length, zones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().qty = 4;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().internal_note, '跟師傅確認過 8/1');
+  live().customer_note = '白色改';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].internal_note, '跟師傅確認過 8/1');
+  assert.equal(live().internal_note, '跟師傅確認過 8/1');
+});
+
+test('GB-56 rename save that finishes after a qty edit does not send the old catalog note again', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  ui.setCatalog([{ tab: '木作工程', item: '側板層板', unit: '尺', price: 3000, note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  const sent = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      if (sent.length === 1) await gate;
+      const savedZones = [{
+        zone_id: 'zA',
+        name: '客廳',
+        lines: [{
+          line_id: 'L1', item: op.payload.item, unit: '尺', qty: op.payload.qty, unit_price: 3000,
+          amount: Number(op.payload.qty) * 3000, tab: '木作工程', customer_note: '',
+          internal_note: '', note: '', catalog_key: '', custom: true, is_cabinet: false, addons: []
+        }]
+      }];
+      return {
+        success: true,
+        line: savedZones[0].lines[0],
+        staff: { quote: { draft_revision: 3, zones: savedZones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'item', '門檻條');
+  const first = ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  live().qty = 1;
+  live().dirty = true;
+  release();
+  await first;
+  assert.equal(live().internal_note, '');
+  await ui.flushNow();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].internal_note, '');
+  assert.equal(Number(sent[1].qty), 1);
+});
+
+test('GB-56 a save reply does not turn a customer-note echo into an internal note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 3, unit_price: 100, amount: 300,
+      tab: '木作工程', customer_note: '裝在衣櫃旁', internal_note: '', note: '裝在衣櫃旁',
+      custom: true, addons: []
+    }]
+  }];
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      return {
+        success: true,
+        line: {
+          line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+          amount: Number(op.payload.qty) * 100, tab: '木作工程',
+          customer_note: op.payload.customer_note,
+          internal_note: op.payload.internal_note || '',
+          note: op.payload.note || op.payload.customer_note || '',
+          catalog_key: '', custom: true
+        },
+        staff: { quote: { draft_revision: 4, zones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(live().internal_note, '');
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'customer_note', '靠牆');
+  await ui.flushNow();
+  assert.equal(sent[0].internal_note, '');
+  assert.equal(sent[0].note, '');
+  assert.equal(live().internal_note, '');
+  live().qty = 1;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(sent[1].internal_note, '');
+  assert.equal(live().internal_note, '');
+});
+
+test('GB-56 a qty edit during save does not let reload wipe a colleague note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  host.isConnected = true;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let saves = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getDraftRevision: () => 4,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      saves += 1;
+      if (saves === 1) await gate;
+      if (saves === 2) {
+        const err = new Error('資料已被更新，請重載');
+        err.conflict = true;
+        throw err;
+      }
+      const saved = {
+        line_id: 'L1', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+        tab: '木作工程', customer_note: '', internal_note: '', note: '',
+        catalog_key: '', custom: true, addons: []
+      };
+      return {
+        success: true,
+        line: saved,
+        staff: { quote: { draft_revision: 4, zones: [{ zone_id: 'zA', name: '客廳', lines: [saved] }] }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'item', '門檻條');
+  live().price_override_reason = '改品名';
+  live().dirty = true;
+  const first = ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  live().qty = 4;
+  live().dirty = true;
+  release();
+  await first;
+  assert.equal(live().internal_note, '');
+  assert.equal(live().base.internal_note, '');
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '', custom: true, addons: []
+    }]
+  }];
+  ui.mountUnified(host, colleague, ctx);
+  const merged = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(merged.qty), 4);
+  assert.equal(merged.internal_note, '同事註');
+});
+
+test('GB-56 reload after a rename keeps a colleague note instead of the auto-cleared spec', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  ui.setCatalog([{ tab: '木作工程', item: '側板層板', unit: '尺', price: 3000, note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  host.isConnected = true;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getDraftRevision: () => 4,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  g.touchCell(ui.getUnifiedState().rows, 0, 'item', '門檻條');
+  ui.getUnifiedState().rows[0].price_override_reason = '改品名';
+  ui.getUnifiedState().rows[0].dirty = true;
+  await ui.flushNow();
+  assert.equal(ui.getUnifiedState().rows[0].internal_note, '');
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  ui.mountUnified(host, colleague, ctx);
+  const merged = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.item, '門檻條');
+  assert.equal(merged.internal_note, '同事註');
+});
+
+test('GB-56 an internal note that matches the customer note stays visible after save', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '現場再確認尺寸', note: '現場再確認尺寸',
+      custom: true, addons: []
+    }]
+  }];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => ({
+      success: true,
+      line: {
+        line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+        amount: Number(op.payload.qty) * 100, tab: '木作工程',
+        customer_note: op.payload.customer_note,
+        internal_note: op.payload.internal_note,
+        note: op.payload.note,
+        catalog_key: '', custom: true
+      },
+      staff: { quote: { draft_revision: 3, zones }, editable: true }
+    }),
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, 0, 'customer_note', '現場再確認尺寸');
+  await ui.flushNow();
+  assert.equal(live().internal_note, '現場再確認尺寸');
+});
+
+test('GB-56 deleting a row after a lost add reply removes the saved charge', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_delete', item: '第二列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA'
+    }
+  };
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_delete'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return {
+        line_id: hit.line_id,
+        zone_id: hit.zone_id,
+        draft_revision: serverRevision,
+        lines: zones[0].lines.concat(Object.values(saved))
+      };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        serverRevision = 2;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete') {
+        if (pageRevision !== serverRevision) {
+          const err = new Error('別人剛改過這份報價');
+          err.conflict = true;
+          throw err;
+        }
+        deleted.push(op.line_id);
+        delete saved[op.line_id];
+        serverRevision = 3;
+        pageRevision = 3;
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_delete');
+  assert.equal(live.addUncertain, true);
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['Lnew']);
+  assert.equal(saved.Lnew, undefined);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '第二列'), false);
+  assert.equal(statuses.includes('已自動暫存'), true);
+  assert.equal(pageRevision, 3);
+});
+
+test('GB-56 a lost-add delete stops when someone else saved in between', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_colleague', item: '第二列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA', customer_note: '', internal_note: ''
+    }
+  };
+  const colleague = {
+    line_id: 'Lcol', client_line_key: 'ck_colleague', item: '同事新列', unit: '式',
+    qty: 1, unit_price: 9000, amount: 9000, zone_id: 'zA', customer_note: '', internal_note: ''
+  };
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_colleague'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = saved[Object.keys(saved).find((id) => saved[id].client_line_key === key)];
+      if (!hit) return null;
+      return {
+        line_id: hit.line_id,
+        zone_id: hit.zone_id,
+        draft_revision: serverRevision,
+        lines: zones[0].lines.concat(Object.values(saved), [colleague])
+      };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        serverRevision = 2;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete') {
+        deleted.push(op.line_id);
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  await ui.flushNow();
+  serverRevision = 3;
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_colleague');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, []);
+  assert.equal(pageRevision, 1);
+  assert.equal(saved.Lnew.line_id, 'Lnew');
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), true);
+});
+
+test('GB-56 a lost-add delete stops when a colleague renamed a row in between', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_rename', item: '第二列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA'
+    }
+  };
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_rename'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: serverRevision };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        serverRevision = 2;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete' || op.type === 'update' || op.type === 'apply_layouts') {
+        deleted.push(op.type);
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  await ui.flushNow();
+  zones[0].lines[0].item = '同事改名';
+  serverRevision = 3;
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_rename');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, []);
+  assert.equal(pageRevision, 1);
+  assert.equal(zones[0].lines[0].item, '同事改名');
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), true);
+});
+
+test('GB-56 deleting one of two landed lost adds still removes that row', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {};
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const rowA = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 300,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_one_a'
+  });
+  const rowB = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 3, unit_price: 300,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_one_b'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true, trialEdit: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: serverRevision };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        const existing = Object.values(saved).find((line) => line.client_line_key === op.client_line_key);
+        if (existing) return { line_id: existing.line_id, duplicate: true, line: existing };
+        const id = op.client_line_key === 'ck_lost_add_one_a' ? 'La' : 'Lb';
+        saved[id] = {
+          line_id: id, client_line_key: op.client_line_key, zone_id: 'zA',
+          item: op.payload && op.payload.item, qty: op.payload && op.payload.qty
+        };
+        serverRevision += 1;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete') {
+        if (pageRevision !== serverRevision) {
+          const err = new Error('別人剛改過這份報價');
+          err.conflict = true;
+          throw err;
+        }
+        deleted.push(op.line_id);
+        delete saved[op.line_id];
+        serverRevision += 1;
+        pageRevision = serverRevision;
+        return { line_id: op.line_id };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([rowA, rowB])));
+  await ui.flushNow();
+  // 第一列回應沒收到後，第二列可能還沒送出。這裡把第二列也放到伺服器上，版本變成這台 + 2。
+  if (!saved.Lb) {
+    saved.Lb = { line_id: 'Lb', client_line_key: 'ck_lost_add_one_b', zone_id: 'zA', item: '乙', qty: 3 };
+    serverRevision += 1;
+    const liveB = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_one_b');
+    liveB.addUncertain = true;
+  }
+  assert.equal(serverRevision, 3);
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_one_a');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['La']);
+  assert.equal(saved.La, undefined);
+  assert.equal(saved.Lb.line_id, 'Lb');
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), false);
+});
+
+test('GB-56 a save finishing while Chinese text is composed does not redraw the sheet', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => ({
+      line_id: op.line_id,
+      line: { line_id: op.line_id, qty: 3, unit_price: 100, amount: 300, internal_note: '', customer_note: '' }
+    }),
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const st = ui.getUnifiedState();
+  host.innerHTML = 'MARK';
+  st.composing = true;
+  const live = st.rows.find((r) => r.line_id === 'L1');
+  live.qty = 3;
+  live.dirty = true;
+  await ui.flushNow();
+  assert.equal(host.innerHTML, 'MARK');
+  assert.equal(st.renderAfterCompose, true);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').amount, 300);
+});
+
+test('GB-56 a note typed while qty is saving still shows the new row amount', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let updates = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'update') {
+        updates += 1;
+        if (updates === 1) {
+          const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+          live.internal_note = '先記一下';
+          live.dirty = true;
+        }
+        const qty = Number(op.payload.qty);
+        const price = Number(op.payload.unit_price);
+        return {
+          line_id: op.line_id,
+          line: {
+            line_id: op.line_id, qty, unit_price: price, amount: qty * price,
+            internal_note: op.payload.internal_note, customer_note: op.payload.customer_note || ''
+          }
+        };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 3;
+  live.dirty = true;
+  g.recalc(ui.getUnifiedState().rows, {});
+  await ui.flushNow();
+  const after = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  const shown = g.recalc(ui.getUnifiedState().rows, {});
+  assert.equal(updates, 2);
+  assert.equal(Number(after.qty), 3);
+  assert.equal(after.internal_note, '先記一下');
+  assert.equal(after.amount, 300);
+  assert.equal(shown.totals.pretax, 300);
+});
+
+test('GB-56 a note typed while a stored amount is saving keeps 12500', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lamt', item: '長料', unit: '式', qty: 1000, unit_price: 13, amount: 12500,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let updates = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'update') {
+        updates += 1;
+        if (updates === 1) {
+          const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+          live.customer_note = '含運';
+          live.dirty = true;
+        }
+        return {
+          line_id: op.line_id,
+          line: {
+            line_id: op.line_id, qty: 1000, unit_price: 13, amount: 12500,
+            internal_note: op.payload.internal_note || '', customer_note: op.payload.customer_note || ''
+          }
+        };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+  live.internal_note = '先存備註';
+  live.dirty = true;
+  await ui.flushNow();
+  const after = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+  const shown = g.recalc(ui.getUnifiedState().rows, {});
+  assert.equal(after.amount, 12500);
+  assert.equal(shown.totals.pretax, 12500);
+});
+
+test('GB-56 undo after a refused lost-add delete does not adopt a colleague revision', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '原列', unit: '式', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_undo', item: '遺失列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA'
+    }
+  };
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  let deleteAttempts = 0;
+  const row = loaded.grid.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '遺失列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_undo'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: serverRevision };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        serverRevision = 2;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete') {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          zones[0].lines[0].qty = 9;
+          zones[0].lines[0].amount = 900;
+          serverRevision = 3;
+        }
+        if (pageRevision !== serverRevision) {
+          const err = new Error('別人剛改過這份報價');
+          err.conflict = true;
+          throw err;
+        }
+        deleted.push(op.line_id);
+        delete saved[op.line_id];
+        serverRevision += 1;
+        pageRevision = serverRevision;
+        return { line_id: op.line_id };
+      }
+      if (op.type === 'update') {
+        deleted.push('update');
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0]).concat([row])));
+  await loaded.ui.flushNow();
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_undo');
+  assert.equal(loaded.ui.removeUnifiedRow(live.row_id), true);
+  await loaded.ui.flushNow();
+  assert.equal(deleteAttempts, 1);
+  assert.deepEqual(deleted, []);
+  assert.equal(pageRevision, 2);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  const restored = loaded.ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_undo');
+  assert.ok(restored, 'undo brings the lost-add row back');
+  assert.equal(loaded.ui.removeUnifiedRow(restored.row_id), true);
+  await loaded.ui.flushNow();
+  assert.deepEqual(deleted, []);
+  assert.equal(saved.Lnew.line_id, 'Lnew');
+  assert.equal(zones[0].lines[0].qty, 9);
+  assert.equal(pageRevision, 2);
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), true);
+});
+
+test('GB-56 a slow add reply after reload keeps the row that is still on the sheet', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '式', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const deleted = [];
+  let releaseAdd;
+  let addStarted = false;
+  const addGate = new Promise((resolve) => { releaseAdd = resolve; });
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '丙', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_slow_add_reload'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        addStarted = true;
+        await addGate;
+        return { line_id: 'Lslow', zone_id: 'zA' };
+      }
+      if (op.type === 'delete') {
+        deleted.push(op.line_id);
+        return { line_id: op.line_id };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  const flushing = ui.flushNow();
+  const startedAt = Date.now();
+  while (!addStarted && Date.now() - startedAt < 1000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(addStarted, true);
+  zones[0].lines.push({
+    line_id: 'Lslow', item: '丙', unit: '式', qty: 1, unit_price: 5000, amount: 5000,
+    tab: '木作工程', client_line_key: 'ck_slow_add_reload', custom: true, addons: []
+  });
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0])));
+  assert.notEqual(
+    ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_slow_add_reload').row_id,
+    row.row_id
+  );
+  releaseAdd();
+  await flushing;
+  await ui.flushNow();
+  assert.deepEqual(deleted, []);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '丙' && r.line_id === 'Lslow'), true);
+});
+
+test('GB-56 deleting a row while its add is still saving still removes the saved line', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '式', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const deleted = [];
+  let releaseAdd;
+  let addStarted = false;
+  const addGate = new Promise((resolve) => { releaseAdd = resolve; });
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '丙', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_slow_add_delete'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        addStarted = true;
+        await addGate;
+        return { line_id: 'Ldel', zone_id: 'zA' };
+      }
+      if (op.type === 'delete') {
+        deleted.push(op.line_id);
+        return { line_id: op.line_id };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  const flushing = ui.flushNow();
+  const startedAt = Date.now();
+  while (!addStarted && Date.now() - startedAt < 1000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(addStarted, true);
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_slow_add_delete');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  releaseAdd();
+  await flushing;
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['Ldel']);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '丙'), false);
+});
+
+test('GB-56 a late add reply after reload does not mark the reloaded row edited', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '式', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const updates = [];
+  let releaseAdd;
+  let addStarted = false;
+  const addGate = new Promise((resolve) => { releaseAdd = resolve; });
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '丙', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_late_add_base'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        addStarted = true;
+        await addGate;
+        return { line_id: 'Llate', zone_id: 'zA' };
+      }
+      if (op.type === 'update') updates.push(op);
+      return { line_id: op.line_id };
+    },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  const flushing = ui.flushNow();
+  const startedAt = Date.now();
+  while (!addStarted && Date.now() - startedAt < 1000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(addStarted, true);
+  zones[0].lines.push({
+    line_id: 'Llate', item: '丙', unit: '式', qty: 3, unit_price: 5000, amount: 15000,
+    tab: '木作工程', client_line_key: 'ck_late_add_base', custom: true, addons: []
+  });
+  ui.mountUnified(host, zones, ctx, null);
+  const reloaded = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_late_add_base');
+  assert.equal(Number(reloaded.qty), 3);
+  assert.equal(!!reloaded.dirty, false);
+  releaseAdd();
+  await flushing;
+  await ui.flushNow();
+  const after = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_late_add_base');
+  assert.equal(Number(after.qty), 3);
+  assert.equal(!!after.dirty, false);
+  assert.equal(after.line_id, 'Llate');
+  assert.equal(updates.length, 0);
+  assert.equal(Number(after.base && after.base.qty), 3);
+});
+
+test('GB-56 deleting a slow add and then reloading still removes the saved line', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '式', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const deleted = [];
+  let releaseAdd;
+  let addStarted = false;
+  const addGate = new Promise((resolve) => { releaseAdd = resolve; });
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '丙', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_slow_add_reload_delete'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        addStarted = true;
+        await addGate;
+        return { line_id: 'Lgone', zone_id: 'zA' };
+      }
+      if (op.type === 'delete') {
+        deleted.push(op.line_id);
+        zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+        return { line_id: op.line_id };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  const flushing = ui.flushNow();
+  const startedAt = Date.now();
+  while (!addStarted && Date.now() - startedAt < 1000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(addStarted, true);
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_slow_add_reload_delete');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  zones[0].lines.push({
+    line_id: 'Lgone', item: '丙', unit: '式', qty: 1, unit_price: 5000, amount: 5000,
+    tab: '木作工程', client_line_key: 'ck_slow_add_reload_delete', custom: true, addons: []
+  });
+  ui.mountUnified(host, zones, ctx, null);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '丙'), false);
+  releaseAdd();
+  await flushing;
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['Lgone']);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '丙'), false);
+});
+
+test('GB-56 a late save reply older than the page does not roll the revision back', async () => {
+  const start = mainJs.indexOf('function writeCall_(fn)');
+  const end = mainJs.indexOf('\n  var conflictPending_', start);
+  assert.ok(start > 0 && end > start);
+  const fnSrc = mainJs.slice(start, end);
+  const sandbox = {
+    restoreChoicePending_: false,
+    staffView: { quote: { draft_revision: 7 }, editable: true },
+    draftRevision_() { return sandbox.staffView.quote.draft_revision; },
+    CONFLICT_MSG: 'conflict',
+    writeChain_: Promise.resolve(),
+    Promise, Object, Number, isFinite
+  };
+  vm.runInNewContext(fnSrc + '\nthis.__writeCall = writeCall_;', sandbox);
+  const res = await sandbox.__writeCall(async () => ({
+    success: true,
+    line: { line_id: 'L1', qty: 1 },
+    staff: { quote: { draft_revision: 6 }, editable: true }
+  }));
+  assert.equal(res.success, true);
+  assert.equal(res.line.line_id, 'L1');
+  assert.equal(res.staff, undefined);
+  assert.equal(sandbox.staffView.quote.draft_revision, 7);
+});
+
+test('GB-56 undo after a lost delete reply puts the row back in the quote', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 12500, addons: [] }
+    ]
+  }];
+  let revision = 5;
+  const adds = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      revision += 1;
+      throw new Error('reply lost');
+    }
+    if (op.type === 'add') {
+      adds.push(op);
+      const line = {
+        line_id: 'L2b', item: op.payload.item, unit: op.payload.unit, qty: op.payload.qty,
+        unit_price: op.payload.unit_price, tab: op.payload.tab, addons: []
+      };
+      zones[0].lines.push(line);
+      revision += 1;
+      return { line_id: line.line_id, zone_id: 'zA' };
+    }
+    return { line_id: op.line_id };
+  }, null, {
+    getDraftRevision: () => revision,
+    adoptDraftRevision: (rev) => { revision = Number(rev); },
+    findSavedLine: async (lineId) => ({
+      present: zones[0].lines.some((line) => line.line_id === lineId),
+      draft_revision: revision
+    })
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), false);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  await loaded.ui.flushNow();
+  assert.equal(adds.length, 1);
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), true);
+  assert.equal(!!yi(), true);
+  assert.equal(yi().line_id, 'L2b');
+});
+
+test('GB-56 undo while a delete is still saving puts the row back', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 12500, addons: [] }
+    ]
+  }];
+  let releaseDelete;
+  let deleteStarted = false;
+  const deleteGate = new Promise((resolve) => { releaseDelete = resolve; });
+  const adds = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      deleteStarted = true;
+      await deleteGate;
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return { line_id: op.line_id };
+    }
+    if (op.type === 'add') {
+      adds.push(op);
+      zones[0].lines.push({
+        line_id: 'L2b', item: op.payload.item, unit: op.payload.unit, qty: op.payload.qty,
+        unit_price: op.payload.unit_price, tab: op.payload.tab, addons: []
+      });
+      return { line_id: 'L2b', zone_id: 'zA' };
+    }
+    if (op.type === 'apply_layouts') {
+      const ids = (op.layouts && op.layouts[0] && op.layouts[0].line_ids) || [];
+      if (ids.indexOf('L2') >= 0) throw new Error('排列必須剛好包含受影響空間的每一列');
+      return {};
+    }
+    return { line_id: op.line_id };
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  const flushing = loaded.ui.flushNow();
+  const startedAt = Date.now();
+  while (!deleteStarted && Date.now() - startedAt < 1000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(deleteStarted, true);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  releaseDelete();
+  await flushing;
+  await loaded.ui.flushNow();
+  assert.equal(adds.length, 1);
+  assert.equal(!!yi(), true);
+  assert.equal(yi().line_id, 'L2b');
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), true);
+});
+
+test('GB-56 conflict reload does not autosave over a colleague quantity', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] }]
+  }];
+  const updates = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') updates.push(op);
+    return { line_id: op.line_id };
+  });
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 2;
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 3, unit_price: 100, amount: 300, addons: [] }]
+  }];
+  loaded.ui.mountUnified(host, colleague, ctx, null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(merged.qty), 3);
+  assert.equal(merged.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(merged.fieldConflicts[0].local), 2);
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 0);
+  assert.equal(Number(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').qty), 3);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-local';
+      if (name === 'data-row-id') return merged.row_id;
+      if (name === 'data-field') return 'qty';
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 1);
+  assert.equal(Number(updates[0].payload.qty), 2);
+});
+
+test('GB-56 second conflict reload keeps the unchosen local quantity', async () => {
+  const loaded = loadGridUi();
+  const host = loaded.host;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] }]
+  }];
+  const updates = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') updates.push(op);
+    return { line_id: op.line_id };
+  });
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 2;
+  live.customer_note = '這台說明';
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 3, unit_price: 100, amount: 300, addons: [] }]
+  }];
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, ctx.saveOp), null);
+  const first = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(first.qty), 3);
+  assert.equal(Number(first.fieldConflicts[0].local), 2);
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, ctx.saveOp), null);
+  const second = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(second.qty), 3);
+  assert.ok(second.fieldConflicts && second.fieldConflicts.length, 'an unchosen conflict must survive a second reload');
+  assert.equal(second.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(second.fieldConflicts[0].local), 2);
+  assert.equal(Number(second.fieldConflicts[0].server), 3);
+  assert.equal(second.customer_note, '這台說明');
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 0);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  assert.equal(Number(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').qty), 3);
+});
+
+test('GB-56 zone conflict keeps the colleague space until a choice is made', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const line = { line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [line] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.zone_id = 'zB';
+  live.customer_note = '改放主臥';
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [line] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.zone_id, 'zC', 'an unresolved zone conflict must stay in the colleague space');
+  const zoneConflict = (merged.fieldConflicts || []).find((one) => one.field === 'zone_id');
+  assert.ok(zoneConflict);
+  assert.equal(zoneConflict.local, 'zB');
+  assert.equal(zoneConflict.server, 'zC');
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(sent.some((op) => op.type === 'update'), false);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const again = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(again.zone_id, 'zC');
+  assert.equal((again.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB'), true);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-server';
+      if (name === 'data-row-id') return again.row_id;
+      if (name === 'data-field') return 'zone_id';
+      return null;
+    }
+  }) } });
+  const chosen = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(chosen.zone_id, 'zC', 'choosing the colleague value must restore the colleague space');
+  assert.equal((chosen.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+});
+
+test('GB-56 move-only reload keeps the colleague space until a choice is made', async () => {
+  const loaded = loadGridUi();
+  const host = loaded.host;
+  const line = { line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [line] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const rows = loaded.ui.getUnifiedState().rows;
+  const idx = rows.findIndex((r) => r.line_id === 'L1');
+  const moved = loaded.grid.moveBlockTo(rows, idx, 'zB', null);
+  assert.equal(moved.ok, true);
+  assert.equal(rows.find((r) => r.line_id === 'L1').dirty, false);
+  loaded.ui.persistDraft();
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [line] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.zone_id, 'zC', 'a move-only conflict must stay in the colleague space');
+  assert.equal((merged.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  assert.equal(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').zone_id, 'zC');
+});
+
+test('GB-56 choosing the parent space moves the addon with it', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const parent = {
+    line_id: 'P1', tab: '木作工程', item: '衣櫃', unit: '式', qty: 1, unit_price: 100, amount: 100,
+    addons: [{ line_id: 'D1', tab: '木作工程', item: '抽屜', unit: '組', qty: 1, unit_price: 50, amount: 50 }]
+  };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [parent] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.flattenZonesToRows(zones));
+  const rows = loaded.ui.getUnifiedState().rows;
+  const parentIdx = rows.findIndex((r) => r.line_id === 'P1');
+  assert.equal(loaded.grid.moveBlockTo(rows, parentIdx, 'zB', null).ok, true);
+  const liveParent = rows.find((r) => r.line_id === 'P1');
+  const liveAddon = rows.find((r) => r.line_id === 'D1');
+  liveParent.customer_note = '主項說明';
+  liveParent.dirty = true;
+  liveAddon.qty = 2;
+  liveAddon.dirty = true;
+  loaded.ui.persistDraft();
+  const colleagueParent = Object.assign({}, parent, {
+    customer_note: '',
+    addons: [Object.assign({}, parent.addons[0], { qty: 1 })]
+  });
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [colleagueParent] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const mergedParent = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'P1');
+  const mergedAddon = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'D1');
+  assert.equal(mergedParent.zone_id, 'zC');
+  assert.equal(mergedAddon.zone_id, 'zC');
+  assert.equal((mergedParent.fieldConflicts || []).some((one) => one.field === 'zone_id'), true);
+  assert.equal((mergedAddon.fieldConflicts || []).some((one) => one.field === 'zone_id'), true);
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-local';
+      if (name === 'data-row-id') return mergedParent.row_id;
+      if (name === 'data-field') return 'zone_id';
+      return null;
+    }
+  }) } });
+  const chosenParent = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'P1');
+  const chosenAddon = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'D1');
+  assert.equal(chosenParent.zone_id, 'zB');
+  assert.equal(chosenAddon.zone_id, 'zB');
+  assert.equal((chosenParent.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+  assert.equal((chosenAddon.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+  await loaded.ui.flushNow();
+  const layout = sent.find((op) => op.type === 'apply_layouts');
+  assert.ok(layout, 'the chosen block move is saved together');
+  const zb = layout.layouts.find((l) => l.zone_id === 'zB');
+  const zc = layout.layouts.find((l) => l.zone_id === 'zC');
+  assert.equal(zb.line_ids.includes('P1'), true);
+  assert.equal(zb.line_ids.includes('D1'), true);
+  assert.equal((zc.line_ids || []).includes('P1'), false);
+  assert.equal((zc.line_ids || []).includes('D1'), false);
+});
+
+test('GB-56 reload after undo keeps a row the lost delete already removed', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 12500, addons: [] }
+    ]
+  }];
+  const adds = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      throw new Error('reply lost');
+    }
+    if (op.type === 'add') {
+      adds.push(op);
+      zones[0].lines.push({
+        line_id: 'L2b', item: op.payload.item, unit: op.payload.unit, qty: op.payload.qty,
+        unit_price: op.payload.unit_price, tab: op.payload.tab, addons: []
+      });
+      return { line_id: 'L2b', zone_id: 'zA' };
+    }
+    return { line_id: op.line_id };
+  }, null, {
+    findSavedLine: async (lineId) => ({
+      present: zones[0].lines.some((line) => line.line_id === lineId),
+      draft_revision: 6
+    })
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), false);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, zones, ctx, null);
+  assert.equal(!!yi(), true);
+  assert.equal(yi().line_id, '');
+  await loaded.ui.flushNow();
+  assert.equal(adds.length, 1);
+  assert.equal(yi().line_id, 'L2b');
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), true);
+});
+
+test('GB-56 reload without undo clears a delete the server already finished', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      throw new Error('reply lost');
+    }
+    return { line_id: op.line_id };
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, zones, ctx, null);
+  assert.equal(!!yi(), false);
+  assert.equal((loaded.ui.getUnifiedState().uncertainDeletes || []).length, 0);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), false);
 });

@@ -139,6 +139,10 @@ var AccountingApi = (function () {
       if (actionName === 'accounting_ledger_recent' || actionName === 'ledger_review_bundle') {
         maxAttempts = 1;
       }
+      // 報價寫入若第一次其實已存、重試才看到衝突，畫面會以為這次沒存，重載後蓋掉同事。
+      if (/^quote_editor_(add_line|update_line|delete_line|add_zone|set_fees|reorder_lines|apply_zone_layouts|delete_zone)$/.test(actionName)) {
+        maxAttempts = 1;
+      }
       while (attempt < maxAttempts) {
         attempt += 1;
         res = await fetch(apiUrl, opts);
@@ -2177,11 +2181,14 @@ var AccountingApi = (function () {
       if (opts && opts.trial) getBody.catalog_overlay = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, getBody));
     },
-    quoteEditorAddZone: function (sessionOrToken, projectNo, zoneName) {
+    quoteEditorAddZone: function (sessionOrToken, projectNo, zoneName, opts) {
+      opts = opts || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
         action: 'quote_editor_add_zone',
         project_no: projectNo,
         zone_name: zoneName,
+        draft_revision: opts.draft_revision,
+        request_id: opts.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2205,6 +2212,7 @@ var AccountingApi = (function () {
         parent_line_id: payload.parent_line_id || '',
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       };
       // 試用（網址 trial=edit）才會帶；沒帶就和原本的請求一樣
@@ -2229,8 +2237,12 @@ var AccountingApi = (function () {
         unit_price: payload.unit_price,
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       };
+      // 改列時把價目表編號一起送出，換品名後後端才不會沿用舊項的最低尺
+      if (payload.catalog_key != null) updateBody.catalog_key = payload.catalog_key || '';
+      if (payload.custom != null) updateBody.custom = !!payload.custom;
       if (payload.allow_zero_price) updateBody.allow_zero_price = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, updateBody));
     },
@@ -2241,6 +2253,7 @@ var AccountingApi = (function () {
         project_no: payload.project_no,
         line_id: payload.line_id,
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2310,6 +2323,8 @@ var AccountingApi = (function () {
         project_no: projectNo,
         fees_received: fees || {},
         quote_date: opts.quote_date || '',
+        draft_revision: opts.draft_revision,
+        request_id: opts.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },

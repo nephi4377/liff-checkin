@@ -8,7 +8,7 @@
   <!-- 主控台 iframe：須先載入 OperatorContext，AccountingApi 才能讀 uid／permission（見 SPEC/19） -->
   <script src="/shared/js/operator_context.js?v=3"></script>
   <!-- 勿載 shared/js/config.js（ES module）；AccountingApi 已內建 GAS URL -->
-  <script src="/shared/js/accounting_api.js?v=quote-gb50r4"></script>
+  <script src="/shared/js/accounting_api.js?v=quote-gb56as"></script>
   <!-- 入口判斷擋在共用登入前面：沒身分不跳 LINE（本頁不在回跳清單） -->
   <script src="/modules/projects/js/quote-editor-entry.js?v=1"></script>
   <script src="/modules/projects/js/quote-editor-sanitize.js?v=quote-editor-3"></script>
@@ -165,6 +165,9 @@
     tr.trade-head td { background: #f4f7f9; font-size: 0.88rem; }
     .totals { font-size: 0.95rem; line-height: 1.55; }
     .hint { font-size: 0.82rem; color: var(--muted); }
+    .field-conflict-box { padding: 0.35rem 0.5rem; background: #fff6e8; color: #7a4b00; font-size: 0.82rem; }
+    .field-conflict { margin-top: 0.25rem; }
+    .field-conflict button { margin-left: 0.25rem; }
     .catalog-list { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 0.45rem; }
     .catalog-list button {
       display: block; width: 100%; text-align: left; background: #fff; color: var(--ink);
@@ -284,6 +287,14 @@
     <h1>線上報價</h1>
     <p class="sub" id="headerSub">案號載入中…</p>
     <p class="status" id="statusLine" aria-live="polite"></p>
+    <p class="status" id="syncState" aria-live="polite">載入中</p>
+    <div class="card" id="restoreBox" hidden>
+      <p class="hint" id="restoreHint">這台留著還沒同步完的草稿。要恢復還是放棄？</p>
+      <div class="row">
+        <button type="button" id="btnRestoreDraft">恢復這台的草稿</button>
+        <button type="button" class="secondary" id="btnDiscardDraft">放棄這台的草稿</button>
+      </div>
+    </div>
 
     <div class="layout ai-collapsed">
       <div class="main-col">
@@ -302,15 +313,15 @@
           <div class="zone-title">已收扣費</div>
           <div class="row">
             <label>丈量費</label>
-            <input id="feeMeasure" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feeMeasure" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
             <label>啟動金</label>
-            <input id="feeStartup" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feeStartup" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
             <label>規劃費</label>
-            <input id="feePlanning" type="number" min="0" step="1" value="0" style="width:7rem" />
+            <input id="feePlanning" type="number" min="0" step="1" value="0" autocomplete="off" style="width:7rem" />
           </div>
           <div class="row">
             <label>報價日期</label>
-            <input id="quoteDate" type="date" style="width:10rem" />
+            <input id="quoteDate" type="date" autocomplete="off" style="width:10rem" />
             <button type="button" class="secondary" id="btnSaveFees">儲存扣費</button>
           </div>
         </div>
@@ -344,6 +355,8 @@
           <button type="button" class="secondary" id="btnExportPdf">匯出 PDF（客人版）</button>
           <button type="button" class="secondary" id="btnExportExcel">匯出 Excel（客人版）</button>
           <button type="button" class="secondary" id="btnRefresh">重新載入</button>
+          <button type="button" class="secondary" id="btnRetrySync" hidden>再試一次同步</button>
+          <button type="button" class="secondary" id="btnExportInspection">匯出驗收對照</button>
         </div>
         <pre id="preflightBox" class="card hint preflight-box" hidden></pre>
       </div>
@@ -392,9 +405,9 @@
       </aside>
     </div>
   </div>
-  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-gb50r4"></script>
-  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-gb50r4"></script>
-  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-7"></script>
-  <script src="/modules/projects/js/quote-editor-main.js?v=quote-gb50r4"></script>
+  <script src="/modules/projects/js/quote-editor-grid.js?v=quote-gb56as"></script>
+  <script src="/modules/projects/js/quote-editor-grid-ui.js?v=quote-gb56as"></script>
+  <script src="/modules/projects/js/quote-editor-ai.js?v=quote-ai-8"></script>
+  <script src="/modules/projects/js/quote-editor-main.js?v=quote-gb56as"></script>
 </body>
 </html>

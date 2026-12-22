@@ -35,6 +35,78 @@
     el.className = 'status' + (kind ? ' ' + kind : '');
   }
 
+  var restoreDecided_ = false;
+  var discardLocalDraft_ = false;
+  var skipPersistForRestore_ = false;
+  var restoreChoicePending_ = false;
+  var restoreHold_ = false;
+  var SYNC_LABEL = {
+    unsynced: '未同步草稿',
+    syncing: '同步中',
+    synced: '已同步',
+    failed: '同步失敗'
+  };
+
+  var syncStateNow_ = '';
+
+  function setSyncState_(state, detail) {
+    var el = $('syncState');
+    var gridUi = window.QuoteEditorGridUi;
+    if (state === 'synced' && feeEditSeq_ !== feeSavedSeq_) {
+      state = 'unsynced';
+      detail = detail || '扣費還沒存';
+    }
+    if (state === 'synced' && gridUi && gridUi.hasUnsyncedLocal && gridUi.hasUnsyncedLocal()) {
+      state = syncStateNow_ === 'failed' ? 'failed' : 'unsynced';
+      detail = detail || '還有列沒存';
+    }
+    syncStateNow_ = state;
+    if (el) {
+      el.textContent = (SYNC_LABEL[state] || state || '') + (detail ? '：' + detail : '');
+      el.className = 'status' + (state === 'failed' ? ' err' : (state === 'synced' ? ' ok' : ''));
+    }
+    var retry = $('btnRetrySync');
+    if (retry) retry.hidden = state !== 'failed';
+  }
+
+  function showRestoreOffer_(all) {
+    var box = $('restoreBox');
+    if (!box || restoreDecided_) return;
+    restoreChoicePending_ = true;
+    box.hidden = false;
+    var when = all && all.saved_at ? String(all.saved_at) : '';
+    var hint = $('restoreHint');
+    if (hint) {
+      hint.textContent = '這台留著還沒同步完的草稿' +
+        (when ? '（' + when + '）' : '') +
+        (all && all.source_revision != null ? '，當時版本號 ' + all.source_revision : '') +
+        '。要恢復還是放棄？';
+    }
+  }
+
+  function hideRestoreOffer_() {
+    var box = $('restoreBox');
+    if (box) box.hidden = true;
+  }
+
+  function exportInspection_() {
+    var grid = window.QuoteEditorGrid;
+    var ui = window.QuoteEditorGridUi;
+    if (!grid || !grid.inspectionHandoff) return;
+    var rows = ui && ui.peekUnifiedRows ? ui.peekUnifiedRows() : [];
+    var quote = (staffView && staffView.quote) || {};
+    var unsyncedExport = !!(ui && ui.hasUnsyncedLocal && ui.hasUnsyncedLocal());
+    var payload = (staffView && staffView.inspection_handoff) || grid.inspectionHandoff(quote, rows);
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'quote-inspection-' + (projectNo || 'quote') + '.json';
+    a.click();
+    setStatus(unsyncedExport
+      ? '已下載驗收對照檔，但還有沒存進報價的列。存完再下載一次。'
+      : '已下載驗收對照檔（不含成本）。已驗收的紀錄之後匯入時不會被蓋掉。', unsyncedExport ? 'err' : 'ok');
+  }
+
   function money(n) {
     return (Number(n) || 0).toLocaleString('zh-TW');
   }
@@ -42,7 +114,8 @@
   function setBusy(on) {
     busy = !!on;
     ['btnAddZone', 'btnSearch', 'btnPreflight', 'btnPrint', 'btnExportPdf', 'btnExportExcel', 'btnRefresh',
-      'btnSaveFees', 'btnSend', 'btnApprove', 'btnNewVersion', 'btnAddCustom', 'btnSaveCustom'].forEach(function (id) {
+      'btnSaveFees', 'btnSend', 'btnApprove', 'btnNewVersion', 'btnAddCustom', 'btnSaveCustom',
+      'btnRetrySync', 'btnExportInspection', 'btnRestoreDraft', 'btnDiscardDraft'].forEach(function (id) {
       var b = $(id);
       if (b) b.disabled = busy;
     });
@@ -63,9 +136,79 @@
     return q && q.draft_revision != null ? q.draft_revision : 1;
   }
 
-  function withDraftRevision_(payload) {
+  /** 查詢確認中間沒有別人改過時，才收下這個版本號，後面的刪除才不會拿舊號被擋。 */
+  function adoptDraftRevision_(rev) {
+    if (rev == null || !staffView || !staffView.quote) return;
+    var got = Number(rev);
+    var cur = Number(draftRevision_());
+    if (!isFinite(got) || !isFinite(cur) || got <= cur) return;
+    staffView.quote.draft_revision = got;
+  }
+
+  function lookedUpLines_(zones) {
+    var out = [];
+    (zones || []).forEach(function (zone) {
+      var zid = zone && zone.zone_id;
+      ((zone && zone.lines) || []).forEach(function (line) {
+        if (!line) return;
+        out.push({
+          line_id: line.line_id,
+          zone_id: zid,
+          client_line_key: line.client_line_key || '',
+          item: line.item || '',
+          qty: line.qty,
+          unit_price: line.unit_price,
+          internal_note: line.internal_note || '',
+          customer_note: line.customer_note || ''
+        });
+        (line.addons || []).forEach(function (addon) {
+          if (!addon) return;
+          out.push({
+            line_id: addon.line_id,
+            zone_id: zid,
+            client_line_key: addon.client_line_key || '',
+            item: addon.item || '',
+            qty: addon.qty,
+            unit_price: addon.unit_price,
+            internal_note: addon.internal_note || '',
+            customer_note: addon.customer_note || ''
+          });
+        });
+      });
+    });
+    return out;
+  }
+
+  var requestSeq_ = 0;
+  var pendingRequestIds_ = {};
+  function nextRequestId_() {
+    requestSeq_ += 1;
+    return 'qe-' + Date.now() + '-' + requestSeq_;
+  }
+
+  function requestIdFor_(key, content) {
+    if (!key) return nextRequestId_();
+    var slot = pendingRequestIds_[key];
+    if (!slot || slot.content !== String(content || '')) {
+      slot = { content: String(content || ''), id: nextRequestId_() };
+      pendingRequestIds_[key] = slot;
+    }
+    return slot.id;
+  }
+
+  function forgetRequestId_(key) {
+    if (key) delete pendingRequestIds_[key];
+  }
+
+  function withDraftRevision_(payload, key) {
     payload = payload || {};
     payload.draft_revision = draftRevision_();
+    if (!payload.request_id) {
+      var stamp = Object.assign({}, payload);
+      delete stamp.draft_revision;
+      delete stamp.request_id;
+      payload.request_id = requestIdFor_(key, JSON.stringify(stamp));
+    }
     return payload;
   }
 
@@ -73,11 +216,45 @@
    * 試用：所有寫進報價的請求排成一條隊，一個回來才送下一個，而且送出前才讀最新版本號。
    * 現用版同時送「扣費」和「明細」時，後送的那個拿著舊版本號，會被誤判成「別人改過」而沒存進去。
    */
+  var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
+
   var writeChain_ = Promise.resolve();
   function writeCall_(fn) {
-    if (!editTrial_()) return fn();
+    if (restoreChoicePending_) {
+      return Promise.resolve({
+        success: false,
+        message: '請先選要恢復還是放棄這台的草稿，再存檔。'
+      });
+    }
     var run = writeChain_.then(function () {
+      if (restoreChoicePending_) {
+        return {
+          success: false,
+          message: '請先選要恢復還是放棄這台的草稿，再存檔。'
+        };
+      }
+      var sentRev = Number(draftRevision_());
       return fn().then(function (res) {
+        var got = res && res.staff && res.staff.quote && res.staff.quote.draft_revision;
+        // 重送若帶回比「自己這次應有的版本」更新的內容，代表中間別人改過。
+        // 不可收下新版本號，否則畫面上沒有的列會被當成刪除送出。
+        if (res && res.success && got != null && isFinite(sentRev) && Number(got) > sentRev + 1) {
+          return {
+            success: false,
+            conflict: true,
+            retryable: false,
+            message: CONFLICT_MSG,
+            draft_revision: Number(got)
+          };
+        }
+        // 重新載入後頁面已是較新版本。較晚才回來的舊回應不能把畫面退回舊內容，
+        // 否則會誤報別人剛改過，而且之後的存檔都會被退回。
+        var nowRev = Number(draftRevision_());
+        if (res && res.success && got != null && isFinite(nowRev) && Number(got) < nowRev) {
+          var kept = {};
+          Object.keys(res).forEach(function (k) { if (k !== 'staff') kept[k] = res[k]; });
+          return kept;
+        }
         // 先記下新版本號，隊伍裡下一個請求才不會拿舊的
         if (res && res.staff && res.staff.quote) staffView = res.staff;
         return res;
@@ -87,13 +264,12 @@
     return run;
   }
 
-  var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
-
   var conflictPending_ = false;
 
   function handleConflict_(res) {
     if (res && res.conflict) {
       conflictPending_ = true;
+      pendingRequestIds_ = {};
       setStatus(CONFLICT_MSG, 'err');
       return true;
     }
@@ -106,14 +282,20 @@
     var err = new Error(conflict ? CONFLICT_MSG : ((res && res.message) || fallback));
     if (conflict) err.conflict = true;
     else if (res && res.success === false) err.rejected = true;
+    if (res && res.retryable) err.retryable = true;
+    if (!res) err.retryable = true;
     return err;
   }
 
   /** 表格上還沒存進報價的東西：回傳要給人看的一句話，沒有就回空字串 */
   async function unsavedGridProblem_() {
     var gridUi = window.QuoteEditorGridUi;
+    if (restoreChoicePending_) return '請先選要恢復還是放棄這台的草稿，再送出。';
     if (!gridUi) return '';
     if (staffView && staffView.editable === false) return '';
+    if (feeEditSeq_ !== feeSavedSeq_) {
+      return '扣費還沒存進報價。請等上方顯示「已自動暫存」後再按一次。';
+    }
     if (gridUi.flushNow) await gridUi.flushNow(45000);
     if (ensureZoneInflight || (gridUi.hasPendingWrites && gridUi.hasPendingWrites())) {
       return '還在存檔中，請等上方顯示「已自動暫存」後再按一次。';
@@ -125,6 +307,9 @@
     var missing = (window.QuoteEditorGrid && QuoteEditorGrid.incompleteMessage)
       ? QuoteEditorGrid.incompleteMessage(rows) : '';
     if (missing) return missing;
+    var conflictMsg = (window.QuoteEditorGrid && QuoteEditorGrid.fieldConflictMessage)
+      ? QuoteEditorGrid.fieldConflictMessage(rows) : '';
+    if (conflictMsg) return conflictMsg;
     var unsaved = rows.filter(function (row) {
       return row && String(row.item || '').trim() && (row.dirty || !row.line_id);
     });
@@ -144,17 +329,95 @@
       .replace(/"/g, '&quot;');
   }
 
+  function feeServerText_(fees, key) {
+    if (key === 'quote_date') {
+      return String((staffView && staffView.quote && staffView.quote.quote_date) || '');
+    }
+    return String(fees && fees[key] != null ? fees[key] : 0);
+  }
+
+  /** 空白扣費和 0 是同一個數字。清空後存成 0，不能一直當成這台還沒改完。 */
+  function feeTextSame_(a, b, key) {
+    var sa = String(a == null ? '' : a).trim();
+    var sb = String(b == null ? '' : b).trim();
+    if (key === 'quote_date') return sa === sb;
+    if (sa === '') sa = '0';
+    if (sb === '') sb = '0';
+    return sa === sb;
+  }
+
+  function rememberFeeBaseline_() {
+    var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
+    feeBaseline_.measure = feeServerText_(fees, 'measure');
+    feeBaseline_.startup = feeServerText_(fees, 'startup');
+    feeBaseline_.planning = feeServerText_(fees, 'planning');
+    feeBaseline_.quote_date = feeServerText_(fees, 'quote_date');
+  }
+
   function fillFeesFromStaff() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
-    // 試用：剛打的扣費還沒存好，別的存檔回來時不可以把欄位蓋回舊值
-    if (editTrial_() && feeEditSeq_ !== feeSavedSeq_) {
-      if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
+    feeSameFieldConflict_ = false;
+    feeConflictNote_ = '';
+    // 第一次載入一律用後端值。瀏覽器可能先把舊表單填回來，不能當成這台改過。
+    if (!feesLoadedOnce_) {
+      [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+        var el = $(pair[1]);
+        if (!el) return;
+        var serverVal = feeServerText_(fees, pair[0]);
+        if (!feeDirty_[pair[0]]) el.value = serverVal;
+        feeBaseline_[pair[0]] = serverVal;
+      });
+      if ($('quoteDate')) {
+        var firstDate = feeServerText_(fees, 'quote_date');
+        if (!feeDirty_.quote_date) $('quoteDate').value = firstDate;
+        feeBaseline_.quote_date = firstDate;
+      }
+      feesLoadedOnce_ = true;
       return;
     }
-    if ($('feeMeasure')) $('feeMeasure').value = fees.measure != null ? fees.measure : 0;
-    if ($('feeStartup')) $('feeStartup').value = fees.startup != null ? fees.startup : 0;
-    if ($('feePlanning')) $('feePlanning').value = fees.planning != null ? fees.planning : 0;
-    if ($('quoteDate')) $('quoteDate').value = (staffView && staffView.quote && staffView.quote.quote_date) || '';
+    // 只留這台改過的扣費欄。沒改的欄位改用後端最新值，重新載入後補存才不會蓋掉別人的扣費。
+    [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+      var el = $(pair[1]);
+      if (!el) return;
+      var serverVal = feeServerText_(fees, pair[0]);
+      // 打過字，或畫面上的數字已經和上次載入時不同，都算這台改過
+      var localChanged = feeDirty_[pair[0]] || !feeTextSame_(el.value, feeBaseline_[pair[0]], pair[0]);
+      if (localChanged) {
+        if (!feeTextSame_(feeBaseline_[pair[0]], serverVal, pair[0]) && !feeTextSame_(el.value, serverVal, pair[0])) {
+          feeSameFieldConflict_ = true;
+          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + feeFieldLabel_(pair[0]) + '同事是 ' + serverVal + '，這台是 ' + (String(el.value).trim() === '' ? '0' : el.value);
+        }
+        return;
+      }
+      el.value = serverVal;
+      feeBaseline_[pair[0]] = serverVal;
+    });
+    if ($('quoteDate')) {
+      var serverDate = feeServerText_(fees, 'quote_date');
+      var dateEl = $('quoteDate');
+      var dateChanged = feeDirty_.quote_date || String(dateEl.value) !== String(feeBaseline_.quote_date);
+      if (dateChanged) {
+        if (String(feeBaseline_.quote_date) !== serverDate && String(dateEl.value) !== serverDate) {
+          feeSameFieldConflict_ = true;
+          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + '報價日期同事是 ' + serverDate + '，這台是 ' + dateEl.value;
+        }
+      } else {
+        dateEl.value = serverDate;
+        feeBaseline_.quote_date = serverDate;
+      }
+    }
+  }
+
+  function feeFieldLabel_(key) {
+    if (key === 'measure') return '丈量費';
+    if (key === 'startup') return '啟動金';
+    if (key === 'planning') return '規劃費';
+    return key;
+  }
+
+  function feeConflictMessage_() {
+    return '別人也改了同一筆扣費。' + (feeConflictNote_ ? feeConflictNote_ + '。' : '') +
+      '請先核對，再按「儲存扣費」。';
   }
 
   function fillCustomParentOptions(preferZoneId) {
@@ -325,8 +588,12 @@
       setStatus('已自動建立空間「' + DEFAULT_ZONE_NAME + '」', 'ok');
       return localId;
     }
-    var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME); });
-    if (!res || !res.success) throw new Error((res && res.message) || '自動建立空間失敗');
+    var zoneKey = 'zone:' + DEFAULT_ZONE_NAME;
+    var res = await writeCall_(function () {
+      return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME, withDraftRevision_({}, zoneKey));
+    });
+    if (handleConflict_(res) || !res || !res.success) throw opError_(res, '自動建立空間失敗');
+    forgetRequestId_(zoneKey);
     staffView = res.staff;
     var created = quoteZones_().filter(function (z) { return z.name === DEFAULT_ZONE_NAME; })[0] || quoteZones_()[0];
     if (!created) throw new Error('自動建立空間後仍無空間');
@@ -350,8 +617,12 @@
       if (QuoteEditorGridUi.syncZonesFromStaff) QuoteEditorGridUi.syncZonesFromStaff(gridContext());
       return newId;
     }
-    var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, name); });
-    if (!res || !res.success) throw new Error((res && res.message) || '新增空間失敗');
+    var pickKey = 'zone:' + name;
+    var res = await writeCall_(function () {
+      return AccountingApi.quoteEditorAddZone(session, projectNo, name, withDraftRevision_({}, pickKey));
+    });
+    if (handleConflict_(res) || !res || !res.success) throw opError_(res, '新增空間失敗');
+    forgetRequestId_(pickKey);
     staffView = res.staff;
     if ($('zoneName')) $('zoneName').value = '';
     var created = quoteZones_().filter(function (z) { return z.name === name; }).pop() || quoteZones_().slice(-1)[0];
@@ -384,8 +655,12 @@
           setStatus('已自動建立空間「' + DEFAULT_ZONE_NAME + '」', 'ok');
           return localId;
         }
-        var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME); });
-        if (!res || !res.success) throw new Error((res && res.message) || '自動建立空間失敗');
+        var zoneKey2 = 'zone:' + DEFAULT_ZONE_NAME;
+        var res = await writeCall_(function () {
+          return AccountingApi.quoteEditorAddZone(session, projectNo, DEFAULT_ZONE_NAME, withDraftRevision_({}, zoneKey2));
+        });
+        if (handleConflict_(res) || !res || !res.success) throw opError_(res, '自動建立空間失敗');
+        forgetRequestId_(zoneKey2);
         staffView = res.staff;
         var zones = (staffView.quote && staffView.quote.zones) || [];
         var real = zones.filter(function (z) { return z.name === DEFAULT_ZONE_NAME; })[0] || zones[0];
@@ -468,25 +743,29 @@
         parent_line_id: op.payload.parent_line_id || '',
         price_override_reason: op.payload.price_override_reason || ''
       };
+      // 每列帶固定編號，重送時後端只回原本那一列，避免斷線後又多出一列
+      if (op.client_line_key) addBody.client_line_key = op.client_line_key;
       if (editTrial_()) {
-        // 試用：加購只認明確掛在櫃子下的列；每列帶固定編號，重送時後端只回原本那一列
+        // 試用：加購只認明確掛在櫃子下的列
         addBody.explicit_addon_only = true;
-        if (op.client_line_key) addBody.client_line_key = op.client_line_key;
         // 單價 0 可存成待定價
         addBody.allow_zero_price = true;
       }
-      var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody)); });
+      var addKey = 'add:' + (op.row_id || op.client_line_key || '');
+      var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody, addKey)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
+      forgetRequestId_(addKey);
       var newLineId = res.line && res.line.line_id;
       // 後端說這一列早就存過了：照它實際所在的空間認回來，不當成新的一列
       var savedZoneId = (res.duplicate && res.zone_id) || op.zone_id;
       if (res.staff) applyStaff(res, '');
       // applyStaff 會重畫：必須把 line_id 寫回「重畫後」的列，否則下次暫存會刪舊建新
       stampSavedLine_(op.row_id, newLineId, savedZoneId);
-      if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId };
+      if (res.duplicate) return { line_id: newLineId, duplicate: true, zone_id: savedZoneId, line: res.line || null };
       return { line_id: newLineId, server_qty: res.line ? res.line.qty : null };
     }
     if (op.type === 'update') {
+      var updKey = 'update:' + op.line_id;
       var res2 = await writeCall_(function () {
         return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
           allow_zero_price: editTrial_() || undefined,
@@ -500,21 +779,26 @@
           tab: op.payload.tab,
           qty: op.payload.qty,
           unit_price: op.payload.unit_price,
+          catalog_key: op.payload.catalog_key || '',
+          custom: !!op.payload.custom,
           price_override_reason: op.payload.price_override_reason || ''
-        }));
+        }, updKey));
       });
       if (handleConflict_(res2) || !res2 || !res2.success) throw opError_(res2, '儲存失敗');
+      forgetRequestId_(updKey);
       if (res2.staff) applyStaff(res2, '');
-      return { line_id: op.line_id, server_qty: res2.line ? res2.line.qty : null };
+      return { line_id: op.line_id, server_qty: res2.line ? res2.line.qty : null, line: res2.line || null };
     }
     if (op.type === 'delete') {
+      var delKey = 'delete:' + op.line_id;
       var resDel = await writeCall_(function () {
         return AccountingApi.quoteEditorDeleteLine(session, withDraftRevision_({
           project_no: projectNo,
           line_id: op.line_id
-        }));
+        }, delKey));
       });
       if (handleConflict_(resDel) || !resDel || !resDel.success) throw opError_(resDel, '刪除失敗');
+      forgetRequestId_(delKey);
       if (resDel.staff) applyStaff(resDel, '');
       return { line_id: op.line_id };
     }
@@ -547,15 +831,73 @@
   function gridContext() {
     return {
       trades: tradeTabs.slice(),
-      editable: !(staffView && staffView.editable === false),
+      editable: !(staffView && staffView.editable === false) && !restoreChoicePending_,
       localOnly: !!(staffView && staffView.local_fixture),
       trialEdit: editTrial_(),
       projectNo: projectNo,
       version: (staffView && staffView.quote && staffView.quote.version) || 1,
+      getDraftRevision: draftRevision_,
+      adoptDraftRevision: adoptDraftRevision_,
+      restoreDecided: restoreDecided_,
+      isRestoreChoicePending: function () { return restoreChoicePending_; },
+      discardLocalDraft: discardLocalDraft_,
+      onRestoreOffer: showRestoreOffer_,
+      onSyncState: setSyncState_,
       getFees: readFeeInputs,
       onStatus: function (msg, kind) { if (msg) setStatus(msg, kind); },
       onTotals: showLiveTotals,
       saveOp: saveGridOp,
+      findAddedLine: async function (clientKey) {
+        var key = String(clientKey || '').trim();
+        if (!key) return null;
+        ensureAccountingApi_();
+        var res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
+        if (!res || !res.success || !res.staff) throw new Error((res && res.message) || '查不到這列有沒有存進報價');
+        var zones = (res.staff.quote && res.staff.quote.zones) || [];
+        var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
+        var lookedLines = lookedUpLines_(zones);
+        for (var z = 0; z < zones.length; z++) {
+          var lines = (zones[z] && zones[z].lines) || [];
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (line && String(line.client_line_key || '') === key) {
+              return { line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev, lines: lookedLines };
+            }
+            var addons = (line && line.addons) || [];
+            for (var a = 0; a < addons.length; a++) {
+              if (addons[a] && String(addons[a].client_line_key || '') === key) {
+                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev, lines: lookedLines };
+              }
+            }
+          }
+        }
+        return null;
+      },
+      findSavedLine: async function (lineId) {
+        var want = String(lineId || '').trim();
+        if (!want) return { present: false };
+        ensureAccountingApi_();
+        var res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
+        if (!res || !res.success || !res.staff) throw new Error((res && res.message) || '查不到這列還在不在報價裡');
+        var zones = (res.staff.quote && res.staff.quote.zones) || [];
+        var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
+        for (var z = 0; z < zones.length; z++) {
+          var lines = (zones[z] && zones[z].lines) || [];
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (line && String(line.line_id || '') === want) {
+              return { present: true, line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+            }
+            var addons = (line && line.addons) || [];
+            for (var a = 0; a < addons.length; a++) {
+              if (addons[a] && String(addons[a].line_id || '') === want) {
+                return { present: true, line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+              }
+            }
+          }
+        }
+        return { present: false, draft_revision: lookedRev };
+      },
       ensureZone: ensureZoneForSheet,
       ensureZoneForRow: ensureZoneForRow,
       pickNewZone: pickNewZoneForRow,
@@ -587,18 +929,49 @@
   // 扣費欄位第幾次被改、哪一次的內容已存好（兩者不同＝畫面上有還沒存的扣費）
   var feeEditSeq_ = 0;
   var feeSavedSeq_ = 0;
+  var feeDirty_ = { measure: false, startup: false, planning: false, quote_date: false };
+  var feeBaseline_ = { measure: '0', startup: '0', planning: '0', quote_date: '' };
+  var feeSameFieldConflict_ = false;
+  var feeConflictNote_ = '';
+  var feesLoadedOnce_ = false;
+  function clearFeeDirty_() {
+    feeDirty_.measure = false;
+    feeDirty_.startup = false;
+    feeDirty_.planning = false;
+    feeDirty_.quote_date = false;
+    feeSameFieldConflict_ = false;
+  }
+  /** 存檔進行中只護住這台真的改過的欄。沒改的欄位不能一起標成改過，否則重新載入會留著舊數字。 */
+  function markChangedFeeFields_() {
+    [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+      var el = $(pair[1]);
+      if (!el) return;
+      if (!feeTextSame_(el.value, feeBaseline_[pair[0]], pair[0])) feeDirty_[pair[0]] = true;
+    });
+    if ($('quoteDate') && String($('quoteDate').value || '') !== String(feeBaseline_.quote_date || '')) {
+      feeDirty_.quote_date = true;
+    }
+  }
   function watchFees() {
-    ['feeMeasure', 'feeStartup', 'feePlanning'].forEach(function (id) {
-      var el = $(id);
+    [['feeMeasure', 'measure'], ['feeStartup', 'startup'], ['feePlanning', 'planning'], ['quoteDate', 'quote_date']].forEach(function (pair) {
+      var el = $(pair[0]);
       if (!el || el._qeWatch) return;
       el._qeWatch = true;
       el.addEventListener('input', function () {
+        feeDirty_[pair[1]] = true;
         feeEditSeq_ += 1;
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
+        setSyncState_('unsynced', '扣費還沒存');
         if (feeTimer) clearTimeout(feeTimer);
         feeTimer = setTimeout(function () {
           if (staffView && staffView.local_fixture) {
             setStatus('已自動暫存', 'ok');
+            return;
+          }
+          if (restoreChoicePending_) return;
+          if (!feesLoadedOnce_) return;
+          if (feeSameFieldConflict_) {
+            setStatus(feeConflictMessage_(), 'err');
             return;
           }
           saveFees(true);
@@ -719,6 +1092,7 @@
   }
 
   async function refresh() {
+    pendingRequestIds_ = {};
     setStatus('更新中…');
     setBusy(true);
     var gridUi = window.QuoteEditorGridUi;
@@ -752,10 +1126,29 @@
       }
       if (!res || !res.success) throw new Error((res && res.message) || '載入失敗');
       // 以後端最新內容為底，再疊上這台還沒存的列（別人改的看得到，自己剛打的不會不見）
-      if (gridUi && gridUi.persistDraft) gridUi.persistDraft();
+      if (gridUi && gridUi.persistDraft && restoreDecided_ && !skipPersistForRestore_) gridUi.persistDraft();
+      skipPersistForRestore_ = false;
       var doneMsg = usedFixture ? '已載入本機假資料（後端未連上時）' : '已更新';
       conflictPending_ = false;
+      // 版本號要先換成這次載到的，才找得到這台對應的草稿
+      staffView = res.staff;
+      // 先決定要不要問恢復：問的時候表格先鎖住，免得人在上面打字，等一下選恢復就被整張蓋掉
+      if (!restoreDecided_ && gridUi && gridUi.localDraftNeedsChoice) {
+        if (gridUi.localDraftNeedsChoice(gridContext())) {
+          restoreChoicePending_ = true;
+          if (!restoreHold_ && gridUi.holdAutosave) {
+            gridUi.holdAutosave(true);
+            restoreHold_ = true;
+          }
+        } else {
+          restoreDecided_ = true;
+        }
+      }
       applyStaff(res, doneMsg, { forceServer: true });
+      discardLocalDraft_ = false;
+      if (restoreChoicePending_) showRestoreOffer_(gridUi && gridUi.localDraftSnapshot
+        ? gridUi.localDraftSnapshot(gridContext())
+        : null);
       // 後端資料換新了，但這台還有存不進去的列：不能只寫「已更新」讓人以為都存好了
       var stuckNote = '';
       if (window.QuoteEditorGrid && QuoteEditorGrid.incompleteMessage && gridUi && gridUi.peekUnifiedRows) {
@@ -776,8 +1169,19 @@
       if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
+      if (feeSameFieldConflict_ && !restoreChoicePending_) {
+        setStatus(feeConflictMessage_(), 'err');
+        setSyncState_('unsynced', '扣費還沒存');
+      } else if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
+        await saveFees(true);
+      } else if (!restoreChoicePending_) {
+        var gridPending = window.QuoteEditorGridUi && QuoteEditorGridUi.hasUnsyncedLocal && QuoteEditorGridUi.hasUnsyncedLocal();
+        setSyncState_(gridPending || feeEditSeq_ !== feeSavedSeq_ ? 'unsynced' : 'synced');
+      }
+      return true;
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
+      return false;
     } finally {
       if (held) gridUi.holdAutosave(false);
       // 已提早解鎖就不要再動按鈕：這時可能有別的動作（例如送出）正在進行
@@ -898,8 +1302,12 @@
     if (!name) { setStatus('請輸入空間名稱', 'err'); return; }
     setBusy(true);
     try {
-      var res = await writeCall_(function () { return AccountingApi.quoteEditorAddZone(session, projectNo, name); });
-      if (!res || !res.success) throw new Error((res && res.message) || '新增失敗');
+      var addZoneKey = 'zone:' + name;
+      var res = await writeCall_(function () {
+        return AccountingApi.quoteEditorAddZone(session, projectNo, name, withDraftRevision_({}, addZoneKey));
+      });
+      if (handleConflict_(res) || !res || !res.success) throw opError_(res, '新增失敗');
+      forgetRequestId_(addZoneKey);
       if ($('zoneName')) $('zoneName').value = '';
       applyStaff(res, '已加入空間「' + name + '」');
     } catch (e) {
@@ -1062,8 +1470,30 @@
   }
 
   async function saveFees(quiet) {
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再存扣費。', 'err');
+      if (!quiet) setBusy(false);
+      return;
+    }
+    if (quiet && feeSameFieldConflict_) {
+      setStatus(feeConflictMessage_(), 'err');
+      setSyncState_('unsynced', '扣費還沒存');
+      return;
+    }
+    // 第一次載入完成前，畫面上的 0 還不是後端數字。這時送出會把沒改的扣費存成 0。
+    if (!feesLoadedOnce_) {
+      if (!(staffView && staffView.quote)) {
+        setStatus('報價還在載入，載入完成後再存扣費。', 'err');
+        setSyncState_('unsynced', '扣費還沒存');
+        if (!quiet) setBusy(false);
+        return;
+      }
+      feesLoadedOnce_ = true;
+      rememberFeeBaseline_();
+    }
     if (!quiet) setBusy(true);
-    // 排隊時前面的存檔回來會重畫欄位：送出的必須是按下當時畫面上的扣費與日期
+    // 排隊時前面的存檔回來會重畫欄位：只護住這台改過的欄，沒改的欄位重新載入時要能換成後端最新值
+    markChangedFeeFields_();
     var feesNow = readFeeInputs();
     var quoteDateNow = ($('quoteDate') && $('quoteDate').value) || '';
     // 這份還在排隊時，別的回應也不能把欄位蓋回去
@@ -1071,11 +1501,26 @@
     try {
       var res = await writeCall_(function () {
         return AccountingApi.quoteEditorSetFees(session, projectNo, feesNow, {
-          quote_date: quoteDateNow
+          quote_date: quoteDateNow,
+          draft_revision: draftRevision_(),
+          request_id: requestIdFor_('fees', JSON.stringify(feesNow) + ':' + quoteDateNow)
         });
       });
-      if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
-      if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
+      if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
+      forgetRequestId_('fees');
+      if (seqNow === feeEditSeq_) {
+        feeSavedSeq_ = seqNow;
+        clearFeeDirty_();
+        if (res.staff && res.staff.quote) {
+          staffView = staffView || {};
+          staffView.quote = res.staff.quote;
+        }
+        rememberFeeBaseline_();
+        [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+          if ($(pair[1])) $(pair[1]).value = feeBaseline_[pair[0]];
+        });
+        if ($('quoteDate')) $('quoteDate').value = feeBaseline_.quote_date;
+      }
       if (quiet) {
         if (res.staff) staffView = res.staff;
         // 試用：扣費改了「應付」，版本紀錄那一列要在存好的當下就是新金額，不是等下一次整頁更新
@@ -1083,11 +1528,14 @@
         // 試用：明細剛被擋下（別人改過）時，扣費存好的訊息不能把那則提醒蓋掉
         if (!(editTrial_() && conflictPending_)) setStatus('已自動暫存', 'ok');
         if (window.QuoteEditorGridUi) QuoteEditorGridUi.recalcFees();
+        setSyncState_('synced');
       } else {
         applyStaff(res, '已儲存扣費');
+        setSyncState_('synced');
       }
     } catch (e) {
       setStatus((e && e.message) || '儲存失敗', 'err');
+      if (!(e && e.conflict)) setSyncState_('failed', (e && e.message) || '儲存失敗');
     } finally {
       if (!quiet) setBusy(false);
     }
@@ -1137,22 +1585,30 @@
   }
 
   async function approveQuote() {
-  if (!window.confirm('核准後客人才能看到這版報價，確定核准？')) return;
-  setBusy(true);
-  try {
-    var res = await AccountingApi.quoteEditorApprove(session, projectNo, {});
-    if (!res || !res.success) throw new Error((res && res.message) || '核准失敗');
-    applyStaff(res, '已核准，客人現在可以查看');
-  } catch (e) {
-    setStatus((e && e.message) || '核准失敗', 'err');
-  } finally {
-    setBusy(false);
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再核准。', 'err');
+      return;
+    }
+    if (!window.confirm('核准後客人才能看到這版報價，確定核准？')) return;
+    setBusy(true);
+    try {
+      var res = await AccountingApi.quoteEditorApprove(session, projectNo, {});
+      if (!res || !res.success) throw new Error((res && res.message) || '核准失敗');
+      applyStaff(res, '已核准，客人現在可以查看');
+    } catch (e) {
+      setStatus((e && e.message) || '核准失敗', 'err');
+    } finally {
+      setBusy(false);
+    }
   }
-}
 
   async function newVersion(sourceQuoteId, sourceVersion) {
     var current = staffView && staffView.quote;
     if (busy || !current || !current.quote_id) return;
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再複製為新版。', 'err');
+      return;
+    }
     var gridUi = window.QuoteEditorGridUi;
     var rows = gridUi && gridUi.peekUnifiedRows ? gridUi.peekUnifiedRows() : null;
     var pendingRows = (rows || []).some(function (row) {
@@ -1479,7 +1935,13 @@
           getProjectNo: function () { return projectNo; },
           getStaffView: function () { return staffView; },
           getDraftRevision: function () { return draftRevision_(); },
+          isRestoreChoicePending: function () { return restoreChoicePending_; },
           onImported: function (res) {
+            if (restoreChoicePending_) {
+              if (res && res.staff) staffView = res.staff;
+              setStatus('匯入已寫入後端。請先選要恢復還是放棄這台的草稿，再看最新內容。', 'err');
+              return;
+            }
             if (res && res.staff) applyStaff(res, res.message || '已寫入草稿', { forceServer: true });
             else refresh();
           }
@@ -1498,7 +1960,71 @@
   if ($('btnExportPdf')) $('btnExportPdf').onclick = function () { printPreview(true); };
   if ($('btnExportExcel')) $('btnExportExcel').onclick = exportExcel;
   if ($('btnRefresh')) $('btnRefresh').onclick = refresh;
+  if ($('btnRetrySync')) $('btnRetrySync').onclick = function () {
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再存檔。', 'err');
+      return;
+    }
+    if (feeSameFieldConflict_) {
+      setStatus(feeConflictMessage_(), 'err');
+      return;
+    }
+    if (feeEditSeq_ !== feeSavedSeq_) saveFees(true);
+    if (window.QuoteEditorGridUi && QuoteEditorGridUi.retryFailedSave) QuoteEditorGridUi.retryFailedSave();
+  };
+  if ($('btnExportInspection')) $('btnExportInspection').onclick = exportInspection_;
+  if ($('btnRestoreDraft')) $('btnRestoreDraft').onclick = function () {
+    restoreDecided_ = true;
+    restoreChoicePending_ = true;
+    discardLocalDraft_ = false;
+    skipPersistForRestore_ = true;
+    hideRestoreOffer_();
+    setStatus('已恢復這台還沒同步的草稿，會自動補存', 'ok');
+    refresh().then(function (ok) {
+      if (!ok) {
+        restoreDecided_ = false;
+        restoreChoicePending_ = true;
+        showRestoreOffer_(window.QuoteEditorGridUi && QuoteEditorGridUi.localDraftSnapshot
+          ? QuoteEditorGridUi.localDraftSnapshot(gridContext())
+          : null);
+        setStatus('恢復草稿時重新載入失敗，這台的草稿還留著，請再試一次', 'err');
+        return;
+      }
+      restoreChoicePending_ = false;
+      if (restoreHold_ && window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) {
+        QuoteEditorGridUi.holdAutosave(false);
+        restoreHold_ = false;
+      }
+      // 剛才鎖住的表格要重畫成可以改
+      if (staffView) renderZones(null);
+      if (window.QuoteEditorGridUi && QuoteEditorGridUi.flushNow) return QuoteEditorGridUi.flushNow(20000);
+    });
+  };
+  if ($('btnDiscardDraft')) $('btnDiscardDraft').onclick = function () {
+    restoreDecided_ = true;
+    restoreChoicePending_ = false;
+    discardLocalDraft_ = true;
+    hideRestoreOffer_();
+    if (window.QuoteEditorGridUi && QuoteEditorGridUi.clearLocalDraft) {
+      QuoteEditorGridUi.clearLocalDraft(gridContext());
+    }
+    discardLocalDraft_ = false;
+    if (restoreHold_ && window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) {
+      QuoteEditorGridUi.holdAutosave(false);
+      restoreHold_ = false;
+    }
+    refresh();
+  };
   watchFees();
+  if (typeof window.addEventListener === 'function' && !window.__qeFeeBeforeUnload) {
+    window.__qeFeeBeforeUnload = true;
+    window.addEventListener('beforeunload', function (ev) {
+      if (feeEditSeq_ === feeSavedSeq_ && !restoreChoicePending_) return;
+      ev.preventDefault();
+      ev.returnValue = '報價還有沒存完的內容';
+      return ev.returnValue;
+    });
+  }
   // 按鈕點擊會把事件物件當第一個參數傳進來，不能直接當 quiet 用
   if ($('btnSaveFees')) $('btnSaveFees').onclick = function () { saveFees(false); };
   if ($('btnSend')) $('btnSend').onclick = sendQuote;
