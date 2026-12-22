@@ -493,6 +493,66 @@
     return true;
   }
 
+  function parentOfRow_(rows, row) {
+    if (!row) return null;
+    var parent = null;
+    (rows || []).forEach(function (one) {
+      if (parent || !one) return;
+      if (row.parent_row_id && one.row_id === row.parent_row_id) parent = one;
+      if (!parent && row.parent_line_id && one.line_id === row.parent_line_id) parent = one;
+    });
+    return parent;
+  }
+
+  function blockRowsOf_(rows, row) {
+    var parent = isChild(row) ? parentOfRow_(rows, row) : row;
+    if (!parent) return row ? [row] : [];
+    var block = [parent];
+    (rows || []).forEach(function (one) {
+      if (one && one !== parent && isChildOf(one, parent)) block.push(one);
+    });
+    return block;
+  }
+
+  /** 主項與加購的空間要整組選。選完後衝突一起清掉，兩列留在同一個空間。 */
+  function chooseZoneConflictGroup(rows, row, side) {
+    if (!row) return false;
+    var block = blockRowsOf_(rows, row);
+    var parent = block[0] || row;
+    var hit = zoneConflictOf_(parent) || zoneConflictOf_(row);
+    if (!hit) return false;
+    var zone = side === 'local' ? hit.local : hit.server;
+    if (zone == null || !String(zone).trim()) return false;
+    zone = String(zone).trim();
+    block.forEach(function (one) {
+      if (!one) return;
+      one.zone_id = zone;
+      if (side === 'local') one.dirty = true;
+      if (!one.fieldConflicts) return;
+      one.fieldConflicts = one.fieldConflicts.filter(function (conflict) {
+        return !conflict || conflict.field !== 'zone_id';
+      });
+      if (!one.fieldConflicts.length) delete one.fieldConflicts;
+    });
+    return true;
+  }
+
+  function blockZonesSplit_(rows) {
+    var split = false;
+    (rows || []).forEach(function (row) {
+      if (split || !row || !isChild(row)) return;
+      var parent = parentOfRow_(rows, row);
+      if (!parent) return;
+      var parentZone = layoutZoneOf_(parent, {});
+      var childZone = layoutZoneOf_(row, {});
+      if (parentZone && childZone && parentZone !== childZone) split = true;
+      if (zoneConflictOf_(parent) || zoneConflictOf_(row)) {
+        if (String(parent.zone_id || '') !== String(row.zone_id || '')) split = true;
+      }
+    });
+    return split;
+  }
+
   function fieldConflictMessage(rows) {
     var n = 0;
     var first = '';
@@ -1396,7 +1456,7 @@
         if (order[oi] !== serverOrder[oi]) needLayout = true;
       }
     });
-    if (needLayout) {
+    if (needLayout && !blockZonesSplit_(rows)) {
       // 一律帶上所有已知／受影響空間（含被搬空的來源區）
       var layouts = Object.keys(layoutZoneIds).filter(Boolean).map(function (zid) {
         return { zone_id: zid, line_ids: (orderByZone[zid] || []).slice() };
@@ -1639,7 +1699,9 @@
         keepSystemNoteMark_(kept, adopted);
         finishMergeConflicts_(kept, adopted, r);
         out.push(kept);
-      } else if (local && (local.dirty || local.updateUncertain)) {
+      } else if (local && (local.dirty || local.updateUncertain || local.moved ||
+          (local.fieldConflicts && local.fieldConflicts.length) ||
+          (local.base && String(local.zone_id || '').trim() && fieldChanged(local, local.base, 'zone_id')))) {
         var merged = Object.assign({}, r);
         if (!local.base && !draftRevisionSame_(opts)) {
           // 舊草稿沒記下當時內容，報價又可能已被同事改過。留後端數字，不把整列舊值蓋回去。
@@ -1724,6 +1786,7 @@
     lineAmount: lineAmount,
     inspectionHandoff: inspectionHandoff,
     chooseFieldConflict: chooseFieldConflict,
+    chooseZoneConflictGroup: chooseZoneConflictGroup,
     fieldConflictLabel: fieldConflictLabel,
     fieldConflictMessage: fieldConflictMessage,
     mergeInspectionHandoff: mergeInspectionHandoff,

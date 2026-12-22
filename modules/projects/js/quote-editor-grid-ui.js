@@ -2083,16 +2083,10 @@
       var conflictField = btn.getAttribute('data-field');
       var conflictIdx = findIdx(st.rows, conflictRowId);
       if (conflictIdx < 0 || !grid().chooseFieldConflict) return;
-      grid().chooseFieldConflict(st.rows[conflictIdx], conflictField, act === 'keep-local' ? 'local' : 'server');
-      if (conflictField === 'zone_id') {
-        var chosenZone = st.rows[conflictIdx];
-        (st.rows || []).forEach(function (child) {
-          if (!child) return;
-          if ((chosenZone.line_id && child.parent_line_id === chosenZone.line_id) ||
-              (chosenZone.row_id && child.parent_row_id === chosenZone.row_id)) {
-            child.zone_id = chosenZone.zone_id;
-          }
-        });
+      if (conflictField === 'zone_id' && grid().chooseZoneConflictGroup) {
+        grid().chooseZoneConflictGroup(st.rows, st.rows[conflictIdx], act === 'keep-local' ? 'local' : 'server');
+      } else {
+        grid().chooseFieldConflict(st.rows[conflictIdx], conflictField, act === 'keep-local' ? 'local' : 'server');
       }
       render(st);
       writeDraft(st);
@@ -2477,7 +2471,6 @@
         } else {
           copy.zone_id = '';
         }
-        delete copy.moved;
         localFlat.push(copy);
       });
     });
@@ -2513,7 +2506,24 @@
       var parent = (r.parent_line_id && byLine[String(r.parent_line_id)]) ||
         (r.parent_row_id && byRow[String(r.parent_row_id)]) || null;
       if (parent) {
-        r.zone_id = parent.zone_id;
+        var parentZoneHit = null;
+        var childZoneHit = null;
+        (parent.fieldConflicts || []).forEach(function (one) {
+          if (!parentZoneHit && one && one.field === 'zone_id') parentZoneHit = one;
+        });
+        (r.fieldConflicts || []).forEach(function (one) {
+          if (!childZoneHit && one && one.field === 'zone_id') childZoneHit = one;
+        });
+        // 空間還沒選完：整組留在同事的空間，不要只搬其中一列
+        if (parentZoneHit || childZoneHit) {
+          var stay = (parentZoneHit && parentZoneHit.server) || (childZoneHit && childZoneHit.server) || parent.zone_id;
+          if (stay) {
+            parent.zone_id = stay;
+            r.zone_id = stay;
+          }
+        } else {
+          r.zone_id = parent.zone_id;
+        }
       } else if (!r.line_id) {
         r.parent_line_id = '';
         r.parent_row_id = '';

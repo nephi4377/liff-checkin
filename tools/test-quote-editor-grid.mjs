@@ -1126,6 +1126,24 @@ test('GB-56 conflict reload keeps only the fields this browser changed', () => {
   assert.equal(grid.chooseFieldConflict(zoneHit, 'zone_id', 'server'), true);
   assert.equal(zoneHit.zone_id, 'zC');
 
+  const moveOnlyLocal = zoneStart.map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : rememberBaseCopy(r) }));
+  function rememberBaseCopy(row) {
+    return { zone_id: row.zone_id, tab: row.tab, item: row.item, unit: row.unit, qty: row.qty, unit_price: row.unit_price, customer_note: row.customer_note, internal_note: row.internal_note, price_override_reason: row.price_override_reason, catalog_key: row.catalog_key, custom: row.custom };
+  }
+  const moveOnlyRow = moveOnlyLocal.find((r) => r.line_id === 'l1');
+  moveOnlyRow.zone_id = 'zB';
+  moveOnlyRow.moved = true;
+  moveOnlyRow.dirty = false;
+  const moveOnlyMerged = grid.mergeLocal(zoneServer, moveOnlyLocal, []);
+  const moveOnlyHit = moveOnlyMerged.find((r) => r.line_id === 'l1');
+  assert.equal(moveOnlyHit.zone_id, 'zC');
+  assert.equal((moveOnlyHit.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  const moveOnlyPlan = grid.autosavePlan(moveOnlyMerged, {
+    serverLineIdsByZone: { zA: [], zB: [], zC: ['l1'] },
+    knownZoneIds: ['zA', 'zB', 'zC']
+  });
+  assert.equal(moveOnlyPlan.ops.some((op) => op.type === 'apply_layouts'), false);
+
   const moved = grid.rowsFromZone({
     zone_id: 'z1',
     name: '客廳',

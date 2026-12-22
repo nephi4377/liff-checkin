@@ -4581,6 +4581,115 @@ test('GB-56 zone conflict keeps the colleague space until a choice is made', asy
   assert.equal((chosen.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
 });
 
+test('GB-56 move-only reload keeps the colleague space until a choice is made', async () => {
+  const loaded = loadGridUi();
+  const host = loaded.host;
+  const line = { line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [line] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const rows = loaded.ui.getUnifiedState().rows;
+  const idx = rows.findIndex((r) => r.line_id === 'L1');
+  const moved = loaded.grid.moveBlockTo(rows, idx, 'zB', null);
+  assert.equal(moved.ok, true);
+  assert.equal(rows.find((r) => r.line_id === 'L1').dirty, false);
+  loaded.ui.persistDraft();
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [line] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.zone_id, 'zC', 'a move-only conflict must stay in the colleague space');
+  assert.equal((merged.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  assert.equal(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').zone_id, 'zC');
+});
+
+test('GB-56 choosing the parent space moves the addon with it', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const parent = {
+    line_id: 'P1', tab: '木作工程', item: '衣櫃', unit: '式', qty: 1, unit_price: 100, amount: 100,
+    addons: [{ line_id: 'D1', tab: '木作工程', item: '抽屜', unit: '組', qty: 1, unit_price: 50, amount: 50 }]
+  };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [parent] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.flattenZonesToRows(zones));
+  const rows = loaded.ui.getUnifiedState().rows;
+  const parentIdx = rows.findIndex((r) => r.line_id === 'P1');
+  assert.equal(loaded.grid.moveBlockTo(rows, parentIdx, 'zB', null).ok, true);
+  const liveParent = rows.find((r) => r.line_id === 'P1');
+  const liveAddon = rows.find((r) => r.line_id === 'D1');
+  liveParent.customer_note = '主項說明';
+  liveParent.dirty = true;
+  liveAddon.qty = 2;
+  liveAddon.dirty = true;
+  loaded.ui.persistDraft();
+  const colleagueParent = Object.assign({}, parent, {
+    customer_note: '',
+    addons: [Object.assign({}, parent.addons[0], { qty: 1 })]
+  });
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [colleagueParent] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const mergedParent = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'P1');
+  const mergedAddon = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'D1');
+  assert.equal(mergedParent.zone_id, 'zC');
+  assert.equal(mergedAddon.zone_id, 'zC');
+  assert.equal((mergedParent.fieldConflicts || []).some((one) => one.field === 'zone_id'), true);
+  assert.equal((mergedAddon.fieldConflicts || []).some((one) => one.field === 'zone_id'), true);
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-local';
+      if (name === 'data-row-id') return mergedParent.row_id;
+      if (name === 'data-field') return 'zone_id';
+      return null;
+    }
+  }) } });
+  const chosenParent = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'P1');
+  const chosenAddon = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'D1');
+  assert.equal(chosenParent.zone_id, 'zB');
+  assert.equal(chosenAddon.zone_id, 'zB');
+  assert.equal((chosenParent.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+  assert.equal((chosenAddon.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+  await loaded.ui.flushNow();
+  const layout = sent.find((op) => op.type === 'apply_layouts');
+  assert.ok(layout, 'the chosen block move is saved together');
+  const zb = layout.layouts.find((l) => l.zone_id === 'zB');
+  const zc = layout.layouts.find((l) => l.zone_id === 'zC');
+  assert.equal(zb.line_ids.includes('P1'), true);
+  assert.equal(zb.line_ids.includes('D1'), true);
+  assert.equal((zc.line_ids || []).includes('P1'), false);
+  assert.equal((zc.line_ids || []).includes('D1'), false);
+});
+
 test('GB-56 reload after undo keeps a row the lost delete already removed', async () => {
   const loaded = loadGridUi();
   const handlers = {};
