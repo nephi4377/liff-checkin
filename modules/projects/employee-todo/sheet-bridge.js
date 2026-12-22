@@ -45,7 +45,22 @@
       /* ignore */
     }
   }
+
+  /** Mantle 會先讀本機 v5 種子；未登入時清掉，避免舊示範單先閃出來 */
+  function purgeMantleTaskCache() {
+    try {
+      localStorage.removeItem('employee-todo-v5');
+      ['employee-todo-v1', 'employee-todo-v2', 'employee-todo-v3', 'employee-todo-v4'].forEach(
+        function (k) {
+          localStorage.removeItem(k);
+        },
+      );
+    } catch (e) {
+      /* ignore */
+    }
+  }
   purgeLegacyTaskCache();
+  purgeMantleTaskCache();
 
   function isLocalhost() {
     try {
@@ -93,6 +108,13 @@
     } catch (e) {
       return false;
     }
+  }
+
+  function asBool(v) {
+    if (v === true || v === 1) return true;
+    if (v === false || v === 0 || v == null || v === '') return false;
+    var s = String(v).trim().toLowerCase();
+    return s === '1' || s === 'true' || s === 'yes' || s === 'y';
   }
 
   function withSeedTombstones(doc) {
@@ -297,7 +319,13 @@
         out.category = 'reminder';
         out.isReminder = true;
       }
-      if (out.done != null && out.completed == null) out.completed = !!out.done;
+      out.completed = asBool(out.completed != null ? out.completed : out.done);
+      return out;
+    });
+    doc.officeTasks = doc.officeTasks.map(function (t) {
+      if (!t || typeof t !== 'object') return t;
+      var out = Object.assign({}, t);
+      out.completed = asBool(out.completed != null ? out.completed : out.done);
       return out;
     });
     return ensureWorkers(doc);
@@ -546,7 +574,7 @@
 
   function pullFromSheet(token) {
     return postGas({ action: 'todo_list', liff_id_token: token }).then(function (data) {
-      var doc = normalizeDoc(data);
+      var doc = withSeedTombstones(normalizeDoc(data));
       lastRemote = JSON.parse(JSON.stringify(doc));
       saveCache(doc);
       return doc;
@@ -688,7 +716,7 @@
     }
 
     return chain.then(function () {
-      lastRemote = JSON.parse(JSON.stringify(next));
+      lastRemote = JSON.parse(JSON.stringify(withSeedTombstones(next)));
       saveCache(next);
       return next;
     });
@@ -701,14 +729,83 @@
     return doc;
   }
 
+  /**
+   * 尚未成功讀過試算表時，401／503 會讓畫面退回內建舊示範單，所以改回 200＋空清單。
+   * 已經成功讀過之後若再失敗，改回 503，讓畫面保留上次真單並顯示同步失敗。
+   */
   function pullErrorResponse(message) {
     if (sessionListVerified && lastRemote) {
-      var stale = JSON.parse(JSON.stringify(lastRemote));
+      var stale = JSON.parse(JSON.stringify(withSeedTombstones(lastRemote)));
       stale.syncError = message || '無法載入待辦';
       stale.syncStale = true;
       return jsonResponse(stale, 503);
     }
-    return jsonResponse(authBlockedDoc(message), 401);
+    purgeMantleTaskCache();
+    return jsonResponse(authBlockedDoc(message), 200);
+  }
+
+  function isMockSheet() {
+    if (!isLocalhost()) return false;
+    try {
+      var q = new URLSearchParams(window.location.search);
+      return q.get('mockSheet') === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function mockSheetDoc() {
+    var now = Date.now();
+    return withSeedTombstones({
+      workers: [
+        { id: 'ops-ende', name: '恩德' },
+        { id: 'ops-ayong', name: '阿勇' },
+        { id: 'ops-w-yifang', name: '宜芳' },
+      ],
+      assigners: ['豪哥', '雯姐', '工務自建'],
+      deletedIds: MANTLE_SEED_DELETED_IDS.slice(),
+      updatedAt: now,
+      officeTasks: [],
+      tasks: [
+        {
+          id: 'mock-ende-real-1',
+          caseNo: '803',
+          title: '模擬真單：廚具收尾',
+          assigneeId: 'ops-ende',
+          category: 'priority',
+          urgency: 'urgent',
+          order: 0,
+          completed: false,
+          assigner: '豪哥',
+          createdAt: now - 60000,
+        },
+        {
+          id: 'mock-ende-self-786',
+          caseNo: '786',
+          title: '786',
+          assigneeId: 'ops-ende',
+          category: 'todo',
+          urgency: 'normal',
+          order: 2,
+          completed: false,
+          assigner: '工務自建',
+          detail: '跟786約時間送床底',
+          createdAt: now - 40000,
+        },
+        {
+          id: 'mock-ayong-real-1',
+          caseNo: '778',
+          title: '模擬真單：補漆',
+          assigneeId: 'ops-ayong',
+          category: 'todo',
+          urgency: 'normal',
+          order: 0,
+          completed: false,
+          assigner: '雯姐',
+          createdAt: now - 50000,
+        },
+      ],
+    });
   }
 
   async function handlePull() {
@@ -717,14 +814,24 @@
       lastRemote = JSON.parse(JSON.stringify(local));
       return jsonResponse(local);
     }
+    if (isMockSheet()) {
+      var mock = withSeedTombstones(lastRemote || mockSheetDoc());
+      lastRemote = JSON.parse(JSON.stringify(mock));
+      sessionListVerified = true;
+      savesBlocked = false;
+      hideLoginRetry();
+      return jsonResponse(mock);
+    }
     var token = await requireFreshToken();
     if (!token) {
       savesBlocked = true;
-      showLoginRetry();
-      return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 401);
+      sessionListVerified = false;
+      purgeMantleTaskCache();
+      showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
+      return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
     }
     try {
-      var doc = withSeedTombstones(await pullFromSheet(token));
+      var doc = await pullFromSheet(token);
       sessionListVerified = true;
       savesBlocked = false;
       return jsonResponse(doc);
@@ -743,9 +850,11 @@
       return jsonResponse({ ok: false }, 400);
     }
     next = normalizeDoc(next || {});
-    if (isPreview()) {
+    if (isPreview() || isMockSheet()) {
       next.updatedAt = Date.now();
-      lastRemote = JSON.parse(JSON.stringify(next));
+      lastRemote = JSON.parse(JSON.stringify(withSeedTombstones(next)));
+      sessionListVerified = true;
+      savesBlocked = false;
       return jsonResponse({ ok: true });
     }
     if (savesBlocked || !sessionListVerified || !lastRemote) {
