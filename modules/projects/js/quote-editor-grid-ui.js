@@ -409,6 +409,12 @@
           all.zones[zid].deletedLineIds = (st.deletedByZone[zid] || []).slice();
         });
       }
+      all.unresolvedDeletes = (st.unresolvedDeletes || []).map(function (one) {
+        return { key: String(one.key), zone_id: one.zone_id || '' };
+      }).filter(function (one) { return one.key; });
+      all.uncertainDeletes = (st.uncertainDeletes || []).map(function (one) {
+        return { line_id: String(one.line_id), zone_id: one.zone_id || '' };
+      }).filter(function (one) { return one.line_id; });
     } else {
       all.zones[st.zone.zone_id] = { rows: st.rows, deletedLineIds: st.deleted || [] };
     }
@@ -433,6 +439,7 @@
     }
     if (st.deleted && st.deleted.length) return true;
     if (st.unresolvedDeletes && st.unresolvedDeletes.length) return true;
+    if (st.uncertainDeletes && st.uncertainDeletes.length) return true;
     if (!grid()) return false;
     var plan = grid().autosavePlan(st.rows || [], autosaveOpts(st));
     return (plan.ops || []).some(function (op) {
@@ -717,6 +724,168 @@
     st.unresolvedDeletes = st.unresolvedDeletes.filter(function (one) {
       return one && one.key && !live[one.key];
     });
+  }
+
+  function copyUnresolvedDeletes_(list) {
+    var out = [];
+    var seen = {};
+    (list || []).forEach(function (one) {
+      if (!one || !one.key || seen[String(one.key)]) return;
+      seen[String(one.key)] = true;
+      out.push({ key: String(one.key), zone_id: one.zone_id || '' });
+    });
+    return out;
+  }
+
+  /** 重新載入會把後端那一列畫回來。這台已經按過刪、只是還不知道列編號的，要再拿掉並接著刪。 */
+  function settleUnresolvedDeletesAfterReload_(st) {
+    if (!st || !st.unresolvedDeletes || !st.unresolvedDeletes.length) return;
+    var pending = {};
+    st.unresolvedDeletes.forEach(function (one) {
+      if (one && one.key) pending[String(one.key)] = one;
+    });
+    var keptRows = [];
+    (st.rows || []).forEach(function (row) {
+      var key = row && row.client_line_key ? String(row.client_line_key) : '';
+      if (!key || !pending[key]) {
+        keptRows.push(row);
+        return;
+      }
+      if (row.line_id) {
+        rememberDelete(st, row.line_id, row.zone_id || pending[key].zone_id);
+        if (st.unified) {
+          st.serverIdsByZone = st.serverIdsByZone || {};
+          var zid = String(row.zone_id || pending[key].zone_id || '');
+          if (!st.serverIdsByZone[zid]) st.serverIdsByZone[zid] = [];
+          if (st.serverIdsByZone[zid].indexOf(row.line_id) < 0) st.serverIdsByZone[zid].push(row.line_id);
+        }
+        delete pending[key];
+      }
+    });
+    st.rows = keptRows;
+    st.unresolvedDeletes = copyUnresolvedDeletes_(Object.keys(pending).map(function (key) { return pending[key]; }));
+    if (grid().ensureTrailingBlank) grid().ensureTrailingBlank(st.rows);
+  }
+
+  function rememberUncertainDelete(st, lineId, zoneId) {
+    if (!st || !lineId || String(lineId).indexOf('local-') === 0) return;
+    if (!st.uncertainDeletes) st.uncertainDeletes = [];
+    var want = String(lineId);
+    var exists = st.uncertainDeletes.some(function (one) { return one && String(one.line_id) === want; });
+    if (!exists) st.uncertainDeletes.push({ line_id: want, zone_id: zoneId || '' });
+  }
+
+  function forgetUncertainDelete(st, lineId) {
+    if (!st || !lineId || !st.uncertainDeletes) return;
+    var want = String(lineId);
+    st.uncertainDeletes = st.uncertainDeletes.filter(function (one) { return !one || String(one.line_id) !== want; });
+  }
+
+  function copyUncertainDeletes_(list) {
+    var out = [];
+    var seen = {};
+    (list || []).forEach(function (one) {
+      if (!one || !one.line_id || seen[String(one.line_id)]) return;
+      seen[String(one.line_id)] = true;
+      out.push({ line_id: String(one.line_id), zone_id: one.zone_id || '' });
+    });
+    return out;
+  }
+
+  function clearDeadLineId_(row) {
+    if (!row) return;
+    row.line_id = '';
+    row.dirty = true;
+    row.saved_unit_price = null;
+    row.saved_qty = null;
+    row.saved_amount = null;
+    delete row.base;
+    delete row.addUncertain;
+    delete row.updateUncertain;
+    delete row.sentSnap;
+    delete row.sentSnaps;
+  }
+
+  function dropServerLineId_(st, lineId) {
+    if (!st || !lineId) return;
+    var want = String(lineId);
+    if (st.unified) {
+      Object.keys(st.serverIdsByZone || {}).forEach(function (zid) {
+        st.serverIdsByZone[zid] = (st.serverIdsByZone[zid] || []).filter(function (id) { return String(id) !== want; });
+      });
+      Object.keys(st.deletedByZone || {}).forEach(function (zid) {
+        st.deletedByZone[zid] = (st.deletedByZone[zid] || []).filter(function (id) { return String(id) !== want; });
+      });
+    } else {
+      st.serverIds = (st.serverIds || []).filter(function (id) { return String(id) !== want; });
+      st.deleted = (st.deleted || []).filter(function (id) { return String(id) !== want; });
+    }
+  }
+
+  /** 刪除結果還不確定、列又被復原回來：先查這列還在不在，再決定保留編號或重新新增。 */
+  async function resolveUndoneDeletes(st) {
+    st = liveState(st) || st;
+    var pending = (st.uncertainDeletes || []).slice();
+    if (!pending.length) return true;
+    var live = {};
+    (st.rows || []).forEach(function (row) {
+      if (row && row.line_id) live[String(row.line_id)] = row;
+    });
+    var restored = pending.filter(function (one) { return one && live[String(one.line_id)]; });
+    if (!restored.length) return true;
+    if (!st.ctx.findSavedLine) {
+      writeDraft(st);
+      reportSaveError(st, new Error('還不確定剛刪的列有沒有從報價拿掉'), '復原前還不確定這列有沒有刪掉，先不要當成已同步');
+      return false;
+    }
+    var lookedRev = null;
+    var gone = 0;
+    var hits = {};
+    for (var i = 0; i < restored.length; i++) {
+      var one = restored[i];
+      try {
+        var hit = await st.ctx.findSavedLine(one.line_id);
+        st = liveState(st) || st;
+        hits[String(one.line_id)] = hit || { present: false };
+        if (!hit || !hit.present) gone += 1;
+        if (hit && hit.draft_revision != null) lookedRev = hit.draft_revision;
+      } catch (errFind) {
+        writeDraft(st);
+        reportSaveError(st, errFind, '復原前查不到這列還在不在報價裡，先不要當成已同步');
+        return false;
+      }
+    }
+    var pageRev = st.ctx.getDraftRevision ? Number(st.ctx.getDraftRevision()) : NaN;
+    var looked = Number(lookedRev);
+    if (gone && isFinite(pageRev) && isFinite(looked) && looked !== pageRev && looked !== pageRev + gone) {
+      var conflictErr = new Error('別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。');
+      conflictErr.conflict = true;
+      restored.forEach(function (item) {
+        var row = null;
+        (st.rows || []).forEach(function (r) { if (r && String(r.line_id) === String(item.line_id)) row = r; });
+        if (row && hits[String(item.line_id)] && !hits[String(item.line_id)].present) clearDeadLineId_(row);
+      });
+      writeDraft(st);
+      reportSaveError(st, conflictErr, '復原前發現別人剛改過這份報價');
+      return false;
+    }
+    if (gone && lookedRev != null && st.ctx.adoptDraftRevision) st.ctx.adoptDraftRevision(lookedRev);
+    restored.forEach(function (item) {
+      var hit = hits[String(item.line_id)];
+      var row = null;
+      (st.rows || []).forEach(function (r) { if (r && String(r.line_id) === String(item.line_id)) row = r; });
+      if (!row) return;
+      if (hit && hit.present) {
+        forgetUncertainDelete(st, item.line_id);
+        return;
+      }
+      clearDeadLineId_(row);
+      dropServerLineId_(st, item.line_id);
+      forgetUncertainDelete(st, item.line_id);
+      st.flushAgain = true;
+    });
+    writeDraft(st);
+    return true;
   }
 
   function rememberDelete(st, lineId, zoneId) {
@@ -1013,6 +1182,8 @@
   async function flush(st) {
     // 還沒存的列先發固定編號（下面 writeDraft 會存進本機草稿），再排要送的東西
     grid().ensureClientLineKeys(st.rows);
+    if (!(await resolveUndoneDeletes(st))) return;
+    st = liveState(st) || st;
     var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
     (plan.localDeletes || []).forEach(function (id) {
       var zid = '';
@@ -1187,7 +1358,19 @@
             st.deleted = (st.deleted || []).filter(function (id) { return id !== dop.line_id; });
             st.serverIds = (st.serverIds || []).filter(function (id) { return id !== dop.line_id; });
           }
+          forgetUncertainDelete(st, dop.line_id);
+          if (!st.confirmedDeletes) st.confirmedDeletes = {};
+          st.confirmedDeletes[String(dop.line_id)] = true;
+          // 刪除還在送的時候按了復原：列已經回到畫面上，但編號已經失效，要改成重新新增
+          var revived = false;
+          (st.rows || []).forEach(function (row) {
+            if (!row || String(row.line_id) !== String(dop.line_id)) return;
+            clearDeadLineId_(row);
+            revived = true;
+          });
+          if (revived) st.flushAgain = true;
         } catch (errDel) {
+          rememberUncertainDelete(st, dop.line_id, dop.zone_id);
           writeDraft(st);
           reportSaveError(st, errDel, '刪除沒有存回報價，送出前會先擋住');
           return false;
@@ -1249,24 +1432,47 @@
         row = null;
         st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
         // 重新載入會換列編號。同一列若還在畫面上，用固定編號或已載入的列編號認回來，不要當成使用者刪掉。
+        var reattachedAdd = false;
         if (!row && op.type === 'add') {
           st.rows.forEach(function (r) {
             if (row || !r) return;
             if (res && res.line_id && r.line_id && String(r.line_id) === String(res.line_id)) row = r;
             else if (op.client_line_key && r.client_line_key && String(r.client_line_key) === String(op.client_line_key)) row = r;
           });
+          if (row) reattachedAdd = true;
         }
         // 等後端回來的這段時間又改了同一列：剛存的是舊內容，這列要留著「還沒存」讓下一輪補存
         var editedWhileSaving = !!row && rowSig(row) !== sentSig;
+        // 重新載入後畫面上的內容已是載入當下的。舊的送出內容和它不同，不代表這台又改過。
+        if (reattachedAdd) editedWhileSaving = !!row.dirty;
         if (res && res.duplicate && res.line_id) {
           // 後端說「這一列早就有了」（上次其實存進去了，只是回應沒收到）：認回同一列，不會多一列。
           // 後端那份可能是舊內容，所以當成「還沒存」，下一輪用更新把這台的內容補上去。
-          editedWhileSaving = true;
+          // 重新載入後若這台沒再改，不能把載入進來的內容再標成還沒存。
+          if (!reattachedAdd || (row && row.dirty)) editedWhileSaving = true;
           if (res.zone_id) zid = res.zone_id;
           forgetDelete(st, res.line_id);
         }
         if (res && res.line_id) {
-          if (row) {
+          if (row && reattachedAdd) {
+            // 只補列編號。基準和「改過沒」維持重新載入後的樣子，避免下次載入用舊數量蓋掉同事。
+            row.line_id = res.line_id;
+            if (!row.dirty) {
+              delete row.addUncertain;
+              delete row.updateUncertain;
+              delete row.sentSnap;
+              delete row.sentSnaps;
+            } else {
+              st.flushAgain = true;
+            }
+            st.rows.forEach(function (r) {
+              if (r && isChild(r) && (r.parent_row_id === row.row_id || r.parent_row_id === op.row_id)) {
+                var waitingForParent = !r.parent_line_id;
+                r.parent_line_id = res.line_id;
+                if (!r.line_id && waitingForParent) st.flushAgain = true;
+              }
+            });
+          } else if (row) {
             row.line_id = res.line_id;
             markRowSaved(row, op, editedWhileSaving);
             st.rows.forEach(function (r) {
@@ -1283,6 +1489,11 @@
             st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
             // 存檔回來時這列已被刪掉：後端若其實存進去了，要接著刪，不能當成已同步。
             if (!row && op.type === 'add') {
+              // 重新載入後已經刪過這列：晚到的新增回應不要再刪一次
+              if (st.confirmedDeletes && st.confirmedDeletes[String(res.line_id)]) {
+                forgetUnresolvedDelete(st, op.client_line_key);
+                continue;
+              }
               // 刪除計畫只認伺服器列編號。這次回應才第一次拿到編號，要先記下來，刪除才送得出去。
               if (st.unified) {
                 st.serverIdsByZone = st.serverIdsByZone || {};
@@ -1300,7 +1511,7 @@
         } else if (row) {
           markRowSaved(row, op, editedWhileSaving);
         }
-        if (res && res.duplicate && row && res.line && grid().rememberBase) {
+        if (res && res.duplicate && row && res.line && grid().rememberBase && (!reattachedAdd || row.dirty)) {
           // 後端回的是上次已存的舊列。比對基準要用那份舊內容，重新載入才留得住這台後來改的字。
           var serverView = Object.assign({}, row, res.line);
           grid().rememberBase(serverView);
@@ -1316,7 +1527,7 @@
           delete row.sentSnaps;
         }
         if (editedWhileSaving) st.flushAgain = true;
-        if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) {
+        if (trialEdit(st) && row && !reattachedAdd && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) {
           qtyAdjusted = true;
           // 畫面改成後端實存的數量後，比對基準也要改成這個數量，否則會被當成這台改過，重新載入時蓋掉同事的數字。
           if (grid().rememberBase) grid().rememberBase(row);
@@ -1525,6 +1736,8 @@
       var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
       wanted = (plan.ops || []).some(function (op) { return op.type !== 'blocked'; });
     }
+    if (!wanted && st.unresolvedDeletes && st.unresolvedDeletes.length) wanted = true;
+    if (!wanted && st.uncertainDeletes && st.uncertainDeletes.length) wanted = true;
     if (wanted) flushQueued(st);
   }
 
@@ -2300,8 +2513,16 @@
       composing: false,
       countedLostAdds: (preserveRows && prev && prev.countedLostAdds)
         ? Object.assign({}, prev.countedLostAdds)
-        : {}
+        : {},
+      unresolvedDeletes: copyUnresolvedDeletes_(
+        ((prev && prev.unresolvedDeletes) || []).concat((all && all.unresolvedDeletes) || [])
+      ),
+      uncertainDeletes: copyUncertainDeletes_(
+        ((prev && prev.uncertainDeletes) || []).concat((all && all.uncertainDeletes) || [])
+      ),
+      confirmedDeletes: Object.assign({}, (prev && prev.confirmedDeletes) || {})
     };
+    if (!preserveRows) settleUnresolvedDeletesAfterReload_(st);
     pruneStaleZoneRefs(st, displayZones.map(function (z) {
       return z && z.zone_id ? String(z.zone_id) : '';
     }).filter(Boolean));

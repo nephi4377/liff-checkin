@@ -247,6 +247,14 @@
             draft_revision: Number(got)
           };
         }
+        // 重新載入後頁面已是較新版本。較晚才回來的舊回應不能把畫面退回舊內容，
+        // 否則會誤報別人剛改過，而且之後的存檔都會被退回。
+        var nowRev = Number(draftRevision_());
+        if (res && res.success && got != null && isFinite(nowRev) && Number(got) < nowRev) {
+          var kept = {};
+          Object.keys(res).forEach(function (k) { if (k !== 'staff') kept[k] = res[k]; });
+          return kept;
+        }
         // 先記下新版本號，隊伍裡下一個請求才不會拿舊的
         if (res && res.staff && res.staff.quote) staffView = res.staff;
         return res;
@@ -861,6 +869,31 @@
           }
         }
         return null;
+      },
+      findSavedLine: async function (lineId) {
+        var want = String(lineId || '').trim();
+        if (!want) return { present: false };
+        ensureAccountingApi_();
+        var res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
+        if (!res || !res.success || !res.staff) throw new Error((res && res.message) || '查不到這列還在不在報價裡');
+        var zones = (res.staff.quote && res.staff.quote.zones) || [];
+        var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
+        for (var z = 0; z < zones.length; z++) {
+          var lines = (zones[z] && zones[z].lines) || [];
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (line && String(line.line_id || '') === want) {
+              return { present: true, line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+            }
+            var addons = (line && line.addons) || [];
+            for (var a = 0; a < addons.length; a++) {
+              if (addons[a] && String(addons[a].line_id || '') === want) {
+                return { present: true, line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+              }
+            }
+          }
+        }
+        return { present: false, draft_revision: lookedRev };
       },
       ensureZone: ensureZoneForSheet,
       ensureZoneForRow: ensureZoneForRow,
