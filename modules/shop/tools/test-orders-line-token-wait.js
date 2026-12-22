@@ -23,6 +23,7 @@ assert(appJs.includes('getAccessToken'), 'hub can read the LINE pass');
 assert(appJs.includes('access_token: access'), 'hub sends the pass with the login reply');
 var apiJs = fs.readFileSync(path.join(__dirname, '../../../shared/js/shop_api.js'), 'utf8');
 assert(apiJs.includes('line_access_token'), 'order requests can carry the pass');
+assert(apiJs.includes('if (auth && auth.line_access_token)'), 'the pass is sent even when a login ticket is also present');
 assert(html.includes("'request_hub_liff_relogin'"), 'asks the hub to mint a new ticket');
 assert(html.includes('正在重新登入'), 'tells the person a reopen will not refresh the ticket');
 assert(!/finish\(e\.data\.token \|\| ''\)/.test(html), 'an empty reply must not end the wait immediately');
