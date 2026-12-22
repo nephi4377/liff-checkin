@@ -707,73 +707,6 @@
     });
   }
 
-  function sameSavedNumber_(left, right) {
-    if (left == null || left === '' || right == null || right === '') return true;
-    return Number(left) === Number(right);
-  }
-
-  function sameSavedText_(left, right) {
-    return String(left == null ? '' : left).trim() === String(right == null ? '' : right).trim();
-  }
-
-  /** 查到的報價若多了這台沒看過的列，或已存列的數量、單價、說明被別人改過，就不能只收下新版本號。 */
-  function lookupShowsOtherChanges_(st, hit) {
-    if (!hit || !hit.lines) {
-      var pageRev = st.ctx && st.ctx.getDraftRevision ? Number(st.ctx.getDraftRevision()) : NaN;
-      var looked = Number(hit && hit.draft_revision);
-      return isFinite(pageRev) && isFinite(looked) && looked > pageRev + 1;
-    }
-    var pageById = {};
-    var pageKeys = {};
-    (st.rows || []).forEach(function (row) {
-      if (!row) return;
-      if (row.line_id) pageById[String(row.line_id)] = row;
-      if (row.client_line_key) pageKeys[String(row.client_line_key)] = true;
-    });
-    (st.unresolvedDeletes || []).forEach(function (one) {
-      if (one && one.key) pageKeys[String(one.key)] = true;
-    });
-    var pendingDelete = {};
-    (st.deleted || []).forEach(function (id) { if (id) pendingDelete[String(id)] = true; });
-    Object.keys(st.deletedByZone || {}).forEach(function (zid) {
-      (st.deletedByZone[zid] || []).forEach(function (id) { if (id) pendingDelete[String(id)] = true; });
-    });
-    var serverIds = {};
-    for (var i = 0; i < hit.lines.length; i++) {
-      var line = hit.lines[i];
-      if (!line || !line.line_id) continue;
-      var id = String(line.line_id);
-      serverIds[id] = true;
-      var row = pageById[id];
-      if (!row) {
-        if (pendingDelete[id]) continue;
-        var key = String(line.client_line_key || '');
-        if (key && pageKeys[key]) continue;
-        return true;
-      }
-      var base = row.base || {};
-      var savedQty = row.saved_qty != null && row.saved_qty !== '' ? row.saved_qty : base.qty;
-      var savedPrice = row.saved_unit_price != null && row.saved_unit_price !== '' ? row.saved_unit_price : base.unit_price;
-      if (!sameSavedNumber_(line.qty, savedQty)) return true;
-      if (!sameSavedNumber_(line.unit_price, savedPrice)) return true;
-      if (base.internal_note != null || row.internal_note != null) {
-        var knownNote = row.dirty && base.internal_note != null ? base.internal_note : row.internal_note;
-        if (!row.dirty && !sameSavedText_(line.internal_note, row.internal_note)) return true;
-        if (row.dirty && base.internal_note != null && !sameSavedText_(line.internal_note, knownNote)) return true;
-      }
-      if (base.customer_note != null || row.customer_note != null) {
-        if (!row.dirty && !sameSavedText_(line.customer_note, row.customer_note)) return true;
-        if (row.dirty && base.customer_note != null && !sameSavedText_(line.customer_note, base.customer_note)) return true;
-      }
-    }
-    var pageIds = Object.keys(pageById);
-    for (var p = 0; p < pageIds.length; p++) {
-      if (pageIds[p].indexOf('local-') === 0) continue;
-      if (!serverIds[pageIds[p]]) return true;
-    }
-    return false;
-  }
-
   function rememberDelete(st, lineId, zoneId) {
     if (!lineId || String(lineId).indexOf('local-') === 0) return;
     if (st.unified) {
@@ -1135,41 +1068,75 @@
         reportSaveError(st, new Error('還不確定剛刪的列有沒有存進報價'), '刪除前還不確定這列有沒有存進報價，先不要當成已同步');
         return false;
       }
-      for (var u = 0; u < pending.length; u++) {
-        var one = pending[u];
+      var found = [];
+      var lookedRev = null;
+      // 版本可能多出「這台回應沒收到、但其實已存進去」的每一列，不只正在刪的那幾列。
+      // 還留在畫面上、回應沒收到的新增也要算進去，否則刪其中一列會被誤判成別人改過。
+      var lookupKeys = [];
+      var seenLookup = {};
+      pending.forEach(function (one) {
+        var key = one && one.key ? String(one.key) : '';
+        if (!key || seenLookup[key]) return;
+        seenLookup[key] = true;
+        lookupKeys.push(key);
+      });
+      (st.rows || []).forEach(function (row) {
+        if (!addMayHaveLanded(row)) return;
+        var key = String(row.client_line_key);
+        if (seenLookup[key]) return;
+        seenLookup[key] = true;
+        lookupKeys.push(key);
+      });
+      var hitsByKey = {};
+      var ownLanded = 0;
+      for (var u = 0; u < lookupKeys.length; u++) {
+        var lookupKey = lookupKeys[u];
         try {
-          var hit = await st.ctx.findAddedLine(one.key);
+          var hit = await st.ctx.findAddedLine(lookupKey);
           st = liveState(st) || st;
           if (hit && hit.line_id) {
-            // 查到的版本若已含別人的存檔，不可只收下版本號。否則畫面上沒有的列會被刪掉，舊數量也會蓋回去。
-            if (lookupShowsOtherChanges_(st, hit)) {
-              var conflictErr = new Error('別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。');
-              conflictErr.conflict = true;
-              throw conflictErr;
-            }
-            // 新增其實已存進去、而且中間沒有別人改過時，刪除要帶查到的版本，否則會被當成別人剛改過。
-            if (hit.draft_revision != null && st.ctx.adoptDraftRevision) {
-              st.ctx.adoptDraftRevision(hit.draft_revision);
-            }
-            var hitZone = hit.zone_id || one.zone_id || '';
-            rememberDelete(st, hit.line_id, hitZone);
-            // 回應沒收到時，這台還不知道這個編號。先記成伺服器上的列，刪除計畫才送得出去。
-            if (st.unified) {
-              st.serverIdsByZone = st.serverIdsByZone || {};
-              if (!st.serverIdsByZone[hitZone]) st.serverIdsByZone[hitZone] = [];
-              if (st.serverIdsByZone[hitZone].indexOf(hit.line_id) < 0) st.serverIdsByZone[hitZone].push(hit.line_id);
-            } else {
-              st.serverIds = st.serverIds || [];
-              if (st.serverIds.indexOf(hit.line_id) < 0) st.serverIds.push(hit.line_id);
-            }
+            hitsByKey[lookupKey] = hit;
+            ownLanded += 1;
+            if (hit.draft_revision != null) lookedRev = hit.draft_revision;
           }
-          forgetUnresolvedDelete(st, one.key);
         } catch (errFind) {
           writeDraft(st);
           reportSaveError(st, errFind, '刪除前查不到這列有沒有存進報價，先不要當成已同步');
           return false;
         }
       }
+      pending.forEach(function (one) {
+        var hit = one && hitsByKey[String(one.key)];
+        if (hit) found.push({ one: one, hit: hit });
+      });
+      // 查到的版本只能比這台多「這次查到、回應沒收到的新增」。再往前就代表中間別人存過，
+      // 不可只收下版本號，否則改名、搬移、排序或同事改過的那一列會被這次刪除蓋掉。
+      var pageRev = st.ctx.getDraftRevision ? Number(st.ctx.getDraftRevision()) : NaN;
+      var looked = Number(lookedRev);
+      if (found.length && isFinite(pageRev) && isFinite(looked) && looked !== pageRev && looked !== pageRev + ownLanded) {
+        var conflictErr = new Error('別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。');
+        conflictErr.conflict = true;
+        writeDraft(st);
+        reportSaveError(st, conflictErr, '刪除前發現別人剛改過這份報價');
+        return false;
+      }
+      if (found.length && lookedRev != null && st.ctx.adoptDraftRevision) {
+        st.ctx.adoptDraftRevision(lookedRev);
+      }
+      found.forEach(function (entry) {
+        var hitZone = entry.hit.zone_id || entry.one.zone_id || '';
+        rememberDelete(st, entry.hit.line_id, hitZone);
+        // 回應沒收到時，這台還不知道這個編號。先記成伺服器上的列，刪除計畫才送得出去。
+        if (st.unified) {
+          st.serverIdsByZone = st.serverIdsByZone || {};
+          if (!st.serverIdsByZone[hitZone]) st.serverIdsByZone[hitZone] = [];
+          if (st.serverIdsByZone[hitZone].indexOf(entry.hit.line_id) < 0) st.serverIdsByZone[hitZone].push(entry.hit.line_id);
+        } else {
+          st.serverIds = st.serverIds || [];
+          if (st.serverIds.indexOf(entry.hit.line_id) < 0) st.serverIds.push(entry.hit.line_id);
+        }
+      });
+      pending.forEach(function (one) { forgetUnresolvedDelete(st, one.key); });
       return true;
     }
     async function sendPendingDeletes() {

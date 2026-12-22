@@ -3682,6 +3682,148 @@ test('GB-56 a lost-add delete stops when someone else saved in between', async (
   assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), true);
 });
 
+test('GB-56 a lost-add delete stops when a colleague renamed a row in between', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_rename', item: '第二列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA'
+    }
+  };
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_rename'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: serverRevision };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        serverRevision = 2;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete' || op.type === 'update' || op.type === 'apply_layouts') {
+        deleted.push(op.type);
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  await ui.flushNow();
+  zones[0].lines[0].item = '同事改名';
+  serverRevision = 3;
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_rename');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, []);
+  assert.equal(pageRevision, 1);
+  assert.equal(zones[0].lines[0].item, '同事改名');
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), true);
+});
+
+test('GB-56 deleting one of two landed lost adds still removes that row', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {};
+  const deleted = [];
+  const statuses = [];
+  let pageRevision = 1;
+  let serverRevision = 1;
+  const rowA = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 300,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_one_a'
+  });
+  const rowB = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '乙', unit: '式', qty: 3, unit_price: 300,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_one_b'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true, trialEdit: true,
+    getZones: () => zones, getFees: () => ({}),
+    getDraftRevision: () => pageRevision,
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      if (!hit) return null;
+      return { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: serverRevision };
+    },
+    adoptDraftRevision(rev) { pageRevision = rev; },
+    saveOp: async (op) => {
+      if (op.type === 'add') {
+        const existing = Object.values(saved).find((line) => line.client_line_key === op.client_line_key);
+        if (existing) return { line_id: existing.line_id, duplicate: true, line: existing };
+        const id = op.client_line_key === 'ck_lost_add_one_a' ? 'La' : 'Lb';
+        saved[id] = {
+          line_id: id, client_line_key: op.client_line_key, zone_id: 'zA',
+          item: op.payload && op.payload.item, qty: op.payload && op.payload.qty
+        };
+        serverRevision += 1;
+        throw new Error('回應沒收到');
+      }
+      if (op.type === 'delete') {
+        if (pageRevision !== serverRevision) {
+          const err = new Error('別人剛改過這份報價');
+          err.conflict = true;
+          throw err;
+        }
+        deleted.push(op.line_id);
+        delete saved[op.line_id];
+        serverRevision += 1;
+        pageRevision = serverRevision;
+        return { line_id: op.line_id };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([rowA, rowB])));
+  await ui.flushNow();
+  // 第一列回應沒收到後，第二列可能還沒送出。這裡把第二列也放到伺服器上，版本變成這台 + 2。
+  if (!saved.Lb) {
+    saved.Lb = { line_id: 'Lb', client_line_key: 'ck_lost_add_one_b', zone_id: 'zA', item: '乙', qty: 3 };
+    serverRevision += 1;
+    const liveB = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_one_b');
+    liveB.addUncertain = true;
+  }
+  assert.equal(serverRevision, 3);
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_one_a');
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['La']);
+  assert.equal(saved.La, undefined);
+  assert.equal(saved.Lb.line_id, 'Lb');
+  assert.equal(statuses.some((msg) => /別人剛改過/.test(msg)), false);
+});
+
 test('GB-56 a save finishing while Chinese text is composed does not redraw the sheet', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{
