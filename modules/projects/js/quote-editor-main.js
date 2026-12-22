@@ -725,6 +725,8 @@
           tab: op.payload.tab,
           qty: op.payload.qty,
           unit_price: op.payload.unit_price,
+          catalog_key: op.payload.catalog_key || '',
+          custom: !!op.payload.custom,
           price_override_reason: op.payload.price_override_reason || ''
         }, updKey));
       });

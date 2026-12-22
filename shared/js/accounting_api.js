@@ -2240,6 +2240,9 @@ var AccountingApi = (function () {
         request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       };
+      // 改列時把價目表編號一起送出，換品名後後端才不會沿用舊項的最低尺
+      if (payload.catalog_key != null) updateBody.catalog_key = payload.catalog_key || '';
+      if (payload.custom != null) updateBody.custom = !!payload.custom;
       if (payload.allow_zero_price) updateBody.allow_zero_price = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, updateBody));
     },

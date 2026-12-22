@@ -124,6 +124,8 @@ test('accounting_api exposes quote_editor actions including update and custom', 
   assert.match(accountingApi, /quoteEditorReorderLines/);
   assert.match(accountingApi, /parent_line_id/);
   assert.match(accountingApi, /custom: !!payload\.custom/);
+  assert.match(accountingApi, /updateBody\.catalog_key = payload\.catalog_key/);
+  assert.match(mainJs, /catalog_key: op\.payload\.catalog_key/);
   assert.match(accountingApi, /quote_editor_customer_view/);
   assert.match(accountingApi, /quote_editor_print/);
 });
