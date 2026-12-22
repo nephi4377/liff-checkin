@@ -141,12 +141,12 @@
     {
       order_number: '37475',
       woo_id: 37475,
-      status: 'paid',
-      status_label: '已成立（已付款）',
+      status: 'expired',
+      status_label: '已到期（未成立）',
       woo_status: 'processing',
-      stage: 'established',
-      established: true,
-      expired: false,
+      stage: 'expired',
+      established: false,
+      expired: true,
       quoted: true,
       product_total: 1800,
       shipping_fee: 300,
@@ -155,20 +155,20 @@
       currency: 'TWD',
       created_at: new Date(Date.now() - 10 * 86400 * 1000).toISOString(),
       line_user_id: '',
-      items_summary: '官網已完結示範 ×1',
+      items_summary: '官網處理中未收款示範 ×1',
       items: [{
-        name: '官網已完結示範',
+        name: '官網處理中未收款示範',
         quantity: 1,
         price: 1800,
         total: 1800,
-        sku: 'DONE-01',
+        sku: 'WAIT-01',
         image_url: ''
       }],
-      customer_name: '已完結客人',
+      customer_name: '未成立客人',
       customer_phone: '',
       customer_email: '',
       billing_address: '',
-      shipping_name: '已完結客人',
+      shipping_name: '未成立客人',
       shipping_phone: '',
       shipping_company: '',
       shipping_address: '',
@@ -238,7 +238,8 @@
 
   function isFinishedWoo(order) {
     var st = wooStatusOf(order);
-    return st === 'processing' || st === 'completed';
+    // 本店結帳後常直接是 processing，但還沒收款。只有已完成才算官網已完結。
+    return st === 'completed';
   }
 
   function isClosedWoo(order) {
@@ -354,7 +355,7 @@
       liff_id_token: (auth && auth.liff_id_token) || '',
       user_id: (auth && auth.user_id) || ''
     };
-    if (!body.liff_id_token && auth && auth.line_access_token) {
+    if (auth && auth.line_access_token) {
       body.line_access_token = auth.line_access_token;
     }
     return body;
