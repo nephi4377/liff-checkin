@@ -3557,6 +3557,7 @@ test('GB-56 deleting a row after a lost add reply removes the saved charge', asy
   };
   const deleted = [];
   const statuses = [];
+  let revision = 1;
   const row = g.blankRow({
     zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
     dirty: true, custom: true, client_line_key: 'ck_lost_add_delete'
@@ -3566,13 +3567,23 @@ test('GB-56 deleting a row after a lost add reply removes the saved charge', asy
     getZones: () => zones, getFees: () => ({}),
     findAddedLine: async (key) => {
       const hit = Object.values(saved).find((line) => line.client_line_key === key);
-      return hit ? { line_id: hit.line_id, zone_id: hit.zone_id } : null;
+      return hit ? { line_id: hit.line_id, zone_id: hit.zone_id, draft_revision: 2 } : null;
     },
+    adoptDraftRevision(rev) { revision = rev; },
     saveOp: async (op) => {
-      if (op.type === 'add') throw new Error('回應沒收到');
+      if (op.type === 'add') {
+        revision = 2;
+        throw new Error('回應沒收到');
+      }
       if (op.type === 'delete') {
+        if (revision !== 2) {
+          const err = new Error('別人剛改過這份報價');
+          err.conflict = true;
+          throw err;
+        }
         deleted.push(op.line_id);
         delete saved[op.line_id];
+        revision = 3;
         return { line_id: op.line_id };
       }
       return {};
@@ -3590,4 +3601,103 @@ test('GB-56 deleting a row after a lost add reply removes the saved charge', asy
   assert.equal(saved.Lnew, undefined);
   assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '第二列'), false);
   assert.equal(statuses.includes('已自動暫存'), true);
+  assert.equal(revision, 3);
+});
+
+test('GB-56 a note typed while qty is saving still shows the new row amount', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let updates = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'update') {
+        updates += 1;
+        if (updates === 1) {
+          const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+          live.internal_note = '先記一下';
+          live.dirty = true;
+        }
+        const qty = Number(op.payload.qty);
+        const price = Number(op.payload.unit_price);
+        return {
+          line_id: op.line_id,
+          line: {
+            line_id: op.line_id, qty, unit_price: price, amount: qty * price,
+            internal_note: op.payload.internal_note, customer_note: op.payload.customer_note || ''
+          }
+        };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 3;
+  live.dirty = true;
+  g.recalc(ui.getUnifiedState().rows, {});
+  await ui.flushNow();
+  const after = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  const shown = g.recalc(ui.getUnifiedState().rows, {});
+  assert.equal(updates, 2);
+  assert.equal(Number(after.qty), 3);
+  assert.equal(after.internal_note, '先記一下');
+  assert.equal(after.amount, 300);
+  assert.equal(shown.totals.pretax, 300);
+});
+
+test('GB-56 a note typed while a stored amount is saving keeps 12500', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lamt', item: '長料', unit: '式', qty: 1000, unit_price: 13, amount: 12500,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let updates = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      if (op.type === 'update') {
+        updates += 1;
+        if (updates === 1) {
+          const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+          live.customer_note = '含運';
+          live.dirty = true;
+        }
+        return {
+          line_id: op.line_id,
+          line: {
+            line_id: op.line_id, qty: 1000, unit_price: 13, amount: 12500,
+            internal_note: op.payload.internal_note || '', customer_note: op.payload.customer_note || ''
+          }
+        };
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+  live.internal_note = '先存備註';
+  live.dirty = true;
+  await ui.flushNow();
+  const after = ui.getUnifiedState().rows.find((r) => r.line_id === 'Lamt');
+  const shown = g.recalc(ui.getUnifiedState().rows, {});
+  assert.equal(after.amount, 12500);
+  assert.equal(shown.totals.pretax, 12500);
 });

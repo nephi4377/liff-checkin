@@ -856,6 +856,40 @@ test('GB-56 a stored amount stays on the page until qty or unit price changes', 
   assert.equal(changed.totals.pretax, 13013);
 });
 
+test('GB-56 clearing a note after re-pick or rename does not send the earlier catalog spec', () => {
+  const wardrobe = '基本尺是1.5尺';
+  const row = grid.blankRow();
+  const rows = [row, grid.blankRow()];
+  grid.applyCatalogHit(row, {
+    item: '衣櫃A', unit: '尺', price: 3000, tab: '木作工程',
+    note: wardrobe, catalog_key: '木作工程::衣櫃A'
+  });
+  grid.touchCell(rows, 0, 'internal_note', '自己寫的');
+  grid.applyCatalogHit(row, {
+    item: '踢腳板', unit: '尺', price: 500, tab: '木作工程',
+    note: '', catalog_key: '木作工程::踢腳板'
+  });
+  grid.touchCell(rows, 0, 'internal_note', '');
+  grid.touchCell(rows, 0, 'qty', 1);
+  assert.equal(row.internal_note, '');
+  assert.equal(String(row.note || ''), '');
+  assert.equal(grid.toPayload(row, rows).note, '');
+  assert.equal(grid.toPayload(row, rows).internal_note, '');
+
+  const renamed = grid.blankRow();
+  const renamedRows = [renamed, grid.blankRow()];
+  grid.applyCatalogHit(renamed, {
+    item: '天花漆', unit: '坪', price: 800, tab: '油漆工程',
+    note: '二批二面', catalog_key: '油漆工程::天花漆'
+  });
+  grid.touchCell(renamedRows, 0, 'internal_note', '自己寫的');
+  grid.touchCell(renamedRows, 0, 'item', '天花漆特');
+  grid.touchCell(renamedRows, 0, 'internal_note', '');
+  assert.equal(renamed.internal_note, '');
+  assert.equal(String(renamed.note || ''), '');
+  assert.equal(grid.toPayload(renamed, renamedRows).note, '');
+});
+
 test('editor page wires the sheet; customer page still has no unit price column', () => {
   assert.match(editorHtml, /quote-editor-grid\.js/);
   assert.match(editorHtml, /quote-editor-grid-ui\.js/);

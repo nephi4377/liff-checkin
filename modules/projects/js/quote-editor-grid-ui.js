@@ -944,8 +944,16 @@
       return;
     }
     row.dirty = true;
+    var prevSavedQty = row.saved_qty;
+    var prevSavedPrice = row.saved_unit_price;
     if (op && op.payload && op.payload.unit_price != null) row.saved_unit_price = op.payload.unit_price;
     if (op && op.payload && op.payload.qty != null) row.saved_qty = op.payload.qty;
+    // 數量或單價剛存成新值時，舊金額不能再拿來顯示。數量和單價都沒動時，助理留下的已存金額要留著。
+    var qtyMoved = !!(op && op.payload && op.payload.qty != null &&
+      (prevSavedQty == null || prevSavedQty === '' || Number(prevSavedQty) !== Number(op.payload.qty)));
+    var priceMoved = !!(op && op.payload && op.payload.unit_price != null &&
+      (prevSavedPrice == null || prevSavedPrice === '' || Number(prevSavedPrice) !== Number(op.payload.unit_price)));
+    if (qtyMoved || priceMoved) row.saved_amount = null;
     if (op && op.payload && grid().rememberBase) {
       var savedView = Object.assign({}, row, op.payload);
       grid().rememberBase(savedView);
@@ -1066,6 +1074,10 @@
           var hit = await st.ctx.findAddedLine(one.key);
           st = liveState(st) || st;
           if (hit && hit.line_id) {
+            // 新增其實已存進去時，版本號已經往前。刪除要帶查到的版本，否則會被當成別人剛改過。
+            if (hit.draft_revision != null && st.ctx.adoptDraftRevision) {
+              st.ctx.adoptDraftRevision(hit.draft_revision);
+            }
             var hitZone = hit.zone_id || one.zone_id || '';
             rememberDelete(st, hit.line_id, hitZone);
             // 回應沒收到時，這台還不知道這個編號。先記成伺服器上的列，刪除計畫才送得出去。
@@ -1267,6 +1279,14 @@
             row.saved_unit_price = row.unit_price;
             row.saved_amount = row.amount;
             if (grid().rememberBase) grid().rememberBase(row);
+          } else if (savedLine.amount != null && op.payload) {
+            // 存檔途中又改了字：數量和單價若仍是剛存的值，列金額改用後端這次回的數字。
+            var sameQty = op.payload.qty == null || Number(row.qty) === Number(op.payload.qty);
+            var samePrice = op.payload.unit_price == null || Number(row.unit_price) === Number(op.payload.unit_price);
+            if (sameQty && samePrice) {
+              row.saved_amount = savedLine.amount;
+              row.amount = savedLine.amount;
+            }
           }
         }
         if (row && row.line_id) {
@@ -1313,10 +1333,10 @@
         return;
       }
     }
-    if (qtyAdjusted) {
-      st = liveState(st) || st;
-      render(st, captureFocus(st));
-    }
+    // 存檔途中改過的列，後端金額要畫回格子。只改記憶體、不重畫時，會顯示舊金額卻說已同步。
+    st = liveState(st) || st;
+    if (grid().recalc) grid().recalc(st.rows, feesOf(st));
+    render(st, captureFocus(st));
     if (!(await sendPendingDeletes())) return;
     st = liveState(st) || st;
     var after = grid().autosavePlan(st.rows, autosaveOpts(st));

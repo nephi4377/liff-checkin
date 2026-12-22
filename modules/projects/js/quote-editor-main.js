@@ -136,6 +136,15 @@
     return q && q.draft_revision != null ? q.draft_revision : 1;
   }
 
+  /** 查詢發現版本已往前時，先收下這個版本號，後面的刪除才不會拿舊號被擋。 */
+  function adoptDraftRevision_(rev) {
+    if (rev == null || !staffView || !staffView.quote) return;
+    var got = Number(rev);
+    var cur = Number(draftRevision_());
+    if (!isFinite(got) || !isFinite(cur) || got <= cur) return;
+    staffView.quote.draft_revision = got;
+  }
+
   var requestSeq_ = 0;
   var pendingRequestIds_ = {};
   function nextRequestId_() {
@@ -783,6 +792,7 @@
       projectNo: projectNo,
       version: (staffView && staffView.quote && staffView.quote.version) || 1,
       getDraftRevision: draftRevision_,
+      adoptDraftRevision: adoptDraftRevision_,
       restoreDecided: restoreDecided_,
       isRestoreChoicePending: function () { return restoreChoicePending_; },
       discardLocalDraft: discardLocalDraft_,
@@ -803,13 +813,14 @@
           var lines = (zones[z] && zones[z].lines) || [];
           for (var i = 0; i < lines.length; i++) {
             var line = lines[i];
+            var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
             if (line && String(line.client_line_key || '') === key) {
-              return { line_id: line.line_id, zone_id: zones[z].zone_id };
+              return { line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
             }
             var addons = (line && line.addons) || [];
             for (var a = 0; a < addons.length; a++) {
               if (addons[a] && String(addons[a].client_line_key || '') === key) {
-                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id };
+                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
               }
             }
           }

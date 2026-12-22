@@ -358,6 +358,7 @@
     var tabChanged = !!keyTab && !!tabNow && tabNow !== '自訂' && tabNow !== keyTab;
     if (!itemChanged && !tabChanged) return;
     var catalogNote = String(row.catalog_note || '').trim() || catalogNoteOfKey_(key);
+    rememberCatalogSpec_(row, catalogNote);
     var clearedByRename = !!(catalogNote && String(row.internal_note || '').trim() === catalogNote);
     row.catalog_restore = { key: key, item: keyItem, tab: keyTab, note: catalogNote, cleared: clearedByRename };
     row.catalog_key = '';
@@ -375,15 +376,34 @@
     row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
   }
 
+  /** 這列曾經從價目表帶過的規格。改品名或改選別項之後，舊規格仍可能藏在 note 裡。 */
+  function rememberCatalogSpec_(row, spec) {
+    spec = String(spec || '').trim();
+    if (!row || !spec) return;
+    if (!row.catalog_specs) row.catalog_specs = [];
+    if (row.catalog_specs.indexOf(spec) < 0) row.catalog_specs.push(spec);
+  }
+
+  function hiddenNoteCameFromCatalog_(row, noteNow) {
+    if (!row || !noteNow) return false;
+    var spec = String(row.catalog_note || '').trim();
+    if (!spec && row.catalog_key) spec = catalogNoteOfKey_(row.catalog_key);
+    if (spec && noteNow === spec) return true;
+    var seen = row.catalog_specs || [];
+    for (var i = 0; i < seen.length; i++) {
+      if (String(seen[i] || '').trim() === noteNow) return true;
+    }
+    var mem = row.catalog_restore;
+    return !!(mem && String(mem.note || '').trim() === noteNow);
+  }
+
   /** 內部備註被清空時，藏在 note 裡的同一段規格也要拿掉。逐字刪光時，最後一下的舊字已不是完整規格。 */
   function dropHiddenNoteIfCleared(row, prevInternal) {
     var noteNow = String(row.note || '').trim();
     var customer = String(row.customer_note || '').trim();
     if (!noteNow || noteNow === customer) return;
-    var spec = String(row.catalog_note || '').trim();
-    if (!spec && row.catalog_key) spec = catalogNoteOfKey_(row.catalog_key);
     var prev = String(prevInternal || '').trim();
-    if (!prev || noteNow === prev || (spec && noteNow === spec)) row.note = '';
+    if (!prev || noteNow === prev || hiddenNoteCameFromCatalog_(row, noteNow)) row.note = '';
   }
 
   function touchCell(rows, index, field, value) {
@@ -556,6 +576,8 @@
     var prevInternal = String(row.internal_note || '').trim();
     var prevCatalogNote = String(row.catalog_note || '').trim();
     if (!prevCatalogNote && row.catalog_key) prevCatalogNote = catalogNoteOfKey_(row.catalog_key);
+    rememberCatalogSpec_(row, prevCatalogNote);
+    rememberCatalogSpec_(row, hit.note);
     row.item = hit.item;
     row.unit = hit.unit || row.unit;
     row.unit_price = hit.price;
@@ -1268,6 +1290,10 @@
       saved_unit_price: ln.unit_price == null || ln.unit_price === '' ? null : ln.unit_price,
       saved_qty: ln.qty == null || ln.qty === '' ? null : ln.qty,
       saved_amount: ln.amount == null || ln.amount === '' ? null : roundMoney(ln.amount),
+      catalog_specs: (function () {
+        var fromKey = ln.catalog_key ? catalogNoteOfKey_(ln.catalog_key) : '';
+        return fromKey ? [fromKey] : [];
+      })(),
       origin_type: ln.origin_type === 'change_order' ? 'change_order' : 'contract',
       inspection_key: ln.inspection_key || ln.line_id || '',
       dirty: false
