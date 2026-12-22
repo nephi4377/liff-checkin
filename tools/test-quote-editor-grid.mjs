@@ -718,6 +718,8 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
 
   // 那次送出之後這台又改了數量：字留著，標成還沒存，之後走「更新」而不是再新增
   const editedLocal = Object.assign({}, localCab, { qty: 9, customer_note: '左牆' });
+  grid.rememberBase(Object.assign({}, localCab, { qty: 8 }));
+  editedLocal.base = Object.assign({}, localCab.base);
   const merged2 = grid.mergeLocal(grid.rowsFromZone(zone), [editedLocal], []);
   const kept = merged2.find((r) => r.line_id === 'l-cab');
   assert.equal(kept.qty, 9);
@@ -878,9 +880,11 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   const rows = [a, b];
   grid.moveRow(rows, 0, 1);
   assert.equal(rows.find((r) => r.item === '甲').line_id, 'L-a');
+  const restoredLocal = grid.blankRow({ line_id: 'L-a', item: '甲改', zone_id: 'z1', dirty: true });
+  restoredLocal.base = { line_id: 'L-a', item: '甲', zone_id: 'z1' };
   const restored = grid.mergeLocal(
     [grid.blankRow({ line_id: 'L-a', item: '甲', zone_id: 'z1' })],
-    [grid.blankRow({ line_id: 'L-a', item: '甲改', zone_id: 'z1', dirty: true })],
+    [restoredLocal],
     []
   );
   const kept = restored.find((r) => r.line_id === 'L-a');
@@ -966,6 +970,58 @@ test('GB-56 conflict reload keeps only the fields this browser changed', () => {
   const keptQty = mergedQty.find((r) => r.line_id === 'l1');
   assert.equal(Number(keptQty.qty), 2);
   assert.equal(Number(keptQty.unit_price), 250);
+
+  const moved = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 9, unit_price: 3500, amount: 31500,
+      tab: '木作工程', customer_note: '同事改的說明', addons: []
+    }]
+  });
+  const stale = grid.blankRow({
+    line_id: 'l1', zone_id: 'z1', tab: '木作工程', item: '層板', unit: '才',
+    qty: 4, unit_price: 3200, customer_note: '', dirty: true
+  });
+  delete stale.base;
+  const staleMerged = grid.mergeLocal(moved, [stale], []);
+  const staleHit = staleMerged.find((r) => r.line_id === 'l1');
+  assert.equal(Number(staleHit.qty), 9);
+  assert.equal(Number(staleHit.unit_price), 3500);
+  assert.equal(staleHit.customer_note, '同事改的說明');
+  assert.equal(!!staleHit.dirty, false);
+
+  const sameRev = grid.blankRow({
+    line_id: 'l1', zone_id: 'z1', tab: '木作工程', item: '層板', unit: '才',
+    qty: 2, unit_price: 100, customer_note: '', dirty: true
+  });
+  delete sameRev.base;
+  const sameMerged = grid.mergeLocal(colleague, [sameRev], [], { draftRevision: 3, serverRevision: 3 });
+  const sameHit = sameMerged.find((r) => r.line_id === 'l1');
+  assert.equal(Number(sameHit.qty), 2);
+  assert.equal(Number(sameHit.unit_price), 100);
+});
+
+test('GB-56 renaming a catalog line drops the old catalog key and leftover minimum note', () => {
+  const row = grid.blankRow();
+  grid.applyCatalogHit(row, {
+    item: '側板層板', unit: '尺', price: 3000, tab: '木作工程',
+    note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板', likely_cabinet: true
+  });
+  row.qty = 2;
+  row.line_id = 'L1';
+  grid.touchCell([row, grid.blankRow()], 0, 'item', '踢腳板');
+  assert.equal(row.item, '踢腳板');
+  assert.equal(row.catalog_key, '');
+  assert.equal(row.custom, true);
+  assert.equal(row.internal_note, '');
+  assert.equal(grid.toPayload(row, [row]).catalog_key, '');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '');
+  row.internal_note = '自己寫的';
+  row.catalog_note = '基本尺是1.5尺';
+  row.catalog_key = '木作工程::側板層板';
+  grid.touchCell([row, grid.blankRow()], 0, 'item', '線板');
+  assert.equal(row.internal_note, '自己寫的');
 });
 
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {

@@ -2211,6 +2211,7 @@ test('GB-56 unsynced local draft is offered before it replaces the server rows; 
     editable: true,
     getZones: () => zones,
     getFees: () => ({}),
+    getDraftRevision: () => 2,
     saveOp: async () => ({}),
     onRestoreOffer: (all) => { offered = all; },
     onStatus() {},
@@ -2226,6 +2227,30 @@ test('GB-56 unsynced local draft is offered before it replaces the server rows; 
   const restored = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
   assert.equal(restored.line_id, 'L1');
   assert.equal(restored.item, '天花板改');
+
+  const moved = loadGridUi();
+  moved.store.setItem('qe-sheet:9901:1', JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [moved.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  const movedZones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3500, customer_note: '同事改的', addons: [] }] }];
+  const movedCtx = {
+    projectNo: '9901', version: 1, restoreDecided: true, localOnly: false, editable: true,
+    getZones: () => movedZones, getFees: () => ({}), getDraftRevision: () => 3,
+    saveOp: async () => ({}), onStatus() {}, onTotals() {}
+  };
+  moved.ui.mountUnified(moved.host, movedZones, movedCtx);
+  const kept = moved.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(kept.item, '平釘天花板');
+  assert.equal(Number(kept.unit_price), 3500);
+  assert.equal(kept.customer_note, '同事改的');
 });
 
 test('GB-56 a failed save can be retried with the retry button path', async () => {

@@ -290,11 +290,48 @@
     return String(local[key] == null ? '' : local[key]).trim() !== String(base[key] == null ? '' : base[key]).trim();
   }
 
+  function catalogKeyItem_(key) {
+    var text = String(key || '');
+    var at = text.indexOf('::');
+    return at < 0 ? '' : text.slice(at + 2).trim();
+  }
+
+  function catalogKeyTab_(key) {
+    var text = String(key || '');
+    var at = text.indexOf('::');
+    return at < 0 ? '' : text.slice(0, at).trim();
+  }
+
+  /** 品名或工種已不是價目表那一項時，拿掉舊編號。內部備註若仍是舊項規格，一起拿掉。 */
+  function detachCatalogIfRenamed(row) {
+    if (!row) return;
+    var key = String(row.catalog_key || '').trim();
+    if (!key) return;
+    var keyItem = catalogKeyItem_(key);
+    var keyTab = catalogKeyTab_(key);
+    var itemNow = String(row.item || '').trim();
+    var tabNow = String(row.tab || '').trim();
+    var itemChanged = !!keyItem && itemNow !== keyItem;
+    var tabChanged = !!keyTab && !!tabNow && tabNow !== '自訂' && tabNow !== keyTab;
+    if (!itemChanged && !tabChanged) return;
+    var catalogNote = String(row.catalog_note || '').trim();
+    row.catalog_key = '';
+    row.custom = true;
+    row.catalog_price = null;
+    row.catalog_note = '';
+    if (catalogNote && String(row.internal_note || '').trim() === catalogNote) {
+      row.internal_note = '';
+      if (String(row.note || '').trim() === catalogNote) row.note = '';
+    }
+    row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
+  }
+
   function touchCell(rows, index, field, value) {
     var row = rows[index];
     if (!row) return { rows: rows, added: false };
     var prevInternal = String(row.internal_note || '').trim();
     row[field] = value;
+    if (field === 'item' || field === 'tab') detachCatalogIfRenamed(row);
     // 內部備註清空時，若 note 只是同一段規格說明，一起拿掉。否則還沒重開就改數量，會把已清空的字再送回去。
     if (field === 'internal_note' && !String(value || '').trim()) {
       var noteNow = String(row.note || '').trim();
@@ -414,6 +451,7 @@
         var customer = String(row.customer_note || '').trim();
         if (noteNow && noteNow !== customer && (!prevInternal || noteNow === prevInternal)) row.note = '';
       }
+      detachCatalogIfRenamed(row);
       if (!row.catalog_key) row.custom = true;
       row.dirty = true;
       r += 1;
@@ -461,6 +499,7 @@
     row.tab = hit.tab || row.tab;
     row.catalog_key = hit.catalog_key || '';
     row.catalog_price = hit.price;
+    row.catalog_note = hit.note || '';
     if (!keepNote && hit.note) row.note = hit.note;
     // 規格說明要出現在內部備註。只放在 note 時，改數量會送出空白內部備註，後端會當成清空。
     // 重選另一項時，若內部備註仍是上一項的規格說明，改成新的規格說明。自己打過的字不改。
@@ -1190,7 +1229,25 @@
     return flat;
   }
 
-  function mergeLocal(serverRows, localRows, deletedIds) {
+  function draftRevisionSame_(opts) {
+    if (!opts || opts.draftRevision == null || opts.serverRevision == null) return false;
+    if (String(opts.draftRevision) === '' || String(opts.serverRevision) === '') return false;
+    return Number(opts.draftRevision) === Number(opts.serverRevision);
+  }
+
+  function overlayLocalDiffs_(kept, local, server) {
+    var edited = false;
+    BASE_FIELDS.forEach(function (k) {
+      if (local[k] == null) return;
+      if (!fieldChanged(local, server, k)) return;
+      if (k === 'zone_id' && !String(local.zone_id || '').trim()) return;
+      kept[k] = local[k];
+      edited = true;
+    });
+    return edited;
+  }
+
+  function mergeLocal(serverRows, localRows, deletedIds, opts) {
     var deleted = {};
     (deletedIds || []).forEach(function (id) { if (id) deleted[String(id)] = true; });
     var localById = {};
@@ -1247,50 +1304,41 @@
             kept[k] = adopted[k];
             edited = true;
           });
-        } else {
-          ['tab', 'item', 'unit', 'customer_note', 'internal_note'].forEach(function (k) {
-            if (String(adopted[k] == null ? '' : adopted[k]).trim() !== String(r[k] == null ? '' : r[k]).trim()) {
-              kept[k] = adopted[k];
-              edited = true;
-            }
-          });
-          ['qty', 'unit_price'].forEach(function (k) {
-            if (parseNum(adopted[k]) !== parseNum(r[k])) {
-              kept[k] = adopted[k];
-              edited = true;
-            }
-          });
-          var localReason = String(adopted.price_override_reason || '').trim();
-          if (localReason && localReason !== String(r.price_override_reason || '').trim()) {
-            kept.price_override_reason = adopted.price_override_reason;
-            edited = true;
-          }
-          // 這台放在別的空間就照這台的（之後會自動把搬移存回去）；這台沒空間就照後端
-          if (String(adopted.zone_id || '').trim()) kept.zone_id = adopted.zone_id;
+        } else if (draftRevisionSame_(opts)) {
+          // 舊草稿沒有比對基準，但版本號沒變：同事還沒再存，這台和後端不同的欄位就是這台改的。
+          edited = overlayLocalDiffs_(kept, adopted, r);
         }
+        // 沒有比對基準、版本號也對不上時，留後端這一列，避免把同事後來改的數字蓋回去。
         kept.dirty = edited;
         rememberBase(kept);
         if (r) kept.base = rememberBase(Object.assign({}, r));
         out.push(kept);
       } else if (local && (local.dirty || local.updateUncertain)) {
         var merged = Object.assign({}, r);
-        BASE_FIELDS.forEach(function (k) {
-          if (local[k] == null) return;
-          var changed = fieldChanged(local, local.base, k);
-          // 更新的回應沒收到：後來改回原值也算這台的內容，不能因為跟舊基準一樣就改用後端
-          if (!changed && local.updateUncertain) {
-            var snaps = (local.sentSnaps && local.sentSnaps.length) ? local.sentSnaps : (local.sentSnap ? [local.sentSnap] : []);
-            for (var si = 0; si < snaps.length; si++) {
-              if (snaps[si] && fieldChanged(local, snaps[si], k)) { changed = true; break; }
+        if (!local.base && !draftRevisionSame_(opts)) {
+          // 舊草稿沒記下當時內容，報價又可能已被同事改過。留後端數字，不把整列舊值蓋回去。
+          rememberBase(merged);
+          out.push(merged);
+        } else {
+          var overlayBase = local.base || r;
+          BASE_FIELDS.forEach(function (k) {
+            if (local[k] == null) return;
+            var changed = fieldChanged(local, overlayBase, k);
+            // 更新的回應沒收到：後來改回原值也算這台的內容，不能因為跟舊基準一樣就改用後端
+            if (!changed && local.updateUncertain) {
+              var snaps = (local.sentSnaps && local.sentSnaps.length) ? local.sentSnaps : (local.sentSnap ? [local.sentSnap] : []);
+              for (var si = 0; si < snaps.length; si++) {
+                if (snaps[si] && fieldChanged(local, snaps[si], k)) { changed = true; break; }
+              }
             }
-          }
-          if (changed) merged[k] = local[k];
-        });
-        merged.dirty = true;
-        merged.line_id = r.line_id;
-        merged.row_id = r.row_id;
-        merged.base = rememberBase(Object.assign({}, r));
-        out.push(merged);
+            if (changed) merged[k] = local[k];
+          });
+          merged.dirty = true;
+          merged.line_id = r.line_id;
+          merged.row_id = r.row_id;
+          merged.base = rememberBase(Object.assign({}, r));
+          out.push(merged);
+        }
       } else {
         var fresh = Object.assign({}, r);
         // 後端這次沒帶標記（舊回應）時，沿用這台剛存時得到的「未滿基本尺」標記

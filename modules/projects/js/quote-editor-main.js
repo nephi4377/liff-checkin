@@ -733,7 +733,7 @@
       if (handleConflict_(res2) || !res2 || !res2.success) throw opError_(res2, '儲存失敗');
       forgetRequestId_(updKey);
       if (res2.staff) applyStaff(res2, '');
-      return { line_id: op.line_id, server_qty: res2.line ? res2.line.qty : null };
+      return { line_id: op.line_id, server_qty: res2.line ? res2.line.qty : null, line: res2.line || null };
     }
     if (op.type === 'delete') {
       var delKey = 'delete:' + op.line_id;

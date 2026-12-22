@@ -1123,6 +1123,17 @@
           // 畫面改成後端實存的數量後，比對基準也要改成這個數量，否則會被當成這台改過，重新載入時蓋掉同事的數字。
           if (grid().rememberBase) grid().rememberBase(row);
         }
+        // 改品名後後端可能拿掉舊規格並改數量。畫面改成實存內容，下次存檔才不會把舊規格再送回去。
+        if (row && !editedWhileSaving && res && res.line && op.type === 'update') {
+          if (res.line.qty != null) row.qty = res.line.qty;
+          if (res.line.catalog_key != null) row.catalog_key = res.line.catalog_key || '';
+          if (res.line.custom != null) row.custom = !!res.line.custom;
+          row.internal_note = res.line.internal_note || '';
+          row.note = res.line.note || '';
+          if (res.line.is_cabinet != null) row.is_cabinet = !!res.line.is_cabinet;
+          if (res.line.amount != null) row.amount = res.line.amount;
+          if (grid().rememberBase) grid().rememberBase(row);
+        }
         if (row && row.line_id) {
           if (st.unified) {
             st.serverIdsByZone = st.serverIdsByZone || {};
@@ -1899,7 +1910,7 @@
    * - 還沒選空間就打的列、或空間已被別人刪掉的未存列，會留在「未指定空間」，不會不見。
    * 同一空間內的先後順序以後端為準。
    */
-  function mergeDraftAcrossZones(displayZones, all) {
+  function mergeDraftAcrossZones(displayZones, all, ctx) {
     var knownZone = {};
     displayZones.forEach(function (z) { if (z && z.zone_id) knownZone[String(z.zone_id)] = true; });
     var serverFlat = [];
@@ -1932,8 +1943,12 @@
         localFlat.push(copy);
       });
     });
+    var mergeOpts = {
+      draftRevision: all && all.source_revision,
+      serverRevision: ctx && ctx.getDraftRevision ? ctx.getDraftRevision() : null
+    };
     var merged = localFlat.length || deletedAll.length
-      ? grid().mergeLocal(serverFlat, localFlat, deletedAll)
+      ? grid().mergeLocal(serverFlat, localFlat, deletedAll, mergeOpts)
       : serverFlat;
     merged = merged.filter(function (r) { return r && !grid().isBlank(r); });
     var byLine = {};
@@ -2021,7 +2036,7 @@
       Object.keys(deletedByZone).forEach(function (zid) {
         deletedByZone[zid] = deletedByZone[zid].filter(function (id) { return onServer[String(id)]; });
       });
-      flat = grid().dropShellRows(mergeDraftAcrossZones(displayZones, all));
+      flat = grid().dropShellRows(mergeDraftAcrossZones(displayZones, all, ctx));
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
     }
@@ -2132,7 +2147,10 @@
     var all = readAll(ctx);
     if (all && all.zones && all.zones[zone.zone_id]) draft = all.zones[zone.zone_id];
     var serverRows = grid().rowsFromZone(zone);
-    var rows = draft ? grid().mergeLocal(serverRows, draft.rows || [], draft.deletedLineIds || []) : serverRows;
+    var rows = draft ? grid().mergeLocal(serverRows, draft.rows || [], draft.deletedLineIds || [], {
+      draftRevision: all && all.source_revision,
+      serverRevision: ctx && ctx.getDraftRevision ? ctx.getDraftRevision() : null
+    }) : serverRows;
     var st = {
       host: host,
       zone: zone,
