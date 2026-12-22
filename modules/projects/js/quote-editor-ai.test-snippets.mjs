@@ -346,7 +346,8 @@ test('C3／E1 畫面說明已更新：助理看得到報價售價面、看不到
 });
 
 test('頁面載入的是新版助理程式與 API', () => {
-  assert.match(html, /quote-editor-ai\.js\?v=quote-ai-7/);
+  assert.match(html, /quote-editor-ai\.js\?v=quote-ai-8/);
+  assert.match(src, /isRestoreChoicePending/);
   // 編輯線也會換這一行的版本號；只要不是舊值即可
   assert.match(html, /accounting_api\.js\?v=[\w-]+/);
   assert.doesNotMatch(html, /accounting_api\.js\?v=quote-copy-gb48/);

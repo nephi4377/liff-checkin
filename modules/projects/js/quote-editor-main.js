@@ -173,10 +173,25 @@
    * 試用：所有寫進報價的請求排成一條隊，一個回來才送下一個，而且送出前才讀最新版本號。
    * 現用版同時送「扣費」和「明細」時，後送的那個拿著舊版本號，會被誤判成「別人改過」而沒存進去。
    */
+  var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
+
   var writeChain_ = Promise.resolve();
   function writeCall_(fn) {
     var run = writeChain_.then(function () {
+      var sentRev = Number(draftRevision_());
       return fn().then(function (res) {
+        var got = res && res.staff && res.staff.quote && res.staff.quote.draft_revision;
+        // 重送若帶回比「自己這次應有的版本」更新的內容，代表中間別人改過。
+        // 不可收下新版本號，否則畫面上沒有的列會被當成刪除送出。
+        if (res && res.success && got != null && isFinite(sentRev) && Number(got) > sentRev + 1) {
+          return {
+            success: false,
+            conflict: true,
+            retryable: false,
+            message: CONFLICT_MSG,
+            draft_revision: Number(got)
+          };
+        }
         // 先記下新版本號，隊伍裡下一個請求才不會拿舊的
         if (res && res.staff && res.staff.quote) staffView = res.staff;
         return res;
@@ -185,8 +200,6 @@
     writeChain_ = run.then(function () {}, function () {});
     return run;
   }
-
-  var CONFLICT_MSG = '別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。';
 
   var conflictPending_ = false;
 
@@ -1304,18 +1317,22 @@
   }
 
   async function approveQuote() {
-  if (!window.confirm('核准後客人才能看到這版報價，確定核准？')) return;
-  setBusy(true);
-  try {
-    var res = await AccountingApi.quoteEditorApprove(session, projectNo, {});
-    if (!res || !res.success) throw new Error((res && res.message) || '核准失敗');
-    applyStaff(res, '已核准，客人現在可以查看');
-  } catch (e) {
-    setStatus((e && e.message) || '核准失敗', 'err');
-  } finally {
-    setBusy(false);
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再核准。', 'err');
+      return;
+    }
+    if (!window.confirm('核准後客人才能看到這版報價，確定核准？')) return;
+    setBusy(true);
+    try {
+      var res = await AccountingApi.quoteEditorApprove(session, projectNo, {});
+      if (!res || !res.success) throw new Error((res && res.message) || '核准失敗');
+      applyStaff(res, '已核准，客人現在可以查看');
+    } catch (e) {
+      setStatus((e && e.message) || '核准失敗', 'err');
+    } finally {
+      setBusy(false);
+    }
   }
-}
 
   async function newVersion(sourceQuoteId, sourceVersion) {
     var current = staffView && staffView.quote;
@@ -1650,6 +1667,7 @@
           getProjectNo: function () { return projectNo; },
           getStaffView: function () { return staffView; },
           getDraftRevision: function () { return draftRevision_(); },
+          isRestoreChoicePending: function () { return restoreChoicePending_; },
           onImported: function (res) {
             if (restoreChoicePending_) {
               if (res && res.staff) staffView = res.staff;

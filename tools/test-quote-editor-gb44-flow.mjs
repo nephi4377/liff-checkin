@@ -1424,6 +1424,7 @@ function loadMainWithApi(search, respond) {
 
   const src = mainJs.replace('  boot();', `  fixture = {
     setStaff: function (value) { staffView = value; projectNo = '999'; session = { auth: { user_id: 'Ustaff' } }; },
+    getStaff: function () { return staffView; },
     saveGridOp: saveGridOp,
     loadTradeTabs: loadTradeTabs,
     gridContext: gridContext
@@ -1504,6 +1505,29 @@ test('GB-48 E9 trial: main.js treats the backend answer "already have this row" 
   assert.match(stale.nodes.statusLine.textContent, /重新載入/);
 });
 
+test('GB-56 a lost reply that comes back after someone else wrote is a conflict, and the page keeps its old revision', async () => {
+  const jumped = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: true,
+    duplicate: true,
+    line: { line_id: 'L7' },
+    zone_id: 'zA',
+    staff: { quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 6, zones: [] }, editable: true }
+  }));
+  await assert.rejects(() => jumped.saveGridOp(ADD_OP), (err) => err.conflict === true && /重新載入/.test(err.message));
+  assert.equal(jumped.getStaff().quote.draft_revision, 3, 'the newer sheet is not adopted');
+  assert.equal(jumped.stamped.length, 0);
+
+  const own = loadMainWithApi('?project_no=999&trial=edit', async () => ({
+    success: true,
+    duplicate: true,
+    line: { line_id: 'L7' },
+    zone_id: 'zA',
+    staff: { quote: { status: 'draft', version: 1, quote_id: 'q1', draft_revision: 4, zones: [] }, editable: true }
+  }));
+  assert.deepEqual(plainJson(await own.saveGridOp(ADD_OP)), { line_id: 'L7', duplicate: true, zone_id: 'zA' });
+  assert.equal(own.getStaff().quote.draft_revision, 4);
+});
+
 test('GB-48 E10 trial: opening the page asks the backend for the catalog once; the current version still asks once per trade', async () => {
   const tabs = ['木作工程', '油漆工程', '水電工程'];
   const item = (tab, i) => ({ tab, item: tab + '-' + i, unit: '式', price: 100, catalog_key: tab + '::' + i });
@@ -1577,6 +1601,7 @@ function loadMainGb50(search, respond) {
     newVersion: newVersion,
     refresh: refresh,
     setRestorePending: function (on) { restoreChoicePending_ = !!on; },
+    approveQuote: approveQuote,
     ui: window.QuoteEditorGridUi,
     buildPrintRows_: buildPrintRows_,
     buildPrintHtml_: buildPrintHtml_,
@@ -1600,7 +1625,7 @@ function loadMainGb50(search, respond) {
   };
   const ctx = {
     fixture: null,
-    window: { QuoteEditorGridUi: gridUi },
+    window: { QuoteEditorGridUi: gridUi, confirm: () => true },
     QuoteEditorGridUi: gridUi,
     AccountingApi: apiBox.AccountingApi,
     URLSearchParams,
@@ -1834,6 +1859,9 @@ test('GB-56 restore question blocks send and copy, and a fee save does not claim
   assert.equal(page.sent.some((body) => body.action === 'quote_editor_send'), false);
   await page.newVersion();
   assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  await page.approveQuote();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_approve'), false);
   page.setRestorePending(false);
 
   page.ui.hasUnsyncedLocal = () => true;

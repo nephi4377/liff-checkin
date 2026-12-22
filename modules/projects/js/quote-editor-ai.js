@@ -868,6 +868,10 @@
         return;
       }
       var zoneId = plan.zone_id;
+      if (typeof ctx.isRestoreChoicePending === 'function' && ctx.isRestoreChoicePending()) {
+        setAiStatus('請先選要恢復還是放棄這台的草稿，再寫入。', 'err');
+        return;
+      }
       var locked = isDraftLocked(getStaffView());
       if (locked && !opts.openNewVersion) {
         setAiStatus('此版本已鎖定，請按「開新版本後寫入」', 'err');
