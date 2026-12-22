@@ -1227,6 +1227,41 @@ test('GB-56 switching catalog item keeps a saved hand-typed internal note', () =
   assert.equal(grid.toPayload(row, [row]).internal_note, '客戶指定霧面');
 });
 
+test('GB-56 picking the same catalog item twice still yields to a colleague note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '', internal_note: '', note: '', custom: true
+  });
+  grid.rememberBase(row);
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'filled');
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '含收邊');
+  assert.equal(row.note_auto, 'filled');
+  const server = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      customer_note: '', internal_note: '同事註', note: '同事註', custom: true
+    }]
+  });
+  const merged = grid.mergeLocal(server, [row], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '收邊條');
+  assert.equal(hit.internal_note, '同事註');
+});
+
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
   const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
   assert.match(editorHtml, /id="syncState"/);
