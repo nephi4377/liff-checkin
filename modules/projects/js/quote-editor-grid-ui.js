@@ -881,8 +881,8 @@
     var internal = String((line && line.internal_note) || '').trim();
     var note = String((line && line.note) || '').trim();
     var customer = String((line && line.customer_note) || '').trim();
-    // 舊列的 note 若只是對客說明，不能當成內部備註補回來。
-    if (internal && !(customer && internal === customer && (!note || note === customer))) return internal;
+    // 後端有回內部備註就照用，即使剛好和對客說明同字。只有內部備註空白、note 又只是對客說明時，才不當成內部備註。
+    if (internal) return internal;
     if (note && note !== customer) return note;
     return '';
   }

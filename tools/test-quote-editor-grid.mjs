@@ -1052,6 +1052,34 @@ test('GB-56 typing a catalog item name back restores the catalog note', () => {
   assert.equal(grid.toPayload(reloaded, rows).internal_note, '基本尺是1.5尺');
 });
 
+test('GB-56 typing a catalog item name back does not restore a note that was already cleared', () => {
+  grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  const reloaded = grid.blankRow({
+    line_id: 'L4', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '', note: '', custom: false
+  });
+  delete reloaded.catalog_note;
+  const rows = [reloaded, grid.blankRow()];
+  grid.touchCell(rows, 0, 'item', '側板層');
+  grid.touchCell(rows, 0, 'item', '側板層板');
+  assert.equal(reloaded.catalog_key, '木作工程::側板層板');
+  assert.equal(reloaded.internal_note, '');
+  assert.equal(grid.toPayload(reloaded, rows).internal_note, '');
+});
+
+test('GB-56 changing a customer note does not send the old customer text as an internal note', () => {
+  const row = grid.blankRow({
+    line_id: 'L5', tab: '木作工程', item: '踢腳', unit: '尺', qty: 3, unit_price: 100,
+    customer_note: '裝在衣櫃旁', internal_note: '', note: '裝在衣櫃旁', custom: true
+  });
+  grid.rememberBase(row);
+  const rows = [row, grid.blankRow()];
+  grid.touchCell(rows, 0, 'customer_note', '靠牆');
+  assert.equal(row.internal_note, '');
+  assert.equal(grid.toPayload(row, rows).note, '');
+  assert.equal(grid.toPayload(row, rows).internal_note, '');
+});
+
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
   const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
   assert.match(editorHtml, /id="syncState"/);

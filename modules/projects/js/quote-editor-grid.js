@@ -329,7 +329,8 @@
     row.catalog_key = mem.key;
     row.custom = false;
     row.catalog_note = mem.note || '';
-    if (mem.note && !String(row.internal_note || '').trim()) {
+    // 改名前規格已經清空的，打回品名也不要把規格救回來。
+    if (mem.cleared && mem.note && !String(row.internal_note || '').trim()) {
       row.internal_note = mem.note;
       if (!String(row.note || '').trim()) row.note = mem.note;
     }
@@ -353,12 +354,13 @@
     var tabChanged = !!keyTab && !!tabNow && tabNow !== '自訂' && tabNow !== keyTab;
     if (!itemChanged && !tabChanged) return;
     var catalogNote = String(row.catalog_note || '').trim() || catalogNoteOfKey_(key);
-    row.catalog_restore = { key: key, item: keyItem, tab: keyTab, note: catalogNote };
+    var clearedByRename = !!(catalogNote && String(row.internal_note || '').trim() === catalogNote);
+    row.catalog_restore = { key: key, item: keyItem, tab: keyTab, note: catalogNote, cleared: clearedByRename };
     row.catalog_key = '';
     row.custom = true;
     row.catalog_price = null;
     row.catalog_note = '';
-    if (catalogNote && String(row.internal_note || '').trim() === catalogNote) {
+    if (clearedByRename) {
       row.internal_note = '';
       if (String(row.note || '').trim() === catalogNote) row.note = '';
     }
@@ -369,8 +371,14 @@
     var row = rows[index];
     if (!row) return { rows: rows, added: false };
     var prevInternal = String(row.internal_note || '').trim();
+    var prevCustomer = String(row.customer_note || '').trim();
+    var prevNote = String(row.note || '').trim();
     row[field] = value;
     if (field === 'item' || field === 'tab') detachCatalogIfRenamed(row);
+    // 對客說明改掉時，若 note 只是舊的對客說明，跟著換成新的，免得舊字被當成內部備註送出。
+    if (field === 'customer_note' && !String(row.internal_note || '').trim() && prevNote && prevNote === prevCustomer) {
+      row.note = String(value || '').trim();
+    }
     // 內部備註清空時，若 note 只是同一段規格說明，一起拿掉。否則還沒重開就改數量，會把已清空的字再送回去。
     if (field === 'internal_note' && !String(value || '').trim()) {
       var noteNow = String(row.note || '').trim();
@@ -1040,7 +1048,17 @@
       item: String(row.item || '').trim(),
       customer_note: String(row.customer_note || '').trim(),
       internal_note: String(row.internal_note || '').trim(),
-      note: String(row.internal_note || ((row.note && String(row.note).trim() !== String(row.customer_note || '').trim()) ? row.note : '') || '').trim(),
+      note: (function () {
+        var internal = String(row.internal_note || '').trim();
+        if (internal) return internal;
+        var spec = String(row.note || '').trim();
+        var customer = String(row.customer_note || '').trim();
+        if (!spec || spec === customer) return '';
+        // 開頁時 note 若只是當時的對客說明，改對客說明後也不要把舊字送回去。
+        var baseCustomer = row.base ? String(row.base.customer_note || '').trim() : '';
+        if (baseCustomer && spec === baseCustomer) return '';
+        return spec;
+      })(),
       unit: String(row.unit || '').trim(),
       qty: parseNum(row.qty),
       unit_price: roundMoney(row.unit_price),
@@ -1274,6 +1292,18 @@
     return Number(opts.draftRevision) === Number(opts.serverRevision);
   }
 
+  /** 改品名時系統自己拿掉的舊規格，不能當成這台清空了備註。同事若已改成別的說明，留同事的。 */
+  function autoClearedNoteYieldsToServer_(local, server, key) {
+    if (key !== 'internal_note') return false;
+    var mem = local && local.catalog_restore;
+    if (!mem || !mem.cleared) return false;
+    if (String(local.internal_note || '').trim()) return false;
+    var serverText = String((server && (server.internal_note || server.note)) || '').trim();
+    if (!serverText) return false;
+    var cleared = String(mem.note || '').trim();
+    return !cleared || serverText !== cleared;
+  }
+
   function overlayLocalDiffs_(kept, local, server) {
     var edited = false;
     BASE_FIELDS.forEach(function (k) {
@@ -1338,6 +1368,7 @@
               }
             }
             if (!changed) return;
+            if (autoClearedNoteYieldsToServer_(adopted, r, k)) return;
             // 這台沒填空間時不要把同事剛放好的空間清掉
             if (k === 'zone_id' && !String(adopted.zone_id || '').trim()) return;
             kept[k] = adopted[k];
@@ -1370,6 +1401,7 @@
                 if (snaps[si] && fieldChanged(local, snaps[si], k)) { changed = true; break; }
               }
             }
+            if (changed && autoClearedNoteYieldsToServer_(local, r, k)) return;
             if (changed) merged[k] = local[k];
           });
           merged.dirty = true;

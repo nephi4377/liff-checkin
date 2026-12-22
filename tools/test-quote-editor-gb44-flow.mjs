@@ -3366,7 +3366,9 @@ test('GB-56 a save reply does not turn a customer-note echo into an internal not
         line: {
           line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
           amount: Number(op.payload.qty) * 100, tab: '木作工程',
-          customer_note: op.payload.customer_note, internal_note: '裝在衣櫃旁', note: '裝在衣櫃旁',
+          customer_note: op.payload.customer_note,
+          internal_note: op.payload.internal_note || '',
+          note: op.payload.note || op.payload.customer_note || '',
           catalog_key: '', custom: true
         },
         staff: { quote: { draft_revision: 4, zones }, editable: true }
@@ -3377,10 +3379,10 @@ test('GB-56 a save reply does not turn a customer-note echo into an internal not
   ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
   const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
   assert.equal(live().internal_note, '');
-  live().customer_note = '靠牆';
-  live().dirty = true;
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'customer_note', '靠牆');
   await ui.flushNow();
   assert.equal(sent[0].internal_note, '');
+  assert.equal(sent[0].note, '');
   assert.equal(live().internal_note, '');
   live().qty = 1;
   live().dirty = true;
@@ -3455,4 +3457,84 @@ test('GB-56 a qty edit during save does not let reload wipe a colleague note', a
   const merged = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
   assert.equal(Number(merged.qty), 4);
   assert.equal(merged.internal_note, '同事註');
+});
+
+test('GB-56 reload after a rename keeps a colleague note instead of the auto-cleared spec', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  ui.setCatalog([{ tab: '木作工程', item: '側板層板', unit: '尺', price: 3000, note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
+  host.isConnected = true;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getDraftRevision: () => 4,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  g.touchCell(ui.getUnifiedState().rows, 0, 'item', '門檻條');
+  ui.getUnifiedState().rows[0].price_override_reason = '改品名';
+  ui.getUnifiedState().rows[0].dirty = true;
+  await ui.flushNow();
+  assert.equal(ui.getUnifiedState().rows[0].internal_note, '');
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  ui.mountUnified(host, colleague, ctx);
+  const merged = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.item, '門檻條');
+  assert.equal(merged.internal_note, '同事註');
+});
+
+test('GB-56 an internal note that matches the customer note stays visible after save', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      tab: '木作工程', customer_note: '', internal_note: '現場再確認尺寸', note: '現場再確認尺寸',
+      custom: true, addons: []
+    }]
+  }];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => ({
+      success: true,
+      line: {
+        line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+        amount: Number(op.payload.qty) * 100, tab: '木作工程',
+        customer_note: op.payload.customer_note,
+        internal_note: op.payload.internal_note,
+        note: op.payload.note,
+        catalog_key: '', custom: true
+      },
+      staff: { quote: { draft_revision: 3, zones }, editable: true }
+    }),
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, 0, 'customer_note', '現場再確認尺寸');
+  await ui.flushNow();
+  assert.equal(live().internal_note, '現場再確認尺寸');
 });
