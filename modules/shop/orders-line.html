@@ -122,14 +122,6 @@
     function stageOf(o) {
       var woo = wooStatusOf(o);
       if (
-        o.status === 'paid' ||
-        o.established ||
-        o.stage === 'established' ||
-        woo === 'completed'
-      ) {
-        return 'established';
-      }
-      if (
         o.stage === 'cancelled' ||
         o.status === 'cancelled' ||
         woo === 'cancelled' ||
@@ -137,6 +129,14 @@
         woo === 'trash'
       ) {
         return 'cancelled';
+      }
+      if (
+        o.status === 'paid' ||
+        o.established ||
+        o.stage === 'established' ||
+        woo === 'completed'
+      ) {
+        return 'established';
       }
       if (o.expired || o.stage === 'expired' || o.status === 'expired') return 'expired';
       var ex = ShopApi.expireInfo ? ShopApi.expireInfo(o) : null;

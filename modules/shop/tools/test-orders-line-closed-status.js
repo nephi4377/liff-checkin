@@ -13,6 +13,10 @@ const appJs = fs.readFileSync(path.join(__dirname, '../../../spa/app.js'), 'utf8
 assert(html.includes('26.12.22.1-unpaid-processing'), 'orders page build is bumped');
 assert(!html.includes("woo === 'processing' ||"), 'unpaid processing from Woo is not treated as finished');
 assert(html.includes("woo === 'completed'"), 'completed from Woo is still treated as finished');
+assert(
+  html.indexOf("woo === 'refunded'") < html.indexOf("o.stage === 'established'"),
+  'refunded or cancelled Woo status wins over established'
+);
 assert(html.includes("stage === 'expired'"), 'expired stage has its own label');
 assert(html.includes('不能再確認收款'), 'expired copy no longer offers confirm');
 assert(html.includes("stage === 'awaiting_transfer' && (!ShopApi.canMarkPaid || ShopApi.canMarkPaid(o))"), 'confirm button also asks ShopApi');
