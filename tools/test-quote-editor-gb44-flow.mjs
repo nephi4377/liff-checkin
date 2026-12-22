@@ -2982,6 +2982,70 @@ test('GB-56 a failed space create shows 同步失敗 and can be retried', async 
   assert.equal(states[states.length - 1], 'synced');
 });
 
+test('GB-56 undo after a successful save does not bring back old send records', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  let failUpdate = true;
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update' && failUpdate) throw new Error('offline');
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.ok(jia().updateUncertain || (jia().sentSnaps && jia().sentSnaps.length), 'the failed save left a send record');
+
+  failUpdate = false;
+  jia().qty = 3;
+  jia().dirty = true;
+  const delBtn = {
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  };
+  handlers.click({ target: { closest: () => delBtn } });
+  await loaded.ui.flushNow();
+  assert.equal(jia().qty, 3);
+  assert.equal(!!jia().updateUncertain, false);
+  assert.equal((jia().sentSnaps || []).length, 0);
+
+  const undoBtn = { getAttribute: (name) => (name === 'data-act' ? 'undo' : null) };
+  handlers.click({ target: { closest: () => undoBtn } });
+  assert.equal(jia().qty, 3, 'undo of the other row keeps the saved quantity');
+  assert.equal(!!jia().updateUncertain, false, 'undo must not restore the cleared uncertain flag');
+  assert.equal((jia().sentSnaps || []).length, 0, 'undo must not restore cleared send records');
+  assert.equal(!!jia().sentSnap, false);
+});
+
 test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
   const api = { sent: [] };
   const fetchBox = async (_u, opts) => { api.sent.push(JSON.parse(opts.body)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"success":true}' }; };

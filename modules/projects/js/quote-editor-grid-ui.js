@@ -74,6 +74,9 @@
       r.saved_unit_price = null;
       delete r.base;
       delete r.addUncertain;
+      delete r.updateUncertain;
+      delete r.sentSnap;
+      delete r.sentSnaps;
     });
     // 加購若父列已變成新列，改掛 parent_row_id，清掉失效的 parent_line_id
     (rows || []).forEach(function (r) {
@@ -105,7 +108,12 @@
       var copy = Object.assign({}, r);
       var live = (copy.row_id && liveByRow[String(copy.row_id)]) ||
         (copy.client_line_key ? liveByKey[String(copy.client_line_key)] : null);
-      // 復原別列時，不要丟掉這一列已經送出、但回應沒收到的狀態
+      // 復原快照裡的舊送出紀錄不能帶回來。成功存過之後，那些紀錄已經清掉。
+      delete copy.addUncertain;
+      delete copy.updateUncertain;
+      delete copy.sentSnap;
+      delete copy.sentSnaps;
+      // 復原別列時，不要丟掉這一列現在還不知道存了沒的狀態
       if (live) {
         if (live.client_line_key) copy.client_line_key = live.client_line_key;
         if (live.line_id) copy.line_id = live.line_id;
