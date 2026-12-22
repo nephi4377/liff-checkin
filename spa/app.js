@@ -339,7 +339,7 @@ const App = {
             // 【您的要求】新增報價單工具整合路由
             '#/budget-web': { name: 'iframe', src: 'tools/BudgetWeb_Standalone.html', title: '報價單解析器' },
             // Batch 2A（#367）：報價編輯全案號 cache-bust
-            '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-gb56w', title: '線上報價編輯' },
+            '#/quote-editor': { name: 'iframe', src: 'modules/projects/quote-editor.html?v=quote-gb56x', title: '線上報價編輯' },
             /** GB-40：Hub 選案清單（線上報價／線上合約共用；hash 可帶 purpose=esign） */
             '#/quote-list': { name: 'iframe', src: 'modules/projects/quote-list.html?v=yy305-gb48', title: '線上報價單' },
             /** Batch2B（#368）：Hub 簽約單入口 → 既有會計「線上合約」分頁（帶案號＋tab） */

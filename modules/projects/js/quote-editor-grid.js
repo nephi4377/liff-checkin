@@ -438,6 +438,8 @@
   function applyCatalogHit(row, hit) {
     if (!row || !hit) return row;
     var keepNote = String(row.note || '').trim();
+    var prevNote = keepNote;
+    var prevInternal = String(row.internal_note || '').trim();
     row.item = hit.item;
     row.unit = hit.unit || row.unit;
     row.unit_price = hit.price;
@@ -445,6 +447,9 @@
     row.catalog_key = hit.catalog_key || '';
     row.catalog_price = hit.price;
     if (!keepNote && hit.note) row.note = hit.note;
+    // 規格說明要出現在內部備註。只放在 note 時，改數量會送出空白內部備註，後端會當成清空。
+    // 重選另一項時，若內部備註仍是上一項的規格說明，改成新的規格說明。自己打過的字不改。
+    if (hit.note && (!prevInternal || (prevNote && prevInternal === prevNote))) row.internal_note = hit.note;
     row.custom = false;
     row.dirty = true;
     if (hit.likely_cabinet || looksLikeCabinet(row.item, row.unit, row.note)) row.is_cabinet = true;

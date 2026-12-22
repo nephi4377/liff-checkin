@@ -118,6 +118,7 @@ test('catalog suggestion fills unit and price and stays editable', () => {
     tab: '木作工程',
     note: '含門片',
     catalog_key: '木作工程::開門高衣櫃-D60H240內',
+    note: '基本尺是1.5尺',
     cost_unit: 9999,
     likely_cabinet: true
   }, {
@@ -143,6 +144,16 @@ test('catalog suggestion fills unit and price and stays editable', () => {
   assert.equal(row.tab, '木作工程');
   assert.equal(row.catalog_key, '木作工程::開門高衣櫃-D60H240內');
   assert.equal(row.note, '先寫的說明');
+  const fresh = grid.blankRow();
+  grid.applyCatalogHit(fresh, hits[0]);
+  assert.equal(fresh.note, '基本尺是1.5尺');
+  assert.equal(fresh.internal_note, '基本尺是1.5尺');
+  assert.equal(grid.toPayload(fresh, [fresh]).internal_note, '基本尺是1.5尺');
+  grid.applyCatalogHit(fresh, { item: '矽酸鈣天花板', unit: '坪', price: 1650, tab: '油漆工程', note: 'AB膠', catalog_key: '油漆工程::矽酸鈣天花板' });
+  assert.equal(fresh.internal_note, 'AB膠');
+  fresh.internal_note = '自己寫的';
+  grid.applyCatalogHit(fresh, hits[0]);
+  assert.equal(fresh.internal_note, '自己寫的');
   grid.touchCell([row, grid.blankRow()], 0, 'unit_price', '5000');
   assert.equal(row.unit_price, '5000');
   assert.equal(row.catalog_price, 6100);

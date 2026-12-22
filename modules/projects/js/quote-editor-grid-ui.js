@@ -105,23 +105,24 @@
     });
     st.rows.length = 0;
     (snap.rows || []).forEach(function (r) {
-      var copy = Object.assign({}, r);
-      var live = (copy.row_id && liveByRow[String(copy.row_id)]) ||
-        (copy.client_line_key ? liveByKey[String(copy.client_line_key)] : null);
-      // 復原快照裡的舊送出紀錄不能帶回來。成功存過之後，那些紀錄已經清掉。
-      delete copy.addUncertain;
-      delete copy.updateUncertain;
-      delete copy.sentSnap;
-      delete copy.sentSnaps;
-      // 復原別列時，不要丟掉這一列現在還不知道存了沒的狀態
+      var live = (r.row_id && liveByRow[String(r.row_id)]) ||
+        (r.client_line_key ? liveByKey[String(r.client_line_key)] : null);
+      var copy;
       if (live) {
-        if (live.client_line_key) copy.client_line_key = live.client_line_key;
-        if (live.line_id) copy.line_id = live.line_id;
-        if (live.base) copy.base = live.base;
-        if (live.addUncertain) copy.addUncertain = true;
-        if (live.updateUncertain) copy.updateUncertain = true;
-        if (live.sentSnap) copy.sentSnap = live.sentSnap;
+        // 還在畫面上的列只還原這一步的順序與空間。後來改過、已存好的數量不要退回快照裡的舊數字。
+        copy = Object.assign({}, live);
         if (live.sentSnaps) copy.sentSnaps = live.sentSnaps.slice();
+        copy.zone_id = r.zone_id;
+        copy.parent_row_id = r.parent_row_id;
+        copy.parent_line_id = r.parent_line_id;
+        copy.depth = r.depth;
+      } else {
+        copy = Object.assign({}, r);
+        // 復原快照裡的舊送出紀錄不能帶回來。成功存過之後，那些紀錄已經清掉。
+        delete copy.addUncertain;
+        delete copy.updateUncertain;
+        delete copy.sentSnap;
+        delete copy.sentSnaps;
       }
       st.rows.push(copy);
     });
@@ -1119,7 +1120,11 @@
           delete row.sentSnaps;
         }
         if (editedWhileSaving) st.flushAgain = true;
-        if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) qtyAdjusted = true;
+        if (trialEdit(st) && row && !editedWhileSaving && res && adoptServerQty(row, res.server_qty)) {
+          qtyAdjusted = true;
+          // 畫面改成後端實存的數量後，比對基準也要改成這個數量，否則會被當成這台改過，重新載入時蓋掉同事的數字。
+          if (grid().rememberBase) grid().rememberBase(row);
+        }
         if (row && row.line_id) {
           if (st.unified) {
             st.serverIdsByZone = st.serverIdsByZone || {};

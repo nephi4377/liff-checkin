@@ -3046,6 +3046,125 @@ test('GB-56 undo after a successful save does not bring back old send records', 
   assert.equal(!!jia().sentSnap, false);
 });
 
+test('GB-56 undo of another row keeps a quantity saved after the snapshot', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  const saved = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'add') {
+      zones[0].lines.push({ line_id: 'N1', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] });
+      return { line_id: 'N1' };
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+      saved.push({ id: op.line_id, qty: op.payload && op.payload.qty });
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  const delBtn = {
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  };
+  handlers.click({ target: { closest: () => delBtn } });
+  await loaded.ui.flushNow();
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.equal(Number(zones[0].lines.find((line) => line.line_id === 'L1').qty), 5);
+
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 5, 'undo of the deleted row must not rewind the other row');
+  await loaded.ui.flushNow();
+  assert.equal(Number(zones[0].lines.find((line) => line.line_id === 'L1').qty), 5);
+  assert.equal(saved.some((item) => item.id === 'L1' && Number(item.qty) === 1), false);
+});
+
+test('GB-56 undo keeps a lost update on the other row instead of the snapshot quantity', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  let dropUpdate = false;
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      return {};
+    }
+    if (op.type === 'add') return { line_id: 'N1' };
+    if (op.type === 'update' && dropUpdate) {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+      throw new Error('offline');
+    }
+    if (op.type === 'update') {
+      const line = zones[0].lines.find((item) => item.line_id === op.line_id);
+      if (line && op.payload) Object.assign(line, op.payload);
+    }
+    return {};
+  });
+  const rows = [
+    loaded.grid.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true }),
+    loaded.grid.blankRow({ line_id: 'L2', zone_id: 'zA', tab: '木作工程', item: '乙', unit: '才', qty: 1, unit_price: 100, dirty: false, custom: true })
+  ];
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const st = loaded.ui.getUnifiedState();
+  const jia = () => st.rows.find((r) => r.item === '甲');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return st.rows.find((r) => r.item === '乙').row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  dropUpdate = true;
+  jia().qty = 5;
+  jia().dirty = true;
+  await loaded.ui.flushNow();
+  assert.equal(Number(jia().qty), 5);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  assert.equal(Number(jia().qty), 5, 'undo must keep the quantity whose save reply was lost');
+  assert.equal(!!jia().updateUncertain, true);
+});
+
+
 test('GB-50 R4 the trial link asks the backend to fix old unpriced rows when loading; the plain link does not', async () => {
   const api = { sent: [] };
   const fetchBox = async (_u, opts) => { api.sent.push(JSON.parse(opts.body)); return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"success":true}' }; };
