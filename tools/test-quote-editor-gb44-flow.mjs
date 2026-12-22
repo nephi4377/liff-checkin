@@ -1240,13 +1240,10 @@ test('GB-48 E9 trial: two cabinets of the same item in one space are both saved,
     assert.equal(onScreen.some((r) => r.dirty), false);
     const adds = be.calls.filter((c) => c.type === 'add');
     assert.equal(adds.length, 2);
-    if (trial) {
-      assert.match(adds[0].client_line_key, /^[A-Za-z0-9_-]{8,64}$/);
-      assert.notEqual(adds[0].client_line_key, adds[1].client_line_key);
-      assert.deepEqual(be.lines.map((l) => l.client_line_key), adds.map((c) => c.client_line_key));
-    } else {
-      adds.forEach((c) => assert.equal('client_line_key' in c, false, 'the current version sends no key'));
-    }
+    assert.match(adds[0].client_line_key, /^[A-Za-z0-9_-]{8,64}$/);
+    assert.notEqual(adds[0].client_line_key, adds[1].client_line_key);
+    assert.deepEqual(be.lines.map((l) => l.client_line_key), adds.map((c) => c.client_line_key));
+    void trial;
     // 存好之後再跑一次暫存：什麼都不用送
     const before = be.calls.length;
     await ui.flushNow();
@@ -1310,7 +1307,7 @@ test('GB-48 E9 trial: after a lost reply and a reload, the saved row is recognis
   assert.equal(be.calls.some((c) => c.type === 'delete'), false);
 });
 
-test('GB-48 E9: without the trial link a lost reply still behaves as it does today (no key is sent)', async () => {
+test('GB-48 E9: without the trial link a lost reply still keeps the same row key, so the resend does not add a second row', async () => {
   const be = fakeKeyedBackend();
   const { ui, grid: g } = mountTrial(be, false);
   ui.getUnifiedState().rows.splice(0, 0, cabinetRow(g, 8));
@@ -1318,9 +1315,10 @@ test('GB-48 E9: without the trial link a lost reply still behaves as it does tod
   await ui.flushNow();
   await ui.flushNow();
   const adds = be.calls.filter((c) => c.type === 'add');
-  assert.equal(adds.length, 2);
-  adds.forEach((c) => assert.equal('client_line_key' in c, false));
-  assert.equal(ui.getUnifiedState().rows.filter((r) => r.item).some((r) => r.client_line_key), false);
+  assert.ok(adds.length >= 1);
+  adds.forEach((c) => assert.match(c.client_line_key, /^[A-Za-z0-9_-]{8,64}$/));
+  assert.equal(new Set(adds.map((c) => c.client_line_key)).size, 1, 'the resend carries the same key');
+  assert.equal(be.lines.length, 1);
 });
 
 /** 會記住事件處理函式的假畫面，用來真的觸發「品名格下拉清單」與「點選一項」 */
@@ -1469,15 +1467,15 @@ const ADD_OP = {
   payload: { catalog_key: CABINET_KEY, custom: false, item: '開門高衣櫃-D60H240內', unit: '尺', tab: '木作工程', qty: 8, unit_price: 6100, parent_line_id: '', price_override_reason: '' }
 };
 
-test('GB-48 the trial link switches the new rules on; without it the request is exactly what the current version sends', async () => {
+test('GB-48 the trial link still switches add-on and zero-price rules on; the current version also sends the row key', async () => {
   const plain = loadMainWithApi('?project_no=999&layout=wide', async () => ({ success: true, line: { line_id: 'L1' } }));
   assert.equal(plain.gridContext().trialEdit, false);
   assert.deepEqual(plainJson(await plain.saveGridOp(ADD_OP)), { line_id: 'L1' });
   assert.equal(plain.sent[0].action, 'quote_editor_add_line');
-  assert.equal('client_line_key' in plain.sent[0], false);
+  assert.equal(plain.sent[0].client_line_key, 'ck_0123456789abcdef');
   assert.equal('explicit_addon_only' in plain.sent[0], false);
   assert.deepEqual(Object.keys(plain.sent[0]).sort(), [
-    'action', 'auth', 'catalog_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
+    'action', 'auth', 'catalog_key', 'client_line_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
     'price_override_reason', 'project_no', 'qty', 'request_id', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
   ]);
 
@@ -1744,6 +1742,70 @@ test('GB-56 a failed save can be retried with the retry button path', async () =
   assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
 });
 
+test('GB-56 while the restore question is open, the table stays locked and the local draft is not overwritten', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  const draftKey = 'qe-sheet:9901:1';
+  store.setItem(draftKey, JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  let pending = true;
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    restoreDecided: false,
+    localOnly: false,
+    editable: false,
+    isRestoreChoicePending: () => pending,
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp: async () => ({}),
+    onRestoreOffer() {},
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx);
+  assert.match(host.innerHTML, /disabled/);
+  const shown = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  shown.item = '問的時候打的字';
+  shown.dirty = true;
+  ui.persistDraft();
+  const kept = JSON.parse(store.getItem(draftKey));
+  assert.equal(kept.zones.zA.rows[0].item, '天花板改', 'typing during the question must not replace the saved draft');
+});
+
+test('GB-56 current version: a fee typed but not saved yet is not wiped by a reply to another save', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', be.respond);
+  page.nodes.feeMeasure.value = '5000';
+  page.nodes.feeMeasure.oninput();
+  await page.saveGridOp({ type: 'delete', line_id: 'A' });
+  assert.equal(String(page.nodes.feeMeasure.value), '5000', 'still on screen after the delete reply');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(Number(be.feeObj.measure), 5000, 'the automatic fee save then stores it');
+});
+
+test('GB-56 current version: a fee save that hits a conflict shows the reload message', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', async (body) => {
+    if (body.action === 'quote_editor_set_fees') {
+      return { success: false, conflict: true, message: '資料已被更新，請重載', draft_revision: be.rev };
+    }
+    return be.respond(body);
+  });
+  page.nodes.feeMeasure.value = '1200';
+  await page.saveFees(true);
+  assert.match(page.nodes.statusLine.textContent, /別人剛改過/);
+});
+
 test('GB-56 current version: a fee save that overlaps a line save waits in line, so the delete is saved', async () => {
   const be = fakeRevisionBackend({ quote_editor_set_fees: 30 });
   const page = loadMainGb50('?project_no=9997', be.respond);
@@ -1911,12 +1973,11 @@ test('GB-50 duplicate rows: when the first reply is lost and the page sends the 
       type: 'add', row_id: 'r1', zone_id: 'zA', client_line_key: 'ck_衣櫃_0123456789',
       payload: { custom: true, item: '衣櫃', unit: '尺', tab: '木作工程', qty: 4, unit_price: 6100 }
     };
-    if (!/trial=edit/.test(search)) delete op.client_line_key;
-    else op.client_line_key = 'ck_0123456789abcdef';
+    op.client_line_key = 'ck_0123456789abcdef';
     await page.saveGridOp(op);
     return saved.length;
   };
-  assert.equal(await run('?project_no=9997'), 2, 'current version: the repeat has no key, so the backend writes the cabinet twice');
+  assert.equal(await run('?project_no=9997'), 1, 'current version: the repeat keeps the key, so the backend writes the cabinet once');
   assert.equal(await run('?project_no=9997&trial=edit'), 1, 'trial: the same key makes the repeat harmless');
 });
 

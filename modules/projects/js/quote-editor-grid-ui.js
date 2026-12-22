@@ -533,7 +533,7 @@
   }
 
   function render(st, focus) {
-    sheetEditable = !(st.ctx && st.ctx.editable === false);
+    sheetEditable = !(st.ctx && st.ctx.editable === false) && !restoreChoicePending_(st);
     if (!st.collapsedZones) st.collapsedZones = {};
     var result = grid().recalc(st.rows, feesOf(st));
     var zones = (st.ctx && st.ctx.getZones && st.ctx.getZones()) || [];
@@ -880,8 +880,8 @@
   }
 
   async function flush(st) {
-    // 試用：先替還沒存的列發好固定編號（下面 writeDraft 會存進本機草稿），再排要送的東西
-    if (trialEdit(st)) grid().ensureClientLineKeys(st.rows);
+    // 還沒存的列先發固定編號（下面 writeDraft 會存進本機草稿），再排要送的東西
+    grid().ensureClientLineKeys(st.rows);
     var plan = grid().autosavePlan(st.rows, autosaveOpts(st));
     (plan.localDeletes || []).forEach(function (id) {
       var zid = '';
@@ -997,7 +997,7 @@
           zone_id: zid,
           payload: op.payload
         };
-        if (trialEdit(st) && op.type === 'add' && op.client_line_key) sent.client_line_key = op.client_line_key;
+        if (op.type === 'add' && op.client_line_key) sent.client_line_key = op.client_line_key;
         var sentSig = rowSig(row);
         var res = await st.ctx.saveOp(sent);
         // saveOp 可能重畫格子：改寫「目前」狀態上的同一 row_id
@@ -1149,6 +1149,7 @@
   var heldFlush = false;
 
   function isLocked(st) {
+    if (restoreChoicePending_(st)) return true;
     return !!(st && st.ctx && st.ctx.editable === false);
   }
 
