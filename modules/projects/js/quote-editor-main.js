@@ -136,13 +136,47 @@
     return q && q.draft_revision != null ? q.draft_revision : 1;
   }
 
-  /** 查詢發現版本已往前時，先收下這個版本號，後面的刪除才不會拿舊號被擋。 */
+  /** 查詢確認中間沒有別人改過時，才收下這個版本號，後面的刪除才不會拿舊號被擋。 */
   function adoptDraftRevision_(rev) {
     if (rev == null || !staffView || !staffView.quote) return;
     var got = Number(rev);
     var cur = Number(draftRevision_());
     if (!isFinite(got) || !isFinite(cur) || got <= cur) return;
     staffView.quote.draft_revision = got;
+  }
+
+  function lookedUpLines_(zones) {
+    var out = [];
+    (zones || []).forEach(function (zone) {
+      var zid = zone && zone.zone_id;
+      ((zone && zone.lines) || []).forEach(function (line) {
+        if (!line) return;
+        out.push({
+          line_id: line.line_id,
+          zone_id: zid,
+          client_line_key: line.client_line_key || '',
+          item: line.item || '',
+          qty: line.qty,
+          unit_price: line.unit_price,
+          internal_note: line.internal_note || '',
+          customer_note: line.customer_note || ''
+        });
+        (line.addons || []).forEach(function (addon) {
+          if (!addon) return;
+          out.push({
+            line_id: addon.line_id,
+            zone_id: zid,
+            client_line_key: addon.client_line_key || '',
+            item: addon.item || '',
+            qty: addon.qty,
+            unit_price: addon.unit_price,
+            internal_note: addon.internal_note || '',
+            customer_note: addon.customer_note || ''
+          });
+        });
+      });
+    });
+    return out;
   }
 
   var requestSeq_ = 0;
@@ -809,18 +843,19 @@
         var res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
         if (!res || !res.success || !res.staff) throw new Error((res && res.message) || '查不到這列有沒有存進報價');
         var zones = (res.staff.quote && res.staff.quote.zones) || [];
+        var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
+        var lookedLines = lookedUpLines_(zones);
         for (var z = 0; z < zones.length; z++) {
           var lines = (zones[z] && zones[z].lines) || [];
           for (var i = 0; i < lines.length; i++) {
             var line = lines[i];
-            var lookedRev = res.staff.quote && res.staff.quote.draft_revision;
             if (line && String(line.client_line_key || '') === key) {
-              return { line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+              return { line_id: line.line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev, lines: lookedLines };
             }
             var addons = (line && line.addons) || [];
             for (var a = 0; a < addons.length; a++) {
               if (addons[a] && String(addons[a].client_line_key || '') === key) {
-                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev };
+                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id, draft_revision: lookedRev, lines: lookedLines };
               }
             }
           }

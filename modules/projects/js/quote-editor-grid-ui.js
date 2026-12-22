@@ -707,6 +707,73 @@
     });
   }
 
+  function sameSavedNumber_(left, right) {
+    if (left == null || left === '' || right == null || right === '') return true;
+    return Number(left) === Number(right);
+  }
+
+  function sameSavedText_(left, right) {
+    return String(left == null ? '' : left).trim() === String(right == null ? '' : right).trim();
+  }
+
+  /** 查到的報價若多了這台沒看過的列，或已存列的數量、單價、說明被別人改過，就不能只收下新版本號。 */
+  function lookupShowsOtherChanges_(st, hit) {
+    if (!hit || !hit.lines) {
+      var pageRev = st.ctx && st.ctx.getDraftRevision ? Number(st.ctx.getDraftRevision()) : NaN;
+      var looked = Number(hit && hit.draft_revision);
+      return isFinite(pageRev) && isFinite(looked) && looked > pageRev + 1;
+    }
+    var pageById = {};
+    var pageKeys = {};
+    (st.rows || []).forEach(function (row) {
+      if (!row) return;
+      if (row.line_id) pageById[String(row.line_id)] = row;
+      if (row.client_line_key) pageKeys[String(row.client_line_key)] = true;
+    });
+    (st.unresolvedDeletes || []).forEach(function (one) {
+      if (one && one.key) pageKeys[String(one.key)] = true;
+    });
+    var pendingDelete = {};
+    (st.deleted || []).forEach(function (id) { if (id) pendingDelete[String(id)] = true; });
+    Object.keys(st.deletedByZone || {}).forEach(function (zid) {
+      (st.deletedByZone[zid] || []).forEach(function (id) { if (id) pendingDelete[String(id)] = true; });
+    });
+    var serverIds = {};
+    for (var i = 0; i < hit.lines.length; i++) {
+      var line = hit.lines[i];
+      if (!line || !line.line_id) continue;
+      var id = String(line.line_id);
+      serverIds[id] = true;
+      var row = pageById[id];
+      if (!row) {
+        if (pendingDelete[id]) continue;
+        var key = String(line.client_line_key || '');
+        if (key && pageKeys[key]) continue;
+        return true;
+      }
+      var base = row.base || {};
+      var savedQty = row.saved_qty != null && row.saved_qty !== '' ? row.saved_qty : base.qty;
+      var savedPrice = row.saved_unit_price != null && row.saved_unit_price !== '' ? row.saved_unit_price : base.unit_price;
+      if (!sameSavedNumber_(line.qty, savedQty)) return true;
+      if (!sameSavedNumber_(line.unit_price, savedPrice)) return true;
+      if (base.internal_note != null || row.internal_note != null) {
+        var knownNote = row.dirty && base.internal_note != null ? base.internal_note : row.internal_note;
+        if (!row.dirty && !sameSavedText_(line.internal_note, row.internal_note)) return true;
+        if (row.dirty && base.internal_note != null && !sameSavedText_(line.internal_note, knownNote)) return true;
+      }
+      if (base.customer_note != null || row.customer_note != null) {
+        if (!row.dirty && !sameSavedText_(line.customer_note, row.customer_note)) return true;
+        if (row.dirty && base.customer_note != null && !sameSavedText_(line.customer_note, base.customer_note)) return true;
+      }
+    }
+    var pageIds = Object.keys(pageById);
+    for (var p = 0; p < pageIds.length; p++) {
+      if (pageIds[p].indexOf('local-') === 0) continue;
+      if (!serverIds[pageIds[p]]) return true;
+    }
+    return false;
+  }
+
   function rememberDelete(st, lineId, zoneId) {
     if (!lineId || String(lineId).indexOf('local-') === 0) return;
     if (st.unified) {
@@ -1074,7 +1141,13 @@
           var hit = await st.ctx.findAddedLine(one.key);
           st = liveState(st) || st;
           if (hit && hit.line_id) {
-            // 新增其實已存進去時，版本號已經往前。刪除要帶查到的版本，否則會被當成別人剛改過。
+            // 查到的版本若已含別人的存檔，不可只收下版本號。否則畫面上沒有的列會被刪掉，舊數量也會蓋回去。
+            if (lookupShowsOtherChanges_(st, hit)) {
+              var conflictErr = new Error('別人剛改過這份報價，這次沒有存進去。請按下方「重新載入」：你剛改的會留在畫面上，載入後自動補存。');
+              conflictErr.conflict = true;
+              throw conflictErr;
+            }
+            // 新增其實已存進去、而且中間沒有別人改過時，刪除要帶查到的版本，否則會被當成別人剛改過。
             if (hit.draft_revision != null && st.ctx.adoptDraftRevision) {
               st.ctx.adoptDraftRevision(hit.draft_revision);
             }
@@ -1334,9 +1407,15 @@
       }
     }
     // 存檔途中改過的列，後端金額要畫回格子。只改記憶體、不重畫時，會顯示舊金額卻說已同步。
+    // 正在選字時重畫會把還沒確認的字清掉，等選完再補畫。
     st = liveState(st) || st;
     if (grid().recalc) grid().recalc(st.rows, feesOf(st));
-    render(st, captureFocus(st));
+    if (st.composing) {
+      st.renderAfterCompose = true;
+      publish(st);
+    } else {
+      rerenderKeepingFocus(st);
+    }
     if (!(await sendPendingDeletes())) return;
     st = liveState(st) || st;
     var after = grid().autosavePlan(st.rows, autosaveOpts(st));

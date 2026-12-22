@@ -12,16 +12,16 @@ const appJs = readFileSync(join(root, 'spa/app.js'), 'utf8');
 const dashJs = readFileSync(join(root, 'spa/Dashboard.js'), 'utf8');
 
 test('app.js registers quote-editor iframe route with cache bust', () => {
-  assert.match(appJs, /'#\/quote-editor':\s*\{[^}]*quote-editor\.html\?v=quote-gb56al/);
+  assert.match(appJs, /'#\/quote-editor':\s*\{[^}]*quote-editor\.html\?v=quote-gb56am/);
 });
 
 test('cache bust: the iframe URL, app.js and every quote-editor script carry this release tag', () => {
   const html = readFileSync(join(root, 'modules/projects/quote-editor.html'), 'utf8');
   const index = readFileSync(join(root, 'index.html'), 'utf8');
   ['/shared/js/accounting_api.js', '/modules/projects/js/quote-editor-grid.js', '/modules/projects/js/quote-editor-grid-ui.js', '/modules/projects/js/quote-editor-main.js'].forEach((src) => {
-    assert.ok(html.includes(src + '?v=quote-gb56al'), src + ' must carry the release tag, or browsers keep the old copy');
+    assert.ok(html.includes(src + '?v=quote-gb56am'), src + ' must carry the release tag, or browsers keep the old copy');
   });
-  assert.ok(index.includes('./spa/app.js?v=26.12.22.38'), 'app.js changed (iframe URL), so its own version changes too');
+  assert.ok(index.includes('./spa/app.js?v=26.12.22.39'), 'app.js changed (iframe URL), so its own version changes too');
 });
 
 test('app.js registers quote-list route', () => {
