@@ -838,6 +838,48 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   assert.equal(noKey.find((row) => row.line_id === 'L-a').name, '後出現且已驗收');
 });
 
+test('GB-56 conflict reload keeps only the fields this browser changed', () => {
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  };
+  const localRows = grid.rowsFromZone(zone).map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const edited = localRows.find((r) => r.line_id === 'l1');
+  edited.customer_note = '左牆';
+  edited.dirty = true;
+  const colleague = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 4, unit_price: 250, amount: 1000,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const merged = grid.mergeLocal(colleague, localRows, []);
+  const hit = merged.find((r) => r.line_id === 'l1');
+  assert.equal(hit.customer_note, '左牆');
+  assert.equal(Number(hit.qty), 4);
+  assert.equal(Number(hit.unit_price), 250);
+  assert.equal(hit.dirty, true);
+  const update = grid.autosavePlan(merged, { serverLineIdsByZone: { z1: ['l1'] } }).ops.find((op) => op.type === 'update');
+  assert.equal(Number(update.payload.qty), 4);
+  assert.equal(Number(update.payload.unit_price), 250);
+  assert.equal(update.payload.customer_note, '左牆');
+
+  const localQty = grid.rowsFromZone(zone).map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const qtyRow = localQty.find((r) => r.line_id === 'l1');
+  qtyRow.qty = 2;
+  qtyRow.dirty = true;
+  const mergedQty = grid.mergeLocal(colleague, localQty, []);
+  const keptQty = mergedQty.find((r) => r.line_id === 'l1');
+  assert.equal(Number(keptQty.qty), 2);
+  assert.equal(Number(keptQty.unit_price), 250);
+});
+
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
   const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
   assert.match(editorHtml, /id="syncState"/);

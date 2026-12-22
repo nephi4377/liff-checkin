@@ -780,6 +780,7 @@
     hit.line_id = lineId;
     hit.dirty = false;
     hit.saved_unit_price = hit.unit_price;
+    if (grid().rememberBase) grid().rememberBase(hit);
     st.rows.forEach(function (r) {
       if (!r || !isChild(r)) return;
       if (r.parent_row_id === rowId) r.parent_line_id = lineId;
@@ -842,10 +843,16 @@
     if (!editedWhileSaving) {
       row.dirty = false;
       row.saved_unit_price = row.unit_price;
+      if (grid().rememberBase) grid().rememberBase(row);
       return;
     }
     row.dirty = true;
     if (op && op.payload && op.payload.unit_price != null) row.saved_unit_price = op.payload.unit_price;
+    if (op && op.payload && grid().rememberBase) {
+      var savedView = Object.assign({}, row, op.payload);
+      grid().rememberBase(savedView);
+      row.base = savedView.base;
+    }
   }
 
   var RETRY_DELAY_MS = 4000;
@@ -933,6 +940,7 @@
         if (!row.line_id) row.line_id = 'local-' + row.row_id;
         row.dirty = false;
         row.saved_unit_price = row.unit_price;
+        if (grid().rememberBase) grid().rememberBase(row);
       });
       writeDraft(st);
       if (st.ctx.onStatus) {

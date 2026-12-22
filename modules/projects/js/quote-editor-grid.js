@@ -272,6 +272,24 @@
     return rows;
   }
 
+  var BASE_FIELDS = ['zone_id', 'tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason', 'catalog_key', 'custom'];
+
+  /** 記住這台最後一次從後端看到的欄位。衝突後重新載入時，只把這台真的改過的欄位蓋回去。 */
+  function rememberBase(row) {
+    if (!row) return null;
+    var base = {};
+    BASE_FIELDS.forEach(function (k) { base[k] = row[k]; });
+    row.base = base;
+    return base;
+  }
+
+  function fieldChanged(local, base, key) {
+    if (!base) return true;
+    if (key === 'qty' || key === 'unit_price') return parseNum(local[key]) !== parseNum(base[key]);
+    if (key === 'custom') return !!local[key] !== !!base[key];
+    return String(local[key] == null ? '' : local[key]).trim() !== String(base[key] == null ? '' : base[key]).trim();
+  }
+
   function touchCell(rows, index, field, value) {
     var row = rows[index];
     if (!row) return { rows: rows, added: false };
@@ -1063,7 +1081,7 @@
 
   function rowFromLine(ln, depth, parentRow, zoneId) {
     var extra = ln.client_line_key ? { client_line_key: String(ln.client_line_key) } : {};
-    return blankRow(Object.assign(extra, {
+    var row = blankRow(Object.assign(extra, {
       line_id: ln.line_id || '',
       parent_line_id: ln.parent_line_id || (parentRow && parentRow.line_id) || '',
       parent_row_id: parentRow ? parentRow.row_id : '',
@@ -1087,6 +1105,8 @@
       inspection_key: ln.inspection_key || ln.line_id || '',
       dirty: false
     }, qtyMinFields(ln)));
+    rememberBase(row);
+    return row;
   }
 
   /** 後端記在已存列上的標記（重新載入後仍在）：待定價、數量被補到櫃子最低尺數 */
@@ -1203,15 +1223,19 @@
         // 這台放在別的空間就照這台的（之後會自動把搬移存回去）；這台沒空間就照後端
         if (String(adopted.zone_id || '').trim()) kept.zone_id = adopted.zone_id;
         kept.dirty = edited;
+        rememberBase(kept);
+        if (r) kept.base = rememberBase(Object.assign({}, r));
         out.push(kept);
       } else if (local && local.dirty) {
         var merged = Object.assign({}, r);
-        ['zone_id', 'tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason', 'catalog_key', 'custom'].forEach(function (k) {
-          if (local[k] != null) merged[k] = local[k];
+        BASE_FIELDS.forEach(function (k) {
+          if (local[k] == null) return;
+          if (fieldChanged(local, local.base, k)) merged[k] = local[k];
         });
         merged.dirty = true;
         merged.line_id = r.line_id;
         merged.row_id = r.row_id;
+        merged.base = rememberBase(Object.assign({}, r));
         out.push(merged);
       } else {
         var fresh = Object.assign({}, r);
@@ -1220,6 +1244,7 @@
           fresh.qty_min_applied = true;
           fresh.qty_min = local.qty_min;
         }
+        rememberBase(fresh);
         out.push(fresh);
       }
     });
@@ -1317,7 +1342,8 @@
     toCustomerLines: toCustomerLines,
     rowsFromZone: rowsFromZone,
     flattenZonesToRows: flattenZonesToRows,
-    mergeLocal: mergeLocal
+    mergeLocal: mergeLocal,
+    rememberBase: rememberBase
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
