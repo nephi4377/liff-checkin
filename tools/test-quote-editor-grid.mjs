@@ -1300,6 +1300,42 @@ test('GB-56 retyping the item name then picking it again still yields to a colle
   assert.equal(hit.internal_note, '同事註');
 });
 
+test('GB-56 renaming after a catalog item with no spec still yields to a colleague note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' },
+    { tab: '木作工程', item: '踢腳板', note: '', catalog_key: '木作工程::踢腳板' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '收邊條', unit: '尺', qty: 2, unit_price: 80,
+    customer_note: '', internal_note: '含收邊', note: '含收邊',
+    catalog_key: '木作工程::收邊條', catalog_note: '含收邊', custom: false
+  });
+  grid.rememberBase(row);
+  const rows = [row, grid.blankRow()];
+  grid.applyCatalogHit(row, {
+    item: '踢腳板', unit: '尺', price: 100, tab: '木作工程',
+    note: '', catalog_key: '木作工程::踢腳板'
+  });
+  assert.equal(row.internal_note, '');
+  assert.equal(row.note_auto, 'cleared');
+  grid.touchCell(rows, 0, 'item', '踢腳板加高');
+  assert.equal(row.internal_note, '');
+  assert.equal(row.note_auto, 'cleared');
+  const server = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '收邊條', unit: '尺', qty: 2, unit_price: 80, amount: 160,
+      customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::收邊條', custom: false
+    }]
+  });
+  const merged = grid.mergeLocal(server, [row], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '踢腳板加高');
+  assert.equal(hit.internal_note, '同事註');
+});
+
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
   const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
   assert.match(editorHtml, /id="syncState"/);

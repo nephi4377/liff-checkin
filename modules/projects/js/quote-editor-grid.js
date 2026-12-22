@@ -366,7 +366,8 @@
       row.internal_note = '';
       if (String(row.note || '').trim() === catalogNote) row.note = '';
       row.note_auto = 'cleared';
-    } else {
+    } else if (row.note_auto !== 'cleared') {
+      // 改選沒有規格的項目時，系統已把規格清空。之後再改品名，這次清空仍要讓給同事剛存的備註。
       delete row.note_auto;
     }
     row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
