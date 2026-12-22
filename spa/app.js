@@ -394,7 +394,7 @@ const App = {
             // 商店訂單：每次進入都換新檔路徑＋時間戳，逼 LINE WebView 重抓 HTML
             let src = route.src;
             if (path === '#/shop/orders') {
-                src = 'modules/shop/orders-line.html?v=26.12.22.1&_cb=' + Date.now();
+                src = 'modules/shop/orders-line.html?v=26.12.22.3&_cb=' + Date.now();
             }
 
             currentView.value = {

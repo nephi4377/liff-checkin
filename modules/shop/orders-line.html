@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.22.1-unpaid-processing" />
+  <meta name="shop-orders-build" content="26.12.22.3-line-contact" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -64,6 +64,7 @@
     .ops-title { font-size: 12px; font-weight: 700; margin: 0 0 6px; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .line-missing { flex-basis: 100%; font-size: 12px; color: var(--muted); margin: 0; font-weight: 500; }
+    .line-input { flex-basis: 100%; max-width: 280px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
     button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
     button.primary { background: var(--teal); color: #fff; border-color: var(--teal); }
     button.quote { background: var(--blue); color: #fff; border-color: var(--blue); }
@@ -76,7 +77,7 @@
   <div class="wrap">
     <h1>官網商店訂單</h1>
     <p class="sub">Hub 員工後台 · 官網 Woo 建單。標記已付款＝確認收款後訂單才<strong>成立</strong>。點訂單可看詳情。</p>
-    <div class="banner">未成立（未標記已付款）超過 <strong>7 天</strong>將到期刪除。客人匯款 ≠ 自動成立。</div>
+    <div class="banner">未成立（未標記已付款）超過 <strong>7 天</strong>會先提醒。單還能繼續報價或確認收款。客人匯款 ≠ 自動成立。</div>
     <div class="steps">
       <div><strong>①</strong> 客人取得訂單編號（待報價／未成立）</div>
       <div><strong>②</strong> 員工報運費／總額 → 寄匯款說明</div>
@@ -90,7 +91,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.22.1"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.22.3"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -138,9 +139,6 @@
       ) {
         return 'established';
       }
-      if (o.expired || o.stage === 'expired' || o.status === 'expired') return 'expired';
-      var ex = ShopApi.expireInfo ? ShopApi.expireInfo(o) : null;
-      if (ex && ex.expired) return 'expired';
       if (o.quoted || o.status === 'awaiting_transfer' || o.stage === 'awaiting_transfer') {
         return 'awaiting_transfer';
       }
@@ -152,7 +150,6 @@
       }
       if (stage === 'awaiting_transfer') return '待匯款（未成立）';
       if (stage === 'cancelled') return '已取消';
-      if (stage === 'expired') return '已到期（未成立）';
       return '待報價（未成立）';
     }
     function fmtWhen(iso) {
@@ -559,9 +556,7 @@
             (o.marked_paid_by ? '<br>成立確認：' + esc(o.marked_paid_by) : '') + '</div>' +
             '<div class="toggle-hint">點此查看詳情</div>' +
             '</button>' +
-            (stage === 'expired'
-              ? '<div class="expire">已超過 ' + ShopApi.UNPAID_EXPIRE_DAYS + ' 天未付款，此單已到期，不能再確認收款。</div>'
-              : (ex.expires && stage !== 'established' && stage !== 'cancelled' ? '<div class="expire">' + esc(ex.message) + '</div>' : '')) +
+            (ex.expires && stage !== 'established' && stage !== 'cancelled' ? '<div class="expire">' + esc(ex.message) + '</div>' : '') +
             '<div class="detail" id="detail-' + esc(o.order_number) + '">' +
             '<div class="detail-status"></div><div class="detail-body"></div></div>' +
             '<div class="quote-box" style="display:none"></div>' +
@@ -575,23 +570,57 @@
 
           var actions = el.querySelector('.actions');
           var quoteBox = el.querySelector('.quote-box');
+          var lineUid = String(o.line_user_id || '').trim();
+          var lineContact = String(o.line_contact || '').trim();
+          var lineOpenUrl = String(o.line_open_url || '').trim();
+          if (!lineOpenUrl && ShopApi.guestLineOpenUrl) {
+            lineOpenUrl = ShopApi.guestLineOpenUrl(lineContact) || ShopApi.guestLineOpenUrl(lineUid);
+          }
           var btnLine = document.createElement('button');
           btnLine.type = 'button';
           btnLine.textContent = '連到這位客人的 LINE';
-          var lineUid = String(o.line_user_id || '').trim();
-          if (!lineUid) {
+          if (lineOpenUrl) {
+            btnLine.onclick = function () {
+              window.open(lineOpenUrl, '_blank', 'noopener');
+            };
+            actions.appendChild(btnLine);
+          } else {
             btnLine.disabled = true;
             var lineNote = document.createElement('p');
             lineNote.className = 'line-missing';
-            lineNote.textContent =
-              '這筆還沒記下客人的 LINE（官網結帳通常不會自動帶）。這個按鈕不會打開對話，也不會寄出訊息。';
-            actions.appendChild(btnLine);
-            actions.appendChild(lineNote);
-          } else {
-            btnLine.onclick = function () {
-              window.open('https://line.me/R/ti/p/' + encodeURIComponent(lineUid), '_blank', 'noopener');
+            if (lineUid) {
+              lineNote.textContent =
+                '已記下寄信用的系統編號。這串不能直接打開個人對話。若要打開聊天，請再補登 @代號或 LINE 代號。';
+            } else {
+              lineNote.textContent =
+                '這筆還沒記下客人的 LINE（官網結帳通常不會自動帶）。請在下面補登。';
+            }
+            var lineInput = document.createElement('input');
+            lineInput.type = 'text';
+            lineInput.className = 'line-input';
+            lineInput.placeholder = '可貼上 @代號、LINE 代號或系統編號';
+            lineInput.setAttribute('aria-label', '客人的 LINE');
+            var btnBind = document.createElement('button');
+            btnBind.type = 'button';
+            btnBind.className = 'quote';
+            btnBind.textContent = '記下這位客人的 LINE';
+            btnBind.onclick = function () {
+              var typed = String(lineInput.value || '').trim();
+              if (!typed) {
+                alert('請先填客人的 LINE');
+                return;
+              }
+              buildStaffAuth().then(function (auth) {
+                return ShopApi.bindGuestLine(auth, o.order_number, typed);
+              }).then(function (r) {
+                alert(r.success ? (r.message || '已記下這位客人的 LINE') : (r.message || '記下失敗'));
+                if (r.success) render();
+              });
             };
             actions.appendChild(btnLine);
+            actions.appendChild(lineNote);
+            actions.appendChild(lineInput);
+            actions.appendChild(btnBind);
           }
 
           if (stage === 'awaiting_quote' && (!ShopApi.canQuote || ShopApi.canQuote(o))) {

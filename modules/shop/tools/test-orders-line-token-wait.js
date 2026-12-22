@@ -15,9 +15,10 @@ assert(html.includes('access_token'), 'reads the still-valid LINE pass from the 
 assert(html.includes('line_access_token'), 'sends that pass when the login ticket is empty');
 assert(html.includes('訂單操作'), 'order actions have their own heading');
 assert(html.includes('連到這位客人的 LINE'), 'the customer LINE entry is inside order actions');
-assert(html.includes('這個按鈕不會打開對話，也不會寄出訊息'), 'missing LINE id does not send');
+assert(html.includes('請在下面補登'), 'missing LINE id asks staff to record it');
 assert(html.includes('官網結帳通常不會自動帶'), 'missing LINE copy mentions website checkout');
-assert(html.includes('https://line.me/R/ti/p/'), 'a saved LINE id opens that person, not a payment text');
+assert(html.includes('ShopApi.guestLineOpenUrl'), 'a saved openable LINE id uses the shared open helper');
+assert(html.includes('記下這位客人的 LINE'), 'staff can bind a missing guest LINE');
 var appJs = fs.readFileSync(path.join(__dirname, '../../../spa/app.js'), 'utf8');
 assert(appJs.includes('getAccessToken'), 'hub can read the LINE pass');
 assert(appJs.includes('access_token: access'), 'hub sends the pass with the login reply');
