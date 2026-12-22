@@ -3538,3 +3538,56 @@ test('GB-56 an internal note that matches the customer note stays visible after 
   await ui.flushNow();
   assert.equal(live().internal_note, '現場再確認尺寸');
 });
+
+test('GB-56 deleting a row after a lost add reply removes the saved charge', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '層板', unit: '才', qty: 1, unit_price: 3300, amount: 3300,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  }];
+  const saved = {
+    Lnew: {
+      line_id: 'Lnew', client_line_key: 'ck_lost_add_delete', item: '第二列', unit: '式',
+      qty: 1, unit_price: 5000, amount: 5000, zone_id: 'zA'
+    }
+  };
+  const deleted = [];
+  const statuses = [];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '第二列', unit: '式', qty: 1, unit_price: 5000,
+    dirty: true, custom: true, client_line_key: 'ck_lost_add_delete'
+  });
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    findAddedLine: async (key) => {
+      const hit = Object.values(saved).find((line) => line.client_line_key === key);
+      return hit ? { line_id: hit.line_id, zone_id: hit.zone_id } : null;
+    },
+    saveOp: async (op) => {
+      if (op.type === 'add') throw new Error('回應沒收到');
+      if (op.type === 'delete') {
+        deleted.push(op.line_id);
+        delete saved[op.line_id];
+        return { line_id: op.line_id };
+      }
+      return {};
+    },
+    onStatus(msg) { statuses.push(msg); },
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank(g.rowsFromZone(zones[0]).concat([row])));
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_lost_add_delete');
+  assert.equal(live.addUncertain, true);
+  assert.equal(ui.removeUnifiedRow(live.row_id), true);
+  await ui.flushNow();
+  assert.deepEqual(deleted, ['Lnew']);
+  assert.equal(saved.Lnew, undefined);
+  assert.equal(ui.getUnifiedState().rows.some((r) => r.item === '第二列'), false);
+  assert.equal(statuses.includes('已自動暫存'), true);
+});

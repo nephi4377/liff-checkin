@@ -72,6 +72,8 @@
       r.line_id = '';
       r.dirty = true;
       r.saved_unit_price = null;
+      r.saved_qty = null;
+      r.saved_amount = null;
       delete r.base;
       delete r.addUncertain;
       delete r.updateUncertain;
@@ -141,6 +143,7 @@
       st.deleted = snap.deleted.filter(function (id) { return id && alive2[String(id)]; });
     }
     st.lastRemoved = null;
+    dropLiveUnresolvedDeletes(st);
     return true;
   }
 
@@ -429,6 +432,7 @@
       if ((dels[keys[k]] || []).length) return true;
     }
     if (st.deleted && st.deleted.length) return true;
+    if (st.unresolvedDeletes && st.unresolvedDeletes.length) return true;
     if (!grid()) return false;
     var plan = grid().autosavePlan(st.rows || [], autosaveOpts(st));
     return (plan.ops || []).some(function (op) {
@@ -673,6 +677,36 @@
     render(st, focus);
   }
 
+  function addMayHaveLanded(item) {
+    if (!item || item.line_id || !item.client_line_key) return false;
+    return !!(item.addUncertain || item.base || item.sentSnap || (item.sentSnaps && item.sentSnaps.length));
+  }
+
+  function rememberUnresolvedDelete(st, item) {
+    if (!addMayHaveLanded(item)) return;
+    if (!st.unresolvedDeletes) st.unresolvedDeletes = [];
+    var key = String(item.client_line_key);
+    var exists = st.unresolvedDeletes.some(function (one) { return one && one.key === key; });
+    if (!exists) st.unresolvedDeletes.push({ key: key, zone_id: item.zone_id || '' });
+  }
+
+  function forgetUnresolvedDelete(st, key) {
+    if (!st || !key || !st.unresolvedDeletes) return;
+    var want = String(key);
+    st.unresolvedDeletes = st.unresolvedDeletes.filter(function (one) { return !one || one.key !== want; });
+  }
+
+  function dropLiveUnresolvedDeletes(st) {
+    if (!st || !st.unresolvedDeletes || !st.unresolvedDeletes.length) return;
+    var live = {};
+    (st.rows || []).forEach(function (row) {
+      if (row && row.client_line_key) live[String(row.client_line_key)] = true;
+    });
+    st.unresolvedDeletes = st.unresolvedDeletes.filter(function (one) {
+      return one && one.key && !live[one.key];
+    });
+  }
+
   function rememberDelete(st, lineId, zoneId) {
     if (!lineId || String(lineId).indexOf('local-') === 0) return;
     if (st.unified) {
@@ -811,6 +845,8 @@
     hit.line_id = lineId;
     hit.dirty = false;
     hit.saved_unit_price = hit.unit_price;
+    hit.saved_qty = hit.qty;
+    hit.saved_amount = hit.amount;
     if (grid().rememberBase) grid().rememberBase(hit);
     st.rows.forEach(function (r) {
       if (!r || !isChild(r)) return;
@@ -902,11 +938,14 @@
     if (!editedWhileSaving) {
       row.dirty = false;
       row.saved_unit_price = row.unit_price;
+      row.saved_qty = row.qty;
+      row.saved_amount = row.amount;
       if (grid().rememberBase) grid().rememberBase(row);
       return;
     }
     row.dirty = true;
     if (op && op.payload && op.payload.unit_price != null) row.saved_unit_price = op.payload.unit_price;
+    if (op && op.payload && op.payload.qty != null) row.saved_qty = op.payload.qty;
     if (op && op.payload && grid().rememberBase) {
       var savedView = Object.assign({}, row, op.payload);
       grid().rememberBase(savedView);
@@ -999,6 +1038,8 @@
         if (!row.line_id) row.line_id = 'local-' + row.row_id;
         row.dirty = false;
         row.saved_unit_price = row.unit_price;
+        row.saved_qty = row.qty;
+        row.saved_amount = row.amount;
         if (grid().rememberBase) grid().rememberBase(row);
       });
       writeDraft(st);
@@ -1009,7 +1050,46 @@
     }
     if (st.ctx.onStatus) st.ctx.onStatus(blocked ? blocked.message : '暫存中…', blocked ? 'err' : '');
     // 刪除單獨成一步：試用時排在新增／修改前面，別列被後端退回也不會讓「刪掉」永遠送不出去
+    async function resolveUnresolvedDeletes() {
+      st = liveState(st) || st;
+      dropLiveUnresolvedDeletes(st);
+      var pending = (st.unresolvedDeletes || []).slice();
+      if (!pending.length) return true;
+      if (!st.ctx.findAddedLine) {
+        writeDraft(st);
+        reportSaveError(st, new Error('還不確定剛刪的列有沒有存進報價'), '刪除前還不確定這列有沒有存進報價，先不要當成已同步');
+        return false;
+      }
+      for (var u = 0; u < pending.length; u++) {
+        var one = pending[u];
+        try {
+          var hit = await st.ctx.findAddedLine(one.key);
+          st = liveState(st) || st;
+          if (hit && hit.line_id) {
+            var hitZone = hit.zone_id || one.zone_id || '';
+            rememberDelete(st, hit.line_id, hitZone);
+            // 回應沒收到時，這台還不知道這個編號。先記成伺服器上的列，刪除計畫才送得出去。
+            if (st.unified) {
+              st.serverIdsByZone = st.serverIdsByZone || {};
+              if (!st.serverIdsByZone[hitZone]) st.serverIdsByZone[hitZone] = [];
+              if (st.serverIdsByZone[hitZone].indexOf(hit.line_id) < 0) st.serverIdsByZone[hitZone].push(hit.line_id);
+            } else {
+              st.serverIds = st.serverIds || [];
+              if (st.serverIds.indexOf(hit.line_id) < 0) st.serverIds.push(hit.line_id);
+            }
+          }
+          forgetUnresolvedDelete(st, one.key);
+        } catch (errFind) {
+          writeDraft(st);
+          reportSaveError(st, errFind, '刪除前查不到這列有沒有存進報價，先不要當成已同步');
+          return false;
+        }
+      }
+      return true;
+    }
     async function sendPendingDeletes() {
+      st = liveState(st) || st;
+      if (!(await resolveUnresolvedDeletes())) return false;
       st = liveState(st) || st;
       var structural = grid().autosavePlan(st.rows, autosaveOpts(st));
       var deleteOps = structural.ops.filter(function (op) { return op.type === 'delete'; });
@@ -1126,6 +1206,12 @@
             stampSavedLine(op.row_id, res.line_id, zid);
             st = liveState(st) || st;
             st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
+            // 存檔回來時這列已被刪掉：後端若其實存進去了，要接著刪，不能當成已同步。
+            if (!row && op.type === 'add') {
+              rememberDelete(st, res.line_id, zid);
+              forgetUnresolvedDelete(st, op.client_line_key);
+              st.flushAgain = true;
+            }
           }
         } else if (row) {
           markRowSaved(row, op, editedWhileSaving);
@@ -1176,6 +1262,10 @@
           if (!editedWhileSaving) {
             if (savedLine.qty != null) row.qty = savedLine.qty;
             if (savedLine.amount != null) row.amount = savedLine.amount;
+            if (savedLine.unit_price != null && savedLine.unit_price !== '') row.unit_price = savedLine.unit_price;
+            row.saved_qty = row.qty;
+            row.saved_unit_price = row.unit_price;
+            row.saved_amount = row.amount;
             if (grid().rememberBase) grid().rememberBase(row);
           }
         }
@@ -1287,6 +1377,7 @@
         if ((st.deletedByZone[zid] || []).length) pendingDel = true;
       });
     } else if ((st.deleted || []).length) pendingDel = true;
+    if (st.unresolvedDeletes && st.unresolvedDeletes.length) pendingDel = true;
     if (pendingDel && st.ctx.onStatus) {
       st.ctx.onStatus('有列還沒從報價刪掉，送出前會先擋住。', 'err');
       return;
@@ -1732,6 +1823,7 @@
       if (removed.removed) {
         (removed.removed.items || []).forEach(function (item) {
           rememberDelete(st, item.line_id, item.zone_id);
+          rememberUnresolvedDelete(st, item);
         });
       }
       render(st);
@@ -2259,6 +2351,9 @@
           if (lineId && all.indexOf(lineId) < 0) all.push(lineId);
         });
       });
+      (unified.unresolvedDeletes || []).forEach(function (one) {
+        if (one && one.key && all.indexOf(one.key) < 0) all.push(one.key);
+      });
       return all;
     }
     Object.keys(states).forEach(function (id) {
@@ -2364,7 +2459,26 @@
         })();
       });
     },
-    getUnifiedState: function () { return states[UNIFIED_KEY] || null; }
+    getUnifiedState: function () { return states[UNIFIED_KEY] || null; },
+    /** 測試與刪除鈕共用：從畫面上拿掉一列，並記下還沒對上的新增。 */
+    removeUnifiedRow: function (rowId) {
+      var st = states[UNIFIED_KEY];
+      if (!st || !grid()) return false;
+      var idx = findIdx(st.rows, rowId);
+      if (idx < 0 || grid().isBlank(st.rows[idx])) return false;
+      pushUndo(st, 'delete', st.rows);
+      var removed = grid().deleteRow(st.rows, idx);
+      st.lastRemoved = removed.removed;
+      if (removed.removed) {
+        (removed.removed.items || []).forEach(function (item) {
+          rememberDelete(st, item.line_id, item.zone_id);
+          rememberUnresolvedDelete(st, item);
+        });
+      }
+      render(st);
+      schedule(st);
+      return true;
+    }
   };
   root.QuoteEditorGridUi = api;
   if (root && typeof root.addEventListener === 'function' && !root.__qeBeforeUnloadBound) {

@@ -792,6 +792,30 @@
       onStatus: function (msg, kind) { if (msg) setStatus(msg, kind); },
       onTotals: showLiveTotals,
       saveOp: saveGridOp,
+      findAddedLine: async function (clientKey) {
+        var key = String(clientKey || '').trim();
+        if (!key) return null;
+        ensureAccountingApi_();
+        var res = await AccountingApi.quoteEditorGet(session, projectNo, { trial: editTrial_() });
+        if (!res || !res.success || !res.staff) throw new Error((res && res.message) || '查不到這列有沒有存進報價');
+        var zones = (res.staff.quote && res.staff.quote.zones) || [];
+        for (var z = 0; z < zones.length; z++) {
+          var lines = (zones[z] && zones[z].lines) || [];
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (line && String(line.client_line_key || '') === key) {
+              return { line_id: line.line_id, zone_id: zones[z].zone_id };
+            }
+            var addons = (line && line.addons) || [];
+            for (var a = 0; a < addons.length; a++) {
+              if (addons[a] && String(addons[a].client_line_key || '') === key) {
+                return { line_id: addons[a].line_id, zone_id: zones[z].zone_id };
+              }
+            }
+          }
+        }
+        return null;
+      },
       ensureZone: ensureZoneForSheet,
       ensureZoneForRow: ensureZoneForRow,
       pickNewZone: pickNewZoneForRow,

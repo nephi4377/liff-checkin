@@ -188,6 +188,8 @@
       catalog_key: '',
       catalog_price: null,
       saved_unit_price: null,
+      saved_qty: null,
+      saved_amount: null,
       custom: false,
       is_cabinet: false,
       amount: 0,
@@ -373,6 +375,17 @@
     row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
   }
 
+  /** 內部備註被清空時，藏在 note 裡的同一段規格也要拿掉。逐字刪光時，最後一下的舊字已不是完整規格。 */
+  function dropHiddenNoteIfCleared(row, prevInternal) {
+    var noteNow = String(row.note || '').trim();
+    var customer = String(row.customer_note || '').trim();
+    if (!noteNow || noteNow === customer) return;
+    var spec = String(row.catalog_note || '').trim();
+    if (!spec && row.catalog_key) spec = catalogNoteOfKey_(row.catalog_key);
+    var prev = String(prevInternal || '').trim();
+    if (!prev || noteNow === prev || (spec && noteNow === spec)) row.note = '';
+  }
+
   function touchCell(rows, index, field, value) {
     var row = rows[index];
     if (!row) return { rows: rows, added: false };
@@ -388,11 +401,7 @@
       row.note = String(value || '').trim();
     }
     // 內部備註清空時，若 note 只是同一段規格說明，一起拿掉。否則還沒重開就改數量，會把已清空的字再送回去。
-    if (field === 'internal_note' && !String(value || '').trim()) {
-      var noteNow = String(row.note || '').trim();
-      var customer = String(row.customer_note || '').trim();
-      if (noteNow && noteNow !== customer && (!prevInternal || noteNow === prevInternal)) row.note = '';
-    }
+    if (field === 'internal_note' && !String(value || '').trim()) dropHiddenNoteIfCleared(row, prevInternal);
     row.dirty = true;
     var added = false;
     if (index === rows.length - 1 && !isBlank(row)) {
@@ -502,11 +511,7 @@
         row[field] = cleanPasted(field, val);
         if (field === 'internal_note') delete row.note_auto;
       });
-      if (pastedInternal && !String(row.internal_note || '').trim()) {
-        var noteNow = String(row.note || '').trim();
-        var customer = String(row.customer_note || '').trim();
-        if (noteNow && noteNow !== customer && (!prevInternal || noteNow === prevInternal)) row.note = '';
-      }
+      if (pastedInternal && !String(row.internal_note || '').trim()) dropHiddenNoteIfCleared(row, prevInternal);
       detachCatalogIfRenamed(row);
       if (!row.catalog_key) row.custom = true;
       row.dirty = true;
@@ -638,7 +643,17 @@
         }
         return;
       }
-      row.amount = roundMoney(parseNum(row.qty) * parseNum(row.unit_price));
+      var computed = roundMoney(parseNum(row.qty) * parseNum(row.unit_price));
+      // 助理只給金額、除不盡時，後端會留下原金額並把單價收成整數。數量和單價都還沒改，畫面就用已存金額。
+      if (row.saved_amount != null && row.saved_amount !== '' &&
+          row.saved_qty != null && row.saved_qty !== '' &&
+          row.saved_unit_price != null && row.saved_unit_price !== '' &&
+          parseNum(row.qty) === parseNum(row.saved_qty) &&
+          roundMoney(row.unit_price) === roundMoney(row.saved_unit_price)) {
+        row.amount = roundMoney(row.saved_amount);
+      } else {
+        row.amount = computed;
+      }
       if (!isChild(row) && looksLikeCabinet(row.item, row.unit, row.note)) row.is_cabinet = true;
     });
     (rows || []).forEach(function (row) {
@@ -1251,6 +1266,8 @@
       is_cabinet: !!ln.is_cabinet || (!parentRow && looksLikeCabinet(ln.item, ln.unit, ln.note || ln.internal_note)),
       amount: roundMoney(ln.amount),
       saved_unit_price: ln.unit_price == null || ln.unit_price === '' ? null : ln.unit_price,
+      saved_qty: ln.qty == null || ln.qty === '' ? null : ln.qty,
+      saved_amount: ln.amount == null || ln.amount === '' ? null : roundMoney(ln.amount),
       origin_type: ln.origin_type === 'change_order' ? 'change_order' : 'contract',
       inspection_key: ln.inspection_key || ln.line_id || '',
       dirty: false

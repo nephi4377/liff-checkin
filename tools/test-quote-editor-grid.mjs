@@ -813,6 +813,49 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   assert.equal(grid.toPayload(picked, [picked]).note, '');
 });
 
+test('GB-56 clearing an unsaved catalog note one character at a time does not send the old spec', () => {
+  const spec = '基本尺是1.5尺';
+  const row = grid.blankRow();
+  grid.applyCatalogHit(row, {
+    item: '側板層板',
+    unit: '尺',
+    price: 3000,
+    tab: '木作工程',
+    note: spec,
+    catalog_key: '木作工程::側板層板'
+  });
+  for (let n = spec.length - 1; n >= 0; n--) {
+    grid.touchCell([row], 0, 'internal_note', spec.slice(0, n));
+  }
+  assert.equal(row.internal_note, '');
+  assert.equal(String(row.note || ''), '');
+  assert.equal(grid.toPayload(row, [row]).note, '');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '');
+  row.internal_note = '自己寫的';
+  row.note = spec;
+  grid.touchCell([row], 0, 'internal_note', '');
+  assert.equal(grid.toPayload(row, [row]).note, '');
+});
+
+test('GB-56 a stored amount stays on the page until qty or unit price changes', () => {
+  const rows = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lamt', item: '長料', unit: '式', qty: 1000, unit_price: 13, amount: 12500,
+      tab: '木作工程', customer_note: '', internal_note: '', custom: true, addons: []
+    }]
+  });
+  const shown = grid.recalc(rows, {});
+  assert.equal(rows.find((r) => r.line_id === 'Lamt').amount, 12500);
+  assert.equal(shown.totals.pretax, 12500);
+  const live = rows.find((r) => r.line_id === 'Lamt');
+  live.qty = 1001;
+  const changed = grid.recalc(rows, {});
+  assert.equal(live.amount, 13013);
+  assert.equal(changed.totals.pretax, 13013);
+});
+
 test('editor page wires the sheet; customer page still has no unit price column', () => {
   assert.match(editorHtml, /quote-editor-grid\.js/);
   assert.match(editorHtml, /quote-editor-grid-ui\.js/);
