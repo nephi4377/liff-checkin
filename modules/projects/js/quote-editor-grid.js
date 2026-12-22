@@ -7,14 +7,110 @@
   var BLANK_COLS = ['tab', 'item', 'unit', 'qty', 'unit_price', 'customer_note', 'internal_note', 'price_override_reason'];
   var seq = 1;
 
-  function roundMoney(n) {
-    return Math.round(Number(n) || 0);
+  function normalizeNumericText(raw) {
+    var s = String(raw == null ? '' : raw);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xFF10 && c <= 0xFF19) out += String.fromCharCode(c - 0xFEE0);
+      else if (c === 0xFF0C || c === 0x3001 || c === 0xFF64) out += ',';
+      else if (c === 0xFF0E || c === 0x3002) out += '.';
+      else if (c === 0xFF0D || c === 0x2212 || c === 0x2013) out += '-';
+      else if (c === 0xFF0B) out += '+';
+      else out += s.charAt(i);
+    }
+    return out.replace(/[,\s\u00a0元圓％%]/g, '');
   }
 
   function parseNum(raw) {
     if (typeof raw === 'number') return isFinite(raw) ? raw : 0;
-    var n = Number(String(raw == null ? '' : raw).replace(/[,，\s元]/g, ''));
+    var n = Number(normalizeNumericText(raw));
     return isFinite(n) ? n : 0;
+  }
+
+  function roundMoney(n) {
+    return Math.round(parseNum(n));
+  }
+
+  function negativePriceMessage(row) {
+    if (!row) return '';
+    if (parseNum(row.unit_price) < 0) return '單價不可為負數';
+    return '';
+  }
+
+  function inspectionHandoff(quote, rows) {
+    quote = quote || {};
+    var items = [];
+    (rows || []).forEach(function (row) {
+      if (!row || isBlank(row) || !String(row.item || '').trim()) return;
+      var lineId = String(row.line_id || '');
+      items.push({
+        id: lineId || String(row.row_id || ''),
+        line_id: lineId,
+        inspection_key: lineId,
+        origin_type: row.origin_type === 'change_order' ? 'change_order' : 'contract',
+        zone: row.zone_id || '',
+        zone_id: row.zone_id || '',
+        name: row.item || '',
+        spec: row.customer_note || '',
+        qty: parseNum(row.qty),
+        unit: row.unit || '',
+        price: roundMoney(parseNum(row.qty) * parseNum(row.unit_price)),
+        parent_line_id: row.parent_line_id || '',
+        voided: false,
+        confirm_status: quote.status || '',
+        status: 'PENDING',
+        completion_percent: 0,
+        verification: { is_ok: false }
+      });
+    });
+    return {
+      quote_id: quote.quote_id || '',
+      quote_version: Number(quote.version || 1),
+      draft_revision: Number(quote.draft_revision != null ? quote.draft_revision : 1),
+      project_no: quote.project_no || '',
+      status: quote.status || '',
+      items: items
+    };
+  }
+
+  function mergeInspectionHandoff(existingItems, incoming) {
+    var oldByKey = {};
+    (existingItems || []).forEach(function (it) {
+      if (!it) return;
+      var key = String(it.inspection_key || it.line_id || it.id || '');
+      if (key) oldByKey[key] = it;
+    });
+    var out = [];
+    var seen = {};
+    ((incoming && incoming.items) || []).forEach(function (it) {
+      var key = String((it && (it.inspection_key || it.line_id || it.id)) || '');
+      var next = Object.assign({}, it || {});
+      var old = key ? oldByKey[key] : null;
+      if (old) {
+        var accepted = !!(old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0;
+        if (accepted) {
+          next.completion_percent = old.completion_percent;
+          next.verification = old.verification;
+          next.status = old.status || next.status;
+          next.accepted_locked = true;
+        }
+      }
+      if (key) seen[key] = true;
+      out.push(next);
+    });
+    Object.keys(oldByKey).forEach(function (key) {
+      if (seen[key]) return;
+      var old = oldByKey[key];
+      var accepted = !!(old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0;
+      if (accepted) {
+        var kept = Object.assign({}, old);
+        kept.quote_line_missing = true;
+        kept.accepted_locked = true;
+        out.push(kept);
+      }
+    });
+    return out;
   }
 
   function looksLikeCabinet(item, unit, note) {
@@ -753,6 +849,7 @@
     if (!String(row.item || '').trim()) return false;
     if (!String(row.unit || '').trim()) return false;
     if (!(parseNum(row.qty) > 0)) return false;
+    if (parseNum(row.unit_price) < 0) return false;
     if (!(parseNum(row.unit_price) > 0) && !isPricePending(row)) return false;
     return true;
   }
@@ -773,7 +870,8 @@
       if (!String(row.item || '').trim()) missing.push('品名');
       if (!String(row.unit || '').trim()) missing.push('單位');
       if (!(parseNum(row.qty) > 0)) missing.push('數量');
-      if (!(parseNum(row.unit_price) > 0)) missing.push('單價');
+      if (parseNum(row.unit_price) < 0) missing.push('單價不可為負數');
+      else if (!(parseNum(row.unit_price) > 0)) missing.push('單價');
       out.push({ row_id: row.row_id, item: String(row.item || '').trim(), missing: missing });
     });
     return out;
@@ -958,6 +1056,8 @@
       is_cabinet: !!ln.is_cabinet || (!parentRow && looksLikeCabinet(ln.item, ln.unit, ln.note)),
       amount: roundMoney(ln.amount),
       saved_unit_price: ln.unit_price == null || ln.unit_price === '' ? null : ln.unit_price,
+      origin_type: ln.origin_type === 'change_order' ? 'change_order' : 'contract',
+      inspection_key: ln.inspection_key || ln.line_id || '',
       dirty: false
     }, qtyMinFields(ln)));
   }
@@ -1146,6 +1246,10 @@
     COLS: COLS,
     roundMoney: roundMoney,
     parseNum: parseNum,
+    normalizeNumericText: normalizeNumericText,
+    negativePriceMessage: negativePriceMessage,
+    inspectionHandoff: inspectionHandoff,
+    mergeInspectionHandoff: mergeInspectionHandoff,
     looksLikeCabinet: looksLikeCabinet,
     looksLikeAddon: looksLikeAddon,
     blankRow: blankRow,

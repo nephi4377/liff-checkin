@@ -2177,11 +2177,14 @@ var AccountingApi = (function () {
       if (opts && opts.trial) getBody.catalog_overlay = true;
       return postMaterial(buildMaterialPostBody_(sessionOrToken, getBody));
     },
-    quoteEditorAddZone: function (sessionOrToken, projectNo, zoneName) {
+    quoteEditorAddZone: function (sessionOrToken, projectNo, zoneName, opts) {
+      opts = opts || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
         action: 'quote_editor_add_zone',
         project_no: projectNo,
         zone_name: zoneName,
+        draft_revision: opts.draft_revision,
+        request_id: opts.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2205,6 +2208,7 @@ var AccountingApi = (function () {
         parent_line_id: payload.parent_line_id || '',
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       };
       // 試用（網址 trial=edit）才會帶；沒帶就和原本的請求一樣
@@ -2229,6 +2233,7 @@ var AccountingApi = (function () {
         unit_price: payload.unit_price,
         price_override_reason: payload.price_override_reason || '',
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       };
       if (payload.allow_zero_price) updateBody.allow_zero_price = true;
@@ -2241,6 +2246,7 @@ var AccountingApi = (function () {
         project_no: payload.project_no,
         line_id: payload.line_id,
         draft_revision: payload.draft_revision,
+        request_id: payload.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
@@ -2310,6 +2316,8 @@ var AccountingApi = (function () {
         project_no: projectNo,
         fees_received: fees || {},
         quote_date: opts.quote_date || '',
+        draft_revision: opts.draft_revision,
+        request_id: opts.request_id || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },

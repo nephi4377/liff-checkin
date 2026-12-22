@@ -771,3 +771,61 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);
   assert.match(viewHtml, /金額/);
 });
+
+test('GB-56 parseNum keeps 1,200 / fullwidth / 元; negative price is not persistable', () => {
+  assert.equal(grid.parseNum('1,200'), 1200);
+  assert.equal(grid.parseNum('１２００'), 1200);
+  assert.equal(grid.parseNum('1200元'), 1200);
+  assert.equal(grid.parseNum('１，２００'), 1200);
+  assert.equal(grid.roundMoney('1,200'), 1200);
+  assert.equal(grid.roundMoney('１２００'), 1200);
+  const row = filled({ unit_price: -5, qty: 1 });
+  assert.match(grid.incompleteMessage([row]), /單價不可為負數/);
+});
+
+test('GB-56 line_id stays after reorder and local restore; inspection export protects accepted rows', () => {
+  const a = filled({ line_id: 'L-a', item: '甲', zone_id: 'z1', dirty: false });
+  const b = filled({ line_id: 'L-b', item: '乙', zone_id: 'z1', dirty: false });
+  const rows = [a, b];
+  grid.moveRow(rows, 0, 1);
+  assert.equal(rows.find((r) => r.item === '甲').line_id, 'L-a');
+  const restored = grid.mergeLocal(
+    [grid.blankRow({ line_id: 'L-a', item: '甲', zone_id: 'z1' })],
+    [grid.blankRow({ line_id: 'L-a', item: '甲改', zone_id: 'z1', dirty: true })],
+    []
+  );
+  const kept = restored.find((r) => r.line_id === 'L-a');
+  assert.equal(kept.line_id, 'L-a');
+  assert.equal(kept.item, '甲改');
+
+  const quote = { quote_id: 'q1', version: 1, draft_revision: 3, project_no: '999', status: 'draft' };
+  const handoff = grid.inspectionHandoff(quote, [
+    filled({ line_id: 'L-a', item: '甲', zone_id: 'z1', origin_type: 'contract', qty: 2, unit_price: 500 })
+  ]);
+  assert.equal(handoff.quote_id, 'q1');
+  assert.equal(handoff.draft_revision, 3);
+  assert.equal(handoff.items[0].line_id, 'L-a');
+  assert.equal(handoff.items[0].inspection_key, 'L-a');
+  assert.equal(handoff.items[0].origin_type, 'contract');
+  const merged = grid.mergeInspectionHandoff(
+    [{ inspection_key: 'L-a', line_id: 'L-a', completion_percent: 80, verification: { is_ok: true }, status: 'DONE' }],
+    handoff
+  );
+  assert.equal(merged[0].verification.is_ok, true);
+  assert.equal(merged[0].completion_percent, 80);
+});
+
+test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
+  const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
+  assert.match(editorHtml, /id="syncState"/);
+  assert.match(editorHtml, /未同步草稿|syncState/);
+  assert.match(editorHtml, /btnRestoreDraft/);
+  assert.match(editorHtml, /btnDiscardDraft/);
+  assert.match(editorHtml, /btnRetrySync/);
+  assert.match(editorHtml, /btnExportInspection/);
+  assert.match(gridUi, /beforeunload/);
+  assert.match(gridUi, /saved_at/);
+  assert.match(gridUi, /source_revision/);
+  assert.match(main, /request_id/);
+  assert.match(main, /再試一次同步|btnRetrySync/);
+});

@@ -370,7 +370,54 @@
     } else {
       all.zones[st.zone.zone_id] = { rows: st.rows, deletedLineIds: st.deleted || [] };
     }
+    all.saved_at = new Date().toISOString();
+    all.source_revision = (st.ctx && st.ctx.getDraftRevision) ? st.ctx.getDraftRevision() : null;
+    all.unsynced = draftHasUnsynced_(st);
     try { store.setItem(draftKey(st.ctx), JSON.stringify(all)); } catch (e) { /* 滿了就略過 */ }
+  }
+
+  function draftHasUnsynced_(st) {
+    if (!st) return false;
+    if (st.flushing || st.timer) return true;
+    var rows = st.rows || [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r || grid().isBlank(r)) continue;
+      if (r.dirty || (!r.line_id && String(r.item || '').trim())) return true;
+    }
+    var dels = st.deletedByZone || {};
+    var keys = Object.keys(dels);
+    for (var k = 0; k < keys.length; k++) {
+      if ((dels[keys[k]] || []).length) return true;
+    }
+    return !!(st.deleted && st.deleted.length);
+  }
+
+  function localDraftNeedsChoice_(all) {
+    if (!all || !all.zones) return false;
+    if (all.unsynced) return true;
+    var zids = Object.keys(all.zones);
+    for (var i = 0; i < zids.length; i++) {
+      var z = all.zones[zids[i]] || {};
+      var rows = z.rows || [];
+      for (var r = 0; r < rows.length; r++) {
+        if (rows[r] && rows[r].dirty) return true;
+      }
+      if ((z.deletedLineIds || []).length) return true;
+    }
+    return false;
+  }
+
+  function clearLocalDraft(ctx) {
+    var store = storage();
+    if (!store || !ctx) return;
+    try { store.removeItem(draftKey(ctx)); } catch (e) { /* ignore */ }
+  }
+
+  function setSyncState_(st, state, detail) {
+    if (st && st.ctx && typeof st.ctx.onSyncState === 'function') {
+      st.ctx.onSyncState(state, detail || '');
+    }
   }
 
   function collectIds(zone) {
@@ -815,6 +862,7 @@
         ? msg + '（這台留著你剛改的，幾秒後自動再存一次）'
         : msg, 'err');
     }
+    setSyncState_(target, willRetry ? 'syncing' : 'failed', msg);
   }
 
   async function flush(st) {
@@ -861,6 +909,7 @@
       }
     }
     writeDraft(st);
+    setSyncState_(st, 'syncing');
     if (st.ctx.localOnly) {
       st.rows.forEach(function (row) {
         if (!String(row.item || '').trim()) return;
@@ -1045,6 +1094,7 @@
     writeDraft(st);
     (liveState(st) || st).retryCount = 0;
     clearRetry(liveState(st) || st);
+    setSyncState_(liveState(st) || st, draftHasUnsynced_(liveState(st) || st) ? 'unsynced' : 'synced');
     if (rejectedErr) {
       reportSaveError(liveState(st) || st, rejectedErr, '有一列沒存進去，其他的已存');
       return;
@@ -1137,6 +1187,7 @@
   function schedule(st) {
     var target = liveState(st) || st;
     writeDraft(target);
+    setSyncState_(target, 'unsynced');
     // 人又動手改了：等一下本來就會存，不必再留著「幾秒後自動再存」
     clearRetry(target);
     if (target.timer) clearTimeout(target.timer);
@@ -1817,6 +1868,17 @@
       var draft = all && all.zones && all.zones[zone.zone_id];
       deletedByZone[zone.zone_id] = (draft && draft.deletedLineIds) ? draft.deletedLineIds.slice() : [];
     });
+    if (!preserveRows && ctx && ctx.restoreDecided === false && localDraftNeedsChoice_(all) && typeof ctx.onRestoreOffer === 'function') {
+      ctx.onRestoreOffer(all);
+      // 還沒選恢復或放棄前，先只顯示後端內容，避免本機草稿直接蓋上去
+      all = null;
+      Object.keys(deletedByZone).forEach(function (zid) { deletedByZone[zid] = []; });
+    }
+    if (!preserveRows && ctx && ctx.discardLocalDraft) {
+      clearLocalDraft(ctx);
+      all = null;
+      Object.keys(deletedByZone).forEach(function (zid) { deletedByZone[zid] = []; });
+    }
     if (!preserveRows) {
       // 這台按過刪、但後端已經沒有的列（別人先刪了）不用再等它刪完，否則會一直擋住送交核准
       var onServer = {};
@@ -2043,7 +2105,22 @@
     },
     persistDraft: function () {
       var st = states[UNIFIED_KEY];
-      if (st) writeDraft(st);
+      if (!st) return;
+      if (st.ctx && st.ctx.restoreDecided === false && localDraftNeedsChoice_(readAll(st.ctx))) return;
+      writeDraft(st);
+    },
+    clearLocalDraft: clearLocalDraft,
+    localDraftSnapshot: function (ctx) { return readAll(ctx || {}); },
+    localDraftNeedsChoice: function (ctx) { return localDraftNeedsChoice_(readAll(ctx || {})); },
+    hasUnsyncedLocal: function () {
+      var st = states[UNIFIED_KEY];
+      return draftHasUnsynced_(st);
+    },
+    retryFailedSave: function () {
+      var st = states[UNIFIED_KEY];
+      if (!st) return;
+      st.retryCount = 0;
+      flushQueued(st);
     },
     syncUnifiedFromServer: syncUnifiedFromServer,
     /** 畫面上的順序或跨空間搬移還沒存回報價（送出前要擋） */
@@ -2093,4 +2170,16 @@
     getUnifiedState: function () { return states[UNIFIED_KEY] || null; }
   };
   root.QuoteEditorGridUi = api;
+  if (root && typeof root.addEventListener === 'function' && !root.__qeBeforeUnloadBound) {
+    root.__qeBeforeUnloadBound = true;
+    root.addEventListener('beforeunload', function (ev) {
+      try {
+        if (api.hasUnsyncedLocal && api.hasUnsyncedLocal()) {
+          ev.preventDefault();
+          ev.returnValue = '報價還有沒存完的內容';
+          return ev.returnValue;
+        }
+      } catch (eBu) { /* ignore */ }
+    });
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

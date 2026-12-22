@@ -1478,7 +1478,7 @@ test('GB-48 the trial link switches the new rules on; without it the request is 
   assert.equal('explicit_addon_only' in plain.sent[0], false);
   assert.deepEqual(Object.keys(plain.sent[0]).sort(), [
     'action', 'auth', 'catalog_key', 'custom', 'draft_revision', 'item', 'parent_line_id',
-    'price_override_reason', 'project_no', 'qty', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
+    'price_override_reason', 'project_no', 'qty', 'request_id', 'tab', 'uid', 'unit', 'unit_price', 'userId', 'user_id', 'zone_id'
   ]);
 
   const trial = loadMainWithApi('?project_no=999&trial=edit', async () => ({ success: true, line: { line_id: 'L1' } }));
@@ -1646,16 +1646,95 @@ function fakeRevisionBackend(latencies) {
   return be;
 }
 
-test('GB-50 current version: a fee save that overlaps a line save makes the line save fail as "someone else changed it"', async () => {
+test('GB-56 failed add keeps the same request_id so a retry does not create a second line', async () => {
+  let failOnce = true;
+  const page = loadMainWithApi('?project_no=999', async () => {
+    if (failOnce) {
+      failOnce = false;
+      return { success: false, retryable: true, message: '系統忙碌中，請稍後再試（報價寫入鎖）' };
+    }
+    return { success: true, line: { line_id: 'L1' }, staff: { quote: { draft_revision: 4 } } };
+  });
+  await assert.rejects(page.saveGridOp(ADD_OP), /忙碌/);
+  await page.saveGridOp(ADD_OP);
+  assert.equal(page.sent.length, 2);
+  assert.equal(page.sent[0].request_id, page.sent[1].request_id);
+});
+
+test('GB-56 unsynced local draft is offered before it replaces the server rows; restore keeps line_id', () => {
+  const { ui, grid: g, host, store } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [{ line_id: 'L1', tab: '木作工程', item: '平釘天花板', unit: '坪', qty: 3, unit_price: 3200, addons: [] }] }];
+  store.setItem('qe-sheet:9901:1', JSON.stringify({
+    saved_at: '2026-12-22T00:00:00.000Z',
+    source_revision: 2,
+    unsynced: true,
+    zones: {
+      zA: {
+        rows: [g.blankRow({ line_id: 'L1', zone_id: 'zA', tab: '木作工程', item: '天花板改', unit: '坪', qty: 4, unit_price: 3200, dirty: true })],
+        deletedLineIds: []
+      }
+    }
+  }));
+  let offered = null;
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    restoreDecided: false,
+    localOnly: false,
+    editable: true,
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp: async () => ({}),
+    onRestoreOffer: (all) => { offered = all; },
+    onStatus() {},
+    onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx);
+  assert.ok(offered && offered.saved_at);
+  assert.equal(offered.source_revision, 2);
+  const shown = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(shown.item, '平釘天花板', 'before the choice, the server row stays');
+  ctx.restoreDecided = true;
+  ui.mountUnified(host, zones, ctx);
+  const restored = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(restored.line_id, 'L1');
+  assert.equal(restored.item, '天花板改');
+});
+
+test('GB-56 a failed save can be retried with the retry button path', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  let calls = 0;
+  const { st } = mountOne(ui, g, host, async (op) => {
+    calls += 1;
+    if (calls === 1) {
+      const err = new Error('Failed to fetch');
+      err.retryable = true;
+      throw err;
+    }
+    return { line_id: op.line_id };
+  });
+  const row = st.rows.find((r) => r.line_id === 'L1');
+  row.qty = 5;
+  row.dirty = true;
+  await ui.flushNow();
+  assert.equal(calls, 1);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, true);
+  ui.retryFailedSave();
+  await ui.flushNow();
+  assert.equal(calls, 2);
+  assert.equal(ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').dirty, false);
+});
+
+test('GB-56 current version: a fee save that overlaps a line save waits in line, so the delete is saved', async () => {
   const be = fakeRevisionBackend({ quote_editor_set_fees: 30 });
   const page = loadMainGb50('?project_no=9997', be.respond);
   const results = await Promise.allSettled([
     page.saveFees(true),
     page.saveGridOp({ type: 'delete', line_id: 'A' })
   ]);
-  assert.equal(be.conflicts, 1);
-  assert.equal(results[1].status, 'rejected');
-  assert.equal(be.lines.A, 100, 'the delete was not saved');
+  assert.equal(be.conflicts, 0);
+  assert.equal(results[1].status, 'fulfilled');
+  assert.equal('A' in be.lines, false, 'the delete reached the backend');
 });
 
 test('GB-50 trial: fee saves and line saves go one after another with the newest revision, so nothing is refused and the delete is saved', async () => {
