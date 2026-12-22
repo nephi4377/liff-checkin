@@ -944,8 +944,8 @@
       internal_note: String(row.internal_note || '').trim(),
       note: String(row.internal_note || row.note || '').trim(),
       unit: String(row.unit || '').trim(),
-      qty: row.qty,
-      unit_price: row.unit_price,
+      qty: parseNum(row.qty),
+      unit_price: roundMoney(row.unit_price),
       tab: String(row.tab || '').trim() || '自訂',
       parent_line_id: pid,
       price_override_reason: reason
@@ -1207,6 +1207,8 @@
         if (adopted.base) {
           BASE_FIELDS.forEach(function (k) {
             if (!fieldChanged(adopted, adopted.base, k)) return;
+            // 這台沒填空間時不要把同事剛放好的空間清掉
+            if (k === 'zone_id' && !String(adopted.zone_id || '').trim()) return;
             kept[k] = adopted[k];
             edited = true;
           });

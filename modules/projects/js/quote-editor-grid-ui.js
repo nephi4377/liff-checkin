@@ -1074,6 +1074,14 @@
           }
         }
       } catch (e) {
+        // 後端明確退回、這一列還沒存進去：丟掉這次的比對基準。下次送出的內容才是基準。
+        // 回應沒收到時不能丟，因為後端可能已經存了第一次送出的內容。
+        if (op.type === 'add' && e && (e.rejected || e.conflict)) {
+          st = liveState(st) || st;
+          var failedAdd = null;
+          st.rows.forEach(function (r) { if (r.row_id === op.row_id) failedAdd = r; });
+          if (failedAdd && !failedAdd.line_id) delete failedAdd.base;
+        }
         writeDraft(st);
         // 試用：後端明確退回這一列（例如數量太大）時，不要擋住後面別列的存檔；最後再一起講
         if (trialEdit(st) && e && e.rejected && !e.conflict && !/忙碌/.test(String(e.message || ''))) {
@@ -1386,6 +1394,7 @@
       } else if (st.lastRemoved) {
         pushUndo(st, 'before-undelete', st.rows);
         grid().undoDelete(st.rows, st.lastRemoved);
+        (st.rows || []).forEach(function (r) { if (r && !r.line_id) delete r.base; });
         reviveRowsForServer(st, st.rows);
         (st.lastRemoved.items || []).forEach(function (item) {
           st.deleted = (st.deleted || []).filter(function (id) { return id !== item.line_id; });
@@ -1482,6 +1491,7 @@
       }
       if (st.lastRemoved) {
         grid().undoDelete(st.rows, st.lastRemoved);
+        (st.rows || []).forEach(function (r) { if (r && !r.line_id) delete r.base; });
         reviveRowsForServer(st, st.rows);
         (st.lastRemoved.items || []).forEach(function (item) {
           st.deleted = (st.deleted || []).filter(function (id) { return id !== item.line_id; });

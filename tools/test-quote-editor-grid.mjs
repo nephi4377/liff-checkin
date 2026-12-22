@@ -741,6 +741,20 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   const editedAfterSend = Object.assign({}, sentBase, { qty: 9, base: Object.assign({}, sentBase.base) });
   const mergedMine = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [editedAfterSend], []);
   assert.equal(Number(mergedMine.find((r) => r.line_id === 'l-cab').qty), 9);
+
+  const movedZone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l-cab', client_line_key: key, catalog_key: CABINET.catalog_key, item: CABINET.item, unit: '尺', qty: 4, unit_price: 6100, amount: 24400, tab: '木作工程', customer_note: '同事搬來', is_cabinet: true, addons: [] }
+    ]
+  };
+  const blankZoneLocal = Object.assign({}, sentBase, { zone_id: '', base: Object.assign({}, sentBase.base, { zone_id: '' }) });
+  const mergedMove = grid.mergeLocal(grid.rowsFromZone(movedZone), [blankZoneLocal], []);
+  assert.equal(mergedMove.find((r) => r.line_id === 'l-cab').zone_id, 'z1');
+  const payload = grid.toPayload(filled({ qty: '１', unit_price: '1,200' }), []);
+  assert.equal(payload.qty, 1);
+  assert.equal(payload.unit_price, 1200);
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {

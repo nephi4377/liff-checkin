@@ -784,6 +784,43 @@ test('GB-56 a later quantity survives when the add is resent and fails again', a
   assert.equal(Number(saved.base.qty), 8);
 });
 
+test('GB-56 a rejected add does not keep the rejected quantity as the reload base', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '層板', unit: '才', qty: 8, unit_price: 500,
+    dirty: true, custom: true, client_line_key: 'ck_reject_row_01'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) {
+        const err = new Error('資料已被更新，請重載');
+        err.conflict = true;
+        throw err;
+      }
+      const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+      live.qty = 9;
+      live.dirty = true;
+      throw new Error('回應沒收到');
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  await ui.flushNow();
+  const afterReject = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+  assert.equal(afterReject.base, undefined);
+  afterReject.qty = 9;
+  afterReject.dirty = true;
+  await ui.flushNow();
+  const live = ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_reject_row_01');
+  assert.equal(Number(live.qty), 9);
+  assert.equal(Number(live.base.qty), 9);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
