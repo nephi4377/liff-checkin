@@ -879,9 +879,12 @@
 
   function internalFromSavedLine_(line) {
     var internal = String((line && line.internal_note) || '').trim();
-    if (internal) return internal;
-    // 後端存檔時若內部備註和 note 相同，回應可能只留 note。空白不能當成使用者清空。
-    return String((line && line.note) || '').trim();
+    var note = String((line && line.note) || '').trim();
+    var customer = String((line && line.customer_note) || '').trim();
+    // 舊列的 note 若只是對客說明，不能當成內部備註補回來。
+    if (internal && !(customer && internal === customer && (!note || note === customer))) return internal;
+    if (note && note !== customer) return note;
+    return '';
   }
 
   function adoptServerQty(row, serverQty) {
@@ -1161,6 +1164,13 @@
             row.internal_note = internalFromSavedLine_(savedLine);
             row.note = savedLine.note || row.internal_note || '';
             if (savedLine.is_cabinet != null) row.is_cabinet = !!savedLine.is_cabinet;
+            // 存檔途中改了數量時，備註已改成後端這次存下的內容。比對基準也要一起改，
+            // 否則重新載入會以為是這台清空的，把同事後來改的備註蓋掉。
+            if (editedWhileSaving && row.base) {
+              row.base.internal_note = row.internal_note;
+              row.base.catalog_key = row.catalog_key;
+              row.base.custom = row.custom;
+            }
           }
           if (!editedWhileSaving) {
             if (savedLine.qty != null) row.qty = savedLine.qty;

@@ -3343,3 +3343,116 @@ test('GB-56 rename save that finishes after a qty edit does not send the old cat
   assert.equal(sent[1].internal_note, '');
   assert.equal(Number(sent[1].qty), 1);
 });
+
+test('GB-56 a save reply does not turn a customer-note echo into an internal note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳', unit: '尺', qty: 3, unit_price: 100, amount: 300,
+      tab: '木作工程', customer_note: '裝在衣櫃旁', internal_note: '', note: '裝在衣櫃旁',
+      custom: true, addons: []
+    }]
+  }];
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(Object.assign({}, op.payload));
+      return {
+        success: true,
+        line: {
+          line_id: 'L1', item: '踢腳', unit: '尺', qty: op.payload.qty, unit_price: 100,
+          amount: Number(op.payload.qty) * 100, tab: '木作工程',
+          customer_note: op.payload.customer_note, internal_note: '裝在衣櫃旁', note: '裝在衣櫃旁',
+          catalog_key: '', custom: true
+        },
+        staff: { quote: { draft_revision: 4, zones }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(live().internal_note, '');
+  live().customer_note = '靠牆';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(sent[0].internal_note, '');
+  assert.equal(live().internal_note, '');
+  live().qty = 1;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(sent[1].internal_note, '');
+  assert.equal(live().internal_note, '');
+});
+
+test('GB-56 a qty edit during save does not let reload wipe a colleague note', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  host.isConnected = true;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false, addons: []
+    }]
+  }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let saves = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getDraftRevision: () => 4,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      saves += 1;
+      if (saves === 1) await gate;
+      if (saves === 2) {
+        const err = new Error('資料已被更新，請重載');
+        err.conflict = true;
+        throw err;
+      }
+      const saved = {
+        line_id: 'L1', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+        tab: '木作工程', customer_note: '', internal_note: '', note: '',
+        catalog_key: '', custom: true, addons: []
+      };
+      return {
+        success: true,
+        line: saved,
+        staff: { quote: { draft_revision: 4, zones: [{ zone_id: 'zA', name: '客廳', lines: [saved] }] }, editable: true }
+      };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.rowsFromZone(zones[0]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  g.touchCell(ui.getUnifiedState().rows, ui.getUnifiedState().rows.findIndex((r) => r.line_id === 'L1'), 'item', '門檻條');
+  live().price_override_reason = '改品名';
+  live().dirty = true;
+  const first = ui.flushNow();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  live().qty = 4;
+  live().dirty = true;
+  release();
+  await first;
+  assert.equal(live().internal_note, '');
+  assert.equal(live().base.internal_note, '');
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000, amount: 6000,
+      tab: '木作工程', customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '', custom: true, addons: []
+    }]
+  }];
+  ui.mountUnified(host, colleague, ctx);
+  const merged = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(merged.qty), 4);
+  assert.equal(merged.internal_note, '同事註');
+});

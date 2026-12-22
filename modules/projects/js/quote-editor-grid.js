@@ -318,11 +318,33 @@
     return at < 0 ? '' : text.slice(0, at).trim();
   }
 
+  /** 品名刪改後又打回原本那一項時，把剛才拿掉的編號和規格說明補回來。 */
+  function restoreCatalogIfNameBack_(row) {
+    var mem = row && row.catalog_restore;
+    if (!mem || !mem.key) return;
+    var itemNow = String(row.item || '').trim();
+    var tabNow = String(row.tab || '').trim();
+    if (itemNow !== String(mem.item || '').trim()) return;
+    if (mem.tab && tabNow && tabNow !== '自訂' && tabNow !== String(mem.tab).trim()) return;
+    row.catalog_key = mem.key;
+    row.custom = false;
+    row.catalog_note = mem.note || '';
+    if (mem.note && !String(row.internal_note || '').trim()) {
+      row.internal_note = mem.note;
+      if (!String(row.note || '').trim()) row.note = mem.note;
+    }
+    delete row.catalog_restore;
+    row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
+  }
+
   /** 品名或工種已不是價目表那一項時，拿掉舊編號。內部備註若仍是舊項規格，一起拿掉。 */
   function detachCatalogIfRenamed(row) {
     if (!row) return;
     var key = String(row.catalog_key || '').trim();
-    if (!key) return;
+    if (!key) {
+      restoreCatalogIfNameBack_(row);
+      return;
+    }
     var keyItem = catalogKeyItem_(key);
     var keyTab = catalogKeyTab_(key);
     var itemNow = String(row.item || '').trim();
@@ -331,6 +353,7 @@
     var tabChanged = !!keyTab && !!tabNow && tabNow !== '自訂' && tabNow !== keyTab;
     if (!itemChanged && !tabChanged) return;
     var catalogNote = String(row.catalog_note || '').trim() || catalogNoteOfKey_(key);
+    row.catalog_restore = { key: key, item: keyItem, tab: keyTab, note: catalogNote };
     row.catalog_key = '';
     row.custom = true;
     row.catalog_price = null;
