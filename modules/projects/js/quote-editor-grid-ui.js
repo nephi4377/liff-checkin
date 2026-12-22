@@ -2084,6 +2084,16 @@
       var conflictIdx = findIdx(st.rows, conflictRowId);
       if (conflictIdx < 0 || !grid().chooseFieldConflict) return;
       grid().chooseFieldConflict(st.rows[conflictIdx], conflictField, act === 'keep-local' ? 'local' : 'server');
+      if (conflictField === 'zone_id') {
+        var chosenZone = st.rows[conflictIdx];
+        (st.rows || []).forEach(function (child) {
+          if (!child) return;
+          if ((chosenZone.line_id && child.parent_line_id === chosenZone.line_id) ||
+              (chosenZone.row_id && child.parent_row_id === chosenZone.row_id)) {
+            child.zone_id = chosenZone.zone_id;
+          }
+        });
+      }
       render(st);
       writeDraft(st);
       if (st.rows[conflictIdx] && st.rows[conflictIdx].fieldConflicts && st.rows[conflictIdx].fieldConflicts.length) {
@@ -2486,6 +2496,15 @@
       if (r.row_id) byRow[String(r.row_id)] = r;
     });
     merged.forEach(function (r) {
+      var zoneHit = null;
+      (r.fieldConflicts || []).forEach(function (one) {
+        if (!zoneHit && one && one.field === 'zone_id') zoneHit = one;
+      });
+      // 空間衝突還沒選：不要把列寫回這台搬過的空間
+      if (zoneHit) {
+        if (zoneHit.server != null && String(zoneHit.server).trim()) r.zone_id = zoneHit.server;
+        return;
+      }
       if (r.line_id && pendingZoneOf[String(r.line_id)]) r.zone_id = pendingZoneOf[String(r.line_id)];
     });
     // 加購跟著主項的空間；主項已不在的未存加購改成一般列

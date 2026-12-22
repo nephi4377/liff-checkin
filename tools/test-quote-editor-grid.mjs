@@ -1074,6 +1074,58 @@ test('GB-56 conflict reload keeps only the fields this browser changed', () => {
   assert.equal(!!keptQty.dirty, true);
   assert.equal(keptQty.fieldConflicts, undefined);
 
+  const againLocal = Object.assign({}, keptQty, {
+    qty: 4,
+    dirty: true,
+    fieldConflicts: [{ field: 'qty', local: 2, server: 4 }],
+    base: Object.assign({}, keptQty.base)
+  });
+  againLocal.customer_note = '這台說明';
+  const mergedAgain = grid.mergeLocal(colleague, [againLocal], []);
+  const keptAgain = mergedAgain.find((r) => r.line_id === 'l1');
+  assert.equal(Number(keptAgain.qty), 4);
+  assert.equal(keptAgain.fieldConflicts.length, 1);
+  assert.equal(Number(keptAgain.fieldConflicts[0].local), 2);
+  assert.equal(Number(keptAgain.fieldConflicts[0].server), 4);
+  assert.equal(grid.autosavePlan(mergedAgain, { serverLineIdsByZone: { z1: ['l1'] } }).ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(keptAgain, 'qty', 'server'), true);
+  assert.equal(Number(keptAgain.qty), 4);
+
+  const zoneStart = grid.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const zoneLocal = zoneStart.map((r) => Object.assign({}, r, { base: r.base ? Object.assign({}, r.base) : r.base }));
+  const zoneRow = zoneLocal.find((r) => r.line_id === 'l1');
+  zoneRow.zone_id = 'zB';
+  zoneRow.customer_note = '改放主臥';
+  zoneRow.dirty = true;
+  const zoneServer = grid.rowsFromZone({
+    zone_id: 'zC',
+    name: '書房',
+    lines: [{
+      line_id: 'l1', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', addons: []
+    }]
+  });
+  const zoneMerged = grid.mergeLocal(zoneServer, zoneLocal, []);
+  const zoneHit = zoneMerged.find((r) => r.line_id === 'l1');
+  assert.equal(zoneHit.zone_id, 'zC');
+  assert.equal(zoneHit.fieldConflicts.some((one) => one.field === 'zone_id' && one.local === 'zB' && one.server === 'zC'), true);
+  zoneHit.zone_id = 'zB';
+  const zonePlan = grid.autosavePlan(zoneMerged, {
+    serverLineIdsByZone: { zA: [], zB: [], zC: ['l1'] },
+    knownZoneIds: ['zA', 'zB', 'zC']
+  });
+  assert.equal(zonePlan.ops.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(zonePlan.ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(zoneHit, 'zone_id', 'server'), true);
+  assert.equal(zoneHit.zone_id, 'zC');
+
   const moved = grid.rowsFromZone({
     zone_id: 'z1',
     name: '客廳',

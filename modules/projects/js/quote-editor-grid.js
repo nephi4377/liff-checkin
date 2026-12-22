@@ -348,23 +348,61 @@
     return false;
   }
 
+  function openConflictOf_(local, key) {
+    var hit = null;
+    ((local && local.fieldConflicts) || []).forEach(function (one) {
+      if (!hit && one && one.field === key) hit = one;
+    });
+    return hit;
+  }
+
+  function zoneConflictOf_(row) {
+    return openConflictOf_(row, 'zone_id');
+  }
+
+  /** 空間衝突還沒選時，列先留在同事的空間，避免還沒選就把搬移送出去。 */
+  function layoutZoneOf_(row, opts) {
+    var zoneHit = zoneConflictOf_(row);
+    if (zoneHit && zoneHit.server != null && String(zoneHit.server).trim()) {
+      return String(zoneHit.server).trim();
+    }
+    return String((row && row.zone_id) || (opts && opts.defaultZoneId) || '').trim();
+  }
+
   /**
    * 兩邊都改了同一欄、而且數字不同：先留同事已存的值，並記下兩邊，等人選。
    * 這台上次存檔沒收到回應、後端數字剛好是這台送出過的，不算同事另改。
+   * 還沒選的衝突再重載時，要用上次記下的本機值，不能用畫面上已換成同事的數字。
    */
   function overlayEditedFields_(merged, local, server, overlayBase) {
     var edited = false;
     var conflicts = [];
     BASE_FIELDS.forEach(function (k) {
-      if (!local || local[k] == null) return;
-      if (!localEditedField_(local, overlayBase, k)) return;
-      if (autoClearedNoteYieldsToServer_(local, server, k)) return;
-      if (k === 'zone_id' && !String(local.zone_id || '').trim()) return;
+      if (!local) return;
+      var open = openConflictOf_(local, k);
+      if (!open && local[k] == null) return;
+      var localSide = open ? open.local : local[k];
+      if (open) {
+        // 兩邊後來變成同一個值，就不用再選
+        if (server && !valueDiffers_(localSide, server[k], k)) return;
+      } else {
+        if (!localEditedField_(local, overlayBase, k)) return;
+        if (autoClearedNoteYieldsToServer_(local, server, k)) return;
+      }
+      if (k === 'zone_id' && !String(localSide == null ? '' : localSide).trim()) return;
       var baseHasField = !!(overlayBase && Object.prototype.hasOwnProperty.call(overlayBase, k));
       var serverEdited = !!(baseHasField && server && fieldChanged(server, overlayBase, k));
-      if (serverEdited && fieldChanged(local, server, k) &&
+      var localDiffers = open
+        ? valueDiffers_(localSide, server && server[k], k)
+        : fieldChanged(local, server, k);
+      if (open) {
+        // 衝突後重新載入會把基準改成同事值，不能再用「同事有沒有改過」判斷
+        conflicts.push({ field: k, local: localSide, server: server ? server[k] : open.server });
+        return;
+      }
+      if (serverEdited && localDiffers &&
           !((local.updateUncertain || local.addUncertain) && serverMatchesSent_(local, server, k))) {
-        conflicts.push({ field: k, local: local[k], server: server[k] });
+        conflicts.push({ field: k, local: localSide, server: server[k] });
         return;
       }
       merged[k] = local[k];
@@ -398,6 +436,35 @@
     return open;
   }
 
+  /** 合併後把還沒選的衝突接回來；只有明確選擇或兩邊值一致才拿掉。 */
+  function finishMergeConflicts_(row, local, server) {
+    if (!row) return;
+    var still = copyOpenConflicts_(local, server);
+    var byField = {};
+    var next = [];
+    (row.fieldConflicts || []).forEach(function (one) {
+      if (!one || !one.field || byField[one.field]) return;
+      if (server && !valueDiffers_(one.local, server[one.field], one.field)) return;
+      byField[one.field] = one;
+      next.push(one);
+    });
+    still.forEach(function (one) {
+      if (byField[one.field]) {
+        byField[one.field].local = one.local;
+        byField[one.field].server = one.server;
+        return;
+      }
+      byField[one.field] = one;
+      next.push(one);
+    });
+    if (next.length) row.fieldConflicts = next;
+    else delete row.fieldConflicts;
+    var zoneHit = zoneConflictOf_(row);
+    if (zoneHit && zoneHit.server != null && String(zoneHit.server).trim()) {
+      row.zone_id = zoneHit.server;
+    }
+  }
+
   function fieldConflictLabel(field) {
     var labels = {
       zone_id: '空間', tab: '工種', item: '品名', unit: '單位', qty: '數量',
@@ -419,6 +486,8 @@
     if (side === 'local') {
       row[field] = hit.local;
       row.dirty = true;
+    } else {
+      row[field] = hit.server;
     }
     if (!row.fieldConflicts.length) delete row.fieldConflicts;
     return true;
@@ -1126,7 +1195,7 @@
       var id = row && row.line_id ? String(row.line_id) : '';
       if (!id || id.indexOf('local-') === 0) return;
       if (isBlank(row) || !String(row.item || '').trim()) return;
-      var zid = String(row.zone_id || opts.defaultZoneId || '').trim();
+      var zid = layoutZoneOf_(row, opts);
       if (!zid) return;
       if (!orderByZone[zid]) orderByZone[zid] = [];
       orderByZone[zid].push(id);
@@ -1298,7 +1367,7 @@
     (rows || []).forEach(function (row) {
       var id = row && row.line_id ? String(row.line_id) : '';
       if (!id || id.indexOf('local-') === 0 || !seen[id]) return;
-      var zid = String(row.zone_id || opts.defaultZoneId || '').trim();
+      var zid = layoutZoneOf_(row, opts);
       if (!orderByZone[zid]) orderByZone[zid] = [];
       orderByZone[zid].push(id);
     });
@@ -1568,12 +1637,14 @@
         rememberBase(kept);
         if (r) kept.base = rememberBase(Object.assign({}, r));
         keepSystemNoteMark_(kept, adopted);
+        finishMergeConflicts_(kept, adopted, r);
         out.push(kept);
       } else if (local && (local.dirty || local.updateUncertain)) {
         var merged = Object.assign({}, r);
         if (!local.base && !draftRevisionSame_(opts)) {
           // 舊草稿沒記下當時內容，報價又可能已被同事改過。留後端數字，不把整列舊值蓋回去。
           rememberBase(merged);
+          finishMergeConflicts_(merged, local, r);
           out.push(merged);
         } else {
           var overlayBase = local.base || r;
@@ -1583,6 +1654,7 @@
           merged.row_id = r.row_id;
           merged.base = rememberBase(Object.assign({}, r));
           keepSystemNoteMark_(merged, local);
+          finishMergeConflicts_(merged, local, r);
           out.push(merged);
         }
       } else {
@@ -1592,11 +1664,8 @@
           fresh.qty_min_applied = true;
           fresh.qty_min = local.qty_min;
         }
-        if (local && local.fieldConflicts && local.fieldConflicts.length) {
-          var still = copyOpenConflicts_(local, r);
-          if (still.length) fresh.fieldConflicts = still;
-        }
         rememberBase(fresh);
+        finishMergeConflicts_(fresh, local, r);
         out.push(fresh);
       }
     });

@@ -4481,6 +4481,106 @@ test('GB-56 conflict reload does not autosave over a colleague quantity', async 
   assert.equal(Number(updates[0].payload.qty), 2);
 });
 
+test('GB-56 second conflict reload keeps the unchosen local quantity', async () => {
+  const loaded = loadGridUi();
+  const host = loaded.host;
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] }]
+  }];
+  const updates = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') updates.push(op);
+    return { line_id: op.line_id };
+  });
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 2;
+  live.customer_note = '這台說明';
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 3, unit_price: 100, amount: 300, addons: [] }]
+  }];
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, ctx.saveOp), null);
+  const first = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(first.qty), 3);
+  assert.equal(Number(first.fieldConflicts[0].local), 2);
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, ctx.saveOp), null);
+  const second = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(second.qty), 3);
+  assert.ok(second.fieldConflicts && second.fieldConflicts.length, 'an unchosen conflict must survive a second reload');
+  assert.equal(second.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(second.fieldConflicts[0].local), 2);
+  assert.equal(Number(second.fieldConflicts[0].server), 3);
+  assert.equal(second.customer_note, '這台說明');
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 0);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  assert.equal(Number(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').qty), 3);
+});
+
+test('GB-56 zone conflict keeps the colleague space until a choice is made', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const line = { line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] };
+  const zones = [
+    { zone_id: 'zA', name: '客廳', lines: [line] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [] }
+  ];
+  const sent = [];
+  const save = async (op) => { sent.push(op); return { line_id: op.line_id }; };
+  loaded.ui.mountUnified(host, zones, reviewCtx(zones, save), loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.zone_id = 'zB';
+  live.customer_note = '改放主臥';
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [
+    { zone_id: 'zA', name: '客廳', lines: [] },
+    { zone_id: 'zB', name: '主臥', lines: [] },
+    { zone_id: 'zC', name: '書房', lines: [line] }
+  ];
+  loaded.ui.holdAutosave(true);
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(merged.zone_id, 'zC', 'an unresolved zone conflict must stay in the colleague space');
+  const zoneConflict = (merged.fieldConflicts || []).find((one) => one.field === 'zone_id');
+  assert.ok(zoneConflict);
+  assert.equal(zoneConflict.local, 'zB');
+  assert.equal(zoneConflict.server, 'zC');
+  loaded.ui.holdAutosave(false);
+  await loaded.ui.flushNow();
+  assert.equal(sent.some((op) => op.type === 'apply_layouts'), false);
+  assert.equal(sent.some((op) => op.type === 'update'), false);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), true);
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, colleague, reviewCtx(colleague, save), null);
+  const again = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(again.zone_id, 'zC');
+  assert.equal((again.fieldConflicts || []).some((one) => one.field === 'zone_id' && one.local === 'zB'), true);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-server';
+      if (name === 'data-row-id') return again.row_id;
+      if (name === 'data-field') return 'zone_id';
+      return null;
+    }
+  }) } });
+  const chosen = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(chosen.zone_id, 'zC', 'choosing the colleague value must restore the colleague space');
+  assert.equal((chosen.fieldConflicts || []).some((one) => one.field === 'zone_id'), false);
+});
+
 test('GB-56 reload after undo keeps a row the lost delete already removed', async () => {
   const loaded = loadGridUi();
   const handlers = {};
