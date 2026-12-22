@@ -1,7 +1,7 @@
 /**
  * 官網商店訂單 API 契約（Slice 1 骨架）
  * 規則：訂單編號必有；LINE 下單／需付款／LINE 付款；
- * 付完不自動改狀態；員工 Hub「標記已付款」；未付 7 天刪單。
+ * 付完不自動改狀態；員工 Hub「標記已付款」；未付超過 7 天只提醒，仍可處理。
  */
 (function (global) {
   'use strict';
@@ -141,10 +141,10 @@
     {
       order_number: '37475',
       woo_id: 37475,
-      status: 'expired',
-      status_label: '已到期（未成立）',
+      status: 'awaiting_transfer',
+      status_label: '待匯款（未成立）',
       woo_status: 'processing',
-      stage: 'expired',
+      stage: 'awaiting_transfer',
       established: false,
       expired: true,
       quoted: true,
@@ -185,10 +185,10 @@
     {
       order_number: 'TXS-10009',
       woo_id: 10009,
-      status: 'expired',
-      status_label: '已到期（未成立）',
+      status: 'awaiting_transfer',
+      status_label: '待匯款（未成立）',
       woo_status: 'on-hold',
-      stage: 'expired',
+      stage: 'awaiting_transfer',
       established: false,
       expired: true,
       quoted: true,
@@ -269,50 +269,59 @@
       !order ||
       order.status === 'paid' ||
       order.status === 'cancelled' ||
-      order.status === 'expired' ||
       order.established ||
       order.stage === 'established' ||
       order.stage === 'cancelled' ||
-      order.stage === 'expired' ||
-      order.expired ||
       isFinishedWoo(order) ||
       isClosedWoo(order)
     ) {
-      return { expires: false, expired: !!(order && (order.expired || order.stage === 'expired' || order.status === 'expired')), message: '', ms_left: null };
+      return { expires: false, expired: false, message: '', ms_left: null };
     }
     var created = Date.parse(order.created_at || '') || Date.now();
     var deadline = created + UNPAID_EXPIRE_DAYS * 86400 * 1000;
     var left = deadline - Date.now();
+    var overdue = left <= 0 || !!(order.expired || order.stage === 'expired' || order.status === 'expired');
     return {
       expires: true,
       deadline_iso: new Date(deadline).toISOString(),
       ms_left: left,
-      message:
-        left > 0
-          ? '超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款（且後台未標記已付款），訂單將到期並刪除。'
-          : '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，此單已到期，不能再確認收款。',
-      expired: left <= 0
+      message: overdue
+        ? '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，仍可報價或確認收款。'
+        : '超過 ' + UNPAID_EXPIRE_DAYS + ' 天仍未付款時，會先提醒，單還能繼續處理。',
+      expired: overdue
     };
   }
 
   function isExpiredUnpaid(order) {
     if (!order) return false;
-    if (order.expired || order.stage === 'expired' || order.status === 'expired') return true;
     var ex = expireInfo(order);
     return !!(ex && ex.expired);
   }
 
   function canMarkPaid(order) {
     if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
-    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
     return order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer' || order.quoted;
   }
 
   function canQuote(order) {
     if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
-    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
     if (order.quoted || order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer') return false;
     return true;
+  }
+
+  function guestLineOpenUrl(lineId) {
+    var s = String(lineId || '').trim();
+    if (!s) return '';
+    if (s.charAt(0) === '@' || s.charAt(0) === '~') {
+      return 'https://line.me/R/ti/p/' + encodeURIComponent(s);
+    }
+    if (/^U[0-9a-fA-F]{32}$/.test(s) || s.indexOf('U_') === 0) return '';
+    if (/^[A-Za-z0-9._-]{4,20}$/.test(s)) {
+      return 'https://line.me/R/ti/p/~' + encodeURIComponent(s);
+    }
+    return '';
   }
 
   /** 標記已付款＝確認收款後訂單成立 */
@@ -326,10 +335,7 @@
     if (order && (isClosedWoo(order) || order.stage === 'cancelled')) {
       return { action: null, label: '已取消', enabled: false };
     }
-    if (order && isExpiredUnpaid(order)) {
-      return { action: null, label: '已到期', enabled: false };
-    }
-    return { action: 'quote', label: '待報價', enabled: false };
+    return { action: 'quote', label: '待報價', enabled: canQuote(order) };
   }
 
   function mockOk(data) {
@@ -366,6 +372,7 @@
     expireInfo: expireInfo,
     canMarkPaid: canMarkPaid,
     canQuote: canQuote,
+    guestLineOpenUrl: guestLineOpenUrl,
     staffPrimaryAction: staffPrimaryAction,
 
     listOrdersStaff: function (auth) {
@@ -517,6 +524,36 @@
         role: role || 'customer',
         liff_id_token: (auth && auth.liff_id_token) || ''
       });
+    },
+
+    bindGuestLine: function (auth, orderNumber, lineUserId) {
+      var lineId = String(lineUserId || '').trim();
+      if (!lineId) return Promise.resolve({ success: false, message: '請填客人的 LINE' });
+      if (useMock()) {
+        var hit = MOCK_ORDERS.filter(function (o) {
+          return o.order_number === orderNumber;
+        })[0];
+        if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
+        var openUrl = guestLineOpenUrl(lineId);
+        if (openUrl) {
+          hit.line_contact = lineId;
+          hit.line_open_url = openUrl;
+        } else {
+          hit.line_user_id = lineId;
+        }
+        return mockOk({
+          order: hit,
+          line_user_id: hit.line_user_id || '',
+          line_contact: hit.line_contact || '',
+          line_open_url: hit.line_open_url || '',
+          message: '已記下這位客人的 LINE'
+        });
+      }
+      return postAction(Object.assign({
+        action: 'shop_orders_bind_line',
+        order_number: orderNumber,
+        line_user_id: lineId
+      }, staffIdentity_(auth)));
     },
 
     resendPayNotify: function (auth, orderNumber) {
