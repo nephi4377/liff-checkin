@@ -1124,7 +1124,8 @@
             if (e && (e.rejected || e.conflict) && !failedRow.addUncertain) delete failedRow.base;
             else failedRow.addUncertain = true;
           }
-          if (failedRow && op.type === 'update' && !(e && e.rejected && !e.conflict)) {
+          // 衝突或後端明確退回，代表這次沒寫進去。只有斷線、回 HTML 這種不知道存了沒，才標成不確定。
+          if (failedRow && op.type === 'update' && !(e && (e.rejected || e.conflict))) {
             failedRow.updateUncertain = true;
           }
         }
