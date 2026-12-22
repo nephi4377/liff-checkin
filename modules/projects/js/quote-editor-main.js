@@ -282,6 +282,16 @@
     return String(fees && fees[key] != null ? fees[key] : 0);
   }
 
+  /** 空白扣費和 0 是同一個數字。清空後存成 0，不能一直當成這台還沒改完。 */
+  function feeTextSame_(a, b, key) {
+    var sa = String(a == null ? '' : a).trim();
+    var sb = String(b == null ? '' : b).trim();
+    if (key === 'quote_date') return sa === sb;
+    if (sa === '') sa = '0';
+    if (sb === '') sb = '0';
+    return sa === sb;
+  }
+
   function rememberFeeBaseline_() {
     var fees = (staffView && staffView.quote && staffView.quote.fees_received) || {};
     feeBaseline_.measure = feeServerText_(fees, 'measure');
@@ -317,11 +327,11 @@
       if (!el) return;
       var serverVal = feeServerText_(fees, pair[0]);
       // 打過字，或畫面上的數字已經和上次載入時不同，都算這台改過
-      var localChanged = feeDirty_[pair[0]] || String(el.value) !== String(feeBaseline_[pair[0]]);
+      var localChanged = feeDirty_[pair[0]] || !feeTextSame_(el.value, feeBaseline_[pair[0]], pair[0]);
       if (localChanged) {
-        if (String(feeBaseline_[pair[0]]) !== serverVal && String(el.value) !== serverVal) {
+        if (!feeTextSame_(feeBaseline_[pair[0]], serverVal, pair[0]) && !feeTextSame_(el.value, serverVal, pair[0])) {
           feeSameFieldConflict_ = true;
-          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + feeFieldLabel_(pair[0]) + '同事是 ' + serverVal + '，這台是 ' + el.value;
+          feeConflictNote_ += (feeConflictNote_ ? '；' : '') + feeFieldLabel_(pair[0]) + '同事是 ' + serverVal + '，這台是 ' + (String(el.value).trim() === '' ? '0' : el.value);
         }
         return;
       }
@@ -839,7 +849,12 @@
             setStatus('已自動暫存', 'ok');
             return;
           }
-          if (!feeSameFieldConflict_ && !restoreChoicePending_) saveFees(true);
+          if (restoreChoicePending_) return;
+          if (feeSameFieldConflict_) {
+            setStatus(feeConflictMessage_(), 'err');
+            return;
+          }
+          saveFees(true);
         }, 700);
       });
     });
@@ -1034,13 +1049,11 @@
       if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
-      if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
-        if (feeSameFieldConflict_) {
-          setStatus(feeConflictMessage_(), 'err');
-          setSyncState_('unsynced', '扣費還沒存');
-        } else {
-          await saveFees(true);
-        }
+      if (feeSameFieldConflict_ && !restoreChoicePending_) {
+        setStatus(feeConflictMessage_(), 'err');
+        setSyncState_('unsynced', '扣費還沒存');
+      } else if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
+        await saveFees(true);
       } else if (!restoreChoicePending_) {
         var gridPending = window.QuoteEditorGridUi && QuoteEditorGridUi.hasUnsyncedLocal && QuoteEditorGridUi.hasUnsyncedLocal();
         setSyncState_(gridPending || feeEditSeq_ !== feeSavedSeq_ ? 'unsynced' : 'synced');
@@ -1375,6 +1388,10 @@
           staffView.quote = res.staff.quote;
         }
         rememberFeeBaseline_();
+        [['measure', 'feeMeasure'], ['startup', 'feeStartup'], ['planning', 'feePlanning']].forEach(function (pair) {
+          if ($(pair[1])) $(pair[1]).value = feeBaseline_[pair[0]];
+        });
+        if ($('quoteDate')) $('quoteDate').value = feeBaseline_.quote_date;
       }
       if (quiet) {
         if (res.staff) staffView = res.staff;

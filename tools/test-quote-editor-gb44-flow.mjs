@@ -2341,6 +2341,30 @@ test('GB-56 first load uses the server fee even if the browser filled an old num
   assert.equal(String(page.nodes.feeMeasure.value), '150');
 });
 
+test('GB-56 clearing a fee, saving it, then reloading does not later overwrite a colleague fee with 0', async () => {
+  const be = fakeRevisionBackend();
+  be.feeObj = { measure: 100, startup: 200, planning: 50 };
+  const page = loadPageWithFees(be);
+  assert.equal(await page.refresh(), true);
+
+  page.nodes.feeMeasure.value = '';
+  page.nodes.feeMeasure.oninput();
+  await page.saveFees(true);
+  assert.equal(Number(be.feeObj.measure), 0);
+  assert.equal(String(page.nodes.feeMeasure.value), '0');
+
+  be.feeObj.measure = 3000;
+  be.rev += 1;
+  assert.equal(await page.refresh(), true);
+  assert.equal(String(page.nodes.feeMeasure.value), '3000', 'a cleared fee that was already saved follows the colleague');
+
+  page.nodes.feeStartup.value = '250';
+  page.nodes.feeStartup.oninput();
+  await page.saveFees(true);
+  assert.equal(Number(be.feeObj.measure), 3000, 'saving another fee must not write the cleared 0 back');
+  assert.equal(Number(be.feeObj.startup), 250);
+});
+
 test('GB-56 while the restore question is open, fees and a new space are not saved', async () => {
   const be = fakeRevisionBackend();
   be.feeObj = { measure: 100, startup: 200, planning: 50 };
