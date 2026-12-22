@@ -39,6 +39,7 @@
   var discardLocalDraft_ = false;
   var skipPersistForRestore_ = false;
   var restoreChoicePending_ = false;
+  var restoreHold_ = false;
   var SYNC_LABEL = {
     unsynced: '未同步草稿',
     syncing: '同步中',
@@ -59,6 +60,7 @@
   function showRestoreOffer_(all) {
     var box = $('restoreBox');
     if (!box || restoreDecided_) return;
+    restoreChoicePending_ = true;
     box.hidden = false;
     var when = all && all.saved_at ? String(all.saved_at) : '';
     var hint = $('restoreHint');
@@ -176,6 +178,7 @@
   function handleConflict_(res) {
     if (res && res.conflict) {
       conflictPending_ = true;
+      pendingRequestIds_ = {};
       setStatus(CONFLICT_MSG, 'err');
       return true;
     }
@@ -656,7 +659,7 @@
       version: (staffView && staffView.quote && staffView.quote.version) || 1,
       getDraftRevision: draftRevision_,
       restoreDecided: restoreDecided_,
-      restoreChoicePending: restoreChoicePending_,
+      isRestoreChoicePending: function () { return restoreChoicePending_; },
       discardLocalDraft: discardLocalDraft_,
       onRestoreOffer: showRestoreOffer_,
       onSyncState: setSyncState_,
@@ -827,6 +830,7 @@
   }
 
   async function refresh() {
+    pendingRequestIds_ = {};
     setStatus('更新中…');
     setBusy(true);
     var gridUi = window.QuoteEditorGridUi;
@@ -869,12 +873,10 @@
       if (!restoreDecided_) {
         var needsChoice = !!(gridUi && gridUi.localDraftNeedsChoice && gridUi.localDraftNeedsChoice(gridContext()));
         if (!needsChoice) restoreDecided_ = true;
-        else {
+        else if (!restoreHold_ && gridUi && gridUi.holdAutosave) {
           restoreChoicePending_ = true;
-          if (gridUi && gridUi.holdAutosave) {
-            gridUi.holdAutosave(true);
-            held = true;
-          }
+          gridUi.holdAutosave(true);
+          restoreHold_ = true;
         }
       }
       // 後端資料換新了，但這台還有存不進去的列：不能只寫「已更新」讓人以為都存好了
@@ -897,8 +899,10 @@
       if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
+      return true;
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
+      return false;
     } finally {
       if (held) gridUi.holdAutosave(false);
       // 已提早解鎖就不要再動按鈕：這時可能有別的動作（例如送出）正在進行
@@ -1637,9 +1641,21 @@
     skipPersistForRestore_ = true;
     hideRestoreOffer_();
     setStatus('已恢復這台還沒同步的草稿，會自動補存', 'ok');
-    refresh().then(function () {
+    refresh().then(function (ok) {
+      if (!ok) {
+        restoreDecided_ = false;
+        restoreChoicePending_ = true;
+        showRestoreOffer_(window.QuoteEditorGridUi && QuoteEditorGridUi.localDraftSnapshot
+          ? QuoteEditorGridUi.localDraftSnapshot(gridContext())
+          : null);
+        setStatus('恢復草稿時重新載入失敗，這台的草稿還留著，請再試一次', 'err');
+        return;
+      }
       restoreChoicePending_ = false;
-      if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
+      if (restoreHold_ && window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) {
+        QuoteEditorGridUi.holdAutosave(false);
+        restoreHold_ = false;
+      }
       if (window.QuoteEditorGridUi && QuoteEditorGridUi.flushNow) return QuoteEditorGridUi.flushNow(20000);
     });
   };
@@ -1652,7 +1668,10 @@
       QuoteEditorGridUi.clearLocalDraft(gridContext());
     }
     discardLocalDraft_ = false;
-    if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
+    if (restoreHold_ && window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) {
+      QuoteEditorGridUi.holdAutosave(false);
+      restoreHold_ = false;
+    }
     refresh();
   };
   watchFees();

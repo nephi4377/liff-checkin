@@ -328,11 +328,17 @@
     return (hit && hit.name) || zid;
   }
 
+  function restoreChoicePending_(st) {
+    if (!st || !st.ctx) return false;
+    if (typeof st.ctx.isRestoreChoicePending === 'function') return !!st.ctx.isRestoreChoicePending();
+    return !!st.ctx.restoreChoicePending;
+  }
+
   function writeDraft(st) {
     var store = storage();
     if (!store) return;
     // 還沒選恢復或放棄時，畫面上是後端內容，寫回去會把未同步草稿蓋掉
-    if (st && st.ctx && st.ctx.restoreChoicePending) return;
+    if (restoreChoicePending_(st)) return;
     var all = readAll(st.ctx) || { zones: {} };
     if (!all.zones) all.zones = {};
     if (st.unified) {
@@ -1102,7 +1108,7 @@
     writeDraft(st);
     (liveState(st) || st).retryCount = 0;
     clearRetry(liveState(st) || st);
-    setSyncState_(liveState(st) || st, draftHasUnsynced_(liveState(st) || st) ? 'unsynced' : 'synced');
+    setSyncState_(liveState(st) || st, draftHasPendingRows_(liveState(st) || st) ? 'unsynced' : 'synced');
     if (rejectedErr) {
       reportSaveError(liveState(st) || st, rejectedErr, '有一列沒存進去，其他的已存');
       return;
@@ -2114,7 +2120,7 @@
     persistDraft: function () {
       var st = states[UNIFIED_KEY];
       if (!st) return;
-      if (st.ctx && st.ctx.restoreChoicePending) return;
+      if (restoreChoicePending_(st)) return;
       writeDraft(st);
     },
     clearLocalDraft: clearLocalDraft,
