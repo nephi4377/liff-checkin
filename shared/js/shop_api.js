@@ -534,11 +534,18 @@
           return o.order_number === orderNumber;
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
-        hit.line_user_id = lineId;
+        var openUrl = guestLineOpenUrl(lineId);
+        if (openUrl) {
+          hit.line_contact = lineId;
+          hit.line_open_url = openUrl;
+        } else {
+          hit.line_user_id = lineId;
+        }
         return mockOk({
           order: hit,
-          line_user_id: lineId,
-          line_open_url: guestLineOpenUrl(lineId),
+          line_user_id: hit.line_user_id || '',
+          line_contact: hit.line_contact || '',
+          line_open_url: hit.line_open_url || '',
           message: '已記下這位客人的 LINE'
         });
       }

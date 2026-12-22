@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.22.2-operable-unpaid" />
+  <meta name="shop-orders-build" content="26.12.22.3-line-contact" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -91,7 +91,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.22.2"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.22.3"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -571,29 +571,30 @@
           var actions = el.querySelector('.actions');
           var quoteBox = el.querySelector('.quote-box');
           var lineUid = String(o.line_user_id || '').trim();
-          var lineOpenUrl = ShopApi.guestLineOpenUrl ? ShopApi.guestLineOpenUrl(lineUid) : '';
+          var lineContact = String(o.line_contact || '').trim();
+          var lineOpenUrl = String(o.line_open_url || '').trim();
+          if (!lineOpenUrl && ShopApi.guestLineOpenUrl) {
+            lineOpenUrl = ShopApi.guestLineOpenUrl(lineContact) || ShopApi.guestLineOpenUrl(lineUid);
+          }
           var btnLine = document.createElement('button');
           btnLine.type = 'button';
           btnLine.textContent = '連到這位客人的 LINE';
-          if (lineUid && lineOpenUrl) {
+          if (lineOpenUrl) {
             btnLine.onclick = function () {
               window.open(lineOpenUrl, '_blank', 'noopener');
             };
             actions.appendChild(btnLine);
-          } else if (lineUid) {
-            btnLine.disabled = true;
-            var recordedNote = document.createElement('p');
-            recordedNote.className = 'line-missing';
-            recordedNote.textContent =
-              '已記下客人的 LINE。這串是系統編號，不能直接打開個人對話；報價後若有設定寄訊，就能寄到這位客人。';
-            actions.appendChild(btnLine);
-            actions.appendChild(recordedNote);
           } else {
             btnLine.disabled = true;
             var lineNote = document.createElement('p');
             lineNote.className = 'line-missing';
-            lineNote.textContent =
-              '這筆還沒記下客人的 LINE（官網結帳通常不會自動帶）。請在下面補登。';
+            if (lineUid) {
+              lineNote.textContent =
+                '已記下寄信用的系統編號。這串不能直接打開個人對話。若要打開聊天，請再補登 @代號或 LINE 代號。';
+            } else {
+              lineNote.textContent =
+                '這筆還沒記下客人的 LINE（官網結帳通常不會自動帶）。請在下面補登。';
+            }
             var lineInput = document.createElement('input');
             lineInput.type = 'text';
             lineInput.className = 'line-input';

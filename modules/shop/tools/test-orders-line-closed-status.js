@@ -11,7 +11,7 @@ const html = fs.readFileSync(path.join(__dirname, '../orders-line.html'), 'utf8'
 const apiJs = fs.readFileSync(path.join(__dirname, '../../../shared/js/shop_api.js'), 'utf8');
 const appJs = fs.readFileSync(path.join(__dirname, '../../../spa/app.js'), 'utf8');
 
-assert(html.includes('26.12.22.2-operable-unpaid'), 'orders page build is bumped');
+assert(html.includes('26.12.22.3-line-contact'), 'orders page build is bumped');
 assert(!html.includes("woo === 'processing' ||"), 'unpaid processing from Woo is not treated as finished');
 assert(html.includes("woo === 'completed'"), 'completed from Woo is still treated as finished');
 assert(
@@ -24,9 +24,10 @@ assert(!html.includes('不能再確認收款') && !apiJs.includes('不能再確�
 assert(html.includes("stage === 'awaiting_transfer' && (!ShopApi.canMarkPaid || ShopApi.canMarkPaid(o))"), 'confirm button also asks ShopApi');
 assert(html.includes('記下這位客人的 LINE'), 'staff can record a missing guest LINE');
 assert(html.includes('官網結帳通常不會自動帶'), 'missing LINE copy explains website checkout');
-assert(html.includes("var lineUid = String(o.line_user_id || '').trim()"), 'LINE button keys off recorded id only');
+assert(html.includes("var lineContact = String(o.line_contact || '').trim()"), 'LINE open button can use a saved contact handle');
+assert(html.includes('若要打開聊天，請再補登'), 'system id still asks for an openable LINE handle');
 assert(!/stage === 'established'[\s\S]{0,120}btnLine\.disabled/.test(html), 'finished stage alone does not disable LINE');
-assert(appJs.includes('orders-line.html?v=26.12.22.2'), 'hub iframe cache key bumped');
+assert(appJs.includes('orders-line.html?v=26.12.22.3'), 'hub iframe cache key bumped');
 
 const sandbox = {
   window: {},
