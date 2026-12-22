@@ -1035,6 +1035,67 @@ test('GB-56 renaming a catalog line drops the old catalog key and leftover minim
   assert.equal(grid.toPayload(reloaded, [reloaded]).internal_note, '');
 });
 
+test('GB-56 reloading then switching catalog item replaces the previous catalog spec', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' },
+    { tab: '木作工程', item: '線板', note: '白色噴漆', catalog_key: '木作工程::線板' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', internal_note: '基本尺是1.5尺', note: '', custom: false
+  });
+  grid.applyCatalogHit(row, {
+    item: '線板', unit: '尺', price: 120, tab: '木作工程',
+    note: '白色噴漆', catalog_key: '木作工程::線板'
+  });
+  assert.equal(row.internal_note, '白色噴漆');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '白色噴漆');
+});
+
+test('GB-56 a later self-cleared note is not restored just because the item was renamed earlier', () => {
+  const server = [{
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺',
+    qty: 2, unit_price: 2500, customer_note: '', internal_note: '裝在衣櫃旁', note: '裝在衣櫃旁',
+    catalog_key: '', custom: true
+  }];
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺',
+    qty: 2, unit_price: 3000, customer_note: '', internal_note: '', note: '',
+    catalog_key: '', custom: true, dirty: true,
+    catalog_restore: { key: '木作工程::側板層板', item: '側板層板', tab: '木作工程', note: '基本尺是1.5尺', cleared: true }
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '門檻條', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '裝在衣櫃旁', price_override_reason: '', catalog_key: '', custom: true
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.internal_note, '');
+  assert.equal(Number(hit.unit_price), 2500);
+});
+
+test('GB-56 a catalog spec filled by the system does not overwrite a colleague note', () => {
+  const server = [{
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺',
+    qty: 2, unit_price: 3000, customer_note: '', internal_note: '同事註', note: '同事註',
+    catalog_key: '木作工程::側板層板', custom: false
+  }];
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '線板', unit: '尺',
+    qty: 2, unit_price: 120, customer_note: '', internal_note: '白色噴漆', note: '白色噴漆',
+    catalog_key: '木作工程::線板', custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '基本尺是1.5尺', price_override_reason: '',
+    catalog_key: '木作工程::側板層板', custom: false
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '線板');
+  assert.equal(hit.internal_note, '同事註');
+});
+
 test('GB-56 typing a catalog item name back restores the catalog note', () => {
   grid.rememberCatalog([{ tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' }]);
   const reloaded = grid.blankRow({

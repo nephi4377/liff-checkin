@@ -1163,6 +1163,7 @@
             if (savedLine.custom != null) row.custom = !!savedLine.custom;
             row.internal_note = internalFromSavedLine_(savedLine);
             row.note = savedLine.note || row.internal_note || '';
+            delete row.note_auto;
             if (savedLine.is_cabinet != null) row.is_cabinet = !!savedLine.is_cabinet;
             // 存檔途中改了數量時，備註已改成後端這次存下的內容。比對基準也要一起改，
             // 否則重新載入會以為是這台清空的，把同事後來改的備註蓋掉。

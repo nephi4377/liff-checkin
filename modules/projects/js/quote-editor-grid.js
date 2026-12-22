@@ -333,6 +333,8 @@
     if (mem.cleared && mem.note && !String(row.internal_note || '').trim()) {
       row.internal_note = mem.note;
       if (!String(row.note || '').trim()) row.note = mem.note;
+      // 這段規格是系統補回來的。同事若已改成別的備註，重新載入要留同事的。
+      row.note_auto = 'restored';
     }
     delete row.catalog_restore;
     row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
@@ -363,6 +365,9 @@
     if (clearedByRename) {
       row.internal_note = '';
       if (String(row.note || '').trim() === catalogNote) row.note = '';
+      row.note_auto = 'cleared';
+    } else {
+      delete row.note_auto;
     }
     row.is_cabinet = looksLikeCabinet(row.item, row.unit, row.note || row.internal_note);
   }
@@ -374,6 +379,8 @@
     var prevCustomer = String(row.customer_note || '').trim();
     var prevNote = String(row.note || '').trim();
     row[field] = value;
+    // 自己改過內部備註之後，就不再算系統自動清空或自動帶入。
+    if (field === 'internal_note') delete row.note_auto;
     if (field === 'item' || field === 'tab') detachCatalogIfRenamed(row);
     // 對客說明改掉時，若 note 只是舊的對客說明，跟著換成新的，免得舊字被當成內部備註送出。
     if (field === 'customer_note' && !String(row.internal_note || '').trim() && prevNote && prevNote === prevCustomer) {
@@ -492,6 +499,7 @@
         if (!field) return;
         if (field === 'internal_note') pastedInternal = true;
         row[field] = cleanPasted(field, val);
+        if (field === 'internal_note') delete row.note_auto;
       });
       if (pastedInternal && !String(row.internal_note || '').trim()) {
         var noteNow = String(row.note || '').trim();
@@ -540,6 +548,8 @@
     var keepNote = String(row.note || '').trim();
     var prevNote = keepNote;
     var prevInternal = String(row.internal_note || '').trim();
+    var prevCatalogNote = String(row.catalog_note || '').trim();
+    if (!prevCatalogNote && row.catalog_key) prevCatalogNote = catalogNoteOfKey_(row.catalog_key);
     row.item = hit.item;
     row.unit = hit.unit || row.unit;
     row.unit_price = hit.price;
@@ -550,7 +560,22 @@
     if (!keepNote && hit.note) row.note = hit.note;
     // 規格說明要出現在內部備註。只放在 note 時，改數量會送出空白內部備註，後端會當成清空。
     // 重選另一項時，若內部備註仍是上一項的規格說明，改成新的規格說明。自己打過的字不改。
-    if (hit.note && (!prevInternal || (prevNote && prevInternal === prevNote))) row.internal_note = hit.note;
+    // 重新載入後 note 常是空白，仍要用上一項的價目表規格判斷，不能把舊規格留在新品名上。
+    var showingCatalogSpec = !prevInternal
+      || (prevNote && prevInternal === prevNote)
+      || (prevCatalogNote && prevInternal === prevCatalogNote);
+    if (showingCatalogSpec) {
+      if (hit.note) {
+        row.internal_note = hit.note;
+        if (!prevNote || prevNote === prevInternal || (prevCatalogNote && prevNote === prevCatalogNote)) row.note = hit.note;
+        if (String(row.internal_note || '').trim() !== prevInternal) row.note_auto = 'filled';
+        else delete row.note_auto;
+      } else if (prevCatalogNote && prevInternal === prevCatalogNote) {
+        row.internal_note = '';
+        if (!prevNote || prevNote === prevCatalogNote || prevNote === prevInternal) row.note = '';
+        row.note_auto = 'cleared';
+      }
+    }
     row.custom = false;
     row.dirty = true;
     if (hit.likely_cabinet || looksLikeCabinet(row.item, row.unit, row.note)) row.is_cabinet = true;
@@ -1292,16 +1317,17 @@
     return Number(opts.draftRevision) === Number(opts.serverRevision);
   }
 
-  /** 改品名時系統自己拿掉的舊規格，不能當成這台清空了備註。同事若已改成別的說明，留同事的。 */
+  /** 系統自己清空、帶入或補回的規格，不能蓋掉同事剛存的備註。自己後來改過的備註仍算這台的。 */
   function autoClearedNoteYieldsToServer_(local, server, key) {
     if (key !== 'internal_note') return false;
-    var mem = local && local.catalog_restore;
-    if (!mem || !mem.cleared) return false;
-    if (String(local.internal_note || '').trim()) return false;
+    if (!local || !local.note_auto) return false;
     var serverText = String((server && (server.internal_note || server.note)) || '').trim();
-    if (!serverText) return false;
-    var cleared = String(mem.note || '').trim();
-    return !cleared || serverText !== cleared;
+    var localText = String(local.internal_note || '').trim();
+    if (serverText === localText) return false;
+    var baseText = local.base ? String(local.base.internal_note || '').trim() : '';
+    // 同事沒改備註時，系統帶入或清空的字仍要留在這台，存檔才送得出去。
+    if (local.base && serverText === baseText) return false;
+    return true;
   }
 
   function overlayLocalDiffs_(kept, local, server) {
