@@ -5,10 +5,12 @@
 
 ## 技術
 - `shared/js/shop_api.js`
-- build `26.12.21.3-staff-roster`
-- 沒有部署
+- 合併時版號改跟同日未收款修正：`26.12.22.1-unpaid-processing`
+- 合併：[#455](https://github.com/nephi4377/liff-checkin/pull/455) → `bc5bba36`（2026-12-22 10:05 台北）
+- 正式畫面以隨後合併的 [#458](https://github.com/nephi4377/liff-checkin/pull/458) `86c11b27` 為準；通行票與未收款規則都留著
 
 ## 驗證
 - [x] `node modules/shop/tools/test-orders-line-token-wait.js`
 - [x] `node modules/shop/tools/test-orders-line-closed-status.js`
-- [ ] 上線後：主控台開官網商店訂單應列出訂單（需先合併並部署會計、商店後端、前端）
+- [x] 正式站 `shop_api.js` 有通行票就帶上
+- [ ] 上線後請用已登入主控台開官網商店訂單，確認不再出現讀不到員工資料
