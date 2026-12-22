@@ -682,6 +682,18 @@
     return !!(item.addUncertain || item.base || item.sentSnap || (item.sentSnaps && item.sentSnaps.length));
   }
 
+  function lostAddAlreadyCounted(st, key) {
+    return !!(st && st.countedLostAdds && key && st.countedLostAdds[String(key)]);
+  }
+
+  function rememberCountedLostAdds(st, hitsByKey) {
+    if (!st || !hitsByKey) return;
+    if (!st.countedLostAdds) st.countedLostAdds = {};
+    Object.keys(hitsByKey).forEach(function (key) {
+      if (key) st.countedLostAdds[String(key)] = true;
+    });
+  }
+
   function rememberUnresolvedDelete(st, item) {
     if (!addMayHaveLanded(item)) return;
     if (!st.unresolvedDeletes) st.unresolvedDeletes = [];
@@ -1096,7 +1108,8 @@
           st = liveState(st) || st;
           if (hit && hit.line_id) {
             hitsByKey[lookupKey] = hit;
-            ownLanded += 1;
+            // 這列上次查到並收下版本時已經算過。復原後再刪，不能再當成多出來的一版。
+            if (!lostAddAlreadyCounted(st, lookupKey)) ownLanded += 1;
             if (hit.draft_revision != null) lookedRev = hit.draft_revision;
           }
         } catch (errFind) {
@@ -1123,6 +1136,8 @@
       if (found.length && lookedRev != null && st.ctx.adoptDraftRevision) {
         st.ctx.adoptDraftRevision(lookedRev);
       }
+      // 收下或對上的版本已經含這些新增。之後同一編號再查到，只代表它還在，不代表又多一版。
+      if (found.length && lookedRev != null) rememberCountedLostAdds(st, hitsByKey);
       found.forEach(function (entry) {
         var hitZone = entry.hit.zone_id || entry.one.zone_id || '';
         rememberDelete(st, entry.hit.line_id, hitZone);
@@ -1233,6 +1248,14 @@
         st = liveState(st) || st;
         row = null;
         st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
+        // 重新載入會換列編號。同一列若還在畫面上，用固定編號或已載入的列編號認回來，不要當成使用者刪掉。
+        if (!row && op.type === 'add') {
+          st.rows.forEach(function (r) {
+            if (row || !r) return;
+            if (res && res.line_id && r.line_id && String(r.line_id) === String(res.line_id)) row = r;
+            else if (op.client_line_key && r.client_line_key && String(r.client_line_key) === String(op.client_line_key)) row = r;
+          });
+        }
         // 等後端回來的這段時間又改了同一列：剛存的是舊內容，這列要留著「還沒存」讓下一輪補存
         var editedWhileSaving = !!row && rowSig(row) !== sentSig;
         if (res && res.duplicate && res.line_id) {
@@ -1260,6 +1283,15 @@
             st.rows.forEach(function (r) { if (r.row_id === op.row_id) row = r; });
             // 存檔回來時這列已被刪掉：後端若其實存進去了，要接著刪，不能當成已同步。
             if (!row && op.type === 'add') {
+              // 刪除計畫只認伺服器列編號。這次回應才第一次拿到編號，要先記下來，刪除才送得出去。
+              if (st.unified) {
+                st.serverIdsByZone = st.serverIdsByZone || {};
+                if (!st.serverIdsByZone[zid]) st.serverIdsByZone[zid] = [];
+                if (st.serverIdsByZone[zid].indexOf(res.line_id) < 0) st.serverIdsByZone[zid].push(res.line_id);
+              } else {
+                st.serverIds = st.serverIds || [];
+                if (st.serverIds.indexOf(res.line_id) < 0) st.serverIds.push(res.line_id);
+              }
               rememberDelete(st, res.line_id, zid);
               forgetUnresolvedDelete(st, op.client_line_key);
               st.flushAgain = true;
@@ -2265,7 +2297,10 @@
       timer: null,
       flushing: (preserveRows && prev) ? !!prev.flushing : false,
       flushAgain: (preserveRows && prev) ? !!prev.flushAgain : false,
-      composing: false
+      composing: false,
+      countedLostAdds: (preserveRows && prev && prev.countedLostAdds)
+        ? Object.assign({}, prev.countedLostAdds)
+        : {}
     };
     pruneStaleZoneRefs(st, displayZones.map(function (z) {
       return z && z.zone_id ? String(z.zone_id) : '';
