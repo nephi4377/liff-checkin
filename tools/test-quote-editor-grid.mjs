@@ -1141,6 +1141,92 @@ test('GB-56 changing a customer note does not send the old customer text as an i
   assert.equal(grid.toPayload(row, rows).internal_note, '');
 });
 
+test('GB-56 reload keeps a system-filled spec when the row already has a customer note', () => {
+  const zone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100, amount: 200,
+      customer_note: '白色', internal_note: '', note: '白色', custom: true
+    }]
+  };
+  const server = grid.rowsFromZone(zone);
+  const loaded = server.find((r) => r.line_id === 'L1');
+  assert.equal(loaded.note, '白色');
+  assert.equal(loaded.internal_note, '');
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '收邊條', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '白色', internal_note: '含收邊', note: '含收邊',
+    custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '踢腳板', unit: '尺', qty: 2, unit_price: 100,
+    customer_note: '白色', internal_note: '', price_override_reason: '', catalog_key: '', custom: true
+  };
+  const merged = grid.mergeLocal(server, [local], []);
+  const hit = merged.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '收邊條');
+  assert.equal(hit.internal_note, '含收邊');
+  assert.equal(hit.note_auto, 'filled');
+});
+
+test('GB-56 a second conflict still yields a system-filled spec to the colleague note', () => {
+  const firstServer = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 3, unit_price: 3000, amount: 9000,
+      customer_note: '', internal_note: '基本尺是1.5尺', note: '基本尺是1.5尺',
+      catalog_key: '木作工程::側板層板', custom: false
+    }]
+  });
+  const local = grid.blankRow({
+    line_id: 'L1', zone_id: 'z1', tab: '木作工程', item: '線板', unit: '尺', qty: 2, unit_price: 120,
+    customer_note: '', internal_note: '白色噴漆', note: '白色噴漆',
+    catalog_key: '木作工程::線板', custom: false, dirty: true, note_auto: 'filled'
+  });
+  local.base = {
+    zone_id: 'z1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    customer_note: '', internal_note: '基本尺是1.5尺', price_override_reason: '',
+    catalog_key: '木作工程::側板層板', custom: false
+  };
+  const once = grid.mergeLocal(firstServer, [local], []);
+  const kept = once.find((r) => r.line_id === 'L1');
+  assert.equal(kept.internal_note, '白色噴漆');
+  assert.equal(kept.note_auto, 'filled');
+  const secondServer = grid.rowsFromZone({
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '側板層板', unit: '尺', qty: 3, unit_price: 3000, amount: 9000,
+      customer_note: '', internal_note: '同事註', note: '同事註',
+      catalog_key: '木作工程::側板層板', custom: false
+    }]
+  });
+  const twice = grid.mergeLocal(secondServer, once, []);
+  const hit = twice.find((r) => r.line_id === 'L1');
+  assert.equal(hit.item, '線板');
+  assert.equal(hit.internal_note, '同事註');
+});
+
+test('GB-56 switching catalog item keeps a saved hand-typed internal note', () => {
+  grid.rememberCatalog([
+    { tab: '木作工程', item: '側板層板', note: '基本尺是1.5尺', catalog_key: '木作工程::側板層板' },
+    { tab: '木作工程', item: '收邊條', note: '含收邊', catalog_key: '木作工程::收邊條' }
+  ]);
+  const row = grid.blankRow({
+    line_id: 'L1', tab: '木作工程', item: '側板層板', unit: '尺', qty: 2, unit_price: 3000,
+    catalog_key: '木作工程::側板層板', catalog_note: '基本尺是1.5尺',
+    internal_note: '客戶指定霧面', note: '客戶指定霧面', custom: false
+  });
+  grid.applyCatalogHit(row, {
+    item: '收邊條', unit: '尺', price: 80, tab: '木作工程',
+    note: '含收邊', catalog_key: '木作工程::收邊條'
+  });
+  assert.equal(row.internal_note, '客戶指定霧面');
+  assert.equal(grid.toPayload(row, [row]).internal_note, '客戶指定霧面');
+});
+
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {
   const main = readFileSync(join(root, 'modules/projects/js/quote-editor-main.js'), 'utf8');
   assert.match(editorHtml, /id="syncState"/);

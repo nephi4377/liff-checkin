@@ -561,8 +561,9 @@
     // 規格說明要出現在內部備註。只放在 note 時，改數量會送出空白內部備註，後端會當成清空。
     // 重選另一項時，若內部備註仍是上一項的規格說明，改成新的規格說明。自己打過的字不改。
     // 重新載入後 note 常是空白，仍要用上一項的價目表規格判斷，不能把舊規格留在新品名上。
+    // 自己打過、而且不是上一項規格的內部備註，換項時不要改掉。
+    // 存檔回來後 note 常被填成同一段內部備註，不能只因為兩欄同字就當成規格。
     var showingCatalogSpec = !prevInternal
-      || (prevNote && prevInternal === prevNote)
       || (prevCatalogNote && prevInternal === prevCatalogNote);
     if (showingCatalogSpec) {
       if (hit.note) {
@@ -1321,13 +1322,21 @@
   function autoClearedNoteYieldsToServer_(local, server, key) {
     if (key !== 'internal_note') return false;
     if (!local || !local.note_auto) return false;
-    var serverText = String((server && (server.internal_note || server.note)) || '').trim();
+    // 只看內部備註。重新載入後 note 可能只是對客說明，不能當成同事改過的內部備註。
+    var serverText = String((server && server.internal_note) || '').trim();
     var localText = String(local.internal_note || '').trim();
     if (serverText === localText) return false;
     var baseText = local.base ? String(local.base.internal_note || '').trim() : '';
     // 同事沒改備註時，系統帶入或清空的字仍要留在這台，存檔才送得出去。
     if (local.base && serverText === baseText) return false;
     return true;
+  }
+
+  function keepSystemNoteMark_(kept, local) {
+    if (!kept || !local || !local.note_auto) return;
+    if (String(kept.internal_note || '').trim() === String(local.internal_note || '').trim()) {
+      kept.note_auto = local.note_auto;
+    }
   }
 
   function overlayLocalDiffs_(kept, local, server) {
@@ -1408,6 +1417,7 @@
         kept.dirty = edited;
         rememberBase(kept);
         if (r) kept.base = rememberBase(Object.assign({}, r));
+        keepSystemNoteMark_(kept, adopted);
         out.push(kept);
       } else if (local && (local.dirty || local.updateUncertain)) {
         var merged = Object.assign({}, r);
@@ -1434,6 +1444,7 @@
           merged.line_id = r.line_id;
           merged.row_id = r.row_id;
           merged.base = rememberBase(Object.assign({}, r));
+          keepSystemNoteMark_(merged, local);
           out.push(merged);
         }
       } else {
