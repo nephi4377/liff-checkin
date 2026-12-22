@@ -777,6 +777,7 @@ test('GB-56 parseNum keeps 1,200 / fullwidth / 元; negative price is not persis
   assert.equal(grid.parseNum('１２００'), 1200);
   assert.equal(grid.parseNum('1200元'), 1200);
   assert.equal(grid.parseNum('１，２００'), 1200);
+  assert.equal(grid.parseNum('NT$1,200'), 1200);
   assert.equal(grid.roundMoney('1,200'), 1200);
   assert.equal(grid.roundMoney('１２００'), 1200);
   const row = filled({ unit_price: -5, qty: 1 });
@@ -808,11 +809,15 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   assert.equal(handoff.items[0].inspection_key, 'L-a');
   assert.equal(handoff.items[0].origin_type, 'contract');
   const merged = grid.mergeInspectionHandoff(
-    [{ inspection_key: 'L-a', line_id: 'L-a', completion_percent: 80, verification: { is_ok: true }, status: 'DONE' }],
+    [{ inspection_key: 'L-a', line_id: 'L-a', name: '已驗收名稱', qty: 9, price: 1, completion_percent: 80, verification: { is_ok: true }, status: 'DONE', status_logs: ['kept'] }],
     handoff
   );
   assert.equal(merged[0].verification.is_ok, true);
   assert.equal(merged[0].completion_percent, 80);
+  assert.equal(merged[0].name, '已驗收名稱');
+  assert.equal(merged[0].qty, 9);
+  assert.equal(merged[0].price, 1);
+  assert.deepEqual(merged[0].status_logs, ['kept']);
 });
 
 test('GB-56 editor page has four sync states, restore choice, retry and beforeunload', () => {

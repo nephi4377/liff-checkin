@@ -47,12 +47,20 @@
     failed: '同步失敗'
   };
 
+  var syncStateNow_ = '';
+
   function setSyncState_(state, detail) {
     var el = $('syncState');
+    var gridUi = window.QuoteEditorGridUi;
     if (state === 'synced' && feeEditSeq_ !== feeSavedSeq_) {
       state = 'unsynced';
       detail = detail || '扣費還沒存';
     }
+    if (state === 'synced' && gridUi && gridUi.hasUnsyncedLocal && gridUi.hasUnsyncedLocal()) {
+      state = syncStateNow_ === 'failed' ? 'failed' : 'unsynced';
+      detail = detail || '還有列沒存';
+    }
+    syncStateNow_ = state;
     if (el) {
       el.textContent = (SYNC_LABEL[state] || state || '') + (detail ? '：' + detail : '');
       el.className = 'status' + (state === 'failed' ? ' err' : (state === 'synced' ? ' ok' : ''));
@@ -87,6 +95,9 @@
     if (!grid || !grid.inspectionHandoff) return;
     var rows = ui && ui.peekUnifiedRows ? ui.peekUnifiedRows() : [];
     var quote = (staffView && staffView.quote) || {};
+    if (ui && ui.hasUnsyncedLocal && ui.hasUnsyncedLocal()) {
+      setStatus('還有沒存進報價的列。對照檔先用已存好的內容，存完再下載一次。', 'err');
+    }
     var payload = (staffView && staffView.inspection_handoff) || grid.inspectionHandoff(quote, rows);
     var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     var a = document.createElement('a');
@@ -203,6 +214,7 @@
   /** 表格上還沒存進報價的東西：回傳要給人看的一句話，沒有就回空字串 */
   async function unsavedGridProblem_() {
     var gridUi = window.QuoteEditorGridUi;
+    if (restoreChoicePending_) return '請先選要恢復還是放棄這台的草稿，再送出。';
     if (!gridUi) return '';
     if (staffView && staffView.editable === false) return '';
     if (feeEditSeq_ !== feeSavedSeq_) {
@@ -916,6 +928,9 @@
       if (statusEl && statusEl.textContent === doneMsg) setStatus(loadingMsg, '');
       await loadTradeTabs(usedFixture);
       if (statusEl && statusEl.textContent === loadingMsg) setStatus(doneMsg, doneKind);
+      if (feeEditSeq_ !== feeSavedSeq_ && !restoreChoicePending_ && staffView && staffView.editable !== false) {
+        await saveFees(true);
+      }
       return true;
     } catch (e) {
       setStatus((e && e.message) || '載入失敗', 'err');
@@ -1305,6 +1320,10 @@
   async function newVersion(sourceQuoteId, sourceVersion) {
     var current = staffView && staffView.quote;
     if (busy || !current || !current.quote_id) return;
+    if (restoreChoicePending_) {
+      setStatus('請先選要恢復還是放棄這台的草稿，再複製為新版。', 'err');
+      return;
+    }
     var gridUi = window.QuoteEditorGridUi;
     var rows = gridUi && gridUi.peekUnifiedRows ? gridUi.peekUnifiedRows() : null;
     var pendingRows = (rows || []).some(function (row) {
@@ -1633,7 +1652,8 @@
           getDraftRevision: function () { return draftRevision_(); },
           onImported: function (res) {
             if (restoreChoicePending_) {
-              setStatus('請先選要恢復還是放棄這台的草稿，再匯入', 'err');
+              if (res && res.staff) staffView = res.staff;
+              setStatus('匯入已寫入後端。請先選要恢復還是放棄這台的草稿，再看最新內容。', 'err');
               return;
             }
             if (res && res.staff) applyStaff(res, res.message || '已寫入草稿', { forceServer: true });

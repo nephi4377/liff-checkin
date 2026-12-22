@@ -1573,6 +1573,11 @@ function loadMainGb50(search, respond) {
     getStaff: function () { return staffView; },
     saveGridOp: saveGridOp,
     saveFees: saveFees,
+    sendQuote: sendQuote,
+    newVersion: newVersion,
+    refresh: refresh,
+    setRestorePending: function (on) { restoreChoicePending_ = !!on; },
+    ui: window.QuoteEditorGridUi,
     buildPrintRows_: buildPrintRows_,
     buildPrintHtml_: buildPrintHtml_,
     rowsToCsv_: rowsToCsv_,
@@ -1589,7 +1594,9 @@ function loadMainGb50(search, respond) {
     statusLine: {}, headerSub: {}, versionsBox,
     feeMeasure: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
     feeStartup: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
-    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } }
+    feePlanning: { value: '0', addEventListener(type, fn) { this['on' + type] = fn; } },
+    syncState: { textContent: '', className: '' },
+    btnRetrySync: { hidden: true }
   };
   const ctx = {
     fixture: null,
@@ -1816,6 +1823,22 @@ test('GB-56 current version: a fee save that overlaps a line save waits in line,
   assert.equal(be.conflicts, 0);
   assert.equal(results[1].status, 'fulfilled');
   assert.equal('A' in be.lines, false, 'the delete reached the backend');
+});
+
+test('GB-56 restore question blocks send and copy, and a fee save does not claim every row is synced', async () => {
+  const be = fakeRevisionBackend();
+  const page = loadMainGb50('?project_no=9997', be.respond);
+  page.setRestorePending(true);
+  await page.sendQuote();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  assert.equal(page.sent.some((body) => body.action === 'quote_editor_send'), false);
+  await page.newVersion();
+  assert.match(page.nodes.statusLine.textContent, /請先選要恢復還是放棄/);
+  page.setRestorePending(false);
+
+  page.ui.hasUnsyncedLocal = () => true;
+  await page.saveFees(true);
+  assert.match(page.nodes.syncState.textContent, /未同步草稿/);
 });
 
 test('GB-50 trial: fee saves and line saves go one after another with the newest revision, so nothing is refused and the delete is saved', async () => {

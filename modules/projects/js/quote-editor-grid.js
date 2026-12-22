@@ -19,7 +19,8 @@
       else if (c === 0xFF0B) out += '+';
       else out += s.charAt(i);
     }
-    return out.replace(/[,\s\u00a0元圓％%]/g, '');
+    var cleaned = out.replace(/[,\s\u00a0元圓％%]/g, '');
+    return cleaned.replace(/^(nt\$|ntd|\$)/i, '');
   }
 
   function parseNum(raw) {
@@ -85,16 +86,21 @@
     var seen = {};
     ((incoming && incoming.items) || []).forEach(function (it) {
       var key = String((it && (it.inspection_key || it.line_id || it.id)) || '');
-      var next = Object.assign({}, it || {});
       var old = key ? oldByKey[key] : null;
-      if (old) {
-        var accepted = !!(old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0;
-        if (accepted) {
-          next.completion_percent = old.completion_percent;
-          next.verification = old.verification;
-          next.status = old.status || next.status;
-          next.accepted_locked = true;
+      var next = old ? Object.assign({}, old) : {};
+      var accepted = !!(old && ((old.verification && old.verification.is_ok) || Number(old.completion_percent || 0) > 0));
+      if (!accepted) {
+        ['id', 'line_id', 'inspection_key', 'origin_type', 'zone', 'zone_id', 'name', 'spec', 'qty', 'unit', 'price', 'parent_line_id', 'voided', 'confirm_status'].forEach(function (k) {
+          if (it && Object.prototype.hasOwnProperty.call(it, k)) next[k] = it[k];
+        });
+        if (!old) {
+          next.status = (it && it.status) || 'PENDING';
+          next.completion_percent = 0;
+          next.verification = { is_ok: false };
         }
+      } else {
+        next.accepted_locked = true;
+        next.quote_line_missing = !!(it && it.voided);
       }
       if (key) seen[key] = true;
       out.push(next);
