@@ -332,7 +332,7 @@
     var store = storage();
     if (!store) return;
     // 還沒選恢復或放棄時，畫面上是後端內容，寫回去會把未同步草稿蓋掉
-    if (st && st.ctx && st.ctx.restoreDecided === false && localDraftNeedsChoice_(readAll(st.ctx))) return;
+    if (st && st.ctx && st.ctx.restoreChoicePending) return;
     var all = readAll(st.ctx) || { zones: {} };
     if (!all.zones) all.zones = {};
     if (st.unified) {
@@ -374,13 +374,12 @@
     }
     all.saved_at = new Date().toISOString();
     all.source_revision = (st.ctx && st.ctx.getDraftRevision) ? st.ctx.getDraftRevision() : null;
-    all.unsynced = draftHasUnsynced_(st);
+    all.unsynced = draftHasPendingRows_(st);
     try { store.setItem(draftKey(st.ctx), JSON.stringify(all)); } catch (e) { /* 滿了就略過 */ }
   }
 
-  function draftHasUnsynced_(st) {
+  function draftHasPendingRows_(st) {
     if (!st) return false;
-    if (st.flushing || st.timer) return true;
     var rows = st.rows || [];
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -394,6 +393,13 @@
     }
     return !!(st.deleted && st.deleted.length);
   }
+
+  function draftHasUnsynced_(st) {
+    if (!st) return false;
+    if (st.flushing || st.timer) return true;
+    return draftHasPendingRows_(st);
+  }
+
 
   function localDraftNeedsChoice_(all) {
     if (!all || !all.zones) return false;
@@ -2108,7 +2114,7 @@
     persistDraft: function () {
       var st = states[UNIFIED_KEY];
       if (!st) return;
-      if (st.ctx && st.ctx.restoreDecided === false && localDraftNeedsChoice_(readAll(st.ctx))) return;
+      if (st.ctx && st.ctx.restoreChoicePending) return;
       writeDraft(st);
     },
     clearLocalDraft: clearLocalDraft,

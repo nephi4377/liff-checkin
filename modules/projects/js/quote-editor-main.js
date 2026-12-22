@@ -38,6 +38,7 @@
   var restoreDecided_ = false;
   var discardLocalDraft_ = false;
   var skipPersistForRestore_ = false;
+  var restoreChoicePending_ = false;
   var SYNC_LABEL = {
     unsynced: '未同步草稿',
     syncing: '同步中',
@@ -125,10 +126,14 @@
     return 'qe-' + Date.now() + '-' + requestSeq_;
   }
 
-  function requestIdFor_(key) {
+  function requestIdFor_(key, content) {
     if (!key) return nextRequestId_();
-    if (!pendingRequestIds_[key]) pendingRequestIds_[key] = nextRequestId_();
-    return pendingRequestIds_[key];
+    var slot = pendingRequestIds_[key];
+    if (!slot || slot.content !== String(content || '')) {
+      slot = { content: String(content || ''), id: nextRequestId_() };
+      pendingRequestIds_[key] = slot;
+    }
+    return slot.id;
   }
 
   function forgetRequestId_(key) {
@@ -138,7 +143,12 @@
   function withDraftRevision_(payload, key) {
     payload = payload || {};
     payload.draft_revision = draftRevision_();
-    if (!payload.request_id) payload.request_id = requestIdFor_(key);
+    if (!payload.request_id) {
+      var stamp = Object.assign({}, payload);
+      delete stamp.draft_revision;
+      delete stamp.request_id;
+      payload.request_id = requestIdFor_(key, JSON.stringify(stamp));
+    }
     return payload;
   }
 
@@ -561,7 +571,7 @@
         // 單價 0 可存成待定價
         addBody.allow_zero_price = true;
       }
-      var addKey = 'add:' + (op.row_id || op.client_line_key || '') + ':' + JSON.stringify(addBody);
+      var addKey = 'add:' + (op.row_id || op.client_line_key || '');
       var res = await writeCall_(function () { return AccountingApi.quoteEditorAddLine(session, withDraftRevision_(addBody, addKey)); });
       if (handleConflict_(res) || !res || !res.success) throw opError_(res, '儲存失敗');
       forgetRequestId_(addKey);
@@ -575,7 +585,7 @@
       return { line_id: newLineId, server_qty: res.line ? res.line.qty : null };
     }
     if (op.type === 'update') {
-      var updKey = 'update:' + op.line_id + ':' + JSON.stringify(op.payload || {});
+      var updKey = 'update:' + op.line_id;
       var res2 = await writeCall_(function () {
         return AccountingApi.quoteEditorUpdateLine(session, withDraftRevision_({
           allow_zero_price: editTrial_() || undefined,
@@ -646,6 +656,7 @@
       version: (staffView && staffView.quote && staffView.quote.version) || 1,
       getDraftRevision: draftRevision_,
       restoreDecided: restoreDecided_,
+      restoreChoicePending: restoreChoicePending_,
       discardLocalDraft: discardLocalDraft_,
       onRestoreOffer: showRestoreOffer_,
       onSyncState: setSyncState_,
@@ -858,9 +869,12 @@
       if (!restoreDecided_) {
         var needsChoice = !!(gridUi && gridUi.localDraftNeedsChoice && gridUi.localDraftNeedsChoice(gridContext()));
         if (!needsChoice) restoreDecided_ = true;
-        else if (gridUi && gridUi.holdAutosave) {
-          gridUi.holdAutosave(true);
-          held = true;
+        else {
+          restoreChoicePending_ = true;
+          if (gridUi && gridUi.holdAutosave) {
+            gridUi.holdAutosave(true);
+            held = true;
+          }
         }
       }
       // 後端資料換新了，但這台還有存不進去的列：不能只寫「已更新」讓人以為都存好了
@@ -1184,11 +1198,11 @@
         return AccountingApi.quoteEditorSetFees(session, projectNo, feesNow, {
           quote_date: quoteDateNow,
           draft_revision: draftRevision_(),
-          request_id: requestIdFor_('fees:' + JSON.stringify(feesNow) + ':' + quoteDateNow)
+          request_id: requestIdFor_('fees', JSON.stringify(feesNow) + ':' + quoteDateNow)
         });
       });
       if (!res || !res.success) throw new Error((res && res.message) || '儲存失敗');
-      forgetRequestId_('fees:' + JSON.stringify(feesNow) + ':' + quoteDateNow);
+      forgetRequestId_('fees');
       if (seqNow === feeEditSeq_) feeSavedSeq_ = seqNow;
       if (quiet) {
         if (res.staff) staffView = res.staff;
@@ -1618,17 +1632,20 @@
   if ($('btnExportInspection')) $('btnExportInspection').onclick = exportInspection_;
   if ($('btnRestoreDraft')) $('btnRestoreDraft').onclick = function () {
     restoreDecided_ = true;
+    restoreChoicePending_ = true;
     discardLocalDraft_ = false;
     skipPersistForRestore_ = true;
     hideRestoreOffer_();
     setStatus('已恢復這台還沒同步的草稿，會自動補存', 'ok');
-    if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
     refresh().then(function () {
+      restoreChoicePending_ = false;
+      if (window.QuoteEditorGridUi && QuoteEditorGridUi.holdAutosave) QuoteEditorGridUi.holdAutosave(false);
       if (window.QuoteEditorGridUi && QuoteEditorGridUi.flushNow) return QuoteEditorGridUi.flushNow(20000);
     });
   };
   if ($('btnDiscardDraft')) $('btnDiscardDraft').onclick = function () {
     restoreDecided_ = true;
+    restoreChoicePending_ = false;
     discardLocalDraft_ = true;
     hideRestoreOffer_();
     if (window.QuoteEditorGridUi && QuoteEditorGridUi.clearLocalDraft) {
