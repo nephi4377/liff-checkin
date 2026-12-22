@@ -941,6 +941,103 @@ test('GB-56 a reverted price whose save reply is also lost stays after reload', 
   assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 100);
 });
 
+test('GB-56 after a successful save, reload keeps a colleague quantity', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '新列', unit: '才', qty: 8, unit_price: 50,
+    dirty: true, custom: true, client_line_key: 'ck_saved_then_colleague'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      if (calls === 2) return { line_id: 'Lnew' };
+      throw new Error('回應沒收到');
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_saved_then_colleague');
+  await ui.flushNow();
+  live().qty = 9;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().line_id, 'Lnew');
+  assert.equal(live().sentSnaps, undefined);
+  live().customer_note = '註';
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().updateUncertain, true);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: 'ck_saved_then_colleague', item: '新列', unit: '才',
+      qty: 4, unit_price: 50, amount: 200, tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  const kept = merged.find((r) => r.line_id === 'Lnew');
+  assert.equal(Number(kept.qty), 4);
+  assert.equal(kept.customer_note, '註');
+});
+
+test('GB-56 a price saved while typing a note does not overwrite a later colleague price', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '才', qty: 1, unit_price: 100, amount: 100,
+      tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      if (calls === 2) {
+        const liveRow = ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+        liveRow.customer_note = '註';
+        liveRow.dirty = true;
+        return { line_id: 'L1' };
+      }
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const live = () => ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live().unit_price = 900;
+  live().price_override_reason = '議價';
+  live().dirty = true;
+  await ui.flushNow();
+  live().unit_price = 800;
+  live().dirty = true;
+  await ui.flushNow();
+  assert.equal(live().sentSnaps, undefined);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'L1', item: '甲', unit: '才', qty: 1, unit_price: 500, amount: 500,
+      tab: '木作工程', customer_note: '', internal_note: '', price_override_reason: '同事', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'L1').unit_price), 500);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];

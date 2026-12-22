@@ -1044,7 +1044,6 @@
         // 新增列第一次送出前記下當時內容。重送不要改掉這個基準，否則後來改的數量會被當成沒改
         if (op.type === 'add' && grid().rememberBase && !row.base) grid().rememberBase(row);
         // 不知道存了沒的每一次送出都留著。只留最後一次的話，改回原值再斷線會被當成沒改過。
-        var uncertainBefore = !!row.updateUncertain;
         var snapsBefore = (row.sentSnaps || []).slice();
         if (op.type === 'add' || op.type === 'update') {
           row.sentSnap = {
@@ -1104,7 +1103,9 @@
           row.dirty = true;
         }
         if (row && op.type === 'add' && row.line_id) delete row.addUncertain;
-        if (row && op.type === 'update' && !editedWhileSaving) {
+        // 後端已確認這次寫入成功。舊的送出紀錄要清掉，否則之後重載會把已存過的數量、單價當成還沒對上，蓋掉同事後來改的數字。
+        // 存檔途中又改的內容仍標 dirty，下一輪補存；重複新增回的是舊列，基準已改成後端那份，也清掉。
+        if (row && row.line_id && (op.type === 'add' || op.type === 'update')) {
           delete row.updateUncertain;
           delete row.sentSnap;
           delete row.sentSnaps;
