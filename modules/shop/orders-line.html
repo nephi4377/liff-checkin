@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.21.2-line-missing" />
+  <meta name="shop-orders-build" content="26.12.22.1-unpaid-processing" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -90,7 +90,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.21.2"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.22.1"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -125,7 +125,6 @@
         o.status === 'paid' ||
         o.established ||
         o.stage === 'established' ||
-        woo === 'processing' ||
         woo === 'completed'
       ) {
         return 'established';
