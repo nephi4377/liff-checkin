@@ -771,3 +771,31 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);
   assert.match(viewHtml, /金額/);
 });
+
+test('GB-60 sheet layout: row menu, no per-row zone select, amount and trade columns', () => {
+  assert.match(gridUi, /btn-row-more/);
+  assert.match(gridUi, /aria-label="這列的操作"/);
+  assert.match(gridUi, />插入</);
+  assert.match(gridUi, /移到其他空間/);
+  assert.match(gridUi, /var moveItem = child/);
+  assert.match(editorHtml, /ai-panel\.is-collapsed[\s\S]*left:\s*1rem/);
+  assert.match(gridUi, /新增櫃體加購/);
+  assert.match(gridUi, />上移</);
+  assert.match(gridUi, />下移</);
+  assert.match(gridUi, />刪除</);
+  assert.match(gridUi, /desktopDragEnabled/);
+  assert.match(gridUi, /drag-handle/);
+  assert.doesNotMatch(gridUi, /data-field="zone_id"/);
+  assert.doesNotMatch(gridUi, /aria-label="空間"/);
+  assert.match(gridUi, /colspan="11"/);
+  assert.doesNotMatch(gridUi, /<th class="col-zone">空間<\/th>/);
+  assert.match(gridUi, /<th class="col-amt">小計<\/th>/);
+  assert.match(editorHtml, /AI 助理/);
+  assert.match(editorHtml, /ai-panel\.is-collapsed/);
+  assert.match(editorHtml, /position:\s*fixed/);
+  assert.match(editorHtml, /td\.amt[\s\S]*white-space:\s*nowrap/);
+  assert.match(editorHtml, /td\.col-tab[\s\S]*min-width:\s*7\.6rem/);
+  assert.match(editorHtml, /th\.col-unit[\s\S]*max-width:\s*3\.4rem/);
+  assert.match(editorHtml, /\.layout \{ display: block/);
+  assert.doesNotMatch(editorHtml, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 320px\)/);
+});
