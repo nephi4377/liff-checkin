@@ -44,13 +44,31 @@ test('nologin hides Mantle seed tasks on ende and paigong', async ({ page }) => 
   await expect(page.getByText('補土')).toHaveCount(0);
   await expect(page.getByText('帶 PP 板')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '用 LINE 登入同步試算表' })).toBeVisible();
+  await expect(page.getByText('尚未登入').first()).toBeVisible();
+  await expect(page.getByText('已同步')).toHaveCount(0);
+  await page.getByRole('button', { name: '＋ 新增工作' }).click();
+  await expect(page.getByText('不該存進去的測試')).toHaveCount(0);
+  await expect(page.getByText('請先用 LINE 登入，才能改試算表上的真單')).toBeVisible();
 
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'employee-todo-profile-v1',
+      JSON.stringify({
+        displayName: '羊',
+        role: 'assistant',
+        fieldPin: '2468',
+        linkedAt: Date.now(),
+      }),
+    );
+  });
   await page.goto('index.html?role=paigong');
   const start = page.getByRole('button', { name: '開始' });
-  if (await start.isVisible().catch(() => false)) await start.click();
+  if (await start.isVisible().catch(() => false)) await start.click({ force: true });
   await expect(page.getByText('派工', { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('751')).toHaveCount(0);
   await expect(page.getByText('補土')).toHaveCount(0);
+  await expect(page.getByText('尚未登入').first()).toBeVisible();
+  await expect(page.getByText('已同步')).toHaveCount(0);
 });
 
 test('Chinese 恩德 role still opens Ende board', async ({ page }) => {
@@ -93,6 +111,7 @@ test('dispatch edit can change 工務自建 after focusing the title', async ({ 
 test('mock login shows real tasks and complete moves to done', async ({ page }) => {
   await page.goto('index.html?mockSheet=1&role=ende');
   await expect(page.getByText('模擬真單：廚具收尾')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('已同步').first()).toBeVisible();
   await expect(page.getByText('751')).toHaveCount(0);
   const card = page.locator('li, article, .task-card, label').filter({ hasText: '模擬真單：廚具收尾' }).first();
   const box = page.getByRole('checkbox').first();
