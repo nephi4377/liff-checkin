@@ -254,6 +254,7 @@
       : '';
     var zid = String(row.zone_id || '');
     var color = zoneColor(zid, (st && st.ctx && st.ctx.getZones && st.ctx.getZones()) || []);
+    var conflictHtml = fieldConflictHtml_(row, lock);
     return '<tr class="' + (child ? 'addon' : '') + '" data-row-id="' + esc(row.row_id) +
       '" data-zone-id="' + esc(zid) + '" style="--zone-accent:' + color + '">' +
       '<td class="col-handle">' + handle + '</td>' +
@@ -274,7 +275,24 @@
         '<button type="button" class="btn-row-down" data-act="down" data-row-id="' + esc(row.row_id) + '" aria-label="下移"' + lock + '>下</button>' +
         moveBtn +
         addonBtn +
-      '</td></tr>';
+      '</td></tr>' + conflictHtml;
+  }
+
+  function fieldConflictHtml_(row, lock) {
+    var list = row && row.fieldConflicts;
+    if (!list || !list.length) return '';
+    var bits = list.map(function (one) {
+      var label = grid().fieldConflictLabel ? grid().fieldConflictLabel(one.field) : one.field;
+      var serverText = one.server == null || one.server === '' ? '空白' : String(one.server);
+      var localText = one.local == null || one.local === '' ? '空白' : String(one.local);
+      return '<div class="field-conflict">' +
+        '<span>' + esc(label) + '：同事是 ' + esc(serverText) + '，這台是 ' + esc(localText) + '</span> ' +
+        '<button type="button" data-act="keep-server" data-row-id="' + esc(row.row_id) + '" data-field="' + esc(one.field) + '"' + lock + '>用同事的</button> ' +
+        '<button type="button" data-act="keep-local" data-row-id="' + esc(row.row_id) + '" data-field="' + esc(one.field) + '"' + lock + '>用這台的</button>' +
+        '</div>';
+    }).join('');
+    return '<tr class="field-conflict-row" data-row-id="' + esc(row.row_id) + '"><td colspan="12">' +
+      '<div class="field-conflict-box">兩邊改了同一欄，還沒選之前這一列不會自動存。' + bits + '</div></td></tr>';
   }
 
   function sectionHeaderHtml(st, zoneId, zoneName, rowsInZone, result) {
@@ -440,6 +458,7 @@
     if (st.deleted && st.deleted.length) return true;
     if (st.unresolvedDeletes && st.unresolvedDeletes.length) return true;
     if (st.uncertainDeletes && st.uncertainDeletes.length) return true;
+    if (grid() && grid().fieldConflictMessage && grid().fieldConflictMessage(rows)) return true;
     if (!grid()) return false;
     var plan = grid().autosavePlan(st.rows || [], autosaveOpts(st));
     return (plan.ops || []).some(function (op) {
@@ -820,6 +839,46 @@
       st.serverIds = (st.serverIds || []).filter(function (id) { return String(id) !== want; });
       st.deleted = (st.deleted || []).filter(function (id) { return String(id) !== want; });
     }
+  }
+
+  /**
+   * 重新載入合併前先處理「刪除結果還不確定」的列。
+   * 已復原、後端也已經沒有這列：清掉舊編號，改成待新增，合併時才留得住。
+   * 沒復原、後端也已經沒有：刪除已確定，清掉這筆紀錄，避免一直顯示未同步。
+   */
+  function prepareUncertainDeletesBeforeReload_(displayZones, all, prev) {
+    var pending = copyUncertainDeletes_(
+      ((prev && prev.uncertainDeletes) || []).concat((all && all.uncertainDeletes) || [])
+    );
+    if (!pending.length) return pending;
+    var onServer = {};
+    (displayZones || []).forEach(function (zone) {
+      ((zone && zone.lines) || []).forEach(function (line) {
+        if (line && line.line_id) onServer[String(line.line_id)] = true;
+        (line && line.addons || []).forEach(function (ad) {
+          if (ad && ad.line_id) onServer[String(ad.line_id)] = true;
+        });
+      });
+    });
+    var localById = {};
+    Object.keys((all && all.zones) || {}).forEach(function (zid) {
+      ((all.zones[zid] && all.zones[zid].rows) || []).forEach(function (row) {
+        if (row && row.line_id) localById[String(row.line_id)] = row;
+      });
+    });
+    var remain = [];
+    pending.forEach(function (one) {
+      var id = String(one.line_id);
+      if (onServer[id]) {
+        remain.push(one);
+        return;
+      }
+      var local = localById[id];
+      if (local) clearDeadLineId_(local);
+    });
+    if (all) all.uncertainDeletes = remain;
+    if (prev) prev.uncertainDeletes = remain;
+    return remain;
   }
 
   /** 刪除結果還不確定、列又被復原回來：先查這列還在不在，再決定保留編號或重新新增。 */
@@ -1829,6 +1888,11 @@
     if (!field || !rowId) return;
     var idx = findIdx(st.rows, rowId);
     if (idx < 0) return;
+    if (st.rows[idx] && st.rows[idx].fieldConflicts && st.rows[idx].fieldConflicts.length &&
+        grid().chooseFieldConflict) {
+      // 人直接改了這一欄，就算已經選過
+      grid().chooseFieldConflict(st.rows[idx], field, 'server');
+    }
     if (field === 'zone_id') {
       var prevZone = st.rows[idx].zone_id || '';
       if (el.value === NEW_ZONE_OPT) {
@@ -2014,6 +2078,22 @@
       return;
     }
     var act = btn.getAttribute('data-act');
+    if (act === 'keep-server' || act === 'keep-local') {
+      var conflictRowId = btn.getAttribute('data-row-id');
+      var conflictField = btn.getAttribute('data-field');
+      var conflictIdx = findIdx(st.rows, conflictRowId);
+      if (conflictIdx < 0 || !grid().chooseFieldConflict) return;
+      grid().chooseFieldConflict(st.rows[conflictIdx], conflictField, act === 'keep-local' ? 'local' : 'server');
+      render(st);
+      writeDraft(st);
+      if (st.rows[conflictIdx] && st.rows[conflictIdx].fieldConflicts && st.rows[conflictIdx].fieldConflicts.length) {
+        if (st.ctx.onStatus) st.ctx.onStatus(grid().fieldConflictMessage(st.rows), 'err');
+        return;
+      }
+      schedule(st);
+      if (st.ctx.onStatus) st.ctx.onStatus(act === 'keep-local' ? '已改用這台的數字，接著會存回報價' : '已改用同事已存的數字', 'ok');
+      return;
+    }
     if (act === 'undo') {
       if (st.undoStack && st.undoStack.length) {
         applyUndo(st);
@@ -2484,6 +2564,7 @@
       Object.keys(deletedByZone).forEach(function (zid) {
         deletedByZone[zid] = deletedByZone[zid].filter(function (id) { return onServer[String(id)]; });
       });
+      if (all) prepareUncertainDeletesBeforeReload_(displayZones, all, prev);
       flat = grid().dropShellRows(mergeDraftAcrossZones(displayZones, all, ctx));
       grid().ensureTrailingBlank(flat);
       grid().trimExtraTrailing(flat);
@@ -2530,6 +2611,10 @@
     host.classList.add('sheet-host');
     render(st);
     bind(st);
+    if (!preserveRows && grid().fieldConflictMessage) {
+      var conflictMsg = grid().fieldConflictMessage(st.rows);
+      if (conflictMsg && st.ctx.onStatus) st.ctx.onStatus(conflictMsg, 'err');
+    }
     // 同一版、可編輯、且不是「重新載入」途中，才把倒數交給新表（重新載入放行時自己會補存）
     if (hadTimer && !isLocked(st) && !autosaveHeld &&
         (!prev.ctx || String(prev.ctx.version || '') === String(ctx.version || ''))) schedule(st);

@@ -307,6 +307,9 @@
     var missing = (window.QuoteEditorGrid && QuoteEditorGrid.incompleteMessage)
       ? QuoteEditorGrid.incompleteMessage(rows) : '';
     if (missing) return missing;
+    var conflictMsg = (window.QuoteEditorGrid && QuoteEditorGrid.fieldConflictMessage)
+      ? QuoteEditorGrid.fieldConflictMessage(rows) : '';
+    if (conflictMsg) return conflictMsg;
     var unsaved = rows.filter(function (row) {
       return row && String(row.item || '').trim() && (row.dirty || !row.line_id);
     });

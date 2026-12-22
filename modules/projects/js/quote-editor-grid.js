@@ -55,6 +55,20 @@
     return '';
   }
 
+  /** 與畫面同一套列金額：數量和單價都還沒改時，用已存金額，不重乘。 */
+  function lineAmount(row) {
+    if (!row) return 0;
+    var computed = roundMoney(parseNum(row.qty) * parseNum(row.unit_price));
+    if (row.saved_amount != null && row.saved_amount !== '' &&
+        row.saved_qty != null && row.saved_qty !== '' &&
+        row.saved_unit_price != null && row.saved_unit_price !== '' &&
+        parseNum(row.qty) === parseNum(row.saved_qty) &&
+        roundMoney(row.unit_price) === roundMoney(row.saved_unit_price)) {
+      return roundMoney(row.saved_amount);
+    }
+    return computed;
+  }
+
   function inspectionHandoff(quote, rows) {
     quote = quote || {};
     var items = [];
@@ -72,7 +86,7 @@
         spec: row.customer_note || '',
         qty: parseNum(row.qty),
         unit: row.unit || '',
-        price: roundMoney(parseNum(row.qty) * parseNum(row.unit_price)),
+        price: lineAmount(row),
         parent_line_id: row.parent_line_id || '',
         voided: false,
         confirm_status: quote.status || '',
@@ -306,6 +320,121 @@
     if (key === 'qty' || key === 'unit_price') return parseNum(local[key]) !== parseNum(base[key]);
     if (key === 'custom') return !!local[key] !== !!base[key];
     return String(local[key] == null ? '' : local[key]).trim() !== String(base[key] == null ? '' : base[key]).trim();
+  }
+
+  function sentSnapsOf_(row) {
+    if (!row) return [];
+    if (row.sentSnaps && row.sentSnaps.length) return row.sentSnaps;
+    return row.sentSnap ? [row.sentSnap] : [];
+  }
+
+  /** 這台改過這欄：跟基準不同，或上次存檔沒收到回應、後來又改過。 */
+  function localEditedField_(local, overlayBase, key) {
+    var changed = fieldChanged(local, overlayBase, key);
+    if (!changed && local && (local.updateUncertain || local.addUncertain)) {
+      var snaps = sentSnapsOf_(local);
+      for (var si = 0; si < snaps.length; si++) {
+        if (snaps[si] && fieldChanged(local, snaps[si], key)) { changed = true; break; }
+      }
+    }
+    return changed;
+  }
+
+  function serverMatchesSent_(local, server, key) {
+    var snaps = sentSnapsOf_(local);
+    for (var i = 0; i < snaps.length; i++) {
+      if (snaps[i] && !fieldChanged(server, snaps[i], key)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 兩邊都改了同一欄、而且數字不同：先留同事已存的值，並記下兩邊，等人選。
+   * 這台上次存檔沒收到回應、後端數字剛好是這台送出過的，不算同事另改。
+   */
+  function overlayEditedFields_(merged, local, server, overlayBase) {
+    var edited = false;
+    var conflicts = [];
+    BASE_FIELDS.forEach(function (k) {
+      if (!local || local[k] == null) return;
+      if (!localEditedField_(local, overlayBase, k)) return;
+      if (autoClearedNoteYieldsToServer_(local, server, k)) return;
+      if (k === 'zone_id' && !String(local.zone_id || '').trim()) return;
+      var baseHasField = !!(overlayBase && Object.prototype.hasOwnProperty.call(overlayBase, k));
+      var serverEdited = !!(baseHasField && server && fieldChanged(server, overlayBase, k));
+      if (serverEdited && fieldChanged(local, server, k) &&
+          !((local.updateUncertain || local.addUncertain) && serverMatchesSent_(local, server, k))) {
+        conflicts.push({ field: k, local: local[k], server: server[k] });
+        return;
+      }
+      merged[k] = local[k];
+      edited = true;
+    });
+    if (conflicts.length) merged.fieldConflicts = conflicts;
+    else delete merged.fieldConflicts;
+    return edited;
+  }
+
+  function valueDiffers_(left, right, key) {
+    var a = {};
+    var b = {};
+    a[key] = left;
+    b[key] = right;
+    return fieldChanged(a, b, key);
+  }
+
+  function copyOpenConflicts_(row, server) {
+    var open = [];
+    ((row && row.fieldConflicts) || []).forEach(function (one) {
+      if (!one || !one.field) return;
+      // 同事後來改成跟這台一樣，就不用再選
+      if (server && !valueDiffers_(one.local, server[one.field], one.field)) return;
+      open.push({
+        field: one.field,
+        local: one.local,
+        server: server ? server[one.field] : one.server
+      });
+    });
+    return open;
+  }
+
+  function fieldConflictLabel(field) {
+    var labels = {
+      zone_id: '空間', tab: '工種', item: '品名', unit: '單位', qty: '數量',
+      unit_price: '單價', customer_note: '對客說明', internal_note: '內部備註',
+      price_override_reason: '改價原因', catalog_key: '價目表項目', custom: '自填'
+    };
+    return labels[field] || field;
+  }
+
+  function chooseFieldConflict(row, field, side) {
+    if (!row || !row.fieldConflicts) return false;
+    var hit = null;
+    row.fieldConflicts = row.fieldConflicts.filter(function (one) {
+      if (!one || one.field !== field) return true;
+      hit = one;
+      return false;
+    });
+    if (!hit) return false;
+    if (side === 'local') {
+      row[field] = hit.local;
+      row.dirty = true;
+    }
+    if (!row.fieldConflicts.length) delete row.fieldConflicts;
+    return true;
+  }
+
+  function fieldConflictMessage(rows) {
+    var n = 0;
+    var first = '';
+    (rows || []).forEach(function (row) {
+      if (!row || !row.fieldConflicts || !row.fieldConflicts.length) return;
+      n += 1;
+      if (!first) first = String(row.item || '').trim();
+    });
+    if (!n) return '';
+    return '有 ' + n + ' 列兩邊改了同一欄' + (first ? '（例如「' + first + '」）' : '') +
+      '。請選要用同事已存的，還是這台剛改的。還沒選之前，這些列不會自動存。';
   }
 
   function catalogKeyItem_(key) {
@@ -665,17 +794,8 @@
         }
         return;
       }
-      var computed = roundMoney(parseNum(row.qty) * parseNum(row.unit_price));
       // 助理只給金額、除不盡時，後端會留下原金額並把單價收成整數。數量和單價都還沒改，畫面就用已存金額。
-      if (row.saved_amount != null && row.saved_amount !== '' &&
-          row.saved_qty != null && row.saved_qty !== '' &&
-          row.saved_unit_price != null && row.saved_unit_price !== '' &&
-          parseNum(row.qty) === parseNum(row.saved_qty) &&
-          roundMoney(row.unit_price) === roundMoney(row.saved_unit_price)) {
-        row.amount = roundMoney(row.saved_amount);
-      } else {
-        row.amount = computed;
-      }
+      row.amount = lineAmount(row);
       if (!isChild(row) && looksLikeCabinet(row.item, row.unit, row.note)) row.is_cabinet = true;
     });
     (rows || []).forEach(function (row) {
@@ -1160,6 +1280,7 @@
         ops.push(addOp);
         return;
       }
+      if (row.fieldConflicts && row.fieldConflicts.length) return;
       if (row.dirty) {
         ops.push({ type: 'update', row_id: row.row_id, zone_id: zid, payload: toPayload(row, rows) });
       }
@@ -1437,22 +1558,7 @@
         var kept = Object.assign({}, r);
         var edited = false;
         if (adopted.base) {
-          BASE_FIELDS.forEach(function (k) {
-            var changed = fieldChanged(adopted, adopted.base, k);
-            // 新增的回應沒收到：後來改回第一次送出的數字，也算這台的內容
-            if (!changed && (adopted.addUncertain || adopted.updateUncertain)) {
-              var snaps = (adopted.sentSnaps && adopted.sentSnaps.length) ? adopted.sentSnaps : (adopted.sentSnap ? [adopted.sentSnap] : []);
-              for (var si = 0; si < snaps.length; si++) {
-                if (snaps[si] && fieldChanged(adopted, snaps[si], k)) { changed = true; break; }
-              }
-            }
-            if (!changed) return;
-            if (autoClearedNoteYieldsToServer_(adopted, r, k)) return;
-            // 這台沒填空間時不要把同事剛放好的空間清掉
-            if (k === 'zone_id' && !String(adopted.zone_id || '').trim()) return;
-            kept[k] = adopted[k];
-            edited = true;
-          });
+          edited = overlayEditedFields_(kept, adopted, r, adopted.base);
         } else if (draftRevisionSame_(opts)) {
           // 舊草稿沒有比對基準，但版本號沒變：同事還沒再存，這台和後端不同的欄位就是這台改的。
           edited = overlayLocalDiffs_(kept, adopted, r);
@@ -1471,20 +1577,8 @@
           out.push(merged);
         } else {
           var overlayBase = local.base || r;
-          BASE_FIELDS.forEach(function (k) {
-            if (local[k] == null) return;
-            var changed = fieldChanged(local, overlayBase, k);
-            // 更新的回應沒收到：後來改回原值也算這台的內容，不能因為跟舊基準一樣就改用後端
-            if (!changed && local.updateUncertain) {
-              var snaps = (local.sentSnaps && local.sentSnaps.length) ? local.sentSnaps : (local.sentSnap ? [local.sentSnap] : []);
-              for (var si = 0; si < snaps.length; si++) {
-                if (snaps[si] && fieldChanged(local, snaps[si], k)) { changed = true; break; }
-              }
-            }
-            if (changed && autoClearedNoteYieldsToServer_(local, r, k)) return;
-            if (changed) merged[k] = local[k];
-          });
-          merged.dirty = true;
+          var editedFields = overlayEditedFields_(merged, local, r, overlayBase);
+          merged.dirty = editedFields;
           merged.line_id = r.line_id;
           merged.row_id = r.row_id;
           merged.base = rememberBase(Object.assign({}, r));
@@ -1497,6 +1591,10 @@
         if (local && local.qty_min_applied && fresh.qty_min_applied === undefined) {
           fresh.qty_min_applied = true;
           fresh.qty_min = local.qty_min;
+        }
+        if (local && local.fieldConflicts && local.fieldConflicts.length) {
+          var still = copyOpenConflicts_(local, r);
+          if (still.length) fresh.fieldConflicts = still;
         }
         rememberBase(fresh);
         out.push(fresh);
@@ -1554,7 +1652,11 @@
     parseNum: parseNum,
     normalizeNumericText: normalizeNumericText,
     negativePriceMessage: negativePriceMessage,
+    lineAmount: lineAmount,
     inspectionHandoff: inspectionHandoff,
+    chooseFieldConflict: chooseFieldConflict,
+    fieldConflictLabel: fieldConflictLabel,
+    fieldConflictMessage: fieldConflictMessage,
     mergeInspectionHandoff: mergeInspectionHandoff,
     looksLikeCabinet: looksLikeCabinet,
     looksLikeAddon: looksLikeAddon,

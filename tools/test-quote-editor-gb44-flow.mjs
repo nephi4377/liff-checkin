@@ -4432,3 +4432,154 @@ test('GB-56 undo while a delete is still saving puts the row back', async () => 
   assert.equal(yi().line_id, 'L2b');
   assert.equal(zones[0].lines.some((line) => line.item === '乙'), true);
 });
+
+test('GB-56 conflict reload does not autosave over a colleague quantity', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 1, unit_price: 100, amount: 100, addons: [] }]
+  }];
+  const updates = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'update') updates.push(op);
+    return { line_id: op.line_id };
+  });
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(loaded.grid.rowsFromZone(zones[0])));
+  const live = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  live.qty = 2;
+  live.dirty = true;
+  loaded.ui.persistDraft();
+  const colleague = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{ line_id: 'L1', tab: '木作工程', item: '層板', unit: '才', qty: 3, unit_price: 100, amount: 300, addons: [] }]
+  }];
+  loaded.ui.mountUnified(host, colleague, ctx, null);
+  const merged = loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1');
+  assert.equal(Number(merged.qty), 3);
+  assert.equal(merged.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(merged.fieldConflicts[0].local), 2);
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 0);
+  assert.equal(Number(loaded.ui.getUnifiedState().rows.find((r) => r.line_id === 'L1').qty), 3);
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'keep-local';
+      if (name === 'data-row-id') return merged.row_id;
+      if (name === 'data-field') return 'qty';
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  assert.equal(updates.length, 1);
+  assert.equal(Number(updates[0].payload.qty), 2);
+});
+
+test('GB-56 reload after undo keeps a row the lost delete already removed', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 12500, addons: [] }
+    ]
+  }];
+  const adds = [];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      throw new Error('reply lost');
+    }
+    if (op.type === 'add') {
+      adds.push(op);
+      zones[0].lines.push({
+        line_id: 'L2b', item: op.payload.item, unit: op.payload.unit, qty: op.payload.qty,
+        unit_price: op.payload.unit_price, tab: op.payload.tab, addons: []
+      });
+      return { line_id: 'L2b', zone_id: 'zA' };
+    }
+    return { line_id: op.line_id };
+  }, null, {
+    findSavedLine: async (lineId) => ({
+      present: zones[0].lines.some((line) => line.line_id === lineId),
+      draft_revision: 6
+    })
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), false);
+  handlers.click({ target: { closest: () => ({ getAttribute: (name) => (name === 'data-act' ? 'undo' : null) }) } });
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, zones, ctx, null);
+  assert.equal(!!yi(), true);
+  assert.equal(yi().line_id, '');
+  await loaded.ui.flushNow();
+  assert.equal(adds.length, 1);
+  assert.equal(yi().line_id, 'L2b');
+  assert.equal(zones[0].lines.some((line) => line.item === '乙'), true);
+});
+
+test('GB-56 reload without undo clears a delete the server already finished', async () => {
+  const loaded = loadGridUi();
+  const handlers = {};
+  const host = Object.assign(loaded.host, {
+    addEventListener(type, fn) { handlers[type] = fn; },
+    contains() { return true; }
+  });
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', tab: '木作工程', item: '甲', unit: '式', qty: 1, unit_price: 100, addons: [] },
+      { line_id: 'L2', tab: '木作工程', item: '乙', unit: '式', qty: 1, unit_price: 100, addons: [] }
+    ]
+  }];
+  const ctx = reviewCtx(zones, async (op) => {
+    if (op.type === 'delete') {
+      zones[0].lines = zones[0].lines.filter((line) => line.line_id !== op.line_id);
+      throw new Error('reply lost');
+    }
+    return { line_id: op.line_id };
+  });
+  const rows = zones[0].lines.map((line) => loaded.grid.blankRow(Object.assign({
+    zone_id: 'zA', dirty: false, custom: true
+  }, line)));
+  loaded.ui.mountUnified(host, zones, ctx, loaded.grid.ensureTrailingBlank(rows));
+  const yi = () => loaded.ui.getUnifiedState().rows.find((r) => r.item === '乙');
+  handlers.click({ target: { closest: () => ({
+    getAttribute(name) {
+      if (name === 'data-act') return 'delete';
+      if (name === 'data-row-id') return yi().row_id;
+      return null;
+    }
+  }) } });
+  await loaded.ui.flushNow();
+  loaded.ui.persistDraft();
+  loaded.ui.mountUnified(host, zones, ctx, null);
+  assert.equal(!!yi(), false);
+  assert.equal((loaded.ui.getUnifiedState().uncertainDeletes || []).length, 0);
+  assert.equal(loaded.ui.hasUnsyncedLocal(), false);
+});

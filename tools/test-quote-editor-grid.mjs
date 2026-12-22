@@ -753,7 +753,10 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
 
   const editedAfterSend = Object.assign({}, sentBase, { qty: 9, base: Object.assign({}, sentBase.base) });
   const mergedMine = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [editedAfterSend], []);
-  assert.equal(Number(mergedMine.find((r) => r.line_id === 'l-cab').qty), 9);
+  const mineHit = mergedMine.find((r) => r.line_id === 'l-cab');
+  assert.equal(Number(mineHit.qty), 4);
+  assert.equal(mineHit.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(mineHit.fieldConflicts[0].local), 9);
 
   const movedZone = {
     zone_id: 'z1',
@@ -977,6 +980,20 @@ test('GB-56 line_id stays after reorder and local restore; inspection export pro
   assert.equal(handoff.items[0].line_id, 'L-a');
   assert.equal(handoff.items[0].inspection_key, 'L-a');
   assert.equal(handoff.items[0].origin_type, 'contract');
+  const keptAmount = grid.inspectionHandoff(quote, [
+    filled({
+      line_id: 'L-amt', item: '泥作', zone_id: 'z1', qty: 1000, unit_price: 13,
+      saved_qty: 1000, saved_unit_price: 13, saved_amount: 12500, amount: 12500
+    })
+  ]);
+  assert.equal(keptAmount.items[0].price, 12500);
+  const changedQty = grid.inspectionHandoff(quote, [
+    filled({
+      line_id: 'L-amt', item: '泥作', zone_id: 'z1', qty: 1001, unit_price: 13,
+      saved_qty: 1000, saved_unit_price: 13, saved_amount: 12500
+    })
+  ]);
+  assert.equal(changedQty.items[0].price, 13013);
   const merged = grid.mergeInspectionHandoff(
     [{ inspection_key: 'L-a', line_id: 'L-a', name: '已驗收名稱', qty: 9, price: 1, completion_percent: 80, verification: { is_ok: true }, status: 'DONE', status_logs: ['kept'] }],
     handoff
@@ -1045,8 +1062,17 @@ test('GB-56 conflict reload keeps only the fields this browser changed', () => {
   qtyRow.dirty = true;
   const mergedQty = grid.mergeLocal(colleague, localQty, []);
   const keptQty = mergedQty.find((r) => r.line_id === 'l1');
-  assert.equal(Number(keptQty.qty), 2);
+  assert.equal(Number(keptQty.qty), 4);
   assert.equal(Number(keptQty.unit_price), 250);
+  assert.equal(keptQty.fieldConflicts.length, 1);
+  assert.equal(keptQty.fieldConflicts[0].field, 'qty');
+  assert.equal(Number(keptQty.fieldConflicts[0].local), 2);
+  assert.equal(Number(keptQty.fieldConflicts[0].server), 4);
+  assert.equal(grid.autosavePlan(mergedQty, { serverLineIdsByZone: { z1: ['l1'] } }).ops.some((op) => op.type === 'update'), false);
+  assert.equal(grid.chooseFieldConflict(keptQty, 'qty', 'local'), true);
+  assert.equal(Number(keptQty.qty), 2);
+  assert.equal(!!keptQty.dirty, true);
+  assert.equal(keptQty.fieldConflicts, undefined);
 
   const moved = grid.rowsFromZone({
     zone_id: 'z1',
