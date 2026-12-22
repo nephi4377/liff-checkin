@@ -570,7 +570,7 @@
         row.internal_note = hit.note;
         if (!prevNote || prevNote === prevInternal || (prevCatalogNote && prevNote === prevCatalogNote)) row.note = hit.note;
         if (String(row.internal_note || '').trim() !== prevInternal) row.note_auto = 'filled';
-        else if (row.note_auto !== 'filled') delete row.note_auto;
+        else if (row.note_auto !== 'filled' && row.note_auto !== 'restored') delete row.note_auto;
       } else if (prevCatalogNote && prevInternal === prevCatalogNote) {
         row.internal_note = '';
         if (!prevNote || prevNote === prevCatalogNote || prevNote === prevInternal) row.note = '';
