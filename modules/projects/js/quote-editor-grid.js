@@ -942,7 +942,7 @@
       item: String(row.item || '').trim(),
       customer_note: String(row.customer_note || '').trim(),
       internal_note: String(row.internal_note || '').trim(),
-      note: String(row.internal_note || row.note || '').trim(),
+      note: String(row.internal_note || (row.customer_note ? '' : row.note) || '').trim(),
       unit: String(row.unit || '').trim(),
       qty: parseNum(row.qty),
       unit_price: roundMoney(row.unit_price),
