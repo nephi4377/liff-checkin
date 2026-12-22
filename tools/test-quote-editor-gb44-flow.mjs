@@ -715,6 +715,43 @@ test('GB-56 a later row edited while an earlier row is saving is sent with the n
   assert.equal(st.rows.find((r) => r.line_id === 'L2').dirty, false);
 });
 
+test('GB-56 a half-typed price on a queued row is not saved before the reason is filled', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [
+      { line_id: 'L1', item: '天花板', unit: '坪', qty: 3, unit_price: 3200, tab: '木作工程', addons: [] },
+      { line_id: 'L2', item: '層板', unit: '才', qty: 2, unit_price: 500, tab: '木作工程', custom: true, addons: [] }
+    ]
+  }];
+  const rows = g.rowsFromZone(zones[0]);
+  const sent = [];
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async (op) => {
+      sent.push(JSON.parse(JSON.stringify(op)));
+      if (op.line_id === 'L1') {
+        const later = ui.getUnifiedState().rows.find((r) => r.line_id === 'L2');
+        later.unit_price = 12;
+        later.dirty = true;
+      }
+      return { line_id: op.line_id };
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, rows);
+  const st = ui.getUnifiedState();
+  st.rows.find((r) => r.line_id === 'L1').dirty = true;
+  st.rows.find((r) => r.line_id === 'L1').customer_note = '先存這列';
+  st.rows.find((r) => r.line_id === 'L2').dirty = true;
+  await ui.flushNow();
+  const second = sent.filter((op) => op.line_id === 'L2');
+  assert.equal(second.some((op) => Number(op.payload.unit_price) === 12), false);
+  assert.equal(st.rows.find((r) => r.line_id === 'L2').dirty, true);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];

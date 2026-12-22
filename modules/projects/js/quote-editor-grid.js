@@ -1200,28 +1200,37 @@
       var local = r.line_id ? localById[String(r.line_id)] : null;
       var adopted = r.line_id ? adoptedByLine[String(r.line_id)] : null;
       if (adopted) {
-        // 以後端那一列為底；這台後來又改過的字留著、標成還沒存，下一輪自動補存
+        // 以後端那一列為底。有送出時的比對基準時，只留這台後來真的改過的字；
+        // 這台沒改、同事改過的數量與說明留同事的，不要無聲蓋回去。
         var kept = Object.assign({}, r);
         var edited = false;
-        ['tab', 'item', 'unit', 'customer_note', 'internal_note'].forEach(function (k) {
-          if (String(adopted[k] == null ? '' : adopted[k]).trim() !== String(r[k] == null ? '' : r[k]).trim()) {
+        if (adopted.base) {
+          BASE_FIELDS.forEach(function (k) {
+            if (!fieldChanged(adopted, adopted.base, k)) return;
             kept[k] = adopted[k];
             edited = true;
-          }
-        });
-        ['qty', 'unit_price'].forEach(function (k) {
-          if (parseNum(adopted[k]) !== parseNum(r[k])) {
-            kept[k] = adopted[k];
+          });
+        } else {
+          ['tab', 'item', 'unit', 'customer_note', 'internal_note'].forEach(function (k) {
+            if (String(adopted[k] == null ? '' : adopted[k]).trim() !== String(r[k] == null ? '' : r[k]).trim()) {
+              kept[k] = adopted[k];
+              edited = true;
+            }
+          });
+          ['qty', 'unit_price'].forEach(function (k) {
+            if (parseNum(adopted[k]) !== parseNum(r[k])) {
+              kept[k] = adopted[k];
+              edited = true;
+            }
+          });
+          var localReason = String(adopted.price_override_reason || '').trim();
+          if (localReason && localReason !== String(r.price_override_reason || '').trim()) {
+            kept.price_override_reason = adopted.price_override_reason;
             edited = true;
           }
-        });
-        var localReason = String(adopted.price_override_reason || '').trim();
-        if (localReason && localReason !== String(r.price_override_reason || '').trim()) {
-          kept.price_override_reason = adopted.price_override_reason;
-          edited = true;
+          // 這台放在別的空間就照這台的（之後會自動把搬移存回去）；這台沒空間就照後端
+          if (String(adopted.zone_id || '').trim()) kept.zone_id = adopted.zone_id;
         }
-        // 這台放在別的空間就照這台的（之後會自動把搬移存回去）；這台沒空間就照後端
-        if (String(adopted.zone_id || '').trim()) kept.zone_id = adopted.zone_id;
         kept.dirty = edited;
         rememberBase(kept);
         if (r) kept.base = rememberBase(Object.assign({}, r));
@@ -1344,7 +1353,9 @@
     flattenZonesToRows: flattenZonesToRows,
     mergeLocal: mergeLocal,
     rememberBase: rememberBase,
-    toPayload: toPayload
+    toPayload: toPayload,
+    isPersistable: isPersistable,
+    needsReason: needsReason
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

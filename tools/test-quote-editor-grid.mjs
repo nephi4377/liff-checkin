@@ -721,6 +721,26 @@ test('GB-48 E9: after a reload, a row the backend already has is recognised by i
   delete noKey.client_line_key;
   const merged3 = grid.mergeLocal(grid.rowsFromZone(zone), [noKey], []);
   assert.equal(merged3.filter((r) => r.item === CABINET.item).length, 2);
+
+  // 送出時數量是 8，回應沒收到。同事改成 4 並加了說明。這台沒再改，重載要留同事的
+  const sentBase = Object.assign({}, localCab, { qty: 8 });
+  grid.rememberBase(sentBase);
+  const colleagueZone = {
+    zone_id: 'z1',
+    name: '客廳',
+    lines: [
+      { line_id: 'l-cab', client_line_key: key, catalog_key: CABINET.catalog_key, item: CABINET.item, unit: '尺', qty: 4, unit_price: 6100, amount: 24400, tab: '木作工程', customer_note: '同事改的', is_cabinet: true, addons: [] }
+    ]
+  };
+  const mergedColleague = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [sentBase], []);
+  const keptColleague = mergedColleague.find((r) => r.line_id === 'l-cab');
+  assert.equal(Number(keptColleague.qty), 4);
+  assert.equal(keptColleague.customer_note, '同事改的');
+  assert.equal(keptColleague.dirty, false);
+
+  const editedAfterSend = Object.assign({}, sentBase, { qty: 9, base: Object.assign({}, sentBase.base) });
+  const mergedMine = grid.mergeLocal(grid.rowsFromZone(colleagueZone), [editedAfterSend], []);
+  assert.equal(Number(mergedMine.find((r) => r.line_id === 'l-cab').qty), 9);
 });
 
 test('editor page wires the sheet; customer page still has no unit price column', () => {
