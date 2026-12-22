@@ -59,6 +59,37 @@ test('Chinese 恩德 role still opens Ende board', async ({ page }) => {
   await expect(page.getByText('雪婷 施作保護工程')).toBeVisible();
 });
 
+test('dispatch edit can change 工務自建 after focusing the title', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'employee-todo-profile-v1',
+      JSON.stringify({
+        displayName: '羊',
+        role: 'assistant',
+        fieldPin: '2468',
+        linkedAt: Date.now(),
+      }),
+    );
+  });
+  await page.goto('index.html?mockSheet=1&role=paigong');
+  await expect(page.getByText('派工', { exact: true }).first()).toBeVisible({ timeout: 15_000 });
+  await page.getByText('恩德', { exact: true }).first().click();
+  const card = page.locator('.task-card').filter({ hasText: '跟786約時間送床底' }).first();
+  await expect(card).toBeVisible();
+  await card.getByText('編輯').click();
+  await expect(page.locator('.task-card.is-editing')).toBeVisible();
+  await page.getByLabel('編輯標題').click();
+  await page.locator('.task-card.is-editing select').selectOption('豪哥');
+  await page.waitForTimeout(400);
+  await expect(page.locator('.task-card.is-editing')).toBeVisible();
+  await expect(page.locator('.task-card.is-editing select')).toHaveValue('豪哥');
+  await page.getByLabel('派工說明').click();
+  await page.waitForTimeout(400);
+  await expect(page.locator('.task-card.is-editing')).toBeVisible();
+  await page.locator('body').click({ position: { x: 8, y: 8 } });
+  await expect(page.getByText('派自 豪哥').first()).toBeVisible();
+});
+
 test('mock login shows real tasks and complete moves to done', async ({ page }) => {
   await page.goto('index.html?mockSheet=1&role=ende');
   await expect(page.getByText('模擬真單：廚具收尾')).toBeVisible({ timeout: 15_000 });

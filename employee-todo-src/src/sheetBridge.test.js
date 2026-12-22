@@ -39,4 +39,9 @@ describe('Mantle bundle seed and role patches', () => {
     expect(bundle).toContain('n===`恩德`?`ops-ende`');
     expect(bundle).toContain('n===`阿勇`?`ops-ayong`');
   });
+
+  it('keeps the dispatch edit card open when focus moves to the assigner dropdown', () => {
+    expect(bundle).toContain('t&&ue.current?.contains(t)||ye.current()');
+    expect(bundle).not.toContain('t&&le.current?.contains(t)||(R(),ge.current=window.setTimeout');
+  });
 });

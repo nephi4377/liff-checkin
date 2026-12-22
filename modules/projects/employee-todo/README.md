@@ -10,11 +10,11 @@
 | 外開瀏覽器 | **不**自動 `liff.login`；頂部綠鈕「用 LINE 登入同步試算表」手動登入（redirectUri＝Endpoint＋`?role=`） |
 | LINE 內 | 未登入可自動 `liff.login`；取消後仍靠綠鈕重試 |
 | 工務自建 | `?role=ende`／`ayong` 可「＋ 新增工作」；來源＝`工務自建`（派自）；確認後鎖定，點「編輯」才改（僅自建） |
-| 派工 | 任務卡只讀顯示「工務說明」；誰派的／限期等亦需點「編輯」才改 |
+| 派工 | 任務卡只讀顯示「工務說明」；誰派的／限期等亦需點「編輯」才改。編輯中可從標題移到下拉或派工說明，不會立刻收合 |
 | 預覽 | `?preview=1`／`?demo=1` **僅 localhost**，示範資料不打 GAS |
 | 未登入 | 清單空白＋綠鈕請用 LINE 登入；**不**再顯示 751 補土等舊示範單 |
 | 模擬登入 | `?mockSheet=1` **僅 localhost**，假真單可勾完成，不打正式試算表 |
 | 登入取消 | 綠鈕 **fromUser** 會清一次性旗標再 `liff.login`，不會被卡住 |
-| 換包標記 | **`et-build=20261222ende`**；改 bridge 後跑 `ET_BUILD=20261222ende npm run build:pwa --prefix employee-todo-src` |
+| 換包標記 | **`et-build=20261222edit`**；改 bridge 後跑 `ET_BUILD=20261222edit npm run build:pwa --prefix employee-todo-src` |
 
 正式舊站 `/employee-todo/` 仍為 Mantle 只讀回滾；勿對 Mantle POST。
