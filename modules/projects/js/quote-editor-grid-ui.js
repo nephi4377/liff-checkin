@@ -1134,8 +1134,9 @@
           // 衝突或後端明確退回，代表這次沒寫進去。只有斷線、回 HTML 這種不知道存了沒，才標成不確定。
           if (failedRow && op.type === 'update' && !(e && (e.rejected || e.conflict))) {
             failedRow.updateUncertain = true;
-          } else if (failedRow && op.type === 'update') {
+          } else if (failedRow && (op.type === 'update' || op.type === 'add') && e && (e.rejected || e.conflict)) {
             // 這次被衝突或退回，沒寫進去。只留先前不知道存了沒的送出內容。
+            // 新增列也一樣：沒存進去的數量不能在重新載入時蓋掉同事的數字。
             if (snapsBefore.length) {
               failedRow.sentSnaps = snapsBefore;
               failedRow.sentSnap = snapsBefore[snapsBefore.length - 1];

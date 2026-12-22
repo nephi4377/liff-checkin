@@ -1064,6 +1064,47 @@ test('GB-56 a new row reverted after a lost reply stays reverted after reload', 
   assert.equal(kept.dirty, true);
 });
 
+test('GB-56 a rejected new-row edit does not overwrite a colleague after reload', async () => {
+  const { ui, grid: g, host } = loadGridUi();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = g.blankRow({
+    zone_id: 'zA', tab: '木作工程', item: '甲', unit: '才', qty: 1, unit_price: 100,
+    dirty: true, custom: true, client_line_key: 'ck_add_conflict_revert'
+  });
+  let calls = 0;
+  const ctx = {
+    projectNo: '9901', version: 1, localOnly: false, editable: true,
+    getZones: () => zones, getFees: () => ({}),
+    saveOp: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('回應沒收到');
+      const err = new Error('資料已被更新，請重載');
+      err.conflict = true;
+      throw err;
+    },
+    onStatus() {}, onTotals() {}
+  };
+  ui.mountUnified(host, zones, ctx, g.ensureTrailingBlank([row]));
+  const live = () => ui.getUnifiedState().rows.find((r) => r.client_line_key === 'ck_add_conflict_revert');
+  await ui.flushNow();
+  live().qty = 2;
+  live().dirty = true;
+  await ui.flushNow();
+  live().qty = 1;
+  live().dirty = true;
+  assert.equal((live().sentSnaps || []).some((snap) => Number(snap.qty) === 2), false);
+  const serverRows = g.rowsFromZone({
+    zone_id: 'zA',
+    name: '客廳',
+    lines: [{
+      line_id: 'Lnew', client_line_key: 'ck_add_conflict_revert', item: '甲', unit: '才',
+      qty: 5, unit_price: 100, amount: 500, tab: '木作工程', customer_note: '', internal_note: '', addons: []
+    }]
+  });
+  const merged = g.mergeLocal(serverRows, [live()], []);
+  assert.equal(Number(merged.find((r) => r.line_id === 'Lnew').qty), 5);
+});
+
 test('GB-56 duplicate reply keeps the later local quantity after reload', async () => {
   const { ui, grid: g, host } = loadGridUi();
   const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
