@@ -1,7 +1,7 @@
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('./sw.js?v=20261113d381', { scope: './' })
+      .register('./sw.js?v=20261222ende', { scope: './' })
       .then((reg) => {
         reg.update();
         if (reg.waiting) {

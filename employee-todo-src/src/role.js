@@ -19,8 +19,8 @@ export function resolveRoleFromLocation(loc = window.location) {
   if (roleLower === 'paigong' || roleLower === 'dispatch' || roleLower === 'assistant') {
     return 'assistant';
   }
-  if (roleLower === 'ende') return 'ops-ende';
-  if (roleLower === 'ayong') return 'ops-ayong';
+  if (roleLower === 'ende' || role === '恩德') return 'ops-ende';
+  if (roleLower === 'ayong' || role === '阿勇') return 'ops-ayong';
   if (roleLower === 'ops-w-mv7pnmxdvhx4') return 'ops-w-yifang';
   if (role.startsWith('ops-') && role.length <= 40) return role;
   // 名字：家穎 → ops-家穎（去掉空白；長度上限與 bundle 一致）
