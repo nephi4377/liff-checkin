@@ -13,6 +13,7 @@
 | 派工 | 任務卡只讀顯示「工務說明」；誰派的／限期等亦需點「編輯」才改。編輯中可從標題移到下拉或派工說明，不會立刻收合 |
 | 預覽 | `?preview=1`／`?demo=1` **僅 localhost**，示範資料不打 GAS |
 | 未登入 | 清單空白＋綠鈕請用 LINE 登入；**不**再顯示 751 補土等舊示範單 |
+| 完成旗標 | 試算表 `TRUE`／`FALSE` 字串也算完成；勾選後應進「已完成」 |
 | 模擬登入 | `?mockSheet=1` **僅 localhost**，假真單可勾完成，不打正式試算表 |
 | 登入取消 | 綠鈕 **fromUser** 會清一次性旗標再 `liff.login`，不會被卡住 |
 | 換包標記 | **`et-build=20261222sync`**；改 bridge 後跑 `ET_BUILD=20261222sync npm run build:pwa --prefix employee-todo-src` |
