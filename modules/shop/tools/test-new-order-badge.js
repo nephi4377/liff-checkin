@@ -73,6 +73,7 @@ ShopApi.listOrdersStaff({}).then(function (res) {
   });
 }).then(function () {
   assert(html.includes('id="new-order-badge"'), 'order list has a red badge slot');
+  assert(html.includes('.new-order-badge[hidden]'), 'hidden badge stays invisible even with flex display');
   assert(html.includes('有新訂單還沒處理'), 'order list says there is a new unprocessed order');
   assert(html.includes('ShopApi.countNewUnprocessed'), 'order list uses the shared count');
   assert(dashJs.includes('data-testid="hub-shop-new-order-badge"'), 'hub card has a red badge');

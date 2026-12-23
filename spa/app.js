@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.12.23.2';
+import Dashboard from './Dashboard.js?v=26.12.23.3';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -366,7 +366,7 @@ const App = {
             '#/accounting/customer-finance': { name: 'iframe', src: 'modules/accounting/index.html', title: '追加減與收款', params: '&route=designer-customer-finance.html' },
             '#/accounting/assist-bind-review': { name: 'iframe', src: 'modules/accounting/index.html', title: '協助綁定待審', params: '&route=assist-bind-review.html' },
             // 新檔名 orders-line.html：縮圖改 data URL proxy（LINE 擋跨網域 img）
-            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html?v=26.12.23.1', title: '官網商店訂單' },
+            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html?v=26.12.23.2', title: '官網商店訂單' },
             '#/help': { name: 'iframe', src: 'modules/help/index.html', title: '使用教學' },
             '#/help/accounting-ingest': { name: 'iframe', src: 'modules/help/accounting-ingest.html', title: '收支登錄說明' },
             '#/help/payroll': { name: 'iframe', src: 'modules/help/payroll.html', title: '薪資說明' },
@@ -397,7 +397,7 @@ const App = {
             // 商店訂單：每次進入都換新檔路徑＋時間戳，逼 LINE WebView 重抓 HTML
             let src = route.src;
             if (path === '#/shop/orders') {
-                src = 'modules/shop/orders-line.html?v=26.12.23.1&_cb=' + Date.now();
+                src = 'modules/shop/orders-line.html?v=26.12.23.2&_cb=' + Date.now();
                 try {
                     const mock = new URLSearchParams(window.location.search).get('shop_mock');
                     if (mock) src += '&shop_mock=' + encodeURIComponent(mock);

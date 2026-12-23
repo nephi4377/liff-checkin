@@ -15,3 +15,4 @@
 - [x] `node modules/shop/tools/test-orders-line-token-wait.js`
 - [x] 本地主控台與訂單列表：有待報價看得到紅泡泡，沒有就看不到
 - [x] 示意列表把最後一筆待報價報完後，紅泡泡消失
+- [x] 沒有待報價時，空的紅泡泡不會留在標題旁
