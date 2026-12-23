@@ -5,14 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.22.3-line-contact" />
+  <meta name="shop-orders-build" content="26.12.23.1-new-order-badge" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: "Noto Sans TC", "PingFang TC", sans-serif; background: var(--bg); color: var(--ink); }
     .wrap { max-width: 720px; margin: 0 auto; padding: 16px; }
-    h1 { font-size: 1.15rem; margin: 0 0 4px; }
+    h1 { font-size: 1.15rem; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .new-order-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 1.25rem; height: 1.25rem; padding: 0 6px;
+      border-radius: 999px; background: #ef4444; color: #fff;
+      font-size: 12px; font-weight: 700; line-height: 1;
+    }
+    .new-order-note { color: #dc2626; font-size: 13px; font-weight: 700; margin: 0 0 8px; }
     .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.45; }
     .banner { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 14px; line-height: 1.45; }
     .steps { display: grid; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 14px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
@@ -75,7 +82,8 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>官網商店訂單</h1>
+    <h1>官網商店訂單 <span id="new-order-badge" class="new-order-badge" hidden></span></h1>
+    <p id="new-order-note" class="new-order-note" hidden>有新訂單還沒處理</p>
     <p class="sub">Hub 員工後台 · 官網 Woo 建單。標記已付款＝確認收款後訂單才<strong>成立</strong>。點訂單可看詳情。</p>
     <div class="banner">未成立（未標記已付款）超過 <strong>7 天</strong>會先提醒。單還能繼續報價或確認收款。客人匯款 ≠ 自動成立。</div>
     <div class="steps">
@@ -91,7 +99,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.22.3"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.23.1"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -521,6 +529,20 @@
           return;
         }
         var orders = (res.data && res.data.orders) || [];
+        var newCount = ShopApi.countNewUnprocessed ? ShopApi.countNewUnprocessed(orders) : 0;
+        var badge = document.getElementById('new-order-badge');
+        var note = document.getElementById('new-order-note');
+        if (badge) {
+          if (newCount > 0) {
+            badge.hidden = false;
+            badge.textContent = String(newCount);
+            badge.setAttribute('title', '有新訂單還沒處理');
+          } else {
+            badge.hidden = true;
+            badge.textContent = '';
+          }
+        }
+        if (note) note.hidden = !(newCount > 0);
         var buildMeta = document.querySelector('meta[name="shop-orders-build"]');
         var buildId = (buildMeta && buildMeta.getAttribute('content')) || '';
         status.textContent =

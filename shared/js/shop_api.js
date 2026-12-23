@@ -258,8 +258,8 @@
 
   function useMock() {
     var q = (typeof location !== 'undefined' && location.search) || '';
-    // 預覽兩段狀態：?shop_mock=1 強制示意
-    if (/(?:\?|&)shop_mock=1(?:&|$)/.test(q)) return true;
+    // 預覽兩段狀態：?shop_mock=1 強制示意；?shop_mock=done 示意「沒有待報價」
+    if (/(?:\?|&)shop_mock=(?:1|done)(?:&|$)/.test(q)) return true;
     if (!webAppUrl()) return true;
     return false;
   }
@@ -309,6 +309,29 @@
     if (isFinishedWoo(order) || isClosedWoo(order)) return false;
     if (order.quoted || order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer') return false;
     return true;
+  }
+
+  /** 新單還沒報價：員工還沒處理。待匯款不算，因為已經報過。 */
+  function isNewUnprocessed(order) {
+    return canQuote(order);
+  }
+
+  function countNewUnprocessed(orders) {
+    var list = Array.isArray(orders) ? orders : [];
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (isNewUnprocessed(list[i])) n += 1;
+    }
+    return n;
+  }
+
+  function mockOrdersForList() {
+    var q = (typeof location !== 'undefined' && location.search) || '';
+    var rows = MOCK_ORDERS.slice();
+    if (/(?:\?|&)shop_mock=done(?:&|$)/.test(q)) {
+      return rows.filter(function (o) { return !isNewUnprocessed(o); });
+    }
+    return rows;
   }
 
   function guestLineOpenUrl(lineId) {
@@ -372,11 +395,13 @@
     expireInfo: expireInfo,
     canMarkPaid: canMarkPaid,
     canQuote: canQuote,
+    isNewUnprocessed: isNewUnprocessed,
+    countNewUnprocessed: countNewUnprocessed,
     guestLineOpenUrl: guestLineOpenUrl,
     staffPrimaryAction: staffPrimaryAction,
 
     listOrdersStaff: function (auth) {
-      if (useMock()) return mockOk({ orders: MOCK_ORDERS.slice() });
+      if (useMock()) return mockOk({ orders: mockOrdersForList() });
       return postAction(Object.assign({ action: 'shop_orders_list' }, staffIdentity_(auth)));
     },
 
