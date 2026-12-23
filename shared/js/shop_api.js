@@ -311,6 +311,16 @@
     return true;
   }
 
+  /** 還沒成立、也還沒取消的單，員工可以取消。已成立、已取消不能取消。 */
+  function canCancel(order) {
+    if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
+    var stage = order.stage || '';
+    if (stage === 'awaiting_quote' || stage === 'awaiting_transfer') return true;
+    if (order.status === 'awaiting_quote' || order.status === 'awaiting_transfer') return true;
+    return false;
+  }
+
   /** 新單還沒報價：員工還沒處理。待匯款不算，因為已經報過。 */
   function isNewUnprocessed(order) {
     return canQuote(order);
@@ -395,6 +405,7 @@
     expireInfo: expireInfo,
     canMarkPaid: canMarkPaid,
     canQuote: canQuote,
+    canCancel: canCancel,
     isNewUnprocessed: isNewUnprocessed,
     countNewUnprocessed: countNewUnprocessed,
     guestLineOpenUrl: guestLineOpenUrl,
@@ -533,22 +544,34 @@
           return o.order_number === orderNumber;
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
-        if (hit.status === 'paid' && role === 'customer') {
+        if (role === 'customer') {
+          if (hit.status === 'paid' || hit.established || hit.stage === 'established') {
+            return Promise.resolve({
+              success: false,
+              message: '已付款訂單請透過 LINE 告知客服處理取消／退款'
+            });
+          }
+        } else if (!canCancel(hit)) {
           return Promise.resolve({
             success: false,
-            message: '已付款訂單請透過 LINE 告知客服處理取消／退款'
+            message: hit.stage === 'cancelled' || hit.status === 'cancelled'
+              ? '這筆已取消，不用再取消'
+              : '這筆已成立，不能取消'
           });
         }
         hit.status = 'cancelled';
         hit.status_label = '已取消';
-        return mockOk({ order: hit });
+        hit.stage = 'cancelled';
+        hit.woo_status = 'cancelled';
+        hit.established = false;
+        hit.quoted = !!hit.quoted;
+        return mockOk({ order: hit, message: '訂單 ' + orderNumber + ' 已取消' });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_cancel',
         order_number: orderNumber,
-        role: role || 'customer',
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+        role: role || 'staff'
+      }, staffIdentity_(auth)));
     },
 
     bindGuestLine: function (auth, orderNumber, lineUserId) {
