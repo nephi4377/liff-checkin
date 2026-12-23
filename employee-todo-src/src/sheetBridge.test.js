@@ -31,6 +31,20 @@ describe('sheet-bridge nologin contract', () => {
     expect(bridge).toContain('return jsonResponse(stale, 503)');
     expect(bridge).not.toContain('return jsonResponse(stale, 200)');
   });
+
+  it('does not label an unverified empty list as synced, and blocks guest edits', () => {
+    expect(bridge).toContain("window.__etSheetBadge = '尚未登入'");
+    expect(bridge).toContain("setSyncBadge('尚未登入')");
+    expect(bridge).toContain("setSyncBadge('清單未載入')");
+    expect(bridge).toContain('guardUnverifiedMutation');
+    expect(bridge).toContain('加工作|新增工作|新增工務|新增派工人');
+    expect(bridge).toContain('wouldDropOpenTasks');
+    expect(bridge).toContain('normalizeCompletedAt');
+    expect(bridge).toContain('updatedAt: 0');
+    expect(bridge).toContain('空的就當成功');
+    expect(bridge).toContain('if (!sessionListVerified || !lastRemote)');
+    expect(bridge).not.toContain('if (savesBlocked || !sessionListVerified || !lastRemote)');
+  });
 });
 
 describe('Mantle bundle seed and role patches', () => {
@@ -48,5 +62,16 @@ describe('Mantle bundle seed and role patches', () => {
   it('keeps the dispatch edit card open when focus moves to the assigner dropdown', () => {
     expect(bundle).toContain('t&&ue.current?.contains(t)||ye.current()');
     expect(bundle).not.toContain('t&&le.current?.contains(t)||(R(),ge.current=window.setTimeout');
+  });
+
+  it('shows 尚未登入 until the sheet list is verified', () => {
+    expect(bundle).toContain('window.__etSheetBadge?window.__etSheetBadge:');
+    expect(bundle).toContain('r===`ok`?`已同步`');
+  });
+
+  it('does not treat a missing completedAt as the old createdAt', () => {
+    expect(bundle).toContain('n=Number(e.completedAt);n=t?n>0?n:Date.now():void 0');
+    expect(bundle).not.toContain('typeof n==`number`&&n>0?n:e.createdAt||Date.now()');
+    expect(bundle).toContain('Number(t)>0?Number(t):Number(n)||0');
   });
 });

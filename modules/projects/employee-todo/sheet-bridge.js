@@ -29,6 +29,31 @@
   var liffReady = null;
   var sessionListVerified = false;
   var savesBlocked = false;
+  try {
+    window.__etSheetListVerified = false;
+    window.__etSheetBadge = '尚未登入';
+  } catch (e) {
+    /* ignore */
+  }
+
+  function setSyncBadge(text) {
+    try {
+      window.__etSheetBadge = text || '';
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function markListVerified(ok) {
+    sessionListVerified = !!ok;
+    try {
+      window.__etSheetListVerified = !!ok;
+    } catch (e) {
+      /* ignore */
+    }
+    if (ok) setSyncBadge('');
+    else if (!window.__etSheetBadge) setSyncBadge('尚未登入');
+  }
 
   function purgeLegacyTaskCache() {
     try {
@@ -117,6 +142,14 @@
     return s === '1' || s === 'true' || s === 'yes' || s === 'y';
   }
 
+  /** 完成時間若不是數字，畫面會拿建立日去算「超過 10 天」，舊單勾完會立刻被清掉 */
+  function normalizeCompletedAt(task) {
+    if (!task || !task.completed) return undefined;
+    var n = Number(task.completedAt);
+    if (Number.isFinite(n) && n > 0) return n;
+    return Date.now();
+  }
+
   function withSeedTombstones(doc) {
     doc = doc || emptyDoc();
     var set = {};
@@ -143,7 +176,7 @@
       officeTasks: [],
       assigners: ['豪哥', '雯姐'],
       deletedIds: MANTLE_SEED_DELETED_IDS.slice(),
-      updatedAt: Date.now(),
+      updatedAt: 0,
     };
   }
 
@@ -320,12 +353,14 @@
         out.isReminder = true;
       }
       out.completed = asBool(out.completed != null ? out.completed : out.done);
+      out.completedAt = normalizeCompletedAt(out);
       return out;
     });
     doc.officeTasks = doc.officeTasks.map(function (t) {
       if (!t || typeof t !== 'object') return t;
       var out = Object.assign({}, t);
       out.completed = asBool(out.completed != null ? out.completed : out.done);
+      out.completedAt = normalizeCompletedAt(out);
       return out;
     });
     return ensureWorkers(doc);
@@ -573,12 +608,19 @@
   }
 
   function pullFromSheet(token) {
-    return postGas({ action: 'todo_list', liff_id_token: token }).then(function (data) {
-      var doc = withSeedTombstones(normalizeDoc(data));
-      lastRemote = JSON.parse(JSON.stringify(doc));
-      saveCache(doc);
-      return doc;
-    });
+    function once() {
+      return postGas({ action: 'todo_list', liff_id_token: token });
+    }
+    return once()
+      .catch(function () {
+        return once();
+      })
+      .then(function (data) {
+        var doc = withSeedTombstones(normalizeDoc(data));
+        lastRemote = JSON.parse(JSON.stringify(doc));
+        saveCache(doc);
+        return doc;
+      });
   }
 
   function taskFingerprint(t) {
@@ -725,8 +767,28 @@
   function authBlockedDoc(message) {
     var doc = withSeedTombstones(emptyDoc());
     doc.authRequired = true;
+    doc.updatedAt = 0;
     if (message) doc.authMessage = message;
     return doc;
+  }
+
+  function wouldDropOpenTasks(prev, next) {
+    if (!prev || !next) return false;
+    var nextIds = {};
+    (next.tasks || []).forEach(function (t) {
+      if (t && t.id) nextIds[String(t.id)] = true;
+    });
+    var deleted = {};
+    (next.deletedIds || []).forEach(function (id) {
+      if (id) deleted[String(id)] = true;
+    });
+    var dropped = false;
+    (prev.tasks || []).forEach(function (t) {
+      if (!t || !t.id || asBool(t.completed) || t.trashedAt) return;
+      var id = String(t.id);
+      if (!nextIds[id] && !deleted[id]) dropped = true;
+    });
+    return dropped;
   }
 
   /**
@@ -812,12 +874,14 @@
     if (isPreview()) {
       var local = withSeedTombstones(lastRemote || previewDoc());
       lastRemote = JSON.parse(JSON.stringify(local));
+      markListVerified(true);
+      savesBlocked = false;
       return jsonResponse(local);
     }
     if (isMockSheet()) {
       var mock = withSeedTombstones(lastRemote || mockSheetDoc());
       lastRemote = JSON.parse(JSON.stringify(mock));
-      sessionListVerified = true;
+      markListVerified(true);
       savesBlocked = false;
       hideLoginRetry();
       return jsonResponse(mock);
@@ -825,19 +889,25 @@
     var token = await requireFreshToken();
     if (!token) {
       savesBlocked = true;
-      sessionListVerified = false;
+      markListVerified(false);
+      setSyncBadge('尚未登入');
       purgeMantleTaskCache();
       showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
       return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
     }
     try {
       var doc = await pullFromSheet(token);
-      sessionListVerified = true;
+      markListVerified(true);
       savesBlocked = false;
       return jsonResponse(doc);
     } catch (e) {
-      savesBlocked = true;
       var msg = (e && e.message) || '無法載入待辦';
+      if (!(sessionListVerified && lastRemote)) {
+        savesBlocked = true;
+        markListVerified(false);
+        setSyncBadge('清單未載入');
+        showLoginRetry(msg + '，請再按綠鈕重試');
+      }
       return pullErrorResponse(msg);
     }
   }
@@ -853,11 +923,21 @@
     if (isPreview() || isMockSheet()) {
       next.updatedAt = Date.now();
       lastRemote = JSON.parse(JSON.stringify(withSeedTombstones(next)));
-      sessionListVerified = true;
+      markListVerified(true);
       savesBlocked = false;
       return jsonResponse({ ok: true });
     }
-    if (savesBlocked || !sessionListVerified || !lastRemote) {
+    if (!sessionListVerified || !lastRemote) {
+      var incomingTasks = (next.tasks || []).filter(function (t) {
+        return t && t.id;
+      });
+      savesBlocked = true;
+      setSyncBadge(window.__etSheetBadge || '尚未登入');
+      // 畫面載入後可能自動存一次空清單；空的就當成功，避免未登入角落變成「同步失敗」
+      if (!incomingTasks.length) {
+        return jsonResponse({ ok: true });
+      }
+      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
       return jsonResponse(
         { ok: false, message: '伺服器同步未完成，已阻擋儲存以免誤刪試算表' },
         409,
@@ -866,6 +946,12 @@
     var token = await requireFreshToken();
     if (!token) {
       return jsonResponse({ ok: false, message: '請先 LINE 登入' }, 401);
+    }
+    if (wouldDropOpenTasks(lastRemote, next)) {
+      return jsonResponse(
+        { ok: false, message: '這次儲存會讓未完成的工作消失，已先擋住' },
+        409,
+      );
     }
     try {
       await applyPushDiff(lastRemote, next, token);
@@ -892,6 +978,61 @@
     if (method === 'POST') return handlePush(init && init.body);
     return jsonResponse({ ok: false }, 405);
   };
+
+  function isLoginPanelTarget(el) {
+    try {
+      return !!(el && el.closest && el.closest('#et-sheet-login-retry-panel'));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var MUTATION_LABEL =
+    /加工作|新增工作|新增工務|新增派工人|工務說明|^加入$|^新增$|^儲存$|^復原$|編輯|刪除/;
+
+  function mutationControlFromEvent(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return null;
+    if (isLoginPanelTarget(el)) return null;
+    var tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'input' && String(el.type || '').toLowerCase() === 'checkbox') {
+      return el;
+    }
+    var check = el.closest('label.task-check, input[type="checkbox"]');
+    if (check) return check;
+    var btn = el.closest('button, [role="button"]');
+    if (!btn || isLoginPanelTarget(btn)) return null;
+    var text = String(
+      btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '',
+    ).replace(/\s+/g, '');
+    if (MUTATION_LABEL.test(text)) return btn;
+    return null;
+  }
+
+  function guardUnverifiedMutation(ev) {
+    if (isPreview() || isMockSheet() || sessionListVerified) return;
+    if (ev && ev.type === 'submit') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      return;
+    }
+    if (!mutationControlFromEvent(ev)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+  }
+
+  function installUnverifiedGuards() {
+    document.addEventListener('click', guardUnverifiedMutation, true);
+    document.addEventListener('change', guardUnverifiedMutation, true);
+    document.addEventListener('submit', guardUnverifiedMutation, true);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', installUnverifiedGuards);
+  } else {
+    installUnverifiedGuards();
+  }
 
   window.__employeeTodoSheetBridge = {
     isPreview: isPreview,
