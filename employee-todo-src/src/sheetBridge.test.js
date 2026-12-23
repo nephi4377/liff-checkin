@@ -33,7 +33,7 @@ describe('sheet-bridge nologin contract', () => {
   });
 
   it('does not label an unverified empty list as synced, and blocks guest edits', () => {
-    expect(bridge).toContain("window.__etSheetBadge = '尚未登入'");
+    expect(bridge).toContain("window.__etSheetBadge = '讀取中'");
     expect(bridge).toContain("setSyncBadge('尚未登入')");
     expect(bridge).toContain("setSyncBadge('清單未載入')");
     expect(bridge).toContain('guardUnverifiedMutation');
@@ -44,6 +44,19 @@ describe('sheet-bridge nologin contract', () => {
     expect(bridge).toContain('空的就當成功');
     expect(bridge).toContain('if (!sessionListVerified || !lastRemote)');
     expect(bridge).not.toContain('if (savesBlocked || !sessionListVerified || !lastRemote)');
+  });
+
+  it('keeps a logged-in load from asking to log in again', () => {
+    expect(bridge).toContain("window.__etSheetBadge = '讀取中'");
+    expect(bridge).toContain('isDispatchStartForm');
+    expect(bridge).toContain("ev.type === 'submit' && isDispatchStartForm(ev.target)");
+    expect(bridge).toContain('remindWriteBlocked');
+    expect(bridge).toContain('清單還在讀取，請稍等');
+    expect(bridge).toContain('hideLoginRetry();');
+    expect(bridge).toContain('hideWaitHint();');
+    const pullOk = bridge.slice(bridge.indexOf('var doc = await pullFromSheet(token);'));
+    expect(pullOk).toContain('hideLoginRetry();');
+    expect(pullOk.indexOf('hideLoginRetry();')).toBeLessThan(pullOk.indexOf('return jsonResponse(doc);'));
   });
 });
 

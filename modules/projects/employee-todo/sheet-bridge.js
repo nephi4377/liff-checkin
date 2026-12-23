@@ -29,9 +29,11 @@
   var liffReady = null;
   var sessionListVerified = false;
   var savesBlocked = false;
+  /** checking：還在確認 LINE；in：已有可用登入；out：確定沒登入或登入失效 */
+  var sessionAuth = 'checking';
   try {
     window.__etSheetListVerified = false;
-    window.__etSheetBadge = '尚未登入';
+    window.__etSheetBadge = '讀取中';
   } catch (e) {
     /* ignore */
   }
@@ -52,7 +54,32 @@
       /* ignore */
     }
     if (ok) setSyncBadge('');
-    else if (!window.__etSheetBadge) setSyncBadge('尚未登入');
+    else if (!window.__etSheetBadge) {
+      setSyncBadge(sessionAuth === 'out' ? '尚未登入' : '讀取中');
+    }
+  }
+
+  function markAuthIn() {
+    sessionAuth = 'in';
+    if (!sessionListVerified) setSyncBadge('讀取中');
+  }
+
+  function markAuthOut() {
+    sessionAuth = 'out';
+    if (!sessionListVerified) setSyncBadge('尚未登入');
+  }
+
+  function hasFreshDispatchLogin() {
+    if (sessionAuth === 'in') return true;
+    try {
+      if (window.liff && window.liff.isLoggedIn && window.liff.isLoggedIn()) {
+        var live = window.liff.getIDToken() || '';
+        if (isTokenFresh(live)) return true;
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return false;
   }
 
   function purgeLegacyTaskCache() {
@@ -390,8 +417,70 @@
     var panel = document.getElementById('et-sheet-login-retry-panel');
     if (panel) panel.remove();
     try {
-      if (document.body) document.body.style.paddingTop = '';
+      if (document.body && !document.getElementById('et-sheet-wait-panel')) {
+        document.body.style.paddingTop = '';
+      }
     } catch (e) {}
+  }
+
+  function hideWaitHint() {
+    var panel = document.getElementById('et-sheet-wait-panel');
+    if (panel) panel.remove();
+    try {
+      if (document.body && !document.getElementById('et-sheet-login-retry-panel')) {
+        document.body.style.paddingTop = '';
+      }
+    } catch (e) {}
+  }
+
+  /** 已登入但清單還在讀：只提醒稍等，不要叫人再登入一次 */
+  function showWaitHint(hintText) {
+    if (isPreview()) return;
+    hideLoginRetry();
+    function mount() {
+      var existing = document.getElementById('et-sheet-wait-panel');
+      if (existing) {
+        var msgEl = existing.querySelector('[data-et-wait-msg]');
+        if (msgEl && hintText) msgEl.textContent = hintText;
+        return;
+      }
+      var panel = document.createElement('div');
+      panel.id = 'et-sheet-wait-panel';
+      panel.setAttribute(
+        'style',
+        'position:fixed;z-index:40;left:50%;top:max(.65rem,env(safe-area-inset-top));' +
+          'transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:.45rem;' +
+          'max-width:min(92vw,22rem);pointer-events:none;',
+      );
+      var msg = document.createElement('p');
+      msg.setAttribute('data-et-wait-msg', '1');
+      msg.textContent = hintText || '清單還在讀取，請稍等';
+      msg.setAttribute(
+        'style',
+        'margin:0;padding:.45rem .7rem;border-radius:999px;background:#fff8ee;' +
+          'font:500 .78rem/1.35 "Noto Sans TC",sans-serif;color:#1e2a32;text-align:center;' +
+          'box-shadow:0 6px 18px #00000022;',
+      );
+      panel.appendChild(msg);
+      document.body.appendChild(panel);
+      try {
+        if (document.body) {
+          document.body.style.paddingTop =
+            'max(3.5rem, calc(env(safe-area-inset-top) + 2.8rem))';
+        }
+      } catch (e) {}
+    }
+    if (document.body) mount();
+    else document.addEventListener('DOMContentLoaded', mount);
+  }
+
+  function remindWriteBlocked() {
+    if (sessionAuth === 'out' || (!hasFreshDispatchLogin() && sessionAuth !== 'checking')) {
+      hideWaitHint();
+      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      return;
+    }
+    showWaitHint('清單還在讀取，請稍等');
   }
 
   /**
@@ -400,6 +489,7 @@
    */
   function showLoginRetry(hintText) {
     if (isPreview()) return;
+    hideWaitHint();
     function mount() {
       var existing = document.getElementById('et-sheet-login-retry-panel');
       if (existing) {
@@ -505,6 +595,7 @@
             .then(function () {
               if (!window.liff.isLoggedIn()) {
                 // LINE App 內可自動登入；外開只顯示綠鈕，避免整頁跳轉／旗標卡住
+                markAuthOut();
                 if (isLiffInClient()) {
                   triggerLiffLogin({ fromUser: false });
                 }
@@ -514,6 +605,7 @@
               }
               var token = window.liff.getIDToken() || '';
               if (!isTokenFresh(token)) {
+                markAuthOut();
                 if (isLiffInClient()) {
                   triggerLiffLogin({ fromUser: false });
                 }
@@ -522,17 +614,20 @@
                 return;
               }
               clearLoginAttemptFlag();
+              markAuthIn();
               hideLoginRetry();
               finish(token);
             })
             .catch(function (err) {
               console.warn('[employee-todo bridge] liff.init', err);
+              markAuthOut();
               showLoginRetry('無法初始化 LINE 登入');
               finish(null);
             });
           return;
         }
         if (tries > 80) {
+          markAuthOut();
           showLoginRetry('LINE 登入元件載入逾時');
           finish(null);
           return;
@@ -883,22 +978,27 @@
       lastRemote = JSON.parse(JSON.stringify(mock));
       markListVerified(true);
       savesBlocked = false;
+      hideWaitHint();
       hideLoginRetry();
       return jsonResponse(mock);
     }
     var token = await requireFreshToken();
     if (!token) {
       savesBlocked = true;
+      markAuthOut();
       markListVerified(false);
       setSyncBadge('尚未登入');
       purgeMantleTaskCache();
       showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
       return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
     }
+    markAuthIn();
     try {
       var doc = await pullFromSheet(token);
       markListVerified(true);
       savesBlocked = false;
+      hideWaitHint();
+      hideLoginRetry();
       return jsonResponse(doc);
     } catch (e) {
       var msg = (e && e.message) || '無法載入待辦';
@@ -932,12 +1032,14 @@
         return t && t.id;
       });
       savesBlocked = true;
-      setSyncBadge(window.__etSheetBadge || '尚未登入');
+      setSyncBadge(
+        window.__etSheetBadge || (sessionAuth === 'out' ? '尚未登入' : '讀取中'),
+      );
       // 畫面載入後可能自動存一次空清單；空的就當成功，避免未登入角落變成「同步失敗」
       if (!incomingTasks.length) {
         return jsonResponse({ ok: true });
       }
-      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      remindWriteBlocked();
       return jsonResponse(
         { ok: false, message: '伺服器同步未完成，已阻擋儲存以免誤刪試算表' },
         409,
@@ -1009,18 +1111,34 @@
     return null;
   }
 
+  /** 「開始」只進入清單，不是改試算表上的真單 */
+  function isDispatchStartForm(el) {
+    try {
+      var form = el;
+      if (form && form.closest) form = form.closest('form') || form;
+      if (!form || !form.classList || !form.classList.contains('assign-form')) {
+        return false;
+      }
+      var text = String(form.innerText || form.textContent || '');
+      return text.indexOf('開始') !== -1;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function guardUnverifiedMutation(ev) {
     if (isPreview() || isMockSheet() || sessionListVerified) return;
+    if (ev && ev.type === 'submit' && isDispatchStartForm(ev.target)) return;
     if (ev && ev.type === 'submit') {
       ev.preventDefault();
       ev.stopPropagation();
-      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      remindWriteBlocked();
       return;
     }
     if (!mutationControlFromEvent(ev)) return;
     ev.preventDefault();
     ev.stopPropagation();
-    showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+    remindWriteBlocked();
   }
 
   function installUnverifiedGuards() {
