@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="shop-orders-build" content="26.12.23.2-new-order-badge" />
+  <meta name="shop-orders-build" content="26.12.23.3-staff-cancel" />
   <title>官網商店訂單（員工）</title>
   <style>
     :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --teal:#0f766e; --amber:#b45309; --bg:#f8fafc; --blue:#1d4ed8; }
@@ -86,7 +86,7 @@
     <h1>官網商店訂單 <span id="new-order-badge" class="new-order-badge" hidden></span></h1>
     <p id="new-order-note" class="new-order-note" hidden>有新訂單還沒處理</p>
     <p class="sub">Hub 員工後台 · 官網 Woo 建單。標記已付款＝確認收款後訂單才<strong>成立</strong>。點訂單可看詳情。</p>
-    <div class="banner">未成立（未標記已付款）超過 <strong>7 天</strong>會先提醒。單還能繼續報價或確認收款。客人匯款 ≠ 自動成立。</div>
+    <div class="banner">未成立（未標記已付款）超過 <strong>7 天</strong>會先提醒。單還能繼續報價或確認收款。還沒成立的單可以取消。客人匯款 ≠ 自動成立。</div>
     <div class="steps">
       <div><strong>①</strong> 客人取得訂單編號（待報價／未成立）</div>
       <div><strong>②</strong> 員工報運費／總額 → 寄匯款說明</div>
@@ -100,7 +100,7 @@
     window.CONFIG = CONFIG;
     window.dispatchEvent(new Event('shop-config-ready'));
   </script>
-  <script src="../../shared/js/shop_api.js?v=26.12.23.1"></script>
+  <script src="../../shared/js/shop_api.js?v=26.12.23.2"></script>
   <script>
     function money(n) {
       if (n == null || n === '') return '—';
@@ -166,6 +166,13 @@
       var d = new Date(iso);
       if (isNaN(d.getTime())) return String(iso);
       return d.toLocaleString('zh-TW', { hour12: false });
+    }
+    function notifyHubOrdersChanged() {
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'shop_orders_changed' }, window.location.origin);
+        }
+      } catch (eNotify) { /* 單開此頁時沒有主控台可通知 */ }
     }
     function whenShopReady(fn) {
       if (window.CONFIG) fn();
@@ -698,6 +705,29 @@
               });
             };
             actions.appendChild(btnResend);
+          }
+
+          if (ShopApi.canCancel && ShopApi.canCancel(o)) {
+            var btnCancel = document.createElement('button');
+            btnCancel.type = 'button';
+            btnCancel.textContent = '取消訂單';
+            btnCancel.onclick = function () {
+              if (!confirm('確定要取消訂單 ' + o.order_number + '？取消後不能再報價或確認收款。')) return;
+              btnCancel.disabled = true;
+              btnCancel.textContent = '取消中…';
+              buildStaffAuth().then(function (auth) {
+                return ShopApi.cancelOrder(auth, o.order_number, 'staff');
+              }).then(function (r) {
+                alert(r.success ? (r.message || '訂單已取消') : (r.message || '取消失敗'));
+                if (r.success) notifyHubOrdersChanged();
+                render();
+              }).catch(function () {
+                alert('取消失敗，請再試一次');
+                btnCancel.disabled = false;
+                btnCancel.textContent = '取消訂單';
+              });
+            };
+            actions.appendChild(btnCancel);
           }
 
           list.appendChild(el);

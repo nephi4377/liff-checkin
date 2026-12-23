@@ -54,6 +54,12 @@ assert.strictEqual(ShopApi.isNewUnprocessed({
   stage: 'cancelled',
   woo_status: 'cancelled'
 }), false, 'cancelled order is not new');
+assert.strictEqual(ShopApi.canCancel({
+  stage: 'awaiting_quote',
+  quoted: false,
+  established: false,
+  woo_status: 'processing'
+}), true, 'unquoted order can be cancelled instead of quoted');
 
 assert.strictEqual(ShopApi.countNewUnprocessed([
   { stage: 'awaiting_quote', quoted: false },
