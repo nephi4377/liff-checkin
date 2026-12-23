@@ -223,6 +223,49 @@ test('logged-in start enters the list before the sheet finishes loading', async 
   await expect(page.getByRole('button', { name: '用 LINE 登入同步試算表' })).toHaveCount(0);
 });
 
+test('failed list load keeps the retry button after add-work is tapped', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'employee-todo-profile-v1',
+      JSON.stringify({
+        displayName: '羊',
+        role: 'assistant',
+        fieldPin: '2468',
+        linkedAt: Date.now(),
+      }),
+    );
+  });
+  await stubDispatchLogin(page, { loggedIn: true, delayMs: 0, tasks: [] });
+  await page.unroute('https://script.google.com/**');
+  await page.route('https://script.google.com/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': '*',
+          'Access-Control-Allow-Methods': 'POST,OPTIONS',
+        },
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: JSON.stringify({ success: false, message: 'LIFF 驗證失敗' }),
+    });
+  });
+  await page.goto('index.html?role=paigong');
+  await expect(page.getByText('清單未載入').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: '用 LINE 登入同步試算表' })).toBeVisible();
+  await expect(page.getByText('LIFF 驗證失敗，請再按綠鈕重試')).toBeVisible();
+  await page.getByRole('button', { name: '＋ 給阿勇加工作' }).click();
+  await expect(page.getByText('清單還在讀取，請稍等')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '用 LINE 登入同步試算表' })).toBeVisible();
+  await expect(page.getByText('LIFF 驗證失敗，請再按綠鈕重試')).toBeVisible();
+});
+
 test('login button goes away after the logged-in list loads', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(

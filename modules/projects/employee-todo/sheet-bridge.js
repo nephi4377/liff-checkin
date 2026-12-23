@@ -31,6 +31,9 @@
   var savesBlocked = false;
   /** checking：還在確認 LINE；in：已有可用登入；out：確定沒登入或登入失效 */
   var sessionAuth = 'checking';
+  var listLoadPending = 0;
+  var listLoadFailed = false;
+  var lastLoadError = '';
   try {
     window.__etSheetListVerified = false;
     window.__etSheetBadge = '讀取中';
@@ -478,6 +481,13 @@
     if (sessionAuth === 'out' || (!hasFreshDispatchLogin() && sessionAuth !== 'checking')) {
       hideWaitHint();
       showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      return;
+    }
+    if (listLoadFailed && listLoadPending === 0) {
+      hideWaitHint();
+      if (!document.getElementById('et-sheet-login-retry-panel')) {
+        showLoginRetry((lastLoadError || '清單未載入') + '，請再按綠鈕重試');
+      }
       return;
     }
     showWaitHint('清單還在讀取，請稍等');
@@ -982,33 +992,44 @@
       hideLoginRetry();
       return jsonResponse(mock);
     }
-    var token = await requireFreshToken();
-    if (!token) {
-      savesBlocked = true;
-      markAuthOut();
-      markListVerified(false);
-      setSyncBadge('尚未登入');
-      purgeMantleTaskCache();
-      showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
-      return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
-    }
-    markAuthIn();
+    listLoadPending += 1;
     try {
-      var doc = await pullFromSheet(token);
-      markListVerified(true);
-      savesBlocked = false;
-      hideWaitHint();
-      hideLoginRetry();
-      return jsonResponse(doc);
-    } catch (e) {
-      var msg = (e && e.message) || '無法載入待辦';
-      if (!(sessionListVerified && lastRemote)) {
+      var token = await requireFreshToken();
+      if (!token) {
         savesBlocked = true;
+        listLoadFailed = false;
+        markAuthOut();
         markListVerified(false);
-        setSyncBadge('清單未載入');
-        showLoginRetry(msg + '，請再按綠鈕重試');
+        setSyncBadge('尚未登入');
+        purgeMantleTaskCache();
+        showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
+        return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
       }
-      return pullErrorResponse(msg);
+      markAuthIn();
+      try {
+        var doc = await pullFromSheet(token);
+        listLoadFailed = false;
+        lastLoadError = '';
+        markListVerified(true);
+        savesBlocked = false;
+        hideWaitHint();
+        hideLoginRetry();
+        return jsonResponse(doc);
+      } catch (e) {
+        var msg = (e && e.message) || '無法載入待辦';
+        if (!(sessionListVerified && lastRemote)) {
+          savesBlocked = true;
+          listLoadFailed = true;
+          lastLoadError = msg;
+          markListVerified(false);
+          setSyncBadge('清單未載入');
+          hideWaitHint();
+          showLoginRetry(msg + '，請再按綠鈕重試');
+        }
+        return pullErrorResponse(msg);
+      }
+    } finally {
+      if (listLoadPending > 0) listLoadPending -= 1;
     }
   }
 

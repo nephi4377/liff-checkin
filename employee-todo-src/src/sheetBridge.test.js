@@ -52,6 +52,8 @@ describe('sheet-bridge nologin contract', () => {
     expect(bridge).toContain("ev.type === 'submit' && isDispatchStartForm(ev.target)");
     expect(bridge).toContain('remindWriteBlocked');
     expect(bridge).toContain('清單還在讀取，請稍等');
+    expect(bridge).toContain('listLoadFailed && listLoadPending === 0');
+    expect(bridge).toContain('listLoadPending += 1');
     expect(bridge).toContain('hideLoginRetry();');
     expect(bridge).toContain('hideWaitHint();');
     const pullOk = bridge.slice(bridge.indexOf('var doc = await pullFromSheet(token);'));
