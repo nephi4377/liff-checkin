@@ -171,6 +171,71 @@ describe('buildLayout3DDescriptor', () => {
         expect(desc.ceilings).toEqual([]);
     });
 
+    it('系統櫃依名稱分開高度，吊櫃離地，門窗高度不變', () => {
+        const desc = buildLayout3DDescriptor({
+            workspaceSize: 2000,
+            drawnAreas: [],
+            placedCabinets: [
+                {
+                    id: 'low',
+                    x: 10, y: 10, rotation: 0, currentW: 80, currentH: 40,
+                    data: { name: '電器櫃(D60)', group: '櫃體', width: 80, depth: 40 },
+                },
+                {
+                    id: 'shoe',
+                    x: 100, y: 10, rotation: 0, currentW: 80, currentH: 35,
+                    data: { name: '半腰鞋櫃', group: '櫃體', width: 80, depth: 35 },
+                },
+                {
+                    id: 'tall-shoe',
+                    x: 190, y: 10, rotation: 0, currentW: 80, currentH: 40,
+                    data: { name: '高鞋櫃', group: '櫃體', width: 80, depth: 40 },
+                },
+                {
+                    id: 'tall',
+                    x: 280, y: 10, rotation: 0, currentW: 80, currentH: 60,
+                    data: { name: '高櫃(D60)', group: '櫃體', width: 80, depth: 60 },
+                },
+                {
+                    id: 'wardrobe',
+                    x: 370, y: 10, rotation: 0, currentW: 120, currentH: 60,
+                    data: { name: '開門衣櫃', group: '櫃體', width: 120, depth: 60 },
+                },
+                {
+                    id: 'hang',
+                    x: 500, y: 10, rotation: 0, currentW: 80, currentH: 35,
+                    data: { name: '吊櫃', group: '櫃體', width: 80, depth: 35 },
+                },
+                {
+                    id: 'door',
+                    x: 50, y: 0, rotation: 0, currentW: 90, currentH: 15,
+                    data: { name: '房門', group: '門窗工程', width: 90, depth: 15 },
+                },
+                {
+                    id: 'win',
+                    x: 160, y: 0, rotation: 0, currentW: 150, currentH: 15,
+                    data: { name: '落地窗', group: '門窗工程', width: 150, depth: 15 },
+                },
+            ],
+        });
+        const byId = Object.fromEntries(desc.fixtures.map((f) => [f.id, f]));
+        expect(byId.low.heightCm).toBe(90);
+        expect(byId.low.baseYCm).toBe(0);
+        expect(byId.shoe.heightCm).toBe(110);
+        expect(byId['tall-shoe'].heightCm).toBe(180);
+        expect(byId.tall.heightCm).toBe(240);
+        expect(byId.wardrobe.heightCm).toBe(240);
+        expect(byId.hang.heightCm).toBe(70);
+        expect(byId.hang.baseYCm).toBe(145);
+        expect(byId.door.kind).toBe('door');
+        expect(byId.door.heightCm).toBe(210);
+        expect(byId.win.kind).toBe('window');
+        expect(byId.win.baseYCm).toBe(90);
+        expect(byId.win.heightCm).toBe(120);
+        expect(byId.wardrobe.kind).toBe('cabinet');
+        expect(byId.hang.kind).toBe('cabinet');
+    });
+
     it('傳遞 2D 鏡像旗標至 fixture（SWEEP-2 B5）', () => {
         const desc = buildLayout3DDescriptor({
             workspaceSize: 2000,

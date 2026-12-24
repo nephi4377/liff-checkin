@@ -1,0 +1,102 @@
+{
+  "version": "2.0",
+  "workspaceSize": 2000,
+  "placedCabinets": [
+    {
+      "id": "cab-low-1",
+      "x": 400,
+      "y": 390,
+      "rotation": 0,
+      "currentW": 120,
+      "currentH": 55,
+      "data": { "name": "電器櫃(D60)", "group": "櫃體", "width": 120, "depth": 55 }
+    },
+    {
+      "id": "cab-shoe-mid-1",
+      "x": 540,
+      "y": 400,
+      "rotation": 0,
+      "currentW": 80,
+      "currentH": 35,
+      "data": { "name": "半腰鞋櫃", "group": "櫃體", "width": 80, "depth": 35 }
+    },
+    {
+      "id": "cab-shoe-tall-1",
+      "x": 640,
+      "y": 395,
+      "rotation": 0,
+      "currentW": 80,
+      "currentH": 40,
+      "data": { "name": "高鞋櫃", "group": "櫃體", "width": 80, "depth": 40 }
+    },
+    {
+      "id": "cab-tall-1",
+      "x": 740,
+      "y": 380,
+      "rotation": 0,
+      "currentW": 80,
+      "currentH": 60,
+      "data": { "name": "高櫃(D60)", "group": "櫃體", "width": 80, "depth": 60 }
+    },
+    {
+      "id": "cab-wardrobe-1",
+      "x": 840,
+      "y": 380,
+      "rotation": 0,
+      "currentW": 120,
+      "currentH": 60,
+      "data": { "name": "開門衣櫃", "group": "櫃體", "width": 120, "depth": 60 }
+    },
+    {
+      "id": "cab-hang-1",
+      "x": 980,
+      "y": 400,
+      "rotation": 0,
+      "currentW": 80,
+      "currentH": 35,
+      "data": { "name": "吊櫃", "group": "櫃體", "width": 80, "depth": 35 }
+    },
+    {
+      "id": "door-demo-1",
+      "x": 680,
+      "y": 935,
+      "rotation": 0,
+      "currentW": 90,
+      "currentH": 15,
+      "data": { "name": "房門", "group": "門窗工程", "width": 90, "depth": 15 }
+    },
+    {
+      "id": "win-demo-1",
+      "x": 1135,
+      "y": 560,
+      "rotation": 90,
+      "currentW": 150,
+      "currentH": 15,
+      "data": { "name": "落地窗", "group": "門窗工程", "width": 150, "depth": 15 }
+    }
+  ],
+  "drawnAreas": [
+    {
+      "id": "area-demo-wall",
+      "type": "wall",
+      "thickness": 15,
+      "points": [
+        { "x": 350, "y": 350 },
+        { "x": 1150, "y": 350 },
+        { "x": 1150, "y": 950 },
+        { "x": 350, "y": 950 }
+      ]
+    },
+    {
+      "id": "area-demo-floor",
+      "type": "floor",
+      "areaInPing": 12,
+      "points": [
+        { "x": 350, "y": 350 },
+        { "x": 1150, "y": 350 },
+        { "x": 1150, "y": 950 },
+        { "x": 350, "y": 950 }
+      ]
+    }
+  ]
+}
