@@ -21,7 +21,7 @@ test('cache bust: the iframe URL, app.js and every quote-editor script carry thi
   ['/shared/js/accounting_api.js', '/modules/projects/js/quote-editor-grid.js', '/modules/projects/js/quote-editor-grid-ui.js', '/modules/projects/js/quote-editor-main.js'].forEach((src) => {
     assert.ok(html.includes(src + '?v=quote-gb60'), src + ' must carry the release tag, or browsers keep the old copy');
   });
-  assert.ok(index.includes('./spa/app.js?v=26.12.22.4'), 'app.js changed (iframe URL), so its own version changes too');
+  assert.ok(index.includes('./spa/app.js?v=26.12.24.1'), 'app.js changed (iframe URL), so its own version changes too');
 });
 
 test('app.js registers quote-list route', () => {
