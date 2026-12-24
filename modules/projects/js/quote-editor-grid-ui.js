@@ -430,6 +430,23 @@
     return field === 'zone_id' ? 'tab' : field;
   }
 
+  function zoneIdForRow(st, rowIndex) {
+    var row = st.rows[rowIndex];
+    if (!row) return '';
+    return String(row.zone_id == null ? '' : row.zone_id);
+  }
+
+  function focusZoneCollapse(st, zoneId) {
+    if (!zoneId) return false;
+    var head = st.host.querySelector('tr.zone-section-head[data-zone-id="' + esc(zoneId) + '"]');
+    var btn = head && head.querySelector ? head.querySelector('.zone-collapse') : null;
+    if (btn && btn.focus) {
+      btn.focus();
+      return true;
+    }
+    return false;
+  }
+
   function focusCell(host, rowId, field, caret, caretEnd) {
     var el = host.querySelector('[data-row-id="' + rowId + '"][data-field="' + cellFieldOnScreen(field) + '"]');
     if (!el) return;
@@ -1418,14 +1435,21 @@
     if (destField === 'zone_id') {
       var back = key === 'ShiftTab' || key === 'ArrowLeft';
       if (back) {
-        if (pos.row <= 0) return;
-        pos = { row: pos.row - 1, col: grid().COLS.length - 1, moved: true };
+        if (pos.row <= 0) {
+          if (focusZoneCollapse(st, zoneIdForRow(st, idx))) return;
+          destField = 'tab';
+          pos = { row: idx, col: grid().COLS.indexOf('tab'), moved: true };
+        } else {
+          pos = { row: pos.row - 1, col: grid().COLS.length - 1, moved: true };
+          destField = grid().COLS[pos.col];
+        }
       } else {
         pos = { row: pos.row, col: grid().COLS.indexOf('tab'), moved: true };
+        destField = 'tab';
       }
     }
     var dest = st.rows[pos.row];
-    if (dest) focusCell(st.host, dest.row_id, grid().COLS[pos.col]);
+    if (dest) focusCell(st.host, dest.row_id, destField);
   }
 
   function onPaste(st, e) {
