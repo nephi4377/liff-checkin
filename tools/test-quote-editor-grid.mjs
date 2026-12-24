@@ -4,6 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const grid = require(join(root, 'modules/projects/js/quote-editor-grid.js'));
+const gridSrc = readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8');
 const gridUi = readFileSync(join(root, 'modules/projects/js/quote-editor-grid-ui.js'), 'utf8');
 const editorHtml = readFileSync(join(root, 'modules/projects/quote-editor.html'), 'utf8');
 const viewHtml = readFileSync(join(root, 'modules/projects/quote-view.html'), 'utf8');
@@ -770,4 +772,243 @@ test('editor page wires the sheet; customer page still has no unit price column'
   assert.doesNotMatch(readFileSync(join(root, 'modules/projects/js/quote-editor-grid.js'), 'utf8'), /QUOTE_EDITOR_ENABLED/);
   assert.doesNotMatch(viewHtml, /<th>單價<\/th>/);
   assert.match(viewHtml, /金額/);
+});
+
+test('GB-60 sheet layout: row menu, no per-row zone select, amount and trade columns', () => {
+  assert.match(gridUi, /btn-row-more/);
+  assert.match(gridUi, /aria-label="這列的操作"/);
+  assert.match(gridUi, />插入</);
+  assert.match(gridUi, /移到其他空間/);
+  assert.match(gridUi, /var moveItem = child/);
+  assert.match(editorHtml, /ai-panel\.is-collapsed[\s\S]*left:\s*1rem/);
+  assert.match(gridUi, /新增櫃體加購/);
+  assert.match(gridUi, />上移</);
+  assert.match(gridUi, />下移</);
+  assert.match(gridUi, />刪除</);
+  assert.match(gridUi, /desktopDragEnabled/);
+  assert.match(gridUi, /drag-handle/);
+  assert.doesNotMatch(gridUi, /data-field="zone_id"/);
+  assert.doesNotMatch(gridUi, /aria-label="空間"/);
+  assert.match(gridUi, /colspan="11"/);
+  assert.doesNotMatch(gridUi, /<th class="col-zone">空間<\/th>/);
+  assert.match(gridUi, /<th class="col-amt">小計<\/th>/);
+  assert.match(editorHtml, /AI 助理/);
+  assert.match(editorHtml, /ai-panel\.is-collapsed/);
+  assert.match(editorHtml, /position:\s*fixed/);
+  assert.match(editorHtml, /td\.amt[\s\S]*white-space:\s*nowrap/);
+  assert.match(editorHtml, /td\.col-tab[\s\S]*min-width:\s*7\.6rem/);
+  assert.match(editorHtml, /th\.col-unit[\s\S]*max-width:\s*3\.4rem/);
+  assert.match(editorHtml, /\.layout \{ display: block/);
+  assert.doesNotMatch(editorHtml, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 320px\)/);
+});
+
+function loadGridUiKeyboardHarness() {
+  const focusLog = [];
+  const keydownHandlers = [];
+  const store = new Map();
+  const interactive = new Map();
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Object,
+    Array,
+    String,
+    Number,
+    JSON,
+    Math,
+    parseInt,
+    isFinite,
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(String(k), String(v)); },
+      removeItem: (k) => { store.delete(k); }
+    },
+    matchMedia: () => ({ matches: true }),
+    document: {
+      activeElement: null,
+      body: { classList: { add() {}, remove() {}, contains() { return false; } } },
+      addEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      createElement: (tag) => ({
+        tagName: String(tag).toUpperCase(),
+        style: {},
+        className: '',
+        hidden: false,
+        children: [],
+        setAttribute() {},
+        getAttribute() { return null; },
+        addEventListener() {},
+        appendChild(c) { this.children.push(c); return c; },
+        remove() {},
+        focus() { focusLog.push({ kind: 'created', tag }); }
+      }),
+      elementFromPoint() { return null; }
+    },
+    window: null,
+    globalThis: null,
+    module: { exports: {} },
+    exports: {}
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const host = {
+    classList: { add() {}, remove() {}, contains() { return false; } },
+    _html: '',
+    parentElement: { querySelector() { return null; } },
+    getBoundingClientRect: () => ({ top: 0, left: 0, right: 900, bottom: 600, width: 900, height: 600 }),
+    contains(el) { return interactive.has(el); },
+    querySelectorAll() { return []; },
+    appendChild() {},
+    addEventListener(type, fn) {
+      if (type === 'keydown') keydownHandlers.push(fn);
+    },
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; },
+    querySelector(sel) {
+      if (interactive.has(sel)) return interactive.get(sel);
+      return null;
+    }
+  };
+  vm.runInNewContext(gridSrc, sandbox, { filename: 'quote-editor-grid.js' });
+  vm.runInNewContext(gridUi, sandbox, { filename: 'quote-editor-grid-ui.js' });
+  const ui = sandbox.QuoteEditorGridUi;
+  const gridApi = sandbox.QuoteEditorGrid;
+
+  function cellQuery(rowId, field) {
+    return '[data-row-id="' + rowId + '"][data-field="' + field + '"]';
+  }
+
+  function registerRowControls(st, zoneId) {
+    interactive.clear();
+    focusLog.length = 0;
+    st.rows.forEach((row) => {
+      gridApi.COLS.forEach((field) => {
+        if (field === 'zone_id') return;
+        const screenField = field;
+        const el = {
+          tagName: field === 'tab' ? 'SELECT' : 'INPUT',
+          value: '',
+          getAttribute(name) {
+            if (name === 'data-row-id') return row.row_id;
+            if (name === 'data-field') return screenField;
+            return null;
+          },
+          focus() {
+            focusLog.push({ kind: 'cell', rowId: row.row_id, field: screenField });
+            sandbox.document.activeElement = this;
+          },
+          setSelectionRange() {}
+        };
+        interactive.set(cellQuery(row.row_id, screenField), el);
+        interactive.set(el, el);
+        const more = {
+          tagName: 'BUTTON',
+          className: 'btn-row-more',
+          getAttribute(name) {
+            if (name === 'data-row-id') return row.row_id;
+            return null;
+          },
+          focus() {
+            focusLog.push({ kind: 'more', rowId: row.row_id });
+            sandbox.document.activeElement = this;
+          }
+        };
+        interactive.set('.btn-row-more[data-row-id="' + row.row_id + '"]', more);
+        interactive.set(more, more);
+      });
+    });
+    const collapse = {
+      tagName: 'BUTTON',
+      className: 'zone-collapse',
+      focus() {
+        focusLog.push({ kind: 'zoneCollapse', zoneId });
+        sandbox.document.activeElement = this;
+      }
+    };
+    const head = { querySelector(sel) { return sel === '.zone-collapse' ? collapse : null; } };
+    interactive.set('tr.zone-section-head[data-zone-id="' + zoneId + '"]', head);
+    interactive.set(collapse, collapse);
+  }
+
+  function fireKeydown(el, key, opts = {}) {
+    const e = {
+      key,
+      shiftKey: !!opts.shiftKey,
+      isComposing: false,
+      keyCode: 0,
+      ctrlKey: false,
+      metaKey: false,
+      target: el,
+      preventDefault() { e.defaultPrevented = true; }
+    };
+    keydownHandlers.forEach((fn) => fn(e));
+    return e;
+  }
+
+  return { ui, gridApi, host, focusLog, registerRowControls, fireKeydown, cellQuery, sandbox };
+}
+
+test('GB-60 keyboard nav: Tab from last cell focuses row menu; Shift+Tab from first trade focuses zone collapse', () => {
+  const h = loadGridUiKeyboardHarness();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const row = filled({ zone_id: 'zA', tab: '木作工程', item: '層板' });
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    localOnly: false,
+    editable: true,
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp: async () => ({}),
+    onStatus() {},
+    onTotals() {}
+  };
+  h.ui.mountUnified(h.host, zones, ctx, grid.ensureTrailingBlank([row]));
+  const st = h.ui.getUnifiedState();
+  h.registerRowControls(st, 'zA');
+  const lastField = grid.COLS[grid.COLS.length - 1];
+  const lastCell = h.host.querySelector(h.cellQuery(row.row_id, lastField));
+  h.fireKeydown(lastCell, 'Tab');
+  assert.equal(h.focusLog.at(-1).kind, 'more');
+  assert.equal(h.focusLog.at(-1).rowId, row.row_id);
+
+  const tabCell = h.host.querySelector(h.cellQuery(row.row_id, 'tab'));
+  h.focusLog.length = 0;
+  h.fireKeydown(tabCell, 'Tab', { shiftKey: true });
+  assert.deepEqual(h.focusLog.at(-1), { kind: 'zoneCollapse', zoneId: 'zA' });
+
+  h.focusLog.length = 0;
+  h.fireKeydown(tabCell, 'ArrowLeft');
+  assert.deepEqual(h.focusLog.at(-1), { kind: 'zoneCollapse', zoneId: 'zA' });
+});
+
+test('GB-60 keyboard nav: Shift+Tab from trade on second row focuses previous row last cell', () => {
+  const h = loadGridUiKeyboardHarness();
+  const zones = [{ zone_id: 'zA', name: '客廳', lines: [] }];
+  const a = filled({ zone_id: 'zA', tab: '木作工程', item: '甲' });
+  const b = filled({ zone_id: 'zA', tab: '油漆工程', item: '乙' });
+  const ctx = {
+    projectNo: '9901',
+    version: 1,
+    localOnly: false,
+    editable: true,
+    getZones: () => zones,
+    getFees: () => ({}),
+    saveOp: async () => ({}),
+    onStatus() {},
+    onTotals() {}
+  };
+  h.ui.mountUnified(h.host, zones, ctx, grid.ensureTrailingBlank([a, b]));
+  const st = h.ui.getUnifiedState();
+  h.registerRowControls(st, 'zA');
+  const dataRows = st.rows.filter((r) => !grid.isBlank(r));
+  const secondTab = h.host.querySelector(h.cellQuery(dataRows[1].row_id, 'tab'));
+  h.fireKeydown(secondTab, 'Tab', { shiftKey: true });
+  const hit = h.focusLog.at(-1);
+  assert.equal(hit.kind, 'cell');
+  assert.equal(hit.rowId, dataRows[0].row_id);
+  assert.equal(hit.field, grid.COLS[grid.COLS.length - 1]);
 });
