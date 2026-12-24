@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.12.08.1';
+import Dashboard from './Dashboard.js?v=26.12.23.4';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -7,6 +7,8 @@ import { isValidSchedulePayload, mergeHubScheduleFetch } from './hubSchedule.js?
 import IframeView from './IframeView.js'; // [v411.0 SPA化] 引入 Iframe 元件
 import { CONFIG } from '../shared/js/config.js'; // [v602.0 重構] 引入統一設定檔
 import { saveCache, loadCache, loadHubPresenceCache, saveHubPresenceCache, loadDailyCache, saveDailyCache, purgeStaleDailyCaches, hubSidebarDailyCacheKey, hubPresenceTodayStr } from '../shared/js/utils.js?v=26.07.24.1';
+
+if (typeof window !== 'undefined') window.CONFIG = CONFIG;
 // 暫時關閉：任務交辦中心 — 恢復時一併取消下行註解
 // import { request as apiRequest } from '../modules/projects/js/projectApi.js';
 // import { initializeTaskSender } from '../shared/js/taskSender.js';
@@ -63,6 +65,7 @@ const App = {
         const paymentTodos = ref({ pendingReview: [], pendingPayment: [] });
         const paymentTodosLoading = ref(false);
         const paymentTodosError = ref('');
+        const shopNewOrderCount = ref(0);
         const projectsLoading = ref(false);
         const projectsError = ref('');
         const currentView = ref({ name: 'dashboard' });
@@ -363,7 +366,7 @@ const App = {
             '#/accounting/customer-finance': { name: 'iframe', src: 'modules/accounting/index.html', title: '追加減與收款', params: '&route=designer-customer-finance.html' },
             '#/accounting/assist-bind-review': { name: 'iframe', src: 'modules/accounting/index.html', title: '協助綁定待審', params: '&route=assist-bind-review.html' },
             // 新檔名 orders-line.html：縮圖改 data URL proxy（LINE 擋跨網域 img）
-            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html', title: '官網商店訂單' },
+            '#/shop/orders': { name: 'iframe', src: 'modules/shop/orders-line.html?v=26.12.23.3', title: '官網商店訂單' },
             '#/help': { name: 'iframe', src: 'modules/help/index.html', title: '使用教學' },
             '#/help/accounting-ingest': { name: 'iframe', src: 'modules/help/accounting-ingest.html', title: '收支登錄說明' },
             '#/help/payroll': { name: 'iframe', src: 'modules/help/payroll.html', title: '薪資說明' },
@@ -394,7 +397,11 @@ const App = {
             // 商店訂單：每次進入都換新檔路徑＋時間戳，逼 LINE WebView 重抓 HTML
             let src = route.src;
             if (path === '#/shop/orders') {
-                src = 'modules/shop/orders-line.html?v=26.12.22.3&_cb=' + Date.now();
+                src = 'modules/shop/orders-line.html?v=26.12.23.3&_cb=' + Date.now();
+                try {
+                    const mock = new URLSearchParams(window.location.search).get('shop_mock');
+                    if (mock) src += '&shop_mock=' + encodeURIComponent(mock);
+                } catch (eMock) { /* 沒有示意參數就走正式列表 */ }
             }
 
             currentView.value = {
@@ -736,6 +743,59 @@ const App = {
                 hubPaymentTodosInflight = null;
             });
             return hubPaymentTodosInflight;
+        };
+
+        let shopApiLoad = null;
+        const ensureShopApi = () => {
+            if (window.ShopApi) return Promise.resolve(window.ShopApi);
+            if (shopApiLoad) return shopApiLoad;
+            shopApiLoad = new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = './shared/js/shop_api.js?v=26.12.23.2';
+                s.onload = () => resolve(window.ShopApi);
+                s.onerror = () => reject(new Error('商店訂單讀取程式載入失敗'));
+                document.head.appendChild(s);
+            }).catch((e) => {
+                shopApiLoad = null;
+                throw e;
+            });
+            return shopApiLoad;
+        };
+
+        const shopStaffAuthFromHub = () => {
+            let access = '';
+            try {
+                if (typeof liff !== 'undefined' && liff.getAccessToken && liff.isLoggedIn && liff.isLoggedIn()) {
+                    access = liff.getAccessToken() || '';
+                }
+            } catch (eAccess) { /* 本地測試沒有 LINE */ }
+            return {
+                liff_id_token: refreshHubIdToken() || '',
+                line_access_token: access,
+                user_id: (currentUser.value && currentUser.value.userId) || (userProfile.value && userProfile.value.userId) || ''
+            };
+        };
+
+        const refreshShopNewOrders = () => {
+            const perm = Number(currentUser.value?.permission || 0);
+            if (perm < 3) {
+                shopNewOrderCount.value = 0;
+                return Promise.resolve();
+            }
+            return ensureShopApi().then((api) => {
+                if (!api || typeof api.listOrdersStaff !== 'function') return null;
+                return api.listOrdersStaff(shopStaffAuthFromHub());
+            }).then((res) => {
+                if (!res || !res.success) return;
+                const orders = (res.data && res.data.orders) || [];
+                const api = window.ShopApi;
+                const n = api && typeof api.countNewUnprocessed === 'function'
+                    ? api.countNewUnprocessed(orders)
+                    : 0;
+                shopNewOrderCount.value = n;
+            }).catch((e) => {
+                console.warn('[Hub] 官網新訂單提醒讀不到（卡片先不顯示泡泡）:', e);
+            });
         };
 
         const onTodayReportsUpdated = (list) => {
@@ -1137,6 +1197,7 @@ const App = {
                 // 主控台側欄：今日回報、款項待辦（SWR + 每日快取）
                 refreshTodayReportsInBackground();
                 refreshPaymentTodosInBackground();
+                refreshShopNewOrders();
 
                 // 背景抓當月班表（SWR：先顯示快取；失敗不寫空快取、不把大家都顯示成上班）。
                 refreshScheduleInBackground();
@@ -1185,6 +1246,11 @@ const App = {
                 openLightbox(payload.images, payload.index);
                 return;
             }
+            if (type === 'shop_orders_changed') {
+                if (event.origin !== window.location.origin) return;
+                refreshShopNewOrders();
+                return;
+            }
             if (type === 'request_hub_liff_token') {
                 let tok = '';
                 try {
@@ -1229,6 +1295,14 @@ const App = {
 
         watch([canViewPresenceLights, currentView], ([, view]) => {
             syncPresenceRefreshForView(view?.name || 'dashboard');
+        });
+        watch(currentView, (view) => {
+            if (view && view.name === 'dashboard') refreshShopNewOrders();
+        });
+        watch(currentUser, (user) => {
+            if (Number(user && user.permission || 0) >= 3 && currentView.value && currentView.value.name === 'dashboard') {
+                refreshShopNewOrders();
+            }
         });
 
         onUnmounted(() => {
@@ -1277,6 +1351,7 @@ const App = {
             paymentTodosLoading,
             paymentTodosError,
             refreshPaymentTodosInBackground,
+            shopNewOrderCount,
             monthSchedule,
             scheduleLoading,
             scheduleError,
@@ -1358,7 +1433,7 @@ const App = {
                     @retry-payments="refreshPaymentTodosInBackground" />
                 <main :class="['flex-grow overflow-y-auto min-w-0', { 'container mx-auto max-w-2xl px-4 sm:px-6 lg:px-8': currentView.name !== 'iframe' }]">
                     <div v-if="currentView.name === 'dashboard'" class="py-6">
-                        <Dashboard :userProfile="userProfile" :notifications="notifications" :pendingApprovals="pendingApprovals" :allEmployees="allEmployees" :monthSchedule="monthSchedule" :scheduleLoading="scheduleLoading" :scheduleError="scheduleError" :presenceLoading="presenceLoading" :pendingRequestsRaw="pendingRequestsRaw" :todayPresence="todayPresence" :hasAdminRights="hasAdminRights" :canViewStaffStatusBoard="canViewStaffStatusBoard" :currentUser="currentUser" @notification-action="handleNotificationAction" @clear-notifications="clearAllNotifications" @retry-schedule="refreshScheduleInBackground" />
+                        <Dashboard :userProfile="userProfile" :notifications="notifications" :pendingApprovals="pendingApprovals" :allEmployees="allEmployees" :monthSchedule="monthSchedule" :scheduleLoading="scheduleLoading" :scheduleError="scheduleError" :presenceLoading="presenceLoading" :pendingRequestsRaw="pendingRequestsRaw" :todayPresence="todayPresence" :hasAdminRights="hasAdminRights" :canViewStaffStatusBoard="canViewStaffStatusBoard" :currentUser="currentUser" :shopNewOrderCount="shopNewOrderCount" @notification-action="handleNotificationAction" @clear-notifications="clearAllNotifications" @retry-schedule="refreshScheduleInBackground" />
                         <!-- 暫時關閉：任務交辦中心 -->
                         <div v-if="false" id="task-sender-container" class="mt-4"></div>
                         <div class="mt-4 bg-emerald-50/90 px-4 py-3 rounded-lg border border-emerald-200 flex flex-wrap items-center justify-between gap-3">

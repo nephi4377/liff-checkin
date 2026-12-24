@@ -29,6 +29,61 @@
   var liffReady = null;
   var sessionListVerified = false;
   var savesBlocked = false;
+  /** checking：還在確認 LINE；in：已有可用登入；out：確定沒登入或登入失效 */
+  var sessionAuth = 'checking';
+  var listLoadPending = 0;
+  var listLoadFailed = false;
+  var lastLoadError = '';
+  try {
+    window.__etSheetListVerified = false;
+    window.__etSheetBadge = '讀取中';
+  } catch (e) {
+    /* ignore */
+  }
+
+  function setSyncBadge(text) {
+    try {
+      window.__etSheetBadge = text || '';
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function markListVerified(ok) {
+    sessionListVerified = !!ok;
+    try {
+      window.__etSheetListVerified = !!ok;
+    } catch (e) {
+      /* ignore */
+    }
+    if (ok) setSyncBadge('');
+    else if (!window.__etSheetBadge) {
+      setSyncBadge(sessionAuth === 'out' ? '尚未登入' : '讀取中');
+    }
+  }
+
+  function markAuthIn() {
+    sessionAuth = 'in';
+    if (!sessionListVerified) setSyncBadge('讀取中');
+  }
+
+  function markAuthOut() {
+    sessionAuth = 'out';
+    if (!sessionListVerified) setSyncBadge('尚未登入');
+  }
+
+  function hasFreshDispatchLogin() {
+    if (sessionAuth === 'in') return true;
+    try {
+      if (window.liff && window.liff.isLoggedIn && window.liff.isLoggedIn()) {
+        var live = window.liff.getIDToken() || '';
+        if (isTokenFresh(live)) return true;
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return false;
+  }
 
   function purgeLegacyTaskCache() {
     try {
@@ -117,6 +172,14 @@
     return s === '1' || s === 'true' || s === 'yes' || s === 'y';
   }
 
+  /** 完成時間若不是數字，畫面會拿建立日去算「超過 10 天」，舊單勾完會立刻被清掉 */
+  function normalizeCompletedAt(task) {
+    if (!task || !task.completed) return undefined;
+    var n = Number(task.completedAt);
+    if (Number.isFinite(n) && n > 0) return n;
+    return Date.now();
+  }
+
   function withSeedTombstones(doc) {
     doc = doc || emptyDoc();
     var set = {};
@@ -143,7 +206,7 @@
       officeTasks: [],
       assigners: ['豪哥', '雯姐'],
       deletedIds: MANTLE_SEED_DELETED_IDS.slice(),
-      updatedAt: Date.now(),
+      updatedAt: 0,
     };
   }
 
@@ -320,12 +383,14 @@
         out.isReminder = true;
       }
       out.completed = asBool(out.completed != null ? out.completed : out.done);
+      out.completedAt = normalizeCompletedAt(out);
       return out;
     });
     doc.officeTasks = doc.officeTasks.map(function (t) {
       if (!t || typeof t !== 'object') return t;
       var out = Object.assign({}, t);
       out.completed = asBool(out.completed != null ? out.completed : out.done);
+      out.completedAt = normalizeCompletedAt(out);
       return out;
     });
     return ensureWorkers(doc);
@@ -355,8 +420,77 @@
     var panel = document.getElementById('et-sheet-login-retry-panel');
     if (panel) panel.remove();
     try {
-      if (document.body) document.body.style.paddingTop = '';
+      if (document.body && !document.getElementById('et-sheet-wait-panel')) {
+        document.body.style.paddingTop = '';
+      }
     } catch (e) {}
+  }
+
+  function hideWaitHint() {
+    var panel = document.getElementById('et-sheet-wait-panel');
+    if (panel) panel.remove();
+    try {
+      if (document.body && !document.getElementById('et-sheet-login-retry-panel')) {
+        document.body.style.paddingTop = '';
+      }
+    } catch (e) {}
+  }
+
+  /** 已登入但清單還在讀：只提醒稍等，不要叫人再登入一次 */
+  function showWaitHint(hintText) {
+    if (isPreview()) return;
+    hideLoginRetry();
+    function mount() {
+      var existing = document.getElementById('et-sheet-wait-panel');
+      if (existing) {
+        var msgEl = existing.querySelector('[data-et-wait-msg]');
+        if (msgEl && hintText) msgEl.textContent = hintText;
+        return;
+      }
+      var panel = document.createElement('div');
+      panel.id = 'et-sheet-wait-panel';
+      panel.setAttribute(
+        'style',
+        'position:fixed;z-index:40;left:50%;top:max(.65rem,env(safe-area-inset-top));' +
+          'transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:.45rem;' +
+          'max-width:min(92vw,22rem);pointer-events:none;',
+      );
+      var msg = document.createElement('p');
+      msg.setAttribute('data-et-wait-msg', '1');
+      msg.textContent = hintText || '清單還在讀取，請稍等';
+      msg.setAttribute(
+        'style',
+        'margin:0;padding:.45rem .7rem;border-radius:999px;background:#fff8ee;' +
+          'font:500 .78rem/1.35 "Noto Sans TC",sans-serif;color:#1e2a32;text-align:center;' +
+          'box-shadow:0 6px 18px #00000022;',
+      );
+      panel.appendChild(msg);
+      document.body.appendChild(panel);
+      try {
+        if (document.body) {
+          document.body.style.paddingTop =
+            'max(3.5rem, calc(env(safe-area-inset-top) + 2.8rem))';
+        }
+      } catch (e) {}
+    }
+    if (document.body) mount();
+    else document.addEventListener('DOMContentLoaded', mount);
+  }
+
+  function remindWriteBlocked() {
+    if (sessionAuth === 'out' || (!hasFreshDispatchLogin() && sessionAuth !== 'checking')) {
+      hideWaitHint();
+      showLoginRetry('請先用 LINE 登入，才能改試算表上的真單');
+      return;
+    }
+    if (listLoadFailed && listLoadPending === 0) {
+      hideWaitHint();
+      if (!document.getElementById('et-sheet-login-retry-panel')) {
+        showLoginRetry((lastLoadError || '清單未載入') + '，請再按綠鈕重試');
+      }
+      return;
+    }
+    showWaitHint('清單還在讀取，請稍等');
   }
 
   /**
@@ -365,6 +499,7 @@
    */
   function showLoginRetry(hintText) {
     if (isPreview()) return;
+    hideWaitHint();
     function mount() {
       var existing = document.getElementById('et-sheet-login-retry-panel');
       if (existing) {
@@ -470,6 +605,7 @@
             .then(function () {
               if (!window.liff.isLoggedIn()) {
                 // LINE App 內可自動登入；外開只顯示綠鈕，避免整頁跳轉／旗標卡住
+                markAuthOut();
                 if (isLiffInClient()) {
                   triggerLiffLogin({ fromUser: false });
                 }
@@ -479,6 +615,7 @@
               }
               var token = window.liff.getIDToken() || '';
               if (!isTokenFresh(token)) {
+                markAuthOut();
                 if (isLiffInClient()) {
                   triggerLiffLogin({ fromUser: false });
                 }
@@ -487,17 +624,20 @@
                 return;
               }
               clearLoginAttemptFlag();
+              markAuthIn();
               hideLoginRetry();
               finish(token);
             })
             .catch(function (err) {
               console.warn('[employee-todo bridge] liff.init', err);
+              markAuthOut();
               showLoginRetry('無法初始化 LINE 登入');
               finish(null);
             });
           return;
         }
         if (tries > 80) {
+          markAuthOut();
           showLoginRetry('LINE 登入元件載入逾時');
           finish(null);
           return;
@@ -573,12 +713,19 @@
   }
 
   function pullFromSheet(token) {
-    return postGas({ action: 'todo_list', liff_id_token: token }).then(function (data) {
-      var doc = withSeedTombstones(normalizeDoc(data));
-      lastRemote = JSON.parse(JSON.stringify(doc));
-      saveCache(doc);
-      return doc;
-    });
+    function once() {
+      return postGas({ action: 'todo_list', liff_id_token: token });
+    }
+    return once()
+      .catch(function () {
+        return once();
+      })
+      .then(function (data) {
+        var doc = withSeedTombstones(normalizeDoc(data));
+        lastRemote = JSON.parse(JSON.stringify(doc));
+        saveCache(doc);
+        return doc;
+      });
   }
 
   function taskFingerprint(t) {
@@ -725,8 +872,28 @@
   function authBlockedDoc(message) {
     var doc = withSeedTombstones(emptyDoc());
     doc.authRequired = true;
+    doc.updatedAt = 0;
     if (message) doc.authMessage = message;
     return doc;
+  }
+
+  function wouldDropOpenTasks(prev, next) {
+    if (!prev || !next) return false;
+    var nextIds = {};
+    (next.tasks || []).forEach(function (t) {
+      if (t && t.id) nextIds[String(t.id)] = true;
+    });
+    var deleted = {};
+    (next.deletedIds || []).forEach(function (id) {
+      if (id) deleted[String(id)] = true;
+    });
+    var dropped = false;
+    (prev.tasks || []).forEach(function (t) {
+      if (!t || !t.id || asBool(t.completed) || t.trashedAt) return;
+      var id = String(t.id);
+      if (!nextIds[id] && !deleted[id]) dropped = true;
+    });
+    return dropped;
   }
 
   /**
@@ -812,33 +979,57 @@
     if (isPreview()) {
       var local = withSeedTombstones(lastRemote || previewDoc());
       lastRemote = JSON.parse(JSON.stringify(local));
+      markListVerified(true);
+      savesBlocked = false;
       return jsonResponse(local);
     }
     if (isMockSheet()) {
       var mock = withSeedTombstones(lastRemote || mockSheetDoc());
       lastRemote = JSON.parse(JSON.stringify(mock));
-      sessionListVerified = true;
+      markListVerified(true);
       savesBlocked = false;
+      hideWaitHint();
       hideLoginRetry();
       return jsonResponse(mock);
     }
-    var token = await requireFreshToken();
-    if (!token) {
-      savesBlocked = true;
-      sessionListVerified = false;
-      purgeMantleTaskCache();
-      showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
-      return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
-    }
+    listLoadPending += 1;
     try {
-      var doc = await pullFromSheet(token);
-      sessionListVerified = true;
-      savesBlocked = false;
-      return jsonResponse(doc);
-    } catch (e) {
-      savesBlocked = true;
-      var msg = (e && e.message) || '無法載入待辦';
-      return pullErrorResponse(msg);
+      var token = await requireFreshToken();
+      if (!token) {
+        savesBlocked = true;
+        listLoadFailed = false;
+        markAuthOut();
+        markListVerified(false);
+        setSyncBadge('尚未登入');
+        purgeMantleTaskCache();
+        showLoginRetry('請先用 LINE 登入，才能看到試算表上的真單');
+        return jsonResponse(authBlockedDoc('請先以 LINE 登入'), 200);
+      }
+      markAuthIn();
+      try {
+        var doc = await pullFromSheet(token);
+        listLoadFailed = false;
+        lastLoadError = '';
+        markListVerified(true);
+        savesBlocked = false;
+        hideWaitHint();
+        hideLoginRetry();
+        return jsonResponse(doc);
+      } catch (e) {
+        var msg = (e && e.message) || '無法載入待辦';
+        if (!(sessionListVerified && lastRemote)) {
+          savesBlocked = true;
+          listLoadFailed = true;
+          lastLoadError = msg;
+          markListVerified(false);
+          setSyncBadge('清單未載入');
+          hideWaitHint();
+          showLoginRetry(msg + '，請再按綠鈕重試');
+        }
+        return pullErrorResponse(msg);
+      }
+    } finally {
+      if (listLoadPending > 0) listLoadPending -= 1;
     }
   }
 
@@ -853,11 +1044,23 @@
     if (isPreview() || isMockSheet()) {
       next.updatedAt = Date.now();
       lastRemote = JSON.parse(JSON.stringify(withSeedTombstones(next)));
-      sessionListVerified = true;
+      markListVerified(true);
       savesBlocked = false;
       return jsonResponse({ ok: true });
     }
-    if (savesBlocked || !sessionListVerified || !lastRemote) {
+    if (!sessionListVerified || !lastRemote) {
+      var incomingTasks = (next.tasks || []).filter(function (t) {
+        return t && t.id;
+      });
+      savesBlocked = true;
+      setSyncBadge(
+        window.__etSheetBadge || (sessionAuth === 'out' ? '尚未登入' : '讀取中'),
+      );
+      // 畫面載入後可能自動存一次空清單；空的就當成功，避免未登入角落變成「同步失敗」
+      if (!incomingTasks.length) {
+        return jsonResponse({ ok: true });
+      }
+      remindWriteBlocked();
       return jsonResponse(
         { ok: false, message: '伺服器同步未完成，已阻擋儲存以免誤刪試算表' },
         409,
@@ -866,6 +1069,12 @@
     var token = await requireFreshToken();
     if (!token) {
       return jsonResponse({ ok: false, message: '請先 LINE 登入' }, 401);
+    }
+    if (wouldDropOpenTasks(lastRemote, next)) {
+      return jsonResponse(
+        { ok: false, message: '這次儲存會讓未完成的工作消失，已先擋住' },
+        409,
+      );
     }
     try {
       await applyPushDiff(lastRemote, next, token);
@@ -892,6 +1101,77 @@
     if (method === 'POST') return handlePush(init && init.body);
     return jsonResponse({ ok: false }, 405);
   };
+
+  function isLoginPanelTarget(el) {
+    try {
+      return !!(el && el.closest && el.closest('#et-sheet-login-retry-panel'));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var MUTATION_LABEL =
+    /加工作|新增工作|新增工務|新增派工人|工務說明|^加入$|^新增$|^儲存$|^復原$|編輯|刪除/;
+
+  function mutationControlFromEvent(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return null;
+    if (isLoginPanelTarget(el)) return null;
+    var tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'input' && String(el.type || '').toLowerCase() === 'checkbox') {
+      return el;
+    }
+    var check = el.closest('label.task-check, input[type="checkbox"]');
+    if (check) return check;
+    var btn = el.closest('button, [role="button"]');
+    if (!btn || isLoginPanelTarget(btn)) return null;
+    var text = String(
+      btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '',
+    ).replace(/\s+/g, '');
+    if (MUTATION_LABEL.test(text)) return btn;
+    return null;
+  }
+
+  /** 「開始」只進入清單，不是改試算表上的真單 */
+  function isDispatchStartForm(el) {
+    try {
+      var form = el;
+      if (form && form.closest) form = form.closest('form') || form;
+      if (!form || !form.classList || !form.classList.contains('assign-form')) {
+        return false;
+      }
+      var text = String(form.innerText || form.textContent || '');
+      return text.indexOf('開始') !== -1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function guardUnverifiedMutation(ev) {
+    if (isPreview() || isMockSheet() || sessionListVerified) return;
+    if (ev && ev.type === 'submit' && isDispatchStartForm(ev.target)) return;
+    if (ev && ev.type === 'submit') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      remindWriteBlocked();
+      return;
+    }
+    if (!mutationControlFromEvent(ev)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    remindWriteBlocked();
+  }
+
+  function installUnverifiedGuards() {
+    document.addEventListener('click', guardUnverifiedMutation, true);
+    document.addEventListener('change', guardUnverifiedMutation, true);
+    document.addEventListener('submit', guardUnverifiedMutation, true);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', installUnverifiedGuards);
+  } else {
+    installUnverifiedGuards();
+  }
 
   window.__employeeTodoSheetBridge = {
     isPreview: isPreview,
