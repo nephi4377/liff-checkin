@@ -1,9 +1,11 @@
 # FB 發文工作室 — 開發規格書（Phase 1＋強化）
 
-> **狀態**：Phase 1 已上線；本輪收斂實拍短影音為「網頁送單 → 本機助手處理」
+> **狀態**：已淘汰（2026-12-26）。主控台入口已拿掉；完整舊檔移至 `tools/沒在用的/fb-post-studio/`。原網址只留「已淘汰」說明頁。後端 API 暫留、未部署關閉。
+> **舊狀態**：Phase 1 已上線；本輪收斂實拍短影音為「網頁送單 → 本機助手處理」
 > **產品決策**：網頁不剪實拍影片，也不從雲端把整支影片下載進瀏覽器；影片清單只帶檔名與路徑
 > **正式網址**：https://info.tanxin.space/tools/fb-post-studio/  
-> **前端**：`CODING/tools/fb-post-studio/`  
+> **前端（舊檔）**：`CODING/tools/沒在用的/fb-post-studio/`  
+> **原路徑標記**：`CODING/tools/fb-post-studio/`（已淘汰說明頁）  
 > **後端**：`backend/accounting-gas/FbPostStudio.js`（經 `WebApp.js` 路由；Dropbox 清單／取檔由 **project-console** 實作再轉呼）  
 > **粉專**：https://www.facebook.com/TainanTanXin  
 > **短影音專章**：[`22_FB_REEL_STUDIO_SPEC.md`](22_FB_REEL_STUDIO_SPEC.md)  

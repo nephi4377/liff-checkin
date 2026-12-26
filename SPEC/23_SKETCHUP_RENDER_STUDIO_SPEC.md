@@ -1,10 +1,12 @@
 # SketchUp 渲染工作室
 
+> **狀態**：已淘汰（2026-12-26）。主控台入口已拿掉；完整舊檔移至 `tools/沒在用的/sketchup-render-studio/`。原網址只留「已淘汰」說明頁。後端 API 暫留、未部署關閉。
+
 最後對照程式：2026-11-26（Asia/Taipei）
 
 給權限夠的設計師：把 SketchUp 截圖交給模型，出寫實室內效果圖。可以先分析、標燈光與顏色、畫筆點要改的地方，再出圖或下載。
 
-現行畫面以本 repo `tools/sketchup-render-studio/` 為準（主控台卡片在 `spa/Dashboard.js`）。後端契約在 Backend_GAS `accounting-gas/SPEC/SKETCHUP_RENDER_STUDIO_SPEC.md`。Backend_GAS 裡同名的 `tools/sketchup-render-studio/` 是較舊複本，批次鈕接的是另一支接口，不要當成現況。
+舊畫面備查路徑改為 `tools/沒在用的/sketchup-render-studio/`（主控台卡片已拿掉）。後端契約在 Backend_GAS `accounting-gas/SPEC/SKETCHUP_RENDER_STUDIO_SPEC.md`。Backend_GAS 裡同名的 `tools/sketchup-render-studio/` 是較舊複本，批次鈕接的是另一支接口，不要當成現況。
 
 本輪沒有改程式、沒有部署。
 

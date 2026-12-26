@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>添心 · FB 發文工作室</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    :root {
+      --bg0: #0b1220; --bg1: #141f33; --card: rgba(22, 32, 52, 0.88);
+      --border: rgba(255,255,255,0.08); --text: #f1f5f9; --muted: #94a3b8;
+      --primary: #60a5fa; --primary-d: #3b82f6; --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+      --input: rgba(8, 14, 26, 0.65); --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, sans-serif;
+      background: linear-gradient(145deg, var(--bg0), var(--bg1));
+      color: var(--text); min-height: 100vh; padding: 1.25rem 1.25rem 5.5rem;
+    }
+    h1 {
+      font-family: Outfit, sans-serif; font-size: 1.55rem;
+      background: linear-gradient(90deg, #7dd3fc, #93c5fd);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 0.35rem; line-height: 1.5; }
+    .sub a { color: var(--accent); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 1rem 1.1rem; margin-bottom: 1rem; backdrop-filter: blur(10px);
+    }
+    .card h2 {
+      font-size: 1.05rem; font-weight: 600; margin-bottom: 0.75rem;
+      display: flex; align-items: center; gap: 0.45rem;
+    }
+    .card h2 i { color: var(--primary); }
+    .step-hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.75rem; line-height: 1.5; }
+    .field { margin-bottom: 0.75rem; }
+    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.3rem; }
+    input, select, textarea {
+      width: 100%; background: var(--input); border: 1px solid var(--border);
+      color: var(--text); border-radius: 8px; padding: 0.55rem 0.65rem; font-size: 0.88rem;
+    }
+    textarea { min-height: 96px; resize: vertical; }
+    input:focus, select:focus, textarea:focus {
+      outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px rgba(59,130,246,0.15);
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
+    @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+      border: none; border-radius: 8px; padding: 0.6rem 1rem; font-weight: 600;
+      font-size: 0.88rem; cursor: pointer;
+    }
+    .btn-primary { background: var(--primary-d); color: #fff; }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
+    .btn-secondary {
+      background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-block { width: 100%; }
+    .inline-btns { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .inline-btns .btn { width: auto; flex: 1; min-width: 110px; }
+    .upload {
+      border: 2px dashed var(--border); border-radius: 10px; padding: 1.1rem;
+      text-align: center; color: var(--muted); cursor: pointer; font-size: 0.85rem;
+    }
+    .upload:hover, .upload.drag { border-color: var(--primary); color: var(--text); }
+    .thumb-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+      gap: 0.5rem; margin-top: 0.75rem;
+    }
+    .thumb {
+      position: relative; border: 2px solid var(--border); border-radius: 10px;
+      overflow: hidden; background: #000; cursor: pointer; aspect-ratio: 1;
+    }
+    .thumb.selected { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(59,130,246,0.35); }
+    .thumb.adopted {
+      border-color: var(--ok);
+      box-shadow: 0 0 0 3px rgba(52,211,153,0.5), 0 0 16px rgba(52,211,153,0.25);
+    }
+    .thumb.adopted-pulse { animation: adoptPulse 0.75s ease-out; }
+    @keyframes adoptPulse {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52,211,153,0.7); }
+      40% { transform: scale(1.04); box-shadow: 0 0 0 8px rgba(52,211,153,0.35); }
+      100% { transform: scale(1); box-shadow: 0 0 0 3px rgba(52,211,153,0.5); }
+    }
+    .thumb.batch-on { outline: 2px dashed rgba(52,211,153,0.7); outline-offset: 1px; }
+    .thumb.dragging { opacity: 0.45; border-style: dashed; }
+    .thumb.drag-over { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.45); }
+    .thumb .adopt-mark {
+      position: absolute; bottom: 4px; left: 4px; width: 24px; height: 24px;
+      border-radius: 50%; background: rgba(52,211,153,0.95); color: #052e1a;
+      font-size: 0.72rem; font-weight: 700; display: none;
+      align-items: center; justify-content: center; z-index: 2;
+    }
+    .thumb.adopted .adopt-mark { display: flex; }
+    .thumb .order-btns {
+      position: absolute; bottom: 4px; right: 4px; display: flex; gap: 2px; z-index: 2;
+    }
+    .thumb .order-btns button {
+      width: 20px; height: 20px; border: none; border-radius: 4px;
+      background: rgba(0,0,0,0.72); color: #fff; font-size: 0.62rem;
+      cursor: pointer; line-height: 1; padding: 0;
+    }
+    .thumb .order-btns button:hover { background: rgba(59,130,246,0.9); }
+    .thumb .order-btns button:disabled { opacity: 0.35; cursor: default; }
+    .step-divider {
+      display: flex; align-items: center; gap: 0.65rem;
+      margin: 1.1rem 0 0.85rem; color: var(--muted); font-size: 0.82rem; font-weight: 700;
+    }
+    .step-divider::before, .step-divider::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb .badge {
+      position: absolute; top: 4px; left: 4px; font-size: 0.65rem; font-weight: 700;
+      background: rgba(0,0,0,0.65); color: #fff; padding: 0.1rem 0.35rem; border-radius: 4px;
+    }
+    .thumb .rm {
+      position: absolute; top: 4px; right: 4px; width: 22px; height: 22px;
+      border: none; border-radius: 50%; background: rgba(248,113,113,0.9); color: #fff;
+      cursor: pointer; font-size: 0.7rem; line-height: 1;
+    }
+    .preview-box {
+      margin-top: 0.65rem; border-radius: 10px; overflow: hidden;
+      border: 1px solid var(--border); background: #000; min-height: 120px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .preview-empty { color: var(--muted); font-size: 0.85rem; padding: 2rem; }
+    .preset-grid, .tag-grid { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.55rem; }
+    .chip {
+      border: 1px solid var(--border); background: transparent; color: var(--muted);
+      padding: 0.35rem 0.7rem; border-radius: 999px; cursor: pointer;
+      font-size: 0.78rem; font-weight: 600;
+    }
+    .chip:hover, .chip.active {
+      color: var(--primary); border-color: rgba(96,165,250,0.45);
+      background: rgba(59,130,246,0.12);
+    }
+    .tag-section-label {
+      font-size: 0.75rem; color: var(--muted); margin: 0.45rem 0 0.35rem; font-weight: 600;
+    }
+    .tag-group-title {
+      font-size: 0.82rem; color: var(--text); margin: 0.7rem 0 0.25rem; font-weight: 700;
+    }
+    .instr-preview {
+      background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.25);
+      color: #bae6fd; padding: 0.55rem 0.7rem; border-radius: 8px;
+      font-size: 0.8rem; line-height: 1.5; margin-bottom: 0.65rem; min-height: 2.4rem;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .compare {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.5rem;
+    }
+    @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+    .compare figure {
+      border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #000;
+    }
+    .compare figcaption {
+      font-size: 0.72rem; color: var(--muted); padding: 0.35rem 0.5rem;
+      background: rgba(0,0,0,0.45);
+    }
+    .compare img { width: 100%; max-height: 240px; object-fit: contain; display: block; }
+    .versions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+    .ver-btn {
+      border: 1px solid var(--border); background: rgba(0,0,0,0.2); color: var(--muted);
+      border-radius: 8px; padding: 0.25rem; cursor: pointer;
+    }
+    .ver-btn.active { border-color: var(--primary); color: var(--text); }
+    .ver-btn img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; display: block; }
+    .copy-history {
+      max-height: 220px; overflow: auto; border: 1px solid var(--border);
+      border-radius: 8px; background: rgba(0,0,0,0.2);
+    }
+    .copy-hist-item {
+      padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border);
+      font-size: 0.78rem; cursor: pointer;
+    }
+    .copy-hist-item:last-child { border-bottom: none; }
+    .copy-hist-item:hover, .copy-hist-item.active { background: rgba(59,130,246,0.12); }
+    .copy-hist-item .meta { color: var(--muted); margin-bottom: 0.2rem; }
+    .copy-hist-item .snip { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .copy-hist-actions { display: flex; gap: 0.35rem; margin-top: 0.35rem; }
+    .copy-hist-actions button {
+      font-size: 0.7rem; padding: 0.2rem 0.45rem; border-radius: 6px;
+      border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer;
+    }
+    .warn-box {
+      background: rgba(251,191,36,0.1); border: 1px solid rgba(251,191,36,0.3);
+      color: #fde68a; padding: 0.55rem 0.7rem; border-radius: 8px;
+      font-size: 0.8rem; margin-bottom: 0.75rem; line-height: 1.45;
+    }
+    .info-box {
+      background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.25);
+      color: #bae6fd; padding: 0.55rem 0.7rem; border-radius: 8px;
+      font-size: 0.8rem; margin-bottom: 0.75rem; line-height: 1.45;
+    }
+    .err {
+      display: none; background: rgba(248,113,113,0.12);
+      border: 1px solid rgba(248,113,113,0.35); color: #fecaca;
+      padding: 0.65rem; border-radius: 8px; margin-bottom: 0.75rem; font-size: 0.85rem;
+    }
+    .err.show { display: block; }
+    .ok-box {
+      display: none; background: rgba(52,211,153,0.1);
+      border: 1px solid rgba(52,211,153,0.3); color: #a7f3d0;
+      padding: 0.55rem 0.7rem; border-radius: 8px; margin-bottom: 0.75rem; font-size: 0.85rem;
+    }
+    .ok-box.show { display: block; }
+    .slider-row {
+      display: grid; grid-template-columns: 72px 1fr 48px; gap: 0.5rem;
+      align-items: center; margin-bottom: 0.45rem; font-size: 0.8rem; color: var(--muted);
+    }
+    .slider-row input[type="range"] { width: 100%; accent-color: var(--primary); }
+    .hidden { display: none !important; }
+    .status-line { font-size: 0.78rem; color: var(--muted); margin-top: 0.5rem; }
+    .status-line.ok { color: var(--ok); }
+    .status-line.bad { color: var(--bad); }
+    .tags-preview { font-size: 0.82rem; color: var(--accent); margin-top: 0.35rem; word-break: break-word; }
+    canvas#edit-canvas { max-width: 100%; border-radius: 10px; border: 1px solid var(--border); background: #111; display: block; margin: 0 auto; touch-action: none; }
+    .canvas-stage {
+      position: relative; margin: 0.65rem auto 0.85rem; max-width: 100%;
+      border-radius: 10px; border: 1px dashed rgba(96,165,250,0.25);
+      background: rgba(0,0,0,0.2); padding: 0.35rem;
+    }
+    .canvas-stage.drop-target { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(59,130,246,0.2); }
+    .emoji-panel {
+      background: rgba(8, 14, 26, 0.35); border: 1px solid var(--border);
+      border-radius: 10px; padding: 0.75rem 0.85rem; margin-top: 0.85rem;
+    }
+    .emoji-group-title { font-size: 0.78rem; color: var(--muted); margin: 0.55rem 0 0.35rem; font-weight: 600; }
+    .emoji-group-title:first-child { margin-top: 0; }
+    .emoji-palette { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .emoji-chip {
+      border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+      border-radius: 10px; padding: 0.3rem 0.42rem; font-size: 1.45rem; line-height: 1;
+      cursor: grab; user-select: none;
+    }
+    .emoji-chip:hover { border-color: rgba(96,165,250,0.45); background: rgba(59,130,246,0.12); }
+    .emoji-chip:active { cursor: grabbing; }
+    .emoji-controls { margin-top: 0.65rem; }
+    .emoji-controls.hidden { display: none; }
+    .emoji-chip.asset-chip {
+      width: 2.55rem; height: 2.55rem; padding: 0.2rem;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .emoji-chip.asset-chip img {
+      width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+    }
+    .asset-library-grid .thumb { cursor: grab; }
+    .asset-library-grid .thumb:active { cursor: grabbing; }
+    .convert-fail-guide {
+      display: none; background: rgba(251,191,36,0.1); border: 1px solid rgba(251,191,36,0.3);
+      color: #fde68a; padding: 0.55rem 0.7rem; border-radius: 8px;
+      font-size: 0.8rem; margin-top: 0.55rem; line-height: 1.45;
+    }
+    .convert-fail-guide.show { display: block; }
+    .convert-fail-guide ol { margin: 0.4rem 0 0.55rem 1.1rem; }
+    .check-inline { display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; color: var(--muted); margin: 0.5rem 0; }
+    .check-inline input { width: auto; }
+    .import-divider {
+      display: flex; align-items: center; gap: 0.65rem;
+      margin: 1rem 0 0.85rem; color: var(--muted); font-size: 0.78rem; font-weight: 600;
+    }
+    .import-divider::before, .import-divider::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+    .import-panel {
+      background: rgba(8, 14, 26, 0.35); border: 1px solid var(--border);
+      border-radius: 10px; padding: 0.85rem 0.9rem; margin-bottom: 0.85rem;
+    }
+    .import-panel h3 {
+      font-size: 0.92rem; font-weight: 600; margin-bottom: 0.35rem;
+      display: flex; align-items: center; gap: 0.4rem;
+    }
+    .import-panel h3 i { color: var(--accent); }
+    .import-pick-grid .thumb.pick-on {
+      border-color: var(--ok); box-shadow: 0 0 0 2px rgba(52,211,153,0.35);
+    }
+    .import-pick-grid .thumb .pick-mark {
+      position: absolute; bottom: 4px; right: 4px; width: 22px; height: 22px;
+      border-radius: 50%; background: rgba(52,211,153,0.95); color: #052e1a;
+      font-size: 0.75rem; font-weight: 700; display: none;
+      align-items: center; justify-content: center;
+    }
+    .import-pick-grid .thumb.pick-on .pick-mark { display: flex; }
+    .import-pick-grid .thumb.no-preview {
+      display: flex; align-items: center; justify-content: center;
+      padding: 0.4rem; text-align: center; font-size: 0.68rem; color: var(--muted);
+      line-height: 1.3; word-break: break-all;
+    }
+    .import-pick-grid .thumb.kind-video { opacity: 1; cursor: pointer; }
+    .import-pick-grid .thumb.kind-video .badge { background: rgba(251,191,36,0.9); color: #111; }
+    .import-pick-grid .thumb.kind-video video {
+      width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit;
+    }
+    .site-videos-panel { margin-top: 1rem; }
+    .site-videos-panel .thumb { position: relative; }
+    .site-videos-panel .thumb video { width: 100%; max-height: 180px; display: block; background: #111; }
+    .site-videos-panel .vid-actions { display: flex; gap: 0.35rem; margin-top: 0.35rem; flex-wrap: wrap; }
+    .site-videos-panel .vid-actions .btn { padding: 0.25rem 0.55rem; font-size: 0.8rem; }
+    .site-videos-limit-note { color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 0.55rem 0.75rem; margin-top: 0.5rem; }
+
+    /* Wizard */
+    .wizard-bar {
+      display: flex; gap: 0.35rem; flex-wrap: wrap; margin: 1rem 0 0.85rem;
+    }
+    .wizard-step {
+      flex: 1; min-width: 4.6rem; text-align: center;
+      border: 1px solid var(--border); background: rgba(0,0,0,0.2);
+      color: var(--muted); border-radius: 10px; padding: 0.45rem 0.3rem;
+      font-size: 0.72rem; font-weight: 600; cursor: pointer;
+    }
+    .wizard-step .num {
+      display: block; font-size: 0.95rem; font-weight: 700; color: var(--text); margin-bottom: 0.1rem;
+    }
+    .wizard-step.active {
+      border-color: rgba(96,165,250,0.55); background: rgba(59,130,246,0.15); color: #bfdbfe;
+    }
+    .wizard-step.active .num { color: var(--primary); }
+    .wizard-step.done { border-color: rgba(52,211,153,0.35); }
+    .wizard-progress {
+      font-size: 0.8rem; color: var(--muted); margin-bottom: 0.75rem;
+    }
+    .wizard-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+      background: rgba(11, 18, 32, 0.94); border-top: 1px solid var(--border);
+      backdrop-filter: blur(12px); padding: 0.75rem 1.25rem;
+    }
+    .wizard-nav-inner {
+      max-width: 860px; margin: 0 auto; display: flex; gap: 0.6rem; align-items: center;
+    }
+    .wizard-nav-inner .btn { flex: 1; }
+    .wizard-nav-meta { flex: 0 0 auto; font-size: 0.78rem; color: var(--muted); min-width: 3.5rem; text-align: center; }
+    .thumb-strip.card { padding: 0.7rem 0.9rem; }
+    .thumb-strip h3 { font-size: 0.82rem; margin-bottom: 0.35rem; color: var(--muted); font-weight: 600; }
+    .settings-details summary {
+      cursor: pointer; color: var(--muted); font-size: 0.85rem; font-weight: 600;
+      list-style: none;
+    }
+    .settings-details summary::-webkit-details-marker { display: none; }
+    .finish-summary {
+      background: rgba(0,0,0,0.25); border: 1px solid var(--border);
+      border-radius: 10px; padding: 0.75rem; margin-bottom: 0.85rem;
+      font-size: 0.85rem; line-height: 1.55; color: var(--muted);
+    }
+    .finish-summary strong { color: var(--text); }
+    #reel-preview-wrap video { max-width: 100%; border-radius: 8px; }
+    #reel-fallback-note { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>添心 · FB 發文工作室</h1>
+      <p class="sub">
+        分四步完成圖文，可選第 5 步短影音 → 複製／下載，再人工貼到
+        <a id="fb-page-link" href="https://www.facebook.com/TainanTanXin" target="_blank" rel="noopener">粉專</a>。
+        Phase 1 不自動發文。
+      </p>
+    </header>
+
+    <div id="err-box" class="err" role="alert"></div>
+    <div id="ok-box" class="ok-box"></div>
+
+    <nav class="wizard-bar" id="wizard-bar" aria-label="步驟">
+      <button type="button" class="wizard-step active" data-goto-step="1"><span class="num">1</span>選圖</button>
+      <button type="button" class="wizard-step" data-goto-step="2"><span class="num">2</span>文案</button>
+      <button type="button" class="wizard-step" data-goto-step="3"><span class="num">3</span>產圖精修</button>
+      <button type="button" class="wizard-step" data-goto-step="4"><span class="num">4</span>完成</button>
+      <button type="button" class="wizard-step" data-goto-step="5"><span class="num">5</span>短影音</button>
+    </nav>
+    <p class="wizard-progress" id="wizard-progress">步驟 1／5 · 選圖</p>
+
+    <div class="card thumb-strip hidden" id="thumb-strip">
+      <h3>目前圖庫（點選中；拖曳或 ↑↓ 調順序；Ctrl／Cmd 點＝批次勾選）</h3>
+      <div class="thumb-grid" id="thumb-grid"></div>
+      <p class="status-line" id="upload-meta">尚未上傳</p>
+    </div>
+
+    <!-- 1. 選圖 -->
+    <section class="card wizard-panel" data-step="1" id="section-upload">
+      <h2><i class="fa-solid fa-images"></i> ① 選圖</h2>
+      <p class="step-hint">可從案場雲端完工照匯入，或本機上傳（合計上限 <span id="max-images-label">10</span> 張）。文案會用<strong>全部圖</strong>一起生成；改圖／精修以「選中圖」為主。</p>
+
+      <div class="import-panel" id="panel-site-import">
+        <h3><i class="fa-solid fa-cloud-arrow-down"></i> 從案場匯入完工照</h3>
+        <p class="step-hint">輸入案號 → 載入清單 → 勾選。照片會匯入圖庫；影片只記錄檔名與 Dropbox 路徑，留到步驟⑤送給本機助手，<strong>不會把整支影片抓進瀏覽器</strong>。</p>
+        <div class="row">
+          <div class="field">
+            <label for="import-project-code">案號</label>
+            <input id="import-project-code" type="text" inputmode="numeric" placeholder="例如 734" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="import-media-type">類型</label>
+            <select id="import-media-type" title="照片進圖庫；影片只列檔名供送單">
+              <option value="image" selected>照片</option>
+              <option value="video">影片</option>
+            </select>
+          </div>
+        </div>
+        <div class="inline-btns">
+          <button type="button" class="btn btn-primary" id="btn-load-completion">
+            <i class="fa-solid fa-folder-open"></i> 載入
+          </button>
+          <button type="button" class="btn btn-ghost hidden" id="btn-load-more-completion">載入更多</button>
+        </div>
+        <p class="status-line" id="import-status" role="status">輸入案號後按「載入」</p>
+        <div class="thumb-grid import-pick-grid hidden" id="import-grid" aria-label="案場完工照清單"></div>
+        <div class="inline-btns hidden" id="import-actions" style="margin-top:0.65rem">
+          <button type="button" class="btn btn-secondary" id="btn-import-select-all">全選</button>
+          <button type="button" class="btn btn-ghost" id="btn-import-clear-sel">取消勾選</button>
+          <button type="button" class="btn btn-primary" id="btn-import-selected" disabled>
+            <i class="fa-solid fa-download"></i> 匯入所選
+          </button>
+        </div>
+      </div>
+
+      <div class="import-divider">或本機上傳</div>
+      <div class="upload" id="upload-zone">點選或拖放照片到這裡（可多選）</div>
+      <input type="file" id="input-photo" accept="image/*" multiple class="hidden">
+      <div class="inline-btns" style="margin-top:0.5rem">
+        <button type="button" class="btn btn-ghost" id="btn-clear-images">清空全部</button>
+      </div>
+    </section>
+
+    <!-- 2. 文案 -->
+    <section class="card wizard-panel hidden" data-step="2" id="section-copy">
+      <h2><i class="fa-solid fa-pen-nib"></i> ② 寫文案</h2>
+      <div class="info-box" id="copy-photo-hint">將用全部已上傳圖片一起寫文案。</div>
+      <div class="row">
+        <div class="field">
+          <label>貼文類型</label>
+          <select id="post-type">
+            <option value="完工案例">完工案例</option>
+            <option value="設計分享">設計分享</option>
+            <option value="促銷">促銷</option>
+            <option value="日常">日常</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>語氣</label>
+          <select id="tone"></select>
+        </div>
+      </div>
+      <div class="field">
+        <label>補充說明（選填）</label>
+        <textarea id="extra-notes" placeholder="例如：這是 776 案客廳完工，強調採光與收納"></textarea>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="btn-generate-copy">
+        <i class="fa-solid fa-wand-magic-sparkles"></i> 用全部圖生成文案
+      </button>
+      <div class="field" style="margin-top:0.85rem">
+        <label>文案版本紀錄（本機）</label>
+        <div class="copy-history" id="copy-history"></div>
+      </div>
+      <div class="field" style="margin-top:0.85rem">
+        <label>標題</label>
+        <input id="copy-headline" type="text" placeholder="生成後可編輯">
+      </div>
+      <div class="field">
+        <label>正文</label>
+        <textarea id="copy-body" placeholder="生成後可編輯"></textarea>
+      </div>
+      <div class="field">
+        <label>Hashtags（空白或逗號分隔）</label>
+        <input id="copy-hashtags" type="text" placeholder="#添心設計 #台南室內設計">
+        <div class="tags-preview" id="tags-preview"></div>
+      </div>
+      <div class="field">
+        <label>CTA</label>
+        <input id="copy-cta" type="text" placeholder="行動呼籲">
+      </div>
+      <div class="field">
+        <label>畫面備註（內部）</label>
+        <input id="copy-image-notes" type="text" readonly>
+      </div>
+    </section>
+
+    <!-- 3. 產圖＋精修 -->
+    <section class="card wizard-panel hidden" data-step="3" id="section-edit-refine">
+      <h2><i class="fa-solid fa-wand-magic-sparkles"></i> ③ 產圖＋精修</h2>
+      <div class="warn-box">
+        AI 改圖可能改變細節，完工案例發文前請人工確認。每張約消耗 <strong>1 次改圖</strong>。
+        產圖後可直接在下方精修、裁切與疊 LOGO，不必切換步驟。
+      </div>
+      <p class="step-hint" id="edit-target-hint">目前對「選中圖」改圖；可勾選多張批次套用同一組標籤（逐張送出，整組會盡量維持一致風格）。</p>
+
+      <div class="tag-group-title">前綴 A · 鏡頭／構圖（可多選）</div>
+      <div class="tag-grid" id="tag-prefix-a"></div>
+      <div class="tag-group-title">前綴 C · 用途／情境（可多選）</div>
+      <div class="tag-grid" id="tag-prefix-c"></div>
+      <div class="tag-section-label">中間（主效果）— 可多選</div>
+      <div class="tag-grid" id="tag-middle"></div>
+      <div class="tag-section-label">後面（約束／收尾）— 可多選</div>
+      <div class="tag-grid" id="tag-suffix"></div>
+
+      <label>將送出的組合指令預覽</label>
+      <div class="instr-preview" id="instr-preview">（請選擇標籤或填寫自由文字）</div>
+
+      <div class="field">
+        <label>附加自由文字（選填）</label>
+        <textarea id="edit-free-text" placeholder="例如：窗邊再亮一點，但不要過曝"></textarea>
+      </div>
+      <div class="field">
+        <label>完整指令（可再手動改；改了會優先使用）</label>
+        <textarea id="edit-instruction" placeholder="由標籤自動組成，也可整段改寫"></textarea>
+      </div>
+      <label class="check-inline">
+        <input type="checkbox" id="instr-manual-lock"> 我已手動改指令（暫停自動覆寫）
+      </label>
+      <label class="check-inline">
+        <input type="checkbox" id="edit-consistent-batch" checked> 批次改圖時維持整組風格一致（建議開啟）
+      </label>
+      <div class="row">
+        <div class="field">
+          <label>API 輸出比例（選填）</label>
+          <select id="edit-aspect">
+            <option value="">維持原圖比例</option>
+            <option value="1:1">1:1</option>
+            <option value="4:5">4:5</option>
+            <option value="16:9">16:9</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>套用範圍</label>
+          <select id="edit-scope">
+            <option value="selected">僅選中圖</option>
+            <option value="batch">批次：已勾選圖</option>
+          </select>
+        </div>
+      </div>
+      <p class="step-hint">批次時請在縮圖上按住 Ctrl／Cmd 點選勾選；或按「全選批次」（會自動切換套用範圍）。</p>
+      <div class="inline-btns">
+        <button type="button" class="btn btn-ghost" id="btn-batch-all">全選批次</button>
+        <button type="button" class="btn btn-ghost" id="btn-batch-none">取消批次勾選</button>
+      </div>
+      <button type="button" class="btn btn-primary btn-block" id="btn-edit-image" style="margin-top:0.65rem">
+        <i class="fa-solid fa-images"></i> 執行改圖
+      </button>
+      <div class="compare" id="compare-box">
+        <figure>
+          <figcaption>原圖／上一版來源</figcaption>
+          <div id="compare-before" class="preview-box"><span class="preview-empty">—</span></div>
+        </figure>
+        <figure>
+          <figcaption>本次改圖結果</figcaption>
+          <div id="compare-after" class="preview-box"><span class="preview-empty">—</span></div>
+        </figure>
+      </div>
+      <p class="step-hint" id="edit-note" style="margin-top:0.5rem"></p>
+      <label>版本（目前選中圖，可回退）</label>
+      <div class="versions" id="version-list"></div>
+      <div class="inline-btns" style="margin-top:0.75rem">
+        <button type="button" class="btn btn-secondary" id="btn-adopt">
+          <i class="fa-solid fa-check"></i> 採用此圖
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-use-original">採用原圖</button>
+        <button type="button" class="btn btn-ghost" id="btn-adopt-all-latest">全部採用最新版</button>
+      </div>
+
+      <div class="step-divider" id="refine-section">精修＋LOGO</div>
+      <p class="step-hint">採用後可直接調整亮度、裁切比例與 LOGO；可從下方 emoji 面板<strong>拖曳或點一下</strong>加到畫布上，再在畫布上拖移位置。</p>
+
+      <div class="emoji-panel" id="emoji-panel">
+        <label>Emoji ＋ 素材庫</label>
+        <p class="step-hint" style="margin-bottom:0.45rem">內建 emoji 或本機素材都可<strong>拖到畫布</strong>、或<strong>點一下</strong>加在中央。每張圖分開記錄。</p>
+        <div id="emoji-palette-root"></div>
+
+        <div class="step-divider" style="margin-top:0.75rem">我的素材庫（本機，可一直增加）</div>
+        <div class="row">
+          <div class="field">
+            <label for="sticker-category">分類標籤（選填）</label>
+            <input id="sticker-category" type="text" placeholder="角標、促銷章、品牌貼紙…" value="貼圖">
+          </div>
+        </div>
+        <div class="inline-btns">
+          <button type="button" class="btn btn-secondary" id="btn-sticker-upload">
+            <i class="fa-solid fa-plus"></i> 上傳素材
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-sticker-upload-png">
+            改傳透明 PNG
+          </button>
+          <input type="file" id="input-sticker" accept=".png,.svg,.webp,.jpg,.jpeg,image/*" class="hidden">
+        </div>
+        <p class="step-hint">建議透明 PNG 或 SVG；瀏覽器無法直接讀 .ai，請先匯出 PNG。</p>
+        <div class="convert-fail-guide" id="sticker-fail-guide" role="alert">
+          <strong>轉檔失敗：請改傳透明 PNG</strong>
+          <ol>
+            <li>用 Illustrator 開啟原檔</li>
+            <li>匯出為 PNG，勾選透明背景</li>
+            <li>再按「改傳透明 PNG」選檔</li>
+          </ol>
+        </div>
+        <p class="status-line" id="sticker-status">素材庫載入中…</p>
+        <div class="thumb-grid asset-library-grid" id="sticker-grid"></div>
+
+        <div class="emoji-controls hidden" id="emoji-controls">
+          <div class="slider-row"><span>選中大小</span><input type="range" id="emoji-size" min="20" max="120" value="52"><span id="val-emoji-size">52</span></div>
+          <div class="inline-btns">
+            <button type="button" class="btn btn-ghost" id="btn-emoji-delete">刪除選中</button>
+            <button type="button" class="btn btn-ghost" id="btn-emoji-clear">清除本圖全部貼圖</button>
+          </div>
+        </div>
+        <p class="status-line" id="emoji-status">尚未加 emoji／素材</p>
+      </div>
+
+      <div class="canvas-stage" id="canvas-stage">
+        <canvas id="edit-canvas" width="800" height="800"></canvas>
+      </div>
+
+      <div class="tag-section-label">濾鏡預設</div>
+      <div class="preset-grid" id="filter-presets"></div>
+
+      <div style="margin-top:0.65rem">
+        <div class="slider-row"><span>亮度</span><input type="range" id="adj-brightness" min="-40" max="40" value="0"><span id="val-brightness">0</span></div>
+        <div class="slider-row"><span>對比</span><input type="range" id="adj-contrast" min="-40" max="40" value="0"><span id="val-contrast">0</span></div>
+        <div class="slider-row"><span>飽和</span><input type="range" id="adj-saturate" min="-60" max="60" value="0"><span id="val-saturate">0</span></div>
+        <div class="slider-row"><span>銳化</span><input type="range" id="adj-sharpen" min="0" max="100" value="0"><span id="val-sharpen">0</span></div>
+        <div class="slider-row"><span>旋轉°</span><input type="range" id="adj-rotate" min="-15" max="15" value="0" step="0.5"><span id="val-rotate">0</span></div>
+        <div class="slider-row"><span>暗角</span><input type="range" id="adj-vignette" min="0" max="80" value="0"><span id="val-vignette">0</span></div>
+        <div class="slider-row"><span>色溫</span><input type="range" id="adj-warm" min="-30" max="30" value="0"><span id="val-warm">0</span></div>
+      </div>
+
+      <div class="inline-btns" style="margin-top:0.5rem">
+        <button type="button" class="btn btn-ghost" id="btn-rot-90">旋轉 90°</button>
+        <button type="button" class="btn btn-ghost" id="btn-flip-h">水平翻轉</button>
+        <button type="button" class="btn btn-ghost" id="btn-reset-refine">重置精修</button>
+      </div>
+
+      <div class="field" style="margin-top:0.65rem">
+        <label>裁切比例（畫面尺寸在此調）</label>
+        <div class="preset-grid">
+          <button type="button" class="chip active" data-crop="free">自由</button>
+          <button type="button" class="chip" data-crop="1:1">1:1</button>
+          <button type="button" class="chip" data-crop="4:5">4:5</button>
+          <button type="button" class="chip" data-crop="16:9">16:9</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>LOGO 來源</label>
+        <div class="warn-box" style="margin-top:0.35rem">
+          瀏覽器<strong>無法讀取 .ai</strong>。請從 Illustrator 匯出<strong>透明 PNG（建議 ≥2000px）或 SVG</strong> 再上傳。詳見 <code>assets/README.md</code>。
+        </div>
+        <div class="inline-btns">
+          <button type="button" class="btn btn-secondary" id="btn-logo-default">使用內建 LOGO</button>
+          <button type="button" class="btn btn-ghost" id="btn-logo-upload">上傳自訂 LOGO</button>
+          <input type="file" id="input-logo" accept="image/png,image/svg+xml,image/webp,image/jpeg,.png,.svg,.webp,.jpg,.jpeg" class="hidden">
+        </div>
+        <p class="status-line" id="logo-status">尚未載入 LOGO</p>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>LOGO 位置</label>
+          <select id="logo-pos">
+            <option value="br">右下</option>
+            <option value="bl">左下</option>
+            <option value="tr">右上</option>
+            <option value="tl">左上</option>
+            <option value="center">置中</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>顯示 LOGO</label>
+          <select id="logo-enabled">
+            <option value="1">是</option>
+            <option value="0">否</option>
+          </select>
+        </div>
+      </div>
+      <div class="slider-row"><span>大小%</span><input type="range" id="logo-scale" min="5" max="40" value="14"><span id="val-logo-scale">14</span></div>
+      <div class="slider-row"><span>透明%</span><input type="range" id="logo-opacity" min="20" max="100" value="90"><span id="val-logo-opacity">90</span></div>
+      <div class="inline-btns" style="margin-top:0.75rem">
+        <button type="button" class="btn btn-primary" id="btn-logo-all">
+          <i class="fa-solid fa-stamp"></i> 一鍵全部加上 LOGO
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-save-draft">儲存草稿</button>
+      </div>
+    </section>
+
+    <!-- 4. 完成 -->
+    <section class="card wizard-panel hidden" data-step="4" id="section-finish">
+      <h2><i class="fa-solid fa-flag-checkered"></i> ④ 完成</h2>
+      <p class="step-hint">複製文案、下載成品 JPG，再到粉專人工貼上。可回上一步微調。</p>
+      <div class="finish-summary" id="finish-summary">尚無摘要</div>
+      <div class="inline-btns">
+        <button type="button" class="btn btn-secondary" id="btn-copy-text">
+          <i class="fa-regular fa-copy"></i> 一鍵複製貼文
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-open-fb">
+          <i class="fa-brands fa-facebook"></i> 開粉專
+        </button>
+      </div>
+      <div class="inline-btns" style="margin-top:0.65rem">
+        <button type="button" class="btn btn-primary" id="btn-download">
+          <i class="fa-solid fa-download"></i> 下載目前 JPG
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-download-all">下載全部成品</button>
+      </div>
+      <div class="inline-btns" style="margin-top:0.65rem">
+        <button type="button" class="btn btn-secondary" id="btn-go-reel">
+          <i class="fa-solid fa-film"></i> 製作短影音（選填）
+        </button>
+      </div>
+    </section>
+
+    <!-- 5. 短影音（選填） -->
+    <section class="card wizard-panel hidden" data-step="5" id="section-reel">
+      <h2><i class="fa-solid fa-film"></i> ⑤ 短影音（選填）</h2>
+      <p class="step-hint"><strong>實拍影片改成送單給本機助手。</strong>網頁只整理案號、檔名、路徑與精華秒數，不下載影片、不在瀏覽器剪片。原有的「照片合成短影音」仍保留在下方。</p>
+      <div class="info-box">
+        <strong>怎麼做：</strong>選好案場影片，或貼上本機影片完整路徑 → 下載工單 JSON → 把工單放進 queue 資料夾 → 執行收單指令。助手跑完後，到原影片旁的「短影音試看」資料夾拿檔。
+      </div>
+      <div class="site-videos-panel" id="site-videos-panel">
+        <label>這張工單要處理的影片</label>
+        <div class="thumb-grid" id="site-videos-grid"></div>
+        <p class="status-line" id="site-videos-meta">尚未選影片。可回步驟①依案號勾選，或在下方貼本機完整路徑。</p>
+        <p class="site-videos-limit-note hidden" id="site-videos-limit-note" role="status"></p>
+      </div>
+      <div class="field">
+        <label for="input-local-video">本機選檔（只用來確認檔名，不會上傳）</label>
+        <input type="file" id="input-local-video" accept="video/*,.mov,.mp4,.m4v,.webm" multiple>
+        <p class="status-line" id="local-video-file-status">尚未選本機影片</p>
+      </div>
+      <div class="field">
+        <label for="local-video-paths">本機影片完整路徑（每行一支）</label>
+        <textarea id="local-video-paths" placeholder="例如：D:\Dropbox\添心設計\設計圖\734 案場\1160722完工照\xxx.mov"></textarea>
+        <p class="step-hint">瀏覽器基於安全不會顯示完整路徑，所以選檔後仍要貼上完整路徑。本機助手只讀原檔，不會搬移、改名或覆寫。</p>
+        <button type="button" class="btn btn-secondary" id="btn-add-local-videos">加入這張工單</button>
+      </div>
+      <div class="field">
+        <label for="work-order-segs">想保留的片段（選填）</label>
+        <input id="work-order-segs" type="text" placeholder="例如 0.8:5.2,16:6；留空會先取開頭 25 秒">
+      </div>
+      <p class="status-line" id="work-order-status" role="status">尚未建立工單</p>
+      <div class="inline-btns" style="margin-top:0.75rem">
+        <button type="button" class="btn btn-primary" id="btn-download-work-order">
+          <i class="fa-solid fa-file-arrow-down"></i> 下載工單 JSON
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-copy-queue-path">複製 queue 路徑</button>
+        <button type="button" class="btn btn-ghost" id="btn-copy-watch-command">複製收單指令</button>
+      </div>
+      <div class="warn-box" style="margin-top:0.75rem">
+        網頁不能直接寫入電腦資料夾。下載後，請把 JSON 放到
+        <code>D:\Dropbox\CodeBackups\TanxinTools\short-video-workflow\queue\</code>，
+        再執行收單指令。工單狀態會從 pending（等待）改成 processing（處理中），最後變成 completed（完成）或 failed（失敗）。
+      </div>
+
+      <div class="import-divider">或用照片合成短影音（原有功能）</div>
+      <div class="field">
+        <label>照片素材（合成用）</label>
+        <div class="thumb-grid" id="reel-source-grid"></div>
+        <p class="status-line" id="reel-source-meta">—</p>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>每張秒數 <span id="val-reel-sec">2.4</span></label>
+          <input type="range" id="reel-sec-per-slide" min="1.2" max="4" step="0.1" value="2.4">
+        </div>
+        <div class="field">
+          <label>背景音樂</label>
+          <select id="reel-bgm"></select>
+          <div class="inline-btns" style="margin-top:0.45rem">
+            <button type="button" class="btn btn-secondary" id="btn-reel-bgm-preview">
+              <i class="fa-solid fa-play"></i> 試播
+            </button>
+            <button type="button" class="btn btn-ghost hidden" id="btn-reel-bgm-preview-stop">
+              <i class="fa-solid fa-stop"></i> 停止試播
+            </button>
+          </div>
+          <p class="status-line" id="reel-bgm-preview-status">選好音樂後按「試播」預覽約 14 秒</p>
+        </div>
+      </div>
+      <p class="step-hint" id="reel-bgm-hint">
+        <strong>免版權曲庫</strong>：真實伴奏（Mixkit，可商用）。<strong>AI 氛圍作曲</strong>：瀏覽器即時生成、免版權但較像氛圍音。
+        若上傳自己的音檔，會優先使用上傳檔（請確認你有使用權）。
+      </p>
+      <div class="field">
+        <label><input type="checkbox" id="reel-music-off" style="width:auto;margin-right:0.4rem"> 不要音樂</label>
+      </div>
+      <div class="field">
+        <label>或上傳音檔（選填；有上傳時優先於下拉選單）</label>
+        <input type="file" id="input-reel-audio" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg">
+        <p class="status-line" id="reel-audio-status">未上傳</p>
+      </div>
+      <p class="status-line" id="reel-progress">尚未合成</p>
+      <p class="status-line hidden" id="reel-fallback-note"></p>
+      <div class="preview-box hidden" id="reel-preview-wrap">
+        <video id="reel-preview" controls playsinline></video>
+      </div>
+      <div class="inline-btns" style="margin-top:0.75rem">
+        <button type="button" class="btn btn-primary" id="btn-reel-compose">
+          <i class="fa-solid fa-clapperboard"></i> 開始合成
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-reel-download" disabled>
+          <i class="fa-solid fa-download"></i> 下載影片
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-reel-copy-caption">
+          <i class="fa-regular fa-copy"></i> 複製影片說明
+        </button>
+        <button type="button" class="btn btn-ghost" id="btn-reel-skip">跳過，回到選圖</button>
+      </div>
+    </section>
+
+    <details class="card settings-details" id="section-settings">
+      <summary><i class="fa-solid fa-gear"></i> 設定／連線</summary>
+      <div style="margin-top:0.75rem">
+        <div class="field">
+          <label>Accounting GAS URL</label>
+          <input id="gas-url" type="text">
+        </div>
+        <div class="field">
+          <label>Ingest secret（選填）</label>
+          <input id="ingest-secret" type="password" autocomplete="off" placeholder="有設定才填">
+        </div>
+        <div class="field">
+          <label><input type="checkbox" id="dev-bypass" checked style="width:auto;margin-right:0.4rem"> 開發 bypass（本機／測試）</label>
+        </div>
+        <div class="field">
+          <label><input type="checkbox" id="mock-completion" style="width:auto;margin-right:0.4rem"> 案場匯入用假資料（本機測介面；正式連線請關掉）</label>
+        </div>
+        <div class="inline-btns">
+          <button type="button" class="btn btn-secondary" id="btn-ping">測試連線</button>
+          <button type="button" class="btn btn-ghost" id="btn-save-settings">儲存設定</button>
+        </div>
+        <p class="status-line" id="ping-status">尚未測試</p>
+      </div>
+    </details>
+  </div>
+
+  <div class="wizard-nav">
+    <div class="wizard-nav-inner">
+      <button type="button" class="btn btn-ghost" id="btn-wizard-prev">上一步</button>
+      <span class="wizard-nav-meta" id="wizard-nav-meta">1／5</span>
+      <button type="button" class="btn btn-primary" id="btn-wizard-next">下一步</button>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="stickers.js"></script>
+  <script src="reel.js"></script>
+  <script src="studio.js"></script>
+</body>
+</html>

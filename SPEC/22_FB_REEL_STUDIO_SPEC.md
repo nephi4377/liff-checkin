@@ -1,7 +1,8 @@
 # FB 短影音工作室 — 送單＋本機助手規格（可選第 6 步）
 
-> **狀態**：實拍短影音已收斂為「網頁送單 → 本機助手處理」；照片合成 S1 保留
-> **掛載**：`CODING/tools/fb-post-studio/` 精靈第 6 步（可跳過）  
+> **狀態**：已隨 FB 發文工作室淘汰（2026-12-26）
+> **舊狀態**：實拍短影音已收斂為「網頁送單 → 本機助手處理」；照片合成 S1 保留
+> **掛載（舊）**：`CODING/tools/沒在用的/fb-post-studio/` 精靈第 6 步（可跳過）  
 > **詳見**：[`21_FB_POST_STUDIO_SPEC.md`](21_FB_POST_STUDIO_SPEC.md)  
 > **本機工作流**：`TanxinTools/short-video-workflow/`
 
