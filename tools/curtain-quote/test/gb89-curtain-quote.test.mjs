@@ -123,10 +123,25 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
   });
 
   it('窗高超過橫向布寬時橫向不合格', () => {
-    const roll = P.getParam('fabricRollWidthCmHorizontalMax');
-    const h = roll - P.getParam('panelTopAllowanceCm') - P.getParam('panelBottomAllowanceCm') + 5;
+    const h = 256;
     const win = { sheerVariant: 'seamless' };
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, roll, win), false);
+    assert.equal(LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, win).length, 0);
+    const rejected = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      openingWidthCm: 400,
+      openingHeightCm: h,
+      fabricLayoutMode: 'horizontal',
+    });
+    assert.equal(rejected.layoutCompare.chosen.mode, 'vertical');
+    assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
+  });
+
+  it('安裝級距在 listPendingConfirmation（計算仍用 official）', () => {
+    const pending = P.listPendingConfirmation();
+    const keys = pending.map((x) => x.key);
+    assert.ok(keys.includes('installBaseFabricTextile'));
+    assert.equal(P.getParam('installBaseFabricTextile'), 800);
   });
 
   it('蛇形軌 80／尺、車工 350／幅', () => {
@@ -212,7 +227,7 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
       assert.ok(r.lineItems.length >= 1, row.id);
     }
     assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL);
-    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 21813);
+    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 21812);
     const quote = quoteResult(
       engine,
       CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),

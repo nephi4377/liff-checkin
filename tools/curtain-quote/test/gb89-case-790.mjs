@@ -106,7 +106,7 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
       trackType: 'straight',
       windowShape: 'straight',
     },
-    expectedLineTotal: 4531,
+    expectedLineTotal: 4530,
     legacyOnlineUntaxed: 4767,
     excel20250104Untaxed: 4767,
   },

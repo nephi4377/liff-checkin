@@ -330,6 +330,8 @@
         partial && partial.fabricLayoutMode ? partial.fabricLayoutMode : 'auto',
       sheerVariant:
         partial && partial.sheerVariant ? partial.sheerVariant : 'standard',
+      sheerFabricLayoutMode:
+        partial && partial.sheerFabricLayoutMode ? partial.sheerFabricLayoutMode : '',
       sheerFabricPricePerMa:
         partial && partial.sheerFabricPricePerMa != null
           ? partial.sheerFabricPricePerMa

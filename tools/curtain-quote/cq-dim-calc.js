@@ -60,7 +60,10 @@
     var lay = layoutCmp.chosen;
     var fabricPrice = num(win.fabricPricePerCai) || type.defaultFabricPrice;
     var factor = resolveMaFactor(type);
-    var fabricSub = Math.floor(lay.yardMa * fabricPrice * factor);
+    var yardRaw = lay.yardMaRaw != null ? lay.yardMaRaw : lay.yardMa;
+    var fabricSub = LAYOUT.panelSellSubtotal
+      ? LAYOUT.panelSellSubtotal(yardRaw, fabricPrice, factor)
+      : Math.floor(yardRaw * fabricPrice * factor);
     var trackShaku = trackShakuFromWidth(w);
     var trackUnit = trackUnitPrice(type);
     var trackSub = trackShaku * trackUnit;
@@ -70,6 +73,7 @@
     return {
       panels: lay.panels,
       yardMa: lay.yardMa,
+      yardMaRaw: yardRaw,
       layoutMode: lay.mode,
       layoutCompare: layoutCmp,
       fabricSub: fabricSub,
@@ -198,7 +202,11 @@
       openingWidthCm: w,
       openingHeightCm: h,
       fabricPricePerCai: num(win.sheerFabricPricePerMa) || CFG.getTypeById('fabric_sheer').defaultFabricPrice,
-      fabricLayoutMode: win.fabricLayoutMode,
+      sheerVariant: win.sheerVariant || 'standard',
+      fabricLayoutMode:
+        win.sheerFabricLayoutMode != null && win.sheerFabricLayoutMode !== ''
+          ? win.sheerFabricLayoutMode
+          : win.fabricLayoutMode,
       includeTrack: false,
       includeInstall: false,
     });
@@ -308,6 +316,13 @@
       trackShaku = fp.trackShaku;
       fabricSub = fp.fabricSub;
       layoutCompare = fp.layoutCompare;
+      if (
+        layoutCompare &&
+        layoutCompare.horizontalRejected &&
+        LAYOUT.horizontalInfeasibleMessage
+      ) {
+        warnings.push(LAYOUT.horizontalInfeasibleMessage(h));
+      }
       lineItems.push(buildFabricLineItem(type, fp, h, ''));
       appendSharedHardware(lineItems, win, type, w, fp, {});
       trackSub = win.includeTrack !== false ? fp.trackSub : 0;
