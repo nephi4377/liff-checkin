@@ -12,6 +12,8 @@
   var state = CFG.createDefaultState();
   var saveTimer = null;
   var quoteVisible = false;
+  /** 草稿含無效 installFeeMode 時為 true：不 autosave、不讓 select 空值默默改 legacy */
+  var installFeeModeDraftInvalid = false;
 
   var el = {
     windowList: document.getElementById('cqWindowList'),
@@ -55,6 +57,7 @@
   }
 
   function scheduleSave() {
+    if (installFeeModeDraftInvalid) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       if (PERSIST.saveDraft(state)) {
@@ -329,7 +332,25 @@
   function readMetaFromDom() {
     state.quoteTitle = el.quoteTitle.value.trim();
     state.customerName = el.customerName.value.trim();
-    if (el.installFeeMode) state.installFeeMode = el.installFeeMode.value || 'legacy';
+    if (!el.installFeeMode) return;
+    var v = el.installFeeMode.value;
+    if (installFeeModeDraftInvalid) {
+      if (v === 'legacy' || v === 'proposal') {
+        installFeeModeDraftInvalid = false;
+        state.installFeeMode = v;
+        if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+      }
+      return;
+    }
+    state.installFeeMode = v || 'legacy';
+  }
+
+  function syncInstallFeeModeToWindows() {
+    if (installFeeModeDraftInvalid) return;
+    var mode = state.installFeeMode || 'legacy';
+    state.windows.forEach(function (w) {
+      w.installFeeMode = mode;
+    });
   }
 
   function readWindowFromCard(card) {
@@ -426,6 +447,7 @@
 
   function updateSummaryBar() {
     readAllFromDom();
+    syncInstallFeeModeToWindows();
     var quote = CALC.computeQuote(state);
     el.windowCount.textContent = String(state.windows.length);
     applyQuoteToUi(quote);
@@ -517,15 +539,30 @@
     if (!draft || !draft.windows || !draft.windows.length) return;
     state.quoteTitle = draft.quoteTitle || '';
     state.customerName = draft.customerName || '';
-    state.installFeeMode =
-      draft.installFeeMode !== undefined && draft.installFeeMode !== null && draft.installFeeMode !== ''
-        ? draft.installFeeMode
-        : 'legacy';
+    var rawMode = draft.installFeeMode;
+    var hasExplicit =
+      rawMode !== undefined && rawMode !== null && String(rawMode).trim() !== '';
+    var modeRes = CFG.resolveQuoteInstallFeeMode(hasExplicit ? rawMode : undefined);
+    if (!modeRes.ok) {
+      installFeeModeDraftInvalid = true;
+      state.installFeeMode = String(rawMode).trim();
+      if (el.installFeeMode) el.installFeeMode.value = '';
+      if (el.quoteModeError) {
+        el.quoteModeError.textContent =
+          modeRes.message + '（草稿未自動覆寫，請重選安裝費模式）';
+        el.quoteModeError.classList.remove('hidden');
+      }
+    } else {
+      installFeeModeDraftInvalid = false;
+      state.installFeeMode = modeRes.mode;
+      if (el.installFeeMode) el.installFeeMode.value = modeRes.mode;
+    }
     state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
     el.quoteTitle.value = state.quoteTitle;
     el.customerName.value = state.customerName;
-    if (el.installFeeMode) el.installFeeMode.value = state.installFeeMode;
-    el.draftStatus.textContent = '已載入上次草稿';
+    el.draftStatus.textContent = installFeeModeDraftInvalid
+      ? '已載入草稿（安裝費模式需修正）'
+      : '已載入上次草稿';
     el.draftStatus.classList.remove('hidden');
   }
 
