@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   node-test:
-    runs-on: ubuntu-latest
+    # Playwright 1.60 + Chromium 尚未支援 ubuntu-26 runner image；固定 24.04 與其他 e2e workflow 一致。
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
