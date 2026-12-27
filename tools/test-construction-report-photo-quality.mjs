@@ -50,6 +50,7 @@ import {
   classifyForbiddenProductionRequest,
 } from './gb90/report-v3-e2e-integration.mjs';
 import { getWebkit } from './gb90/setup-playwright.mjs';
+import { HEIC_VERDICT, magicBytesToHex, createGb90CiMetaStore } from './gb90/ci-run-meta.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const reportV3Html = readFileSync(join(root, 'modules/projects/reportV3.html'), 'utf8');
@@ -57,6 +58,8 @@ const fixtureRoot = join(tmpdir(), `gb90-fixtures-${process.pid}`);
 let fixtureManifest;
 let harnessCtx;
 let reportV3E2ECtx;
+/** @type {ReturnType<typeof createGb90CiMetaStore> | null} */
+let gb90CiMeta = null;
 
 function longEdge(m) {
   return Math.max(m.width || 0, m.height || 0);
@@ -116,7 +119,7 @@ function visualObservation(id, row) {
     return `EXIF6：顯示尺寸原 ${o.width}x${o.height} → 新 ${ne.width}x${ne.height}（createImageBitmap 已轉正），長邊≤1920。`;
   }
   if (id === 'heic') {
-    if (row.heicOutcome === 'explicit_error') {
+    if (row.heicOutcome === HEIC_VERDICT.ERROR_PHOTOS_RETAINED && row.heicErrorMessage) {
       return 'HEIC：此 Chromium 無法解碼，prepare 回 ConstructionReportPhotoError（LINE 手機實機多可轉 JPEG）。';
     }
     return ne.type === 'image/jpeg'
@@ -132,9 +135,18 @@ test.before(async () => {
   fixtureManifest = await generateGb90Fixtures(sharp, fixtureRoot);
   harnessCtx = await openGb90HarnessPage(fixtureRoot);
   reportV3E2ECtx = await startReportV3E2EHost(fixtureRoot);
+  gb90CiMeta = createGb90CiMetaStore(
+    () => process.env.GB90_CI_META_PATH || join(fixtureRoot, 'gb90-ci-run-meta.json'),
+    () => [
+      join(fixtureRoot, 'gb90-ci-run-meta.json'),
+      '/opt/cursor/artifacts/gb90-ci-run-meta.json',
+      '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media/gb90-ci-run-meta.json',
+    ],
+  );
 });
 
 test.after(async () => {
+  if (gb90CiMeta) gb90CiMeta.finalizeGb90CiRunMeta();
   if (harnessCtx) await closeGb90Harness(harnessCtx);
   if (reportV3E2ECtx) await closeReportV3E2EHost(reportV3E2ECtx);
   rmSync(fixtureRoot, { recursive: true, force: true });
@@ -144,33 +156,6 @@ function fixtureAbs(specId) {
   const spec = fixtureManifest.specs.find((s) => s.id === specId);
   if (!spec?.path) throw new Error(`missing fixture ${specId}`);
   return join(fixtureRoot, basename(spec.path));
-}
-
-const GB90_CI_META_TARGETS = () => [
-  join(fixtureRoot, 'gb90-ci-run-meta.json'),
-  '/opt/cursor/artifacts/gb90-ci-run-meta.json',
-  '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media/gb90-ci-run-meta.json',
-];
-
-function mergeGb90CiRunMeta(partial) {
-  const primary = join(fixtureRoot, 'gb90-ci-run-meta.json');
-  let base = {};
-  try {
-    base = JSON.parse(readFileSync(primary, 'utf8'));
-  } catch {
-    /* first write */
-  }
-  const next = { ...base, ...partial, updatedAt: new Date().toISOString() };
-  const json = `${JSON.stringify(next, null, 2)}\n`;
-  for (const p of GB90_CI_META_TARGETS()) {
-    try {
-      mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, json);
-    } catch {
-      /* optional paths */
-    }
-  }
-  return next;
 }
 
 function assertJpegMagic(magic) {
@@ -300,7 +285,16 @@ test('integration: real browser-image-compression comparison table', async () =>
           name: relPath,
           type: spec.type,
         });
-        row.heicOutcome = 'chromium_decoded_jpeg';
+        row.heicOutcome = HEIC_VERDICT.DECODED_JPEG;
+        assert.match(row.new.type, /jpeg/);
+        gb90CiMeta.recordHeicAndMerge('harness', {
+          verdict: HEIC_VERDICT.DECODED_JPEG,
+          outputByteLength: row.new.bytes,
+          outputType: row.new.type,
+          longEdgePx: longEdge(row.new),
+          width: row.new.width,
+          height: row.new.height,
+        });
       } else {
         assert.equal(prep.name, 'ConstructionReportPhotoError');
         const bufLen = readFileSync(spec.path).length;
@@ -315,9 +309,16 @@ test('integration: real browser-image-compression comparison table', async () =>
           old: { width: 0, height: 0, bytes: 0, type: 'skipped', name: 'undecodable' },
           new: { width: 0, height: 0, bytes: 0, type: 'error', name: 'ConstructionReportPhotoError' },
           passthrough: false,
-          heicOutcome: 'explicit_error',
+          heicOutcome: HEIC_VERDICT.ERROR_PHOTOS_RETAINED,
           heicErrorMessage: prep.message,
         };
+        gb90CiMeta.recordHeicAndMerge('harness', {
+          verdict: HEIC_VERDICT.ERROR_PHOTOS_RETAINED,
+          errorMessage: prep.message,
+          pendingPhotoCount: 0,
+          context: 'harness_prepare_no_idb',
+          sourceByteLength: bufLen,
+        });
       }
     } else {
       row = await runHarnessOne(harnessCtx.page, {
@@ -387,11 +388,7 @@ test('integration: real browser-image-compression comparison table', async () =>
 
   const artifact = writeCompareTableArtifacts(JSON.stringify(out, null, 2));
   assert.ok(readFileSync(artifact, 'utf8').includes('"evidence1216"'));
-  const heicRow = rows.find((r) => r.id === 'heic');
-  mergeGb90CiRunMeta({
-    compareTableGeneratedAt: out.generatedAt,
-    heicHarness: heicRow ? { outcome: heicRow.heicOutcome } : null,
-  });
+  gb90CiMeta.mergeGb90CiRunMeta({ compareTableGeneratedAt: out.generatedAt });
 });
 
 test('integration: Infinity maxSizeMB does not shrink below 1920 for large JPEG', async () => {
@@ -484,24 +481,6 @@ test('integration: re-encoded large JPEG keeps DateTimeOriginal, Orientation=1',
   assert.ok(longEdge(r.meta) < 3000, 'should have been scaled down from 3000px wide');
   assert.equal(r.after.dateTimeOriginal, spec.expectedDateTimeOriginal);
   assert.equal(r.after.orientation, 1);
-});
-
-test('integration: HEIC real file → JPEG or explicit error', async () => {
-  const heic = fixtureManifest.specs.find((s) => s.id === 'heic');
-  const relPath = heic.path.split('/').pop();
-  const r = await runHarnessPrepare(harnessCtx.page, {
-    fixtureUrl: `${harnessCtx.baseUrl}/fixtures/${relPath}`,
-    name: relPath,
-    type: 'image/heic',
-  });
-  if (r.ok) {
-    assert.match(r.meta.type, /jpeg/);
-    assert.ok(longEdge(r.meta) <= 1920);
-  } else {
-    assert.equal(r.name, 'ConstructionReportPhotoError');
-    assert.equal(r.transient, false);
-    assert.match(r.message, /HEIC|處理失敗/);
-  }
 });
 
 test('integration: transient encode failure retries once', async () => {
@@ -904,7 +883,7 @@ test('integration: reportV3.html E2E base64 fail — page keeps pending photos +
   }
 });
 
-test('integration: reportV3 HEIC explicit outcome (Chromium)', async () => {
+test('integration: reportV3 HEIC CI verdict (Chromium, prep-driven)', async () => {
   const heicSpec = fixtureManifest.specs.find((s) => s.id === 'heic');
   const relPath = heicSpec.path.split('/').pop();
   const prep = await runHarnessPrepare(harnessCtx.page, {
@@ -912,12 +891,15 @@ test('integration: reportV3 HEIC explicit outcome (Chromium)', async () => {
     name: relPath,
     type: heicSpec.type,
   });
+  const expectedVerdict = prep.ok
+    ? HEIC_VERDICT.DECODED_JPEG
+    : HEIC_VERDICT.ERROR_PHOTOS_RETAINED;
   const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
     baseUrl: reportV3E2ECtx.baseUrl,
     scenario: 'happy',
   });
   /** @type {Record<string, unknown>} */
-  let heicMeta = { engine: 'chromium', context: 'reportV3_real_page' };
+  let heicRecord;
   try {
     await clearReportV3Idb(page);
     const heicPath = fixtureAbs('heic');
@@ -930,32 +912,31 @@ test('integration: reportV3 HEIC explicit outcome (Chromium)', async () => {
       assert.match(photos[0].name, /\.jpg$/i);
       assert.equal(photos[0].type, 'image/jpeg');
       assertJpegMagic(uploads[0].magic);
-      heicMeta = {
-        ...heicMeta,
-        outcome: 'converted_to_jpeg',
+      heicRecord = gb90CiMeta.recordHeicAndMerge('reportV3_chromium', {
+        verdict: HEIC_VERDICT.DECODED_JPEG,
+        engine: 'chromium',
         uploadByteLength: uploads[0].byteLength,
-        magic: uploads[0].magic,
-      };
+        magicHex: magicBytesToHex(uploads[0].magic),
+      });
     } else {
       assert.equal(prep.name, 'ConstructionReportPhotoError');
       await page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 });
       const status = await page.textContent('#status-message');
       const pending = await readIdbPendingPhotos(page);
       assert.ok(pending && pending.length >= 1);
-      heicMeta = {
-        ...heicMeta,
-        outcome: 'decode_failed',
-        prepareMessage: prep.message,
+      heicRecord = gb90CiMeta.recordHeicAndMerge('reportV3_chromium', {
+        verdict: HEIC_VERDICT.ERROR_PHOTOS_RETAINED,
+        engine: 'chromium',
+        errorMessage: prep.message,
         statusSnippet: (status || '').slice(0, 120),
         pendingPhotoCount: pending.length,
-      };
+      });
     }
   } finally {
     assertNoForbiddenProductionWrites(page);
-    mergeGb90CiRunMeta({ heicReportV3Chromium: heicMeta });
     await page.close();
   }
-  assert.ok(heicMeta.outcome === 'converted_to_jpeg' || heicMeta.outcome === 'decode_failed');
+  assert.equal(heicRecord.verdict, expectedVerdict);
 });
 
 test('integration: reportV3.html E2E corrupt JPEG decode fail keeps pending photos', async () => {
@@ -977,7 +958,7 @@ test('integration: reportV3.html E2E corrupt JPEG decode fail keeps pending phot
     const pending = await readIdbPendingPhotos(page);
     assert.ok(pending && pending.length >= 1);
     assert.ok(pending.some((p) => /truncated|decode|jpg/i.test(p.name || '')));
-    mergeGb90CiRunMeta({
+    gb90CiMeta.mergeGb90CiRunMeta({
       corruptDecodeReportV3: {
         fixture: 'gb90-truncated-decode.jpg',
         pendingPhotoCount: pending.length,
@@ -1063,7 +1044,8 @@ test('integration: WebKit mandatory — EXIF6, bitmap fallback, reportV3 happy (
     }
   } finally {
     await browser.close();
-    mergeGb90CiRunMeta({ webkit: status });
+    gb90CiMeta.mergeGb90CiRunMeta({ webkit: status });
+    console.log(`GB90_WEBKIT_CI ${JSON.stringify(status)}`);
   }
 
   assert.equal(status.webkitBrowserLaunched, true);
@@ -1072,7 +1054,7 @@ test('integration: WebKit mandatory — EXIF6, bitmap fallback, reportV3 happy (
   assert.equal(status.reportV3HappySuccess, true);
 });
 
-test('integration: WebKit HEIC explicit outcome on reportV3', async () => {
+test('integration: WebKit HEIC CI verdict (reportV3, prep-driven)', async () => {
   const wk = await getWebkit();
   const browser = await wk.launch({ headless: true });
   const context = await browser.newContext();
@@ -1090,13 +1072,16 @@ test('integration: WebKit HEIC explicit outcome on reportV3', async () => {
     type: heicSpec.type,
   });
   await harnessPage.close();
+  const expectedVerdict = prep.ok
+    ? HEIC_VERDICT.DECODED_JPEG
+    : HEIC_VERDICT.ERROR_PHOTOS_RETAINED;
 
   const page = await openReportV3Gb90E2EPage(context, {
     baseUrl: reportV3E2ECtx.baseUrl,
     scenario: 'happy',
   });
   /** @type {Record<string, unknown>} */
-  let heicMeta = { engine: 'webkit', context: 'reportV3_real_page' };
+  let heicRecord;
   try {
     await clearReportV3Idb(page);
     await fillAndSubmitReportV3(page, { sitePaths: [fixtureAbs('heic')] });
@@ -1104,27 +1089,27 @@ test('integration: WebKit HEIC explicit outcome on reportV3', async () => {
       await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
       const uploads = await readGb90FirebaseUploads(page);
       assertJpegMagic(uploads[0].magic);
-      heicMeta = {
-        ...heicMeta,
-        outcome: 'converted_to_jpeg',
+      heicRecord = gb90CiMeta.recordHeicAndMerge('reportV3_webkit', {
+        verdict: HEIC_VERDICT.DECODED_JPEG,
+        engine: 'webkit',
         uploadByteLength: uploads[0].byteLength,
-      };
+        magicHex: magicBytesToHex(uploads[0].magic),
+      });
     } else {
       await page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 });
       const pending = await readIdbPendingPhotos(page);
       assert.ok(pending && pending.length >= 1);
-      heicMeta = {
-        ...heicMeta,
-        outcome: 'decode_failed',
-        prepareMessage: prep.message,
+      heicRecord = gb90CiMeta.recordHeicAndMerge('reportV3_webkit', {
+        verdict: HEIC_VERDICT.ERROR_PHOTOS_RETAINED,
+        engine: 'webkit',
+        errorMessage: prep.message,
         pendingPhotoCount: pending.length,
-      };
+      });
     }
   } finally {
     assertNoForbiddenProductionWrites(page);
-    mergeGb90CiRunMeta({ heicReportV3Webkit: heicMeta });
     await page.close();
     await browser.close();
   }
-  assert.ok(heicMeta.outcome === 'converted_to_jpeg' || heicMeta.outcome === 'decode_failed');
+  assert.equal(heicRecord.verdict, expectedVerdict);
 });

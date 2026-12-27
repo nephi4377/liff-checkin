@@ -36,4 +36,12 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/gb90-pw/node_modules
           GB90_REQUIRE_WEBKIT: '1'
+          GB90_CI_META_PATH: ${{ runner.temp }}/gb90-ci-run-meta.json
         run: node --test tools/test-construction-report-photo-quality.mjs
+      - name: Upload GB-90 CI meta artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb90-ci-run-meta
+          path: ${{ runner.temp }}/gb90-ci-run-meta.json
+          if-no-files-found: error
