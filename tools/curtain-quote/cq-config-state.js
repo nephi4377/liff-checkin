@@ -94,7 +94,7 @@
       category: '布簾／紗簾類',
       pricingMode: 'fabric_panel_ma',
       fullnessRatio: 2.0,
-      fabricMaFactor: 0.5,
+      fabricMaFactor: 0.55,
       defaultFabricPrice: 650,
       installCategory: 'fabric_textile',
       measureHint: '同布簾計價；可與布簾分軌或同軌雙層。',
@@ -118,7 +118,7 @@
       category: '布簾／紗簾類',
       pricingMode: 'fabric_panel_ma',
       fullnessRatio: 3.0,
-      fabricMaFactor: 0.6,
+      fabricMaFactor: 0.65,
       defaultFabricPrice: 650,
       installCategory: 'fabric_textile',
       installWave: true,
@@ -213,6 +213,11 @@
 
   function fabricPriceUnit(type) {
     return type.pricingMode === 'fabric_panel_ma' ? '碼' : '才';
+  }
+
+  function getTrackPricePerShaku(type) {
+    if (type && type.waveTrack) return P.getParam('trackPricePerShakuWave');
+    return P.getParam('trackPricePerShakuStandard');
   }
 
   function labelFromOptions(options, id) {
@@ -376,6 +381,7 @@
     getTypeById: getTypeById,
     getOrderFieldsForType: getOrderFieldsForType,
     fabricPriceUnit: fabricPriceUnit,
+    getTrackPricePerShaku: getTrackPricePerShaku,
     formatOrderSpecs: formatOrderSpecs,
     computeInstallFee: computeInstallFee,
     computeClientInstallFee: computeClientInstallFee,

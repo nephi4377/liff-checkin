@@ -139,6 +139,7 @@
   function buildAdvancedHtml(win, type) {
     var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win);
     var isPanel = type.pricingMode === 'fabric_panel_ma';
+    var trackPerShaku = CFG.getTrackPricePerShaku(type);
     return (
       '<details class="cq-advanced">' +
       '<summary>其他選項（安裝覆寫、備註）</summary>' +
@@ -146,7 +147,13 @@
       '<label class="cq-field"><span class="cq-label">安裝費覆寫（留空自動算）</span>' +
       '<input data-field="installFeeOverride" type="number" min="0" step="1" class="cq-input" placeholder="自動 ' + installPreview + ' 元" value="' + esc(win.installFeeOverride) + '" /></label>' +
       '<div class="cq-field cq-checks">' +
-      (isPanel ? '<label class="cq-check"><input data-field="includeTrack" type="checkbox"' + (win.includeTrack !== false ? ' checked' : '') + ' /> 含軌道（40元／尺）</label>' : '') +
+      (isPanel
+        ? '<label class="cq-check"><input data-field="includeTrack" type="checkbox"' +
+          (win.includeTrack !== false ? ' checked' : '') +
+          ' /> 含軌道（' +
+          trackPerShaku +
+          '元／尺）</label>'
+        : '') +
       (isPanel ? '<label class="cq-check"><input data-field="includeSewing" type="checkbox"' + (win.includeSewing !== false ? ' checked' : '') + ' /> 含車工</label>' : '') +
       '<label class="cq-check"><input data-field="includeInstall" type="checkbox"' + (win.includeInstall !== false ? ' checked' : '') + ' /> 含安裝</label>' +
       '</div>' +
