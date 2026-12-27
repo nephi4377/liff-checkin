@@ -134,7 +134,15 @@ export async function generateGb90Fixtures(sharp, outDir) {
   {
     const path = join(outDir, '08-source.heic');
     writeFileSync(path, readFileSync(join(__dir, 'fixtures', 'minimal.heic')));
-    specs.push({ id: 'heic', label: 'HEIC 來源（實檔）', path, type: 'image/heic' });
+    const heicMeta = await sharp(path).metadata();
+    specs.push({
+      id: 'heic',
+      label: 'HEIC 來源（實檔）',
+      path,
+      type: 'image/heic',
+      width: heicMeta.width,
+      height: heicMeta.height,
+    });
   }
 
   const manifest = { generatedAt: new Date().toISOString(), specs };

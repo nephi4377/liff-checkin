@@ -40,6 +40,26 @@ function longEdge(m) {
   return Math.max(m.width || 0, m.height || 0);
 }
 
+/** @param {string} json */
+function writeCompareTableArtifacts(json) {
+  const primary = join(fixtureRoot, 'gb90-compare-table.json');
+  writeFileSync(primary, json);
+  for (const dir of [
+    process.env.GB90_COMPARE_JSON_DIR,
+    '/opt/cursor/artifacts',
+    '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media',
+  ]) {
+    if (!dir) continue;
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'gb90-compare-table.json'), json);
+    } catch {
+      /* optional cloud-agent paths */
+    }
+  }
+  return primary;
+}
+
 function visualObservation(id, row) {
   const o = row.original;
   const ol = row.old;
@@ -74,7 +94,12 @@ function visualObservation(id, row) {
     return `EXIF6：顯示尺寸原 ${o.width}x${o.height} → 新 ${ne.width}x${ne.height}（createImageBitmap 已轉正），長邊≤1920。`;
   }
   if (id === 'heic') {
-    return `HEIC：${ne.type === 'image/jpeg' ? '已轉 JPEG' : '瀏覽器無法解碼時應見人話錯誤'}。`;
+    if (row.heicOutcome === 'explicit_error') {
+      return 'HEIC：此 Chromium 無法解碼，prepare 回 ConstructionReportPhotoError（LINE 手機實機多可轉 JPEG）。';
+    }
+    return ne.type === 'image/jpeg'
+      ? 'HEIC：此環境 Chromium 可解碼→JPEG（不保證桌面瀏覽器皆有 HEIC 解碼器）。'
+      : 'HEIC：非預期輸出型別。';
   }
   return `原 ${origEdge}px → 舊 ${oldEdge}px／新 ${newEdge}px。`;
 }
@@ -115,12 +140,13 @@ test('inventory: no other submitFastReport upload UI', () => {
   assert.doesNotMatch(readFileSync(join(root, 'modules/accounting/payment_request.html'), 'utf8'), /submitFastReport/);
 });
 
-test('inventory: backend report path no resize', () => {
-  const fh = readFileSync(join(root, '../backend_gas/project-console/FirebaseHandler.js'), 'utf8');
-  const lr = readFileSync(join(root, '../backend_gas/project-console/line_reply.js'), 'utf8');
-  assert.doesNotMatch(fh, /maxWidthOrHeight|maxSizeMB|imageCompression/);
-  assert.doesNotMatch(lr, /resize|compress|maxSizeMB|1216/);
-  assert.match(fh, /UrlFetchApp|processFirebaseToDrive_/);
+test('inventory: liff-only — compress happens in reportV3 before upload', () => {
+  assert.match(reportV3Html, /prepareConstructionReportPhoto/);
+  assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
+  const spec = readFileSync(join(root, 'SPEC/施工回報_系統完整_SPEC.md'), 'utf8');
+  assert.match(spec, /processFirebaseToDrive_/);
+  const daily = readFileSync(join(root, 'modules/projects/js/daily_report_main.js'), 'utf8');
+  assert.match(daily, /getPhotoUrl\(url,\s*1920\)/);
 });
 
 test('integration: real browser-image-compression comparison table', async () => {
@@ -130,12 +156,47 @@ test('integration: real browser-image-compression comparison table', async () =>
   for (const spec of fixtureManifest.specs) {
     if (!spec.path) continue;
     const relPath = spec.path.split('/').pop();
-    const row = await runHarnessOne(harnessCtx.page, {
-      baseUrl: harnessCtx.baseUrl,
-      relPath,
-      name: relPath,
-      type: spec.type,
-    });
+    let row;
+    if (spec.id === 'heic') {
+      const buf = readFileSync(spec.path);
+      const prep = await runHarnessPrepare(harnessCtx.page, {
+        buffer: buf,
+        name: relPath,
+        type: spec.type,
+      });
+      if (prep.ok) {
+        row = await runHarnessOne(harnessCtx.page, {
+          baseUrl: harnessCtx.baseUrl,
+          relPath,
+          name: relPath,
+          type: spec.type,
+        });
+        row.heicOutcome = 'chromium_decoded_jpeg';
+      } else {
+        assert.equal(prep.name, 'ConstructionReportPhotoError');
+        row = {
+          original: {
+            width: spec.width || 0,
+            height: spec.height || 0,
+            bytes: buf.length,
+            type: spec.type,
+            name: relPath,
+          },
+          old: { width: 0, height: 0, bytes: 0, type: 'skipped', name: 'undecodable' },
+          new: { width: 0, height: 0, bytes: 0, type: 'error', name: 'ConstructionReportPhotoError' },
+          passthrough: false,
+          heicOutcome: 'explicit_error',
+          heicErrorMessage: prep.message,
+        };
+      }
+    } else {
+      row = await runHarnessOne(harnessCtx.page, {
+        baseUrl: harnessCtx.baseUrl,
+        relPath,
+        name: relPath,
+        type: spec.type,
+      });
+    }
     row.case = spec.label;
     row.id = spec.id;
     row.visual = visualObservation(spec.id, row);
@@ -186,19 +247,12 @@ test('integration: real browser-image-compression comparison table', async () =>
       upscaleOld: r.upscaleOld,
       upscaleNew: r.upscaleNew,
       visual: r.visual,
+      ...(r.heicOutcome ? { heicOutcome: r.heicOutcome } : {}),
     })),
   };
 
-  const artifact = '/opt/cursor/artifacts/gb90-compare-table.json';
-  const storeCopy =
-    '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media/gb90-compare-table.json';
-  writeFileSync(artifact, JSON.stringify(out, null, 2));
-  writeFileSync(join(fixtureRoot, 'gb90-compare-table.json'), JSON.stringify(out, null, 2));
-  try {
-    writeFileSync(storeCopy, JSON.stringify(out, null, 2));
-  } catch {
-    /* store mount optional in local runs */
-  }
+  const artifact = writeCompareTableArtifacts(JSON.stringify(out, null, 2));
+  assert.ok(readFileSync(artifact, 'utf8').includes('"evidence1216"'));
 });
 
 test('integration: Infinity maxSizeMB does not shrink below 1920 for large JPEG', async () => {
