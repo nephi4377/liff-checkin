@@ -144,9 +144,9 @@
     }
   }
 
-  function appendInstallLines(lineItems, win, type, w, installSubRef) {
+  function appendInstallLines(lineItems, win, type, w, installSubRef, installFeeMode) {
     if (win.includeInstall === false) return;
-    var installFee = CFG.computeInstallFee(w, type, win);
+    var installFee = CFG.computeInstallFee(w, type, win, installFeeMode);
     if (installFee <= 0) return;
     lineItems.push({
       key: 'install',
@@ -202,11 +202,9 @@
       openingWidthCm: w,
       openingHeightCm: h,
       fabricPricePerCai: num(win.sheerFabricPricePerMa) || CFG.getTypeById('fabric_sheer').defaultFabricPrice,
-      sheerVariant: win.sheerVariant || 'standard',
-      fabricLayoutMode:
-        win.sheerFabricLayoutMode != null && win.sheerFabricLayoutMode !== ''
-          ? win.sheerFabricLayoutMode
-          : win.fabricLayoutMode,
+      sheerVariant: win.sheerLayerVariant || 'standard',
+      fabricLayoutMode: win.sheerFabricLayoutMode || 'auto',
+      fabricRollWidthCm: win.sheerFabricRollWidthCm != null ? win.sheerFabricRollWidthCm : '',
       includeTrack: false,
       includeInstall: false,
     });
@@ -240,8 +238,9 @@
     trackSub = win.includeTrack !== false ? fpDrape.trackSub : 0;
 
     var installSubRef = [0];
-    appendInstallLines(lineItems, win, type, w, installSubRef);
+    appendInstallLines(lineItems, win, type, w, installSubRef, win.installFeeMode);
     var installSub = installSubRef[0];
+    var installCompare = CFG.buildInstallCompare(w, type, win);
 
     return {
       lineItems: lineItems,
@@ -252,8 +251,18 @@
       panels: panels,
       trackShaku: trackShaku,
       layoutCompare: fpDrape.layoutCompare,
+      sheerLayoutCompare: fpSheer.layoutCompare,
+      installCompare: installCompare,
       doubleLayer: true,
     };
+  }
+
+  function collectHorizontalWarnings(h, layoutCmp, winForMsg) {
+    var out = [];
+    if (layoutCmp && layoutCmp.horizontalRejected && LAYOUT.horizontalInfeasibleMessage) {
+      out.push(LAYOUT.horizontalInfeasibleMessage(h, winForMsg));
+    }
+    return out;
   }
 
   function computeWindow(win) {
@@ -284,6 +293,13 @@
       type.id === 'fabric_drape'
     ) {
       var dbl = computeDoubleLayerDrape(win, type, w, h);
+      warnings = warnings.concat(
+        collectHorizontalWarnings(h, dbl.layoutCompare, win),
+        collectHorizontalWarnings(h, dbl.sheerLayoutCompare, {
+          fabricRollWidthCm: win.sheerFabricRollWidthCm,
+          sheerVariant: win.sheerLayerVariant,
+        }),
+      );
       return {
         valid: true,
         warnings: warnings,
@@ -295,6 +311,8 @@
         computedFabricCai: 0,
         computedPanels: dbl.panels,
         layoutCompare: dbl.layoutCompare,
+        sheerLayoutCompare: dbl.sheerLayoutCompare,
+        installCompare: dbl.installCompare,
         doubleLayer: true,
         lineItems: dbl.lineItems,
         lineTotal: dbl.fabricSub + dbl.trackSub + dbl.sewingSub + dbl.installSub,
@@ -316,13 +334,7 @@
       trackShaku = fp.trackShaku;
       fabricSub = fp.fabricSub;
       layoutCompare = fp.layoutCompare;
-      if (
-        layoutCompare &&
-        layoutCompare.horizontalRejected &&
-        LAYOUT.horizontalInfeasibleMessage
-      ) {
-        warnings.push(LAYOUT.horizontalInfeasibleMessage(h));
-      }
+      warnings = warnings.concat(collectHorizontalWarnings(h, layoutCompare, win));
       lineItems.push(buildFabricLineItem(type, fp, h, ''));
       appendSharedHardware(lineItems, win, type, w, fp, {});
       trackSub = win.includeTrack !== false ? fp.trackSub : 0;
@@ -354,8 +366,9 @@
     }
 
     var installSubRef = [0];
-    appendInstallLines(lineItems, win, type, w, installSubRef);
+    appendInstallLines(lineItems, win, type, w, installSubRef, win.installFeeMode);
     var installSub = installSubRef[0];
+    var installCompare = CFG.buildInstallCompare(w, type, win);
 
     var lineTotal = fabricSub + trackSub + sewingSub + installSub;
 
@@ -370,6 +383,7 @@
       computedFabricCai: fabricCai,
       computedPanels: panels,
       layoutCompare: layoutCompare,
+      installCompare: installCompare,
       lineItems: lineItems,
       lineTotal: lineTotal,
     };
@@ -381,6 +395,7 @@
     var hasValid = false;
 
     (state.windows || []).forEach(function (win) {
+      win.installFeeMode = state.installFeeMode || 'proposal';
       var r = computeWindow(win);
       r.windowId = win.id;
       r.roomLabel = win.roomLabel || '（未命名空間）';
@@ -398,6 +413,7 @@
       grandTotal: grandTotal,
       hasValid: hasValid,
       engineVersion: P.ENGINE_VERSION,
+      installFeeMode: state.installFeeMode || 'proposal',
       generatedAt: new Date().toISOString(),
     };
   }

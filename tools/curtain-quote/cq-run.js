@@ -27,7 +27,8 @@
     printBtn: document.getElementById('cqPrintBtn'),
     draftStatus: document.getElementById('cqDraftStatus'),
     applyGlobalBtn: document.getElementById('cqApplyGlobalPrices'),
-    globalFabric: document.getElementById('cqGlobalFabric')
+    globalFabric: document.getElementById('cqGlobalFabric'),
+    installFeeMode: document.getElementById('cqInstallFeeMode'),
   };
 
   function scheduleSave() {
@@ -125,7 +126,31 @@
         '</select></label>'
       );
     }
+    if (type.id === 'fabric_sheer' && win.sheerVariant === 'seamless') {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗幅寬（cm）</span>' +
+        '<input data-field="fabricRollWidthCm" type="number" min="1" step="1" class="cq-input cq-input-compact" ' +
+        'placeholder="實際布幅" value="' + esc(win.fabricRollWidthCm) + '" /></label>'
+      );
+    }
     if (type.id === 'fabric_drape' && win.layerCount === 'double') {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗品項</span>' +
+        '<select data-field="sheerLayerVariant" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.SHEER_VARIANTS, win.sheerLayerVariant || 'standard') +
+        '</select></label>' +
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗版型</span>' +
+        '<select data-field="sheerFabricLayoutMode" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.FABRIC_LAYOUT_MODES, win.sheerFabricLayoutMode || 'auto') +
+        '</select></label>'
+      );
+      if (win.sheerLayerVariant === 'seamless') {
+        parts.push(
+          '<label class="cq-field cq-field-compact"><span class="cq-label">紗幅寬（cm）</span>' +
+          '<input data-field="sheerFabricRollWidthCm" type="number" min="1" step="1" class="cq-input cq-input-compact" ' +
+          'placeholder="實際布幅" value="' + esc(win.sheerFabricRollWidthCm) + '" /></label>'
+        );
+      }
       parts.push(
         '<label class="cq-field cq-field-compact"><span class="cq-label">紗簾單價（元／碼）</span>' +
         '<input data-field="sheerFabricPricePerMa" type="number" min="0" step="1" class="cq-input cq-input-compact" ' +
@@ -281,6 +306,7 @@
   function readMetaFromDom() {
     state.quoteTitle = el.quoteTitle.value.trim();
     state.customerName = el.customerName.value.trim();
+    if (el.installFeeMode) state.installFeeMode = el.installFeeMode.value || 'proposal';
   }
 
   function readWindowFromCard(card) {
@@ -308,10 +334,23 @@
 
     win.clientNote = card.querySelector('[data-field="clientNote"]').value.trim();
 
-    ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'sheerVariant', 'fabricLayoutMode'].forEach(function (field) {
+    [
+      'openStyle',
+      'pullDirection',
+      'layerCount',
+      'trackType',
+      'sheerVariant',
+      'sheerLayerVariant',
+      'fabricLayoutMode',
+      'sheerFabricLayoutMode',
+    ].forEach(function (field) {
       var node = card.querySelector('[data-field="' + field + '"]');
       if (node) win[field] = node.value;
     });
+    var rollW = card.querySelector('[data-field="fabricRollWidthCm"]');
+    if (rollW) win.fabricRollWidthCm = rollW.value;
+    var sheerRollW = card.querySelector('[data-field="sheerFabricRollWidthCm"]');
+    if (sheerRollW) win.sheerFabricRollWidthCm = sheerRollW.value;
     var sheerPrice = card.querySelector('[data-field="sheerFabricPricePerMa"]');
     if (sheerPrice) win.sheerFabricPricePerMa = sheerPrice.value;
   }
@@ -385,6 +424,12 @@
     if (e.target.dataset.field === 'curtainTypeId') {
       applyTypeDefaults(win, card);
     }
+    if (
+      ['sheerVariant', 'layerCount', 'sheerLayerVariant'].indexOf(e.target.dataset.field) >= 0
+    ) {
+      renderWindows();
+      return;
+    }
     if (e.target.dataset.field === 'roomLabel') {
       card.querySelector('.cq-card-title').textContent = win.roomLabel || '新窗戶';
     }
@@ -446,9 +491,11 @@
     if (!draft || !draft.windows || !draft.windows.length) return;
     state.quoteTitle = draft.quoteTitle || '';
     state.customerName = draft.customerName || '';
+    state.installFeeMode = draft.installFeeMode || 'proposal';
     state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
     el.quoteTitle.value = state.quoteTitle;
     el.customerName.value = state.customerName;
+    if (el.installFeeMode) el.installFeeMode.value = state.installFeeMode;
     el.draftStatus.textContent = '已載入上次草稿';
     el.draftStatus.classList.remove('hidden');
   }
@@ -464,6 +511,9 @@
     el.quoteTitle.addEventListener('input', updateSummaryBar);
     el.customerName.addEventListener('input', updateSummaryBar);
     el.applyGlobalBtn.addEventListener('click', applyGlobalPrices);
+    if (el.installFeeMode) {
+      el.installFeeMode.addEventListener('change', updateSummaryBar);
+    }
     el.genBtn.addEventListener('click', showQuote);
     el.printBtn.addEventListener('click', function () {
       if (el.quotePanel.classList.contains('hidden')) showQuote();

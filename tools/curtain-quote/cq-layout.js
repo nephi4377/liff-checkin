@@ -7,8 +7,6 @@
   var CFG = global.CQ_CONFIG;
   var P = global.CQ_PRICING_PARAMS;
 
-  var HORIZONTAL_ROLL_WIDTHS_CM = [270, 276, 285, 300];
-
   function roundMaDisplay(raw) {
     return Math.round(raw * 100) / 100;
   }
@@ -34,16 +32,20 @@
     return rollWidthCm >= minW && rollWidthCm <= maxW && rollWidthCm >= needLen;
   }
 
+  /** 使用者輸入的實際布幅（cm）；未輸入則不試橫向 */
+  function resolveFabricRollWidthCm(win) {
+    if (!win) return null;
+    var raw = win.fabricRollWidthCm;
+    if (raw === '' || raw == null) return null;
+    var n = parseFloat(raw);
+    return isFinite(n) && n > 0 ? n : null;
+  }
+
   function listEligibleHorizontalRolls(typeId, w, h, win) {
-    var minW = P.getParam('fabricRollWidthCmHorizontalMin');
-    var maxW = P.getParam('fabricRollWidthCmHorizontalMax');
-    var out = [];
-    for (var i = 0; i < HORIZONTAL_ROLL_WIDTHS_CM.length; i++) {
-      var roll = HORIZONTAL_ROLL_WIDTHS_CM[i];
-      if (roll < minW || roll > maxW) continue;
-      if (canUseHorizontalSeamless(typeId, w, h, roll, win)) out.push(roll);
-    }
-    return out;
+    var roll = resolveFabricRollWidthCm(win);
+    if (roll == null) return [];
+    if (canUseHorizontalSeamless(typeId, w, h, roll, win)) return [roll];
+    return [];
   }
 
   function horizontalYardMaRaw(w, fullness) {
@@ -147,7 +149,7 @@
     if (preferMode === 'horizontal') {
       if (bestHorizontal) {
         chosen = bestHorizontal;
-      } else if (type.id === 'fabric_sheer') {
+      } else if (isSeamlessSheer(win, type.id)) {
         horizontalRejected = true;
         chosen = vertical;
       }
@@ -173,12 +175,22 @@
     return P.getParam('fabricMaFactorTripleFold');
   }
 
-  function horizontalInfeasibleMessage(h) {
+  function horizontalInfeasibleMessage(h, win) {
     var need = seamlessNeedLengthCm(h);
+    var roll = resolveFabricRollWidthCm(win);
+    if (roll == null) {
+      return (
+        '橫向無接縫需先輸入實際布幅（cm）；窗高＋縫份需 ' +
+        Math.round(need * 10) / 10 +
+        ' cm 才放得下。已改直向試算。'
+      );
+    }
     return (
-      '橫向無接縫放不下：窗高＋縫份需 ' +
+      '橫向無接縫放不下：所填布幅 ' +
+      roll +
+      ' cm，窗高＋縫份需 ' +
       Math.round(need * 10) / 10 +
-      ' cm，低於此的 270／276 等幅寬不可用；已改直向試算。'
+      ' cm；已改直向試算。'
     );
   }
 
@@ -191,6 +203,7 @@
     horizontalYardMaRaw: horizontalYardMaRaw,
     horizontalInfeasibleMessage: horizontalInfeasibleMessage,
     isSeamlessSheer: isSeamlessSheer,
+    resolveFabricRollWidthCm: resolveFabricRollWidthCm,
     panelSellSubtotal: panelSellSubtotal,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

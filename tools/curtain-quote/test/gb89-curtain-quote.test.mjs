@@ -76,14 +76,30 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(pending.official, 0.55);
   });
 
-  it('無接縫橫向 276／300：僅無接縫紗、高＋縫份放得下；明選橫向 400cm 仍過', () => {
+  it('無接縫橫向依使用者幅寬：高 240＋縫份 285，270／276 不可、285 可', () => {
     const seamlessWin = { sheerVariant: 'seamless' };
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 276, seamlessWin), true);
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 300, seamlessWin), true);
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 276, { sheerVariant: 'standard' }), false);
+    const h = 240;
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 270, seamlessWin), false);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 276, seamlessWin), false);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 285, seamlessWin), true);
+    assert.equal(
+      LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, {
+        sheerVariant: 'seamless',
+        fabricRollWidthCm: 285,
+      }).length,
+      1,
+    );
+    assert.equal(
+      LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, {
+        sheerVariant: 'seamless',
+        fabricRollWidthCm: '',
+      }).length,
+      0,
+    );
     const wide = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',
       sheerVariant: 'seamless',
+      fabricRollWidthCm: 300,
       openingWidthCm: 400,
       openingHeightCm: 220,
       fabricLayoutMode: 'horizontal',
@@ -103,10 +119,11 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(r.layoutCompare.chosen.mode, 'vertical');
   });
 
-  it('無接縫紗 auto 比較直向與橫向取較省', () => {
+  it('無接縫紗 auto 比較直向與橫向取較省（須填幅寬）', () => {
     const r = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',
       sheerVariant: 'seamless',
+      fabricRollWidthCm: 300,
       openingWidthCm: 400,
       openingHeightCm: 220,
       fabricLayoutMode: 'auto',
@@ -124,11 +141,12 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
 
   it('窗高超過橫向布寬時橫向不合格', () => {
     const h = 256;
-    const win = { sheerVariant: 'seamless' };
+    const win = { sheerVariant: 'seamless', fabricRollWidthCm: 285 };
     assert.equal(LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, win).length, 0);
     const rejected = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',
       sheerVariant: 'seamless',
+      fabricRollWidthCm: 285,
       openingWidthCm: 400,
       openingHeightCm: h,
       fabricLayoutMode: 'horizontal',
@@ -137,11 +155,27 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
   });
 
-  it('安裝級距在 listPendingConfirmation（計算仍用 official）', () => {
+  it('安裝級距在 listPendingConfirmation（試算 proposal／對照 legacy）', () => {
     const pending = P.listPendingConfirmation();
     const keys = pending.map((x) => x.key);
     assert.ok(keys.includes('installBaseFabricTextile'));
     assert.equal(P.getParam('installBaseFabricTextile'), 800);
+    assert.equal(CFG.computeSpreadsheetInstallFee(189), 900);
+    const proposal = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 189,
+      openingHeightCm: 220,
+    });
+    assert.equal(proposal.installCompare.proposal, 900);
+    assert.equal(proposal.installCompare.legacySpreadsheet, 900);
+    const bath = windowResult(engine, {
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+      fabricPricePerCai: 180,
+    });
+    assert.equal(bath.installCompare.proposal, 700);
+    assert.equal(bath.installCompare.legacySpreadsheet, 200);
   });
 
   it('蛇形軌 80／尺、車工 350／幅', () => {
@@ -184,6 +218,37 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
       trackType: 'curved',
     });
     assert.ok(curved.lineItems.some((i) => i.key === 'curved_install' && i.subtotal === 450));
+  });
+
+  it('雙層紗品項／幅寬獨立於主布', () => {
+    const mainStd = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'standard',
+    });
+    const sheerSeamlessNoRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricLayoutMode: 'horizontal',
+    });
+    assert.equal(mainStd.sheerLayoutCompare.chosen.mode, 'vertical');
+    assert.equal(sheerSeamlessNoRoll.layoutCompare.chosen.mode, 'vertical');
+    assert.ok(sheerSeamlessNoRoll.warnings.some((w) => w.includes('實際布幅')));
+    const withRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricRollWidthCm: 300,
+      sheerFabricLayoutMode: 'horizontal',
+    });
+    assert.equal(withRoll.sheerLayoutCompare.chosen.mode, 'horizontal');
   });
 
   it('雙層自訂紗價影響合計', () => {

@@ -10,6 +10,22 @@
   var CAI_SIDE_CM = 30.3;
   var TRACK_SHAKU_CM = 30;
 
+  /** 舊線上／試算表安裝（對照基線，非試算預設） */
+  var LEGACY_INSTALL_RULES = {
+    baseShakuIncluded: 5,
+    perExtraShaku: 50,
+    tiers: {
+      general: { label: '一般', baseFee: 200 },
+      wave: { label: 'S 形', baseFee: 250 },
+      dimming: { label: '調光', baseFee: 200 },
+    },
+  };
+
+  var INSTALL_FEE_MODES = [
+    { id: 'proposal', label: '提案級距（GB-89 試算）' },
+    { id: 'legacy', label: '舊安裝基線（對照）' },
+  ];
+
   var DEFAULT_DIM_RULES = {
     trackExtendEachSideCm: 15,
     topAllowanceCm: 15,
@@ -252,6 +268,9 @@
         parts.push(labelFromOptions(FABRIC_LAYOUT_MODES, win.fabricLayoutMode));
       }
     });
+    if (win.layerCount === 'double' && win.sheerLayerVariant === 'seamless') {
+      parts.push('無接縫紗');
+    }
     if (win.windowShape && win.windowShape !== 'straight') {
       parts.push(labelFromOptions(WINDOW_SHAPES, win.windowShape));
     }
@@ -278,16 +297,56 @@
     return Math.round(fee);
   }
 
-  /** @deprecated 保留舊名稱供測試過渡 */
+  /** 試算表步驟 5：布紗 400＋400＋超寬每 30cm +50 */
   function computeSpreadsheetInstallFee(widthCm) {
-    return computeClientInstallFee(widthCm, getTypeById('fabric_drape'), {});
+    var w = parseFloat(widthCm) || 0;
+    if (w <= 0) return 0;
+    var extra = w < 150 ? 0 : 50 * Math.ceil((w - 150) / 30);
+    return Math.round(400 + extra + 400);
   }
 
-  function computeInstallFee(widthCm, type, win) {
+  function legacyInstallTierKey(type) {
+    if (type.installWave) return 'wave';
+    if (type.id === 'blind_dimming') return 'dimming';
+    return 'general';
+  }
+
+  /** 舊線上 tier（硬窗簾／才計價類）；布紗碼計價用試算表公式 */
+  function computeLegacyInstallFee(widthCm, type, win) {
+    if (type.pricingMode === 'fabric_panel_ma') {
+      return computeSpreadsheetInstallFee(widthCm);
+    }
+    var w = parseFloat(widthCm) || 0;
+    if (w <= 0) return 0;
+    var shaku = Math.max(1, Math.ceil(w / SHAKU_CM));
+    var extra = Math.max(0, shaku - LEGACY_INSTALL_RULES.baseShakuIncluded);
+    var tier = LEGACY_INSTALL_RULES.tiers[legacyInstallTierKey(type)];
+    return Math.round(tier.baseFee + extra * LEGACY_INSTALL_RULES.perExtraShaku);
+  }
+
+  function computeInstallFee(widthCm, type, win, installFeeMode) {
     if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
       return Math.round(parseFloat(win.installFeeOverride) || 0);
     }
+    var mode = installFeeMode || (win && win.installFeeMode) || 'proposal';
+    if (mode === 'legacy') {
+      return computeLegacyInstallFee(widthCm, type, win);
+    }
     return computeClientInstallFee(widthCm, type, win);
+  }
+
+  function buildInstallCompare(widthCm, type, win) {
+    var proposal = computeClientInstallFee(widthCm, type, win);
+    var legacy =
+      type.pricingMode === 'fabric_panel_ma'
+        ? computeSpreadsheetInstallFee(widthCm)
+        : computeLegacyInstallFee(widthCm, type, win);
+    return {
+      proposal: proposal,
+      legacySpreadsheet: legacy,
+      deltaProposalMinusLegacy: proposal - legacy,
+      mode: 'proposal',
+    };
   }
 
   function computePanelCount(openingWidthCm, fullnessRatio, rollWidthCm) {
@@ -328,10 +387,16 @@
       windowShape: partial && partial.windowShape ? partial.windowShape : 'straight',
       fabricLayoutMode:
         partial && partial.fabricLayoutMode ? partial.fabricLayoutMode : 'auto',
+      fabricRollWidthCm:
+        partial && partial.fabricRollWidthCm != null ? partial.fabricRollWidthCm : '',
       sheerVariant:
         partial && partial.sheerVariant ? partial.sheerVariant : 'standard',
+      sheerLayerVariant:
+        partial && partial.sheerLayerVariant ? partial.sheerLayerVariant : 'standard',
       sheerFabricLayoutMode:
-        partial && partial.sheerFabricLayoutMode ? partial.sheerFabricLayoutMode : '',
+        partial && partial.sheerFabricLayoutMode ? partial.sheerFabricLayoutMode : 'auto',
+      sheerFabricRollWidthCm:
+        partial && partial.sheerFabricRollWidthCm != null ? partial.sheerFabricRollWidthCm : '',
       sheerFabricPricePerMa:
         partial && partial.sheerFabricPricePerMa != null
           ? partial.sheerFabricPricePerMa
@@ -361,6 +426,7 @@
       customerName: '',
       priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
+      installFeeMode: 'proposal',
       windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
@@ -372,6 +438,8 @@
     DEFAULT_DIM_RULES: DEFAULT_DIM_RULES,
     FABRIC_PANEL_RULES: FABRIC_PANEL_RULES,
     FABRIC_LAYOUT_MODES: FABRIC_LAYOUT_MODES,
+    INSTALL_FEE_MODES: INSTALL_FEE_MODES,
+    LEGACY_INSTALL_RULES: LEGACY_INSTALL_RULES,
     SHEER_VARIANTS: SHEER_VARIANTS,
     WINDOW_SHAPES: WINDOW_SHAPES,
     OPEN_STYLES: OPEN_STYLES,
@@ -387,7 +455,9 @@
     formatOrderSpecs: formatOrderSpecs,
     computeInstallFee: computeInstallFee,
     computeClientInstallFee: computeClientInstallFee,
+    computeLegacyInstallFee: computeLegacyInstallFee,
     computeSpreadsheetInstallFee: computeSpreadsheetInstallFee,
+    buildInstallCompare: buildInstallCompare,
     computePanelCount: computePanelCount,
     createWindow: createWindow,
     createDefaultState: createDefaultState,
