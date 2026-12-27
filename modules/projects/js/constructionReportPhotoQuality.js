@@ -204,6 +204,74 @@ function isLikelyTransientCompressionError(err) {
   return /worker|Worker|memory|Memory|abort|Abort|busy/i.test(msg);
 }
 
+function getPiexif() {
+  return typeof globalThis !== 'undefined' ? globalThis.piexif : null;
+}
+
+function uint8ToJpegDataUrl(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return `data:image/jpeg;base64,${btoa(binary)}`;
+}
+
+function dataUrlToUint8Array(dataUrl) {
+  const base64 = dataUrl.split(',')[1] || '';
+  const raw = atob(base64);
+  const arr = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+
+/**
+ * 從來源 JPEG 讀取拍攝時間（供重編碼後寫回 EXIF）。
+ * @param {Uint8Array} bytes
+ * @returns {{ dateTimeOriginal: string, orientation: number } | null}
+ */
+export function extractJpegShootingExif(bytes) {
+  if (!bytes || bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  const piexif = getPiexif();
+  if (!piexif) return null;
+  try {
+    const exifObj = piexif.load(uint8ToJpegDataUrl(bytes));
+    const dateTimeOriginal =
+      exifObj.Exif?.[piexif.ExifIFD.DateTimeOriginal] || exifObj['0th']?.[piexif.ImageIFD.DateTime] || null;
+    const orientation = exifObj['0th']?.[piexif.ImageIFD.Orientation] || 1;
+    if (!dateTimeOriginal) return { dateTimeOriginal: null, orientation };
+    return { dateTimeOriginal, orientation };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * canvas 輸出後寫回 DateTimeOriginal，並將 Orientation 設為 1（像素已由 createImageBitmap 轉正）。
+ * @param {File|Blob} encodedFile
+ * @param {{ dateTimeOriginal?: string | null }} captureMeta
+ */
+export async function applyShootingExifToJpegFile(encodedFile, captureMeta) {
+  if (!captureMeta?.dateTimeOriginal) return encodedFile;
+  const piexif = getPiexif();
+  if (!piexif) return encodedFile;
+  const bytes = new Uint8Array(await encodedFile.arrayBuffer());
+  const exifObj = { '0th': {}, Exif: {}, GPS: {}, '1st': {}, thumbnail: null };
+  exifObj['0th'][piexif.ImageIFD.Orientation] = 1;
+  exifObj['0th'][piexif.ImageIFD.DateTime] = captureMeta.dateTimeOriginal;
+  exifObj.Exif[piexif.ExifIFD.DateTimeOriginal] = captureMeta.dateTimeOriginal;
+  const exifBytes = piexif.dump(exifObj);
+  const outDataUrl = piexif.insert(exifBytes, uint8ToJpegDataUrl(bytes));
+  const outBytes = dataUrlToUint8Array(outDataUrl);
+  const blob = new Blob([outBytes], { type: 'image/jpeg' });
+  return outputFileFromBlob(blob, encodedFile);
+}
+
+/** @param {File|Blob} file */
+export function readShootingExifFromJpegFile(file) {
+  return file.arrayBuffer().then((ab) => extractJpegShootingExif(new Uint8Array(ab)));
+}
+
 function outputFileFromBlob(blob, sourceFile) {
   const base = String(sourceFile?.name || 'photo.jpg').replace(/\.[^.]+$/, '') || 'photo';
   const outName = `${base}.jpg`;
@@ -276,6 +344,7 @@ export async function prepareConstructionReportPhoto(file, opts = {}) {
     (async (f) => new Uint8Array(await f.arrayBuffer()));
   const bytes = await readBytes(file);
   const orientation = readExifOrientationFromBytes(bytes) || 1;
+  const shootingExif = kind === 'jpeg' ? extractJpegShootingExif(bytes) : null;
 
   if (kind === 'jpeg') {
     const raw = readJpegDimensionsFromBytes(bytes);
@@ -289,7 +358,10 @@ export async function prepareConstructionReportPhoto(file, opts = {}) {
 
   const encodeToJpeg =
     opts.encodeToJpeg ||
-    ((f) => encodeConstructionReportPhotoToJpeg(f));
+    (async (f) => {
+      const encoded = await encodeConstructionReportPhotoToJpeg(f);
+      return applyShootingExifToJpegFile(encoded, shootingExif);
+    });
 
   try {
     return await encodeToJpeg(file);

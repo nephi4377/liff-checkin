@@ -8,6 +8,33 @@ import { fileURLToPath } from 'node:url';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
+let piexifNode;
+
+async function loadPiexifNode() {
+  if (piexifNode) return piexifNode;
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const d = mkdtempSync(join(tmpdir(), 'gb90-piexif-'));
+  const r = spawnSync('npm', ['install', '--no-save', 'piexifjs@1.0.6'], { cwd: d, stdio: 'ignore' });
+  if (r.status !== 0) throw new Error('piexif install failed');
+  const { createRequire } = await import('node:module');
+  piexifNode = createRequire(join(d, 'package.json'))('piexifjs/piexif');
+  return piexifNode;
+}
+
+/** @param {string} jpegPath */
+function stampExifDateTimeOriginal(jpegPath, piexif, { dateTimeOriginal, orientation = 1 }) {
+  const data = readFileSync(jpegPath);
+  const dataUrl = `data:image/jpeg;base64,${data.toString('base64')}`;
+  const exifObj = { '0th': {}, Exif: {}, GPS: {}, '1st': {}, thumbnail: null };
+  exifObj['0th'][piexif.ImageIFD.Orientation] = orientation;
+  exifObj['0th'][piexif.ImageIFD.DateTime] = dateTimeOriginal;
+  exifObj.Exif[piexif.ExifIFD.DateTimeOriginal] = dateTimeOriginal;
+  const inserted = piexif.insert(piexif.dump(exifObj), dataUrl);
+  writeFileSync(jpegPath, Buffer.from(inserted.split(',')[1], 'base64'));
+}
+
 /** @param {import('sharp')} sharp */
 function fineGridSvg(w, h, stroke = 'rgba(255,255,255,0.22)') {
   const lines = [];
@@ -23,6 +50,7 @@ function fineGridSvg(w, h, stroke = 'rgba(255,255,255,0.22)') {
 /** @param {import('sharp')} sharp */
 export async function generateGb90Fixtures(sharp, outDir) {
   mkdirSync(outDir, { recursive: true });
+  const piexif = await loadPiexifNode();
 
   async function noiseBuffer(w, h) {
     const buf = Buffer.alloc(w * h * 3);
@@ -130,7 +158,30 @@ export async function generateGb90Fixtures(sharp, outDir) {
     specs.push({ id: 'exif6', label: 'EXIF orientation 6', path, type: 'image/jpeg' });
   }
 
-  // 8 HEIC（repo 內建樣本，ImageMagick 產生）
+  // 8 大圖 JPEG + DateTimeOriginal（長邊>1920，測重編碼後 EXIF）
+  {
+    const w = 3000;
+    const h = 2000;
+    const path = join(outDir, '09-exif-datetime-large.jpg');
+    const svg = Buffer.from(
+      `<svg width="${w}" height="${h}"><rect width="100%" height="100%" fill="#4c1d95"/>${fineGridSvg(w, h)}<text x="120" y="260" font-size="96" fill="#f5f3ff">EXIF datetime fixture</text></svg>`,
+    );
+    await sharp(await noiseBuffer(w, h), { raw: { width: w, height: h, channels: 3 } })
+      .composite([{ input: svg, top: 0, left: 0 }])
+      .jpeg({ quality: 96, mozjpeg: true })
+      .toFile(path);
+    const expectedDateTimeOriginal = '2023:06:15 14:30:00';
+    stampExifDateTimeOriginal(path, piexif, { dateTimeOriginal: expectedDateTimeOriginal, orientation: 1 });
+    specs.push({
+      id: 'exifdatetime',
+      label: '大圖 JPEG＋DateTimeOriginal',
+      path,
+      type: 'image/jpeg',
+      expectedDateTimeOriginal,
+    });
+  }
+
+  // 9 HEIC（repo 內建樣本，ImageMagick 產生）
   {
     const path = join(outDir, '08-source.heic');
     writeFileSync(path, readFileSync(join(__dir, 'fixtures', 'minimal.heic')));

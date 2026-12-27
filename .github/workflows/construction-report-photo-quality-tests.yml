@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Verify local test vendors (no CDN in harness)
+        run: test -f tools/gb90/vendor/browser-image-compression.js && test -f modules/projects/js/vendor/piexif.js
       - uses: actions/setup-node@v4
         with:
           node-version: '20'

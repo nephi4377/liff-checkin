@@ -130,6 +130,7 @@ test('unit: computeScaledDimensions never upscales', () => {
 
 test('contract: reportV3 uses GB-90 canvas path (no bic on upload)', () => {
   assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
+  assert.match(reportV3Html, /vendor\/piexif\.js/);
   assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
   assert.doesNotMatch(reportV3Html, /browser-image-compression/);
 });
@@ -159,9 +160,8 @@ test('integration: real browser-image-compression comparison table', async () =>
     const relPath = spec.path.split('/').pop();
     let row;
     if (spec.id === 'heic') {
-      const buf = readFileSync(spec.path);
       const prep = await runHarnessPrepare(harnessCtx.page, {
-        buffer: buf,
+        fixtureUrl: `${harnessCtx.baseUrl}/fixtures/${relPath}`,
         name: relPath,
         type: spec.type,
       });
@@ -175,11 +175,12 @@ test('integration: real browser-image-compression comparison table', async () =>
         row.heicOutcome = 'chromium_decoded_jpeg';
       } else {
         assert.equal(prep.name, 'ConstructionReportPhotoError');
+        const bufLen = readFileSync(spec.path).length;
         row = {
           original: {
             width: spec.width || 0,
             height: spec.height || 0,
-            bytes: buf.length,
+            bytes: bufLen,
             type: spec.type,
             name: relPath,
           },
@@ -329,12 +330,35 @@ test('integration: EXIF orientation produces upright bitmap within 1920', async 
   assert.ok(longEdge(row.new) <= 1920);
 });
 
+test('integration: re-encoded large JPEG keeps DateTimeOriginal, Orientation=1', async () => {
+  const spec = fixtureManifest.specs.find((s) => s.id === 'exifdatetime');
+  const relPath = spec.path.split('/').pop();
+  const url = `${harnessCtx.baseUrl}/fixtures/${relPath}`;
+  const r = await harnessCtx.page.evaluate(
+    async ({ url, relPath, expected }) => {
+      const res = await fetch(url);
+      const file = new File([await res.arrayBuffer()], relPath, { type: 'image/jpeg' });
+      const before = await window.__gb90Harness.readShootingExifFromJpegFile(file);
+      const out = await window.__gb90Harness.prepareConstructionReportPhoto(file);
+      const after = await window.__gb90Harness.readShootingExifFromJpegFile(out);
+      const meta = await window.__gb90Harness.fileMeta(out);
+      return { before, after, meta, expected };
+    },
+    { url, relPath, expected: spec.expectedDateTimeOriginal },
+  );
+  assert.equal(r.before.dateTimeOriginal, spec.expectedDateTimeOriginal);
+  assert.ok(longEdge(r.meta) <= 1920);
+  assert.ok(longEdge(r.meta) < 3000, 'should have been scaled down from 3000px wide');
+  assert.equal(r.after.dateTimeOriginal, spec.expectedDateTimeOriginal);
+  assert.equal(r.after.orientation, 1);
+});
+
 test('integration: HEIC real file → JPEG or explicit error', async () => {
   const heic = fixtureManifest.specs.find((s) => s.id === 'heic');
-  const buf = readFileSync(heic.path);
+  const relPath = heic.path.split('/').pop();
   const r = await runHarnessPrepare(harnessCtx.page, {
-    buffer: buf,
-    name: 'sample.heic',
+    fixtureUrl: `${harnessCtx.baseUrl}/fixtures/${relPath}`,
+    name: relPath,
     type: 'image/heic',
   });
   if (r.ok) {

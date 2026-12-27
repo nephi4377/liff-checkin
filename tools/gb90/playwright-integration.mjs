@@ -73,8 +73,11 @@ export async function openGb90HarnessPage(fixtureRoot) {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(`${baseUrl}/tools/gb90/browser-harness.html`, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => window.__gb90Harness);
+  await page.goto(`${baseUrl}/tools/gb90/browser-harness.html`, {
+    waitUntil: 'load',
+    timeout: 60_000,
+  });
+  await page.waitForFunction(() => window.__gb90Harness, { timeout: 60_000 });
   return { browser, context, page, server, baseUrl };
 }
 
@@ -117,7 +120,34 @@ export async function runHarnessInfinityCase(page, input) {
   );
 }
 
-export async function runHarnessPrepare(page, { buffer, name, type }, opts = {}) {
+export async function runHarnessPrepare(page, { buffer, name, type, fixtureUrl }, opts = {}) {
+  if (fixtureUrl) {
+    return page.evaluate(
+      async ({ url, name, type, opts }) => {
+        const res = await fetch(url);
+        const file = new File([await res.arrayBuffer()], name, { type });
+        try {
+          const out = await window.__gb90Harness.prepareConstructionReportPhoto(file, {
+            shouldCompress: opts.shouldCompress !== false,
+          });
+          const meta = await window.__gb90Harness.fileMeta(out);
+          return { ok: true, meta, passthrough: out === file };
+        } catch (e) {
+          return {
+            ok: false,
+            code: e.code,
+            message: e.message,
+            transient: e.transient,
+            name: e.name,
+          };
+        }
+      },
+      { url: fixtureUrl, name, type, opts },
+    );
+  }
+  if (buffer.length > 64 * 1024) {
+    throw new Error('runHarnessPrepare: use fixtureUrl for files >64KB');
+  }
   return page.evaluate(
     async ({ buffer, name, type, opts }) => {
       const file = new File([new Uint8Array(buffer)], name, { type });

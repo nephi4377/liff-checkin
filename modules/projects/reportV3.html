@@ -31,7 +31,7 @@
       PHOTO_UNIT_MAX_RETRIES: 3,  // 單張相片重試次數
       PHOTO_UNIT_RETRY_BASE_MS: 400,  // 單張相片重試間隔
       GAS_FETCH_TIMEOUT_MS: 120000,  // GAS 連線逾時  
-      CLIENT_VER: '2026.12.27-V3.18-gb90-canvas',  // 版本號
+      CLIENT_VER: '2026.12.27-V3.19-gb90-exif',  // 版本號
       LIFF_INIT_TIMEOUT_MS: 15000,  // LIFF 初始化逾時（逾時仍保留表單 UI）
       FAILURE_REPORT_PREFIX: 'failure-report',  // 失敗報告前綴
       MAX_FAILURE_REPORT_JSON_BYTES: 480000,  // 失敗報告 JSON 大小上限
@@ -268,12 +268,13 @@
     </div>
   </div>
 
+  <script src="./js/vendor/piexif.js"></script>
   <script type="module">
     import { readFileAsBase64 } from '../../shared/js/utils.js?v=20260318';
     import {
       prepareConstructionReportPhoto,
       ConstructionReportPhotoError,
-    } from './js/constructionReportPhotoQuality.js?v=20261227-gb90';
+    } from './js/constructionReportPhotoQuality.js?v=20261227-gb90-exif';
     import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
     import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-storage.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
