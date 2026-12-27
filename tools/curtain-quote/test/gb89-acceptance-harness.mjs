@@ -7,18 +7,30 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const CQ_DIR = path.resolve(__dirname, '..');
 
-/** 執行後輸出（估價單／API）禁止出現的字串 */
 export const FORBIDDEN_RUNTIME_LEAK = [
   'INTERNAL_FABRIC_PROCUREMENT',
+  'INTERNAL_PRICING_PARAMS',
   'estimateProcurementCost',
   'procurementFactor',
   'procurement',
+  'dimmingCost',
+  '調光成本',
   '毛利',
   '採購成本',
   '0.30',
+  '0.40',
+  '0.45',
+  '成本',
 ];
 
-export function loadPublicEngine() {
+export function assertPublicPricingParamsClean(P) {
+  const blob = JSON.stringify(P.PRICING_PARAMS);
+  for (const token of FORBIDDEN_RUNTIME_LEAK) {
+    assert.ok(!blob.includes(token), `公開 PRICING_PARAMS 含禁止字串：${token}`);
+  }
+}
+
+export function loadPublicEngine(cqDir = CQ_DIR) {
   const sandbox = { globalThis: {} };
   vm.createContext(sandbox);
   for (const f of [
@@ -27,14 +39,16 @@ export function loadPublicEngine() {
     'cq-layout.js',
     'cq-dim-calc.js',
   ]) {
-    vm.runInContext(fs.readFileSync(path.join(CQ_DIR, f), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(cqDir, f), 'utf8'), sandbox);
   }
-  return {
+  const engine = {
     CFG: sandbox.globalThis.CQ_CONFIG,
     CALC: sandbox.globalThis.CQ_CALC,
     P: sandbox.globalThis.CQ_PRICING_PARAMS,
     LAYOUT: sandbox.globalThis.CQ_LAYOUT,
   };
+  assertPublicPricingParamsClean(engine.P);
+  return engine;
 }
 
 export function assertNoCostLeakInRuntimePayload(label, payload) {
@@ -55,7 +69,6 @@ export function quoteResult(engine, windowsPartial) {
   return engine.CALC.computeQuote(state);
 }
 
-/** #790 窗簾估價五組 — 缺件時維持 null，測試會 skip */
 export const CASE_790_CURTAIN_QUOTE_ROWS = null;
 export const CASE_790_MISSING_REASON =
   '案號 #790 窗簾估價五組寬高明細未在工作區／知識庫找到，不可捏造預期金額';

@@ -1,6 +1,6 @@
 /**
  * 窗簾估價 — 售價參數（可公開）；含「待豪哥確認」標記
- * 成本係數不在此檔（見 backend cq-cost-internal.mjs）
+ * 僅售價參數；內部係數在 backend cq-cost-internal.mjs
  */
 (function (global) {
   'use strict';
@@ -32,8 +32,7 @@
     leadWeightPerShaku: { value: 20, status: 'pending_confirmation', note: '鉛條元／尺（無接縫紗）' },
     curvedTrackInstallLump: { value: 450, status: 'confirmed' },
     curvedTrackExtraCharge: { value: null, status: 'pending_confirmation', note: '彎軌是否另加軌道材料費' },
-    romanMinFabricCai: { value: 20, status: 'pending_confirmation', note: '提案 15 才，預設維持 20' },
-    dimmingCostFactorRange: { value: '0.40-0.45', status: 'pending_confirmation', note: '調光成本（不進客戶售價）' },
+    romanMinFabricCai: { value: 20, status: 'pending_confirmation', note: '提案 15 才，正式預設 20' },
     installBaseFabricTextile: { value: 800, status: 'confirmed', note: '布紗類 150cm 內' },
     installBaseHardBlind: { value: 700, status: 'confirmed', note: '捲／調／百葉／蜂巢 150cm 內' },
     installExtraPer30cm: { value: 50, status: 'confirmed' },

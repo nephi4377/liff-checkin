@@ -117,6 +117,13 @@
         '</select></label>'
       );
     }
+    if (type.id === 'fabric_drape' && win.layerCount === 'double') {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗簾單價（元／碼）</span>' +
+        '<input data-field="sheerFabricPricePerMa" type="number" min="0" step="1" class="cq-input cq-input-compact" ' +
+        'value="' + esc(win.sheerFabricPricePerMa != null ? win.sheerFabricPricePerMa : CFG.getTypeById('fabric_sheer').defaultFabricPrice) + '" /></label>'
+      );
+    }
 
     return '<div class="cq-order-row">' + parts.join('') + '</div>';
   }
@@ -290,6 +297,8 @@
       var node = card.querySelector('[data-field="' + field + '"]');
       if (node) win[field] = node.value;
     });
+    var sheerPrice = card.querySelector('[data-field="sheerFabricPricePerMa"]');
+    if (sheerPrice) win.sheerFabricPricePerMa = sheerPrice.value;
   }
 
   function readAllFromDom() {
