@@ -69,6 +69,16 @@ export function quoteResult(engine, windowsPartial) {
   return engine.CALC.computeQuote(state);
 }
 
-export const CASE_790_CURTAIN_QUOTE_ROWS = null;
-export const CASE_790_MISSING_REASON =
-  '案號 #790 窗簾估價五組寬高明細未在工作區／知識庫找到，不可捏造預期金額';
+export {
+  CASE_790_CURTAIN_QUOTE_ROWS,
+  CASE_790_EXPECTED_GRAND_TOTAL,
+  case790RowToApiWindow,
+} from './gb89-case-790.mjs';
+
+export function assertCase790LineItemsMatch(a, b, label) {
+  assert.equal(a.length, b.length, `${label} line item count`);
+  for (let i = 0; i < a.length; i++) {
+    assert.equal(a[i].key, b[i].key, `${label} item[${i}].key`);
+    assert.equal(a[i].subtotal, b[i].subtotal, `${label} item[${i}].subtotal`);
+  }
+}

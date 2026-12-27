@@ -4,7 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   CASE_790_CURTAIN_QUOTE_ROWS,
-  CASE_790_MISSING_REASON,
+  CASE_790_EXPECTED_GRAND_TOTAL,
+  assertCase790LineItemsMatch,
   CQ_DIR,
   FORBIDDEN_RUNTIME_LEAK,
   assertNoCostLeakInRuntimePayload,
@@ -201,8 +202,22 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assertNoCostLeakInRuntimePayload('computeQuote', quote);
   });
 
-  const case790 = CASE_790_CURTAIN_QUOTE_ROWS;
-  if (case790 == null || case790.length < 1) {
-    it.skip(`#790 五組 — 缺件：${CASE_790_MISSING_REASON}`, () => {});
-  }
+  it('#790 五組暫估尺寸：引擎總額／明細／合計（正式參數）', () => {
+    let sum = 0;
+    for (const row of CASE_790_CURTAIN_QUOTE_ROWS) {
+      const r = windowResult(engine, row.partial);
+      assert.equal(r.valid, true, row.id);
+      assert.equal(r.lineTotal, row.expectedLineTotal, `${row.id} lineTotal`);
+      sum += r.lineTotal;
+      assert.ok(r.lineItems.length >= 1, row.id);
+    }
+    assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL);
+    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 20913);
+    const quote = quoteResult(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+    );
+    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL);
+    assertNoCostLeakInRuntimePayload('#790 quote', quote);
+  });
 });
