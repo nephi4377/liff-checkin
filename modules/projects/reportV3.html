@@ -776,6 +776,13 @@
       return readFileAsBase64(processedFile);
     }
 
+    async function gb90DigestProcessedFile(processedFile) {
+      const ab = await processedFile.arrayBuffer();
+      const u8 = new Uint8Array(ab);
+      const magic = [u8[0], u8[1], u8[2], u8[3]].map((b) => (b === undefined ? null : b));
+      return { byteLength: u8.byteLength, magic };
+    }
+
     async function uploadFirebaseWithRetry(storageRef, processedFile) {
       if (GB90_E2E) {
         if (GB90_E2E_SCENARIO === 'firebase_fail' || GB90_E2E_SCENARIO === 'base64_fail') {
@@ -783,12 +790,15 @@
         }
         const path = storageRef.fullPath || storageRef?._location?.path_ || 'reports/mock/photo.jpg';
         const firebaseURL = `https://gb90.mock.firebase/${encodeURIComponent(path)}`;
+        const digest = await gb90DigestProcessedFile(processedFile);
         window.__gb90LastFirebaseUploads = window.__gb90LastFirebaseUploads || [];
         window.__gb90LastFirebaseUploads.push({
           path,
           name: processedFile.name,
           type: processedFile.type,
           size: processedFile.size,
+          byteLength: digest.byteLength,
+          magic: digest.magic,
         });
         return { uploadResult: { ref: storageRef }, firebaseURL };
       }
@@ -849,6 +859,22 @@
               projectId: finalFormData.projectId,
               photoCount: processedPhotos.length,
             };
+            window.__gb90LastGasPhotoByteChecks = processedPhotos.map((p) => {
+              if (!p.data) {
+                return { name: p.name, type: p.type, via: 'firebaseURL' };
+              }
+              const raw = String(p.data).replace(/^data:[^;]+;base64,/, '');
+              const bin = atob(raw);
+              const u8 = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i += 1) u8[i] = bin.charCodeAt(i);
+              return {
+                name: p.name,
+                type: p.type,
+                via: 'base64',
+                byteLength: u8.length,
+                magic: [u8[0], u8[1], u8[2], u8[3]],
+              };
+            });
           }
 
           const response = await fetch(GAS_WEB_APP_URL, {

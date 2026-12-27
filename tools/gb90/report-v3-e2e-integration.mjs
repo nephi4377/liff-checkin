@@ -133,6 +133,10 @@ export async function readGb90FirebaseUploads(page) {
   return page.evaluate(() => window.__gb90LastFirebaseUploads || []);
 }
 
+export async function readGb90GasPhotoByteChecks(page) {
+  return page.evaluate(() => window.__gb90LastGasPhotoByteChecks || []);
+}
+
 export async function readIdbPendingPhotos(page) {
   return page.evaluate(
     () =>

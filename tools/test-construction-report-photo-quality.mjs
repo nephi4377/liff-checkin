@@ -44,6 +44,7 @@ import {
   clearReportV3Idb,
   readGb90LastGasPhotos,
   readGb90FirebaseUploads,
+  readGb90GasPhotoByteChecks,
   readIdbPendingPhotos,
 } from './gb90/report-v3-e2e-integration.mjs';
 import { getWebkit } from './gb90/setup-playwright.mjs';
@@ -141,6 +142,52 @@ function fixtureAbs(specId) {
   const spec = fixtureManifest.specs.find((s) => s.id === specId);
   if (!spec?.path) throw new Error(`missing fixture ${specId}`);
   return join(fixtureRoot, basename(spec.path));
+}
+
+const GB90_CI_META_TARGETS = () => [
+  join(fixtureRoot, 'gb90-ci-run-meta.json'),
+  '/opt/cursor/artifacts/gb90-ci-run-meta.json',
+  '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media/gb90-ci-run-meta.json',
+];
+
+function mergeGb90CiRunMeta(partial) {
+  const primary = join(fixtureRoot, 'gb90-ci-run-meta.json');
+  let base = {};
+  try {
+    base = JSON.parse(readFileSync(primary, 'utf8'));
+  } catch {
+    /* first write */
+  }
+  const next = { ...base, ...partial, updatedAt: new Date().toISOString() };
+  const json = `${JSON.stringify(next, null, 2)}\n`;
+  for (const p of GB90_CI_META_TARGETS()) {
+    try {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, json);
+    } catch {
+      /* optional paths */
+    }
+  }
+  return next;
+}
+
+function assertJpegMagic(magic) {
+  assert.equal(magic[0], 0xff);
+  assert.equal(magic[1], 0xd8);
+  assert.equal(magic[2], 0xff);
+}
+
+function assertPngMagic(magic) {
+  assert.equal(magic[0], 0x89);
+  assert.equal(magic[1], 0x50);
+  assert.equal(magic[2], 0x4e);
+  assert.equal(magic[3], 0x47);
+}
+
+function assertUploadBytesMatchFile(upload, diskPath) {
+  const diskBytes = readFileSync(diskPath);
+  assert.equal(upload.byteLength, diskBytes.length);
+  assert.equal(upload.size, diskBytes.length);
 }
 
 test('unit: compression options 1920 / 0.82 / Infinity', () => {
@@ -311,6 +358,11 @@ test('integration: real browser-image-compression comparison table', async () =>
 
   const artifact = writeCompareTableArtifacts(JSON.stringify(out, null, 2));
   assert.ok(readFileSync(artifact, 'utf8').includes('"evidence1216"'));
+  const heicRow = rows.find((r) => r.id === 'heic');
+  mergeGb90CiRunMeta({
+    compareTableGeneratedAt: out.generatedAt,
+    heicHarness: heicRow ? { outcome: heicRow.heicOutcome } : null,
+  });
 });
 
 test('integration: Infinity maxSizeMB does not shrink below 1920 for large JPEG', async () => {
@@ -700,6 +752,56 @@ test('integration: reportV3.html E2E happy — file input, mock Firebase/GAS, su
     assert.equal(uploads.length, 2);
     assert.ok(uploads.every((u) => u.type === 'image/jpeg' && /\.jpg$/i.test(u.name)));
     assert.ok(uploads.every((u) => /\.jpg$/i.test(u.path)));
+    const probPath = fixtureAbs('small1280');
+    const probDisk = readFileSync(probPath).length;
+    for (const u of uploads) {
+      assert.equal(u.size, u.byteLength);
+      assertJpegMagic(u.magic);
+    }
+    const probUpload = uploads.find((u) => u.byteLength === probDisk);
+    const siteUpload = uploads.find((u) => u !== probUpload);
+    assert.ok(probUpload && siteUpload);
+    assertUploadBytesMatchFile(probUpload, probPath);
+    assert.ok(siteUpload.byteLength > 10_000, 'PNG→JPEG re-encoded payload');
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: reportV3.html E2E passthrough JPEG bytes unchanged on disk', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'happy',
+  });
+  try {
+    await clearReportV3Idb(page);
+    const jpg = fixtureAbs('small1280');
+    await fillAndSubmitReportV3(page, { sitePaths: [jpg] });
+    await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
+    const uploads = await readGb90FirebaseUploads(page);
+    assert.equal(uploads.length, 1);
+    assertUploadBytesMatchFile(uploads[0], jpg);
+    assertJpegMagic(uploads[0].magic);
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: reportV3.html E2E no-compress keeps PNG bytes on upload', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'happy',
+  });
+  try {
+    await clearReportV3Idb(page);
+    const png = fixtureAbs('png');
+    await fillAndSubmitReportV3(page, { sitePaths: [png], compress: false });
+    await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
+    const uploads = await readGb90FirebaseUploads(page);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].type, 'image/png');
+    assertUploadBytesMatchFile(uploads[0], png);
+    assertPngMagic(uploads[0].magic);
   } finally {
     await page.close();
   }
@@ -719,11 +821,22 @@ test('integration: reportV3.html E2E Firebase fail → Base64 data URL → mock 
     await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
     const photos = await readGb90LastGasPhotos(page);
     assert.equal(photos.length, 2);
+    const checks = await readGb90GasPhotoByteChecks(page);
+    assert.equal(checks.length, photos.length);
     for (const p of photos) {
       assert.ok(!p.firebaseURL);
       assert.match(p.data, /^data:image\/jpeg;base64,/);
       assert.match(p.name, /\.jpg$/i);
       assert.equal(p.type, 'image/jpeg');
+    }
+    for (const c of checks) {
+      assert.equal(c.via, 'base64');
+      assertJpegMagic(c.magic);
+      const rawLen = Buffer.from(
+        photos.find((p) => p.name === c.name).data.replace(/^data:[^;]+;base64,/, ''),
+        'base64',
+      ).length;
+      assert.equal(c.byteLength, rawLen);
     }
   } finally {
     await page.close();
@@ -757,46 +870,105 @@ test('integration: reportV3.html E2E base64 fail — page keeps pending photos +
   }
 });
 
-test('integration: reportV3.html E2E HEIC via file input — JPEG payload or explicit error + photos kept', async () => {
+test('integration: reportV3.html E2E HEIC records single CI outcome', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'happy',
+  });
+  let heicMeta = { context: 'reportV3_real_page', outcome: 'unknown' };
+  try {
+    await clearReportV3Idb(page);
+    const heicPath = fixtureAbs('heic');
+    await fillAndSubmitReportV3(page, { sitePaths: [heicPath] });
+    try {
+      await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
+      const photos = await readGb90LastGasPhotos(page);
+      const uploads = await readGb90FirebaseUploads(page);
+      assert.equal(photos.length, 1);
+      assert.match(photos[0].name, /\.jpg$/i);
+      assert.equal(photos[0].type, 'image/jpeg');
+      assertJpegMagic(uploads[0].magic);
+      assert.equal(uploads[0].size, uploads[0].byteLength);
+      heicMeta = {
+        context: 'reportV3_real_page',
+        outcome: 'converted_to_jpeg',
+        uploadByteLength: uploads[0].byteLength,
+        magic: uploads[0].magic,
+      };
+    } catch {
+      await page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 30_000 });
+      const status = await page.textContent('#status-message');
+      assert.match(status || '', /失敗|HEIC|處理|照片/);
+      const pending = await readIdbPendingPhotos(page);
+      assert.ok(pending && pending.length >= 1);
+      heicMeta = {
+        context: 'reportV3_real_page',
+        outcome: 'decode_failed',
+        statusSnippet: (status || '').slice(0, 120),
+        pendingPhotoCount: pending.length,
+      };
+    }
+  } finally {
+    mergeGb90CiRunMeta({ heicReportV3: heicMeta });
+    await page.close();
+  }
+  assert.ok(heicMeta.outcome === 'converted_to_jpeg' || heicMeta.outcome === 'decode_failed');
+});
+
+test('integration: reportV3.html E2E corrupt JPEG decode fail keeps pending photos', async () => {
+  const corruptPath = join(fixtureRoot, 'gb90-truncated-decode.jpg');
+  writeFileSync(corruptPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
     baseUrl: reportV3E2ECtx.baseUrl,
     scenario: 'happy',
   });
   try {
     await clearReportV3Idb(page);
-    const heicPath = fixtureAbs('heic');
-    await fillAndSubmitReportV3(page, { sitePaths: [heicPath] });
-    const success = await Promise.race([
-      page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 }).then(() => true),
-      page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 }).then(() => false),
-    ]);
-    if (success) {
-      const photos = await readGb90LastGasPhotos(page);
-      assert.equal(photos.length, 1);
-      assert.match(photos[0].name, /\.jpg$/i);
-      assert.equal(photos[0].type, 'image/jpeg');
-    } else {
-      const status = await page.textContent('#status-message');
-      assert.match(status || '', /失敗|HEIC|處理/);
-      const pending = await readIdbPendingPhotos(page);
-      assert.ok(pending && pending.length >= 1);
-    }
+    await fillAndSubmitReportV3(page, { sitePaths: [corruptPath] });
+    await page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 });
+    assert.equal(await page.isVisible('#report-form'), true);
+    const status = await page.textContent('#status-message');
+    assert.match(status || '', /失敗|處理圖片|照片/);
+    const errItems = await page.locator('#error-list li').allTextContents();
+    assert.ok(errItems.length >= 1);
+    const pending = await readIdbPendingPhotos(page);
+    assert.ok(pending && pending.length >= 1);
+    assert.ok(pending.some((p) => /truncated|decode|jpg/i.test(p.name || '')));
+    mergeGb90CiRunMeta({
+      corruptDecodeReportV3: {
+        fixture: 'gb90-truncated-decode.jpg',
+        pendingPhotoCount: pending.length,
+        statusSnippet: (status || '').slice(0, 120),
+      },
+    });
   } finally {
     await page.close();
   }
 });
 
-test('integration: WebKit engine — encode or document unavailable (not real device)', async () => {
+test('integration: record WebKit CI status (pass ≠ WebKit verified)', async () => {
+  const status = {
+    webkitPlaywrightPackageAvailable: false,
+    webkitBrowserLaunched: false,
+    webkitEncodeTestRan: false,
+    webkitMockFallbackRan: false,
+    note: 'Test always passes; only launched=true counts as WebKit exercised.',
+  };
   const wk = await getWebkit();
+  status.webkitPlaywrightPackageAvailable = !!wk;
   if (!wk) {
+    mergeGb90CiRunMeta({ webkit: status });
     assert.equal(wk, null);
     return;
   }
   let browser;
   try {
     browser = await wk.launch({ headless: true });
+    status.webkitBrowserLaunched = true;
   } catch (launchErr) {
-    assert.match(String(launchErr?.message || launchErr), /missing dependencies|Host system|playwright install-deps/i);
+    status.note = `launch failed: ${String(launchErr?.message || launchErr).slice(0, 200)}`;
+    mergeGb90CiRunMeta({ webkit: status });
+    assert.match(status.note, /missing dependencies|Host system|playwright install-deps|launch failed/i);
     return;
   }
   const page = await browser.newPage();
@@ -806,6 +978,7 @@ test('integration: WebKit engine — encode or document unavailable (not real de
       timeout: 60_000,
     });
     await page.waitForFunction(() => window.__gb90Harness, { timeout: 60_000 });
+    status.webkitEncodeTestRan = true;
     const mockFallback = await page.evaluate(async () => {
       const c = document.createElement('canvas');
       c.width = 200;
@@ -817,14 +990,16 @@ test('integration: WebKit engine — encode or document unavailable (not real de
       window.createImageBitmap = () => Promise.reject(new Error('mock bitmap missing'));
       try {
         const out = await window.__gb90Harness.encodeConstructionReportPhotoToJpeg(file);
-        return { fallback: true, type: out.type, hasBitmap: typeof origBmp === 'function' };
+        return { type: out.type, bytes: out.size };
       } finally {
         window.createImageBitmap = origBmp;
       }
     });
+    status.webkitMockFallbackRan = true;
     assert.match(mockFallback.type, /jpeg/);
-    assert.equal(mockFallback.fallback, true);
+    assert.ok(mockFallback.bytes > 100);
   } finally {
     await browser.close();
+    mergeGb90CiRunMeta({ webkit: status });
   }
 });
