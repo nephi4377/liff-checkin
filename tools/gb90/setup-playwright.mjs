@@ -27,6 +27,8 @@ export function getPlaywrightModuleDir() {
 }
 
 let chromium;
+let webkit;
+let webkitInstallFailed = false;
 
 export async function getChromium() {
   if (!chromium) {
@@ -35,4 +37,22 @@ export async function getChromium() {
     chromium = pw.chromium;
   }
   return chromium;
+}
+
+/** @returns {Promise<import('playwright').BrowserType | null>} */
+export async function getWebkit() {
+  if (webkitInstallFailed) return null;
+  if (webkit) return webkit;
+  const modDir = getPlaywrightModuleDir();
+  const install = spawnSync('npx', ['playwright', 'install', 'webkit'], {
+    cwd: modDir,
+    encoding: 'utf8',
+  });
+  if (install.status !== 0) {
+    webkitInstallFailed = true;
+    return null;
+  }
+  const pw = await import(pathToFileURL(join(modDir, 'playwright/index.mjs')).href);
+  webkit = pw.webkit;
+  return webkit;
 }

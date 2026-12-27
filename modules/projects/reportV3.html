@@ -45,6 +45,10 @@
       MAX_LOG_LINES: 220  // 最大記錄行數
     };
   </script>
+  <script type="module">
+    import { applyReportV3Gb90E2EConfigPatch } from './js/reportV3Gb90E2E.js?v=20261227-gb90-e2e';
+    applyReportV3Gb90E2EConfigPatch();
+  </script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
@@ -306,6 +310,8 @@
       IDB_KEY,
       MAX_LOG_LINES,
       LIFF_INIT_TIMEOUT_MS,
+      GB90_E2E,
+      GB90_E2E_SCENARIO,
     } = window.__REPORT_V3_CONFIG__;
 
     let v3FirebaseStorage = null;
@@ -534,6 +540,10 @@
     }
 
     async function uploadFailureReportToFirebase(projectId, failureRecord) {
+      if (GB90_E2E) {
+        reportTrace('[GB90 E2E] 略過失敗報告上傳 Firebase');
+        return;
+      }
       if (!v3FirebaseStorage || !v3FirebaseAuth || !v3FirebaseAuth.currentUser) {
         reportTrace('[Firebase] 失敗記錄略過雲端（Storage／Auth 未就緒）');
         return;
@@ -759,7 +769,29 @@
       return prepareConstructionReportPhoto(file, { shouldCompress });
     }
 
+    function readBase64ForUpload(processedFile) {
+      if (GB90_E2E && GB90_E2E_SCENARIO === 'base64_fail') {
+        return Promise.reject(new Error('GB90 mock FileReader fail'));
+      }
+      return readFileAsBase64(processedFile);
+    }
+
     async function uploadFirebaseWithRetry(storageRef, processedFile) {
+      if (GB90_E2E) {
+        if (GB90_E2E_SCENARIO === 'firebase_fail' || GB90_E2E_SCENARIO === 'base64_fail') {
+          throw Object.assign(new Error('GB90 mock Firebase fail'), { code: 'storage/unauthorized' });
+        }
+        const path = storageRef.fullPath || storageRef?._location?.path_ || 'reports/mock/photo.jpg';
+        const firebaseURL = `https://gb90.mock.firebase/${encodeURIComponent(path)}`;
+        window.__gb90LastFirebaseUploads = window.__gb90LastFirebaseUploads || [];
+        window.__gb90LastFirebaseUploads.push({
+          path,
+          name: processedFile.name,
+          type: processedFile.type,
+          size: processedFile.size,
+        });
+        return { uploadResult: { ref: storageRef }, firebaseURL };
+      }
       let lastErr;
       for (let attempt = 1; attempt <= FIREBASE_UPLOAD_MAX_RETRIES; attempt++) {
         try {
@@ -808,6 +840,15 @@
             const ab = new Error('The user aborted a request.');
             ab.name = 'AbortError';
             throw ab;
+          }
+
+          if (GB90_E2E) {
+            window.__gb90LastGasPhotos = processedPhotos;
+            window.__gb90LastGasFormMeta = {
+              action: finalFormData.action,
+              projectId: finalFormData.projectId,
+              photoCount: processedPhotos.length,
+            };
           }
 
           const response = await fetch(GAS_WEB_APP_URL, {
@@ -903,15 +944,19 @@
       };
 
       // Firebase 匿名登入改背景執行，避免弱網／LINE WebView 卡住時整頁無法綁定 UI
-      void signInAnonymously(auth)
-        .then(() => {
-          reportTrace('Firebase 匿名登入成功');
-          console.log('[V3] Firebase 匿名登入成功');
-        })
-        .catch((authError) => {
-          console.error('[V3] Firebase 匿名登入失敗', authError);
-          window.logGlobalError('Firebase Auth', `匿名登入失敗 (${authError.code})，請確認 Firebase 已啟用匿名登入。`);
-        });
+      if (!GB90_E2E) {
+        void signInAnonymously(auth)
+          .then(() => {
+            reportTrace('Firebase 匿名登入成功');
+            console.log('[V3] Firebase 匿名登入成功');
+          })
+          .catch((authError) => {
+            console.error('[V3] Firebase 匿名登入失敗', authError);
+            window.logGlobalError('Firebase Auth', `匿名登入失敗 (${authError.code})，請確認 Firebase 已啟用匿名登入。`);
+          });
+      } else {
+        reportTrace('[GB90 E2E] 略過 Firebase 匿名登入（mock 模式）');
+      }
 
       const form = document.getElementById('report-form');
       const submitButton = document.getElementById('submit-button');
@@ -970,6 +1015,7 @@
       }
 
       async function ensureAuthBeforeSubmit() {
+        if (GB90_E2E) return;
         if (auth.currentUser) return;
         try {
           await signInAnonymously(auth);
@@ -1577,7 +1623,7 @@
               const storageRef = ref(storageInst, storagePath);
               return uploadFirebaseWithRetry(storageRef, processedFile);
             },
-            readBase64: readFileAsBase64,
+            readBase64: readBase64ForUpload,
             onFirebaseOk: (processedFile) => {
               uploadedChunksBytes += processedFile.size;
               console.log(`[V3] Firebase OK: ${photoInfo.file.name}`);

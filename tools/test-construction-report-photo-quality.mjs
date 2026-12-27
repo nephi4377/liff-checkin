@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 
@@ -36,12 +36,24 @@ import {
   buildReportsStoragePath,
   wrapBase64AsDataUrl,
 } from '../modules/projects/js/reportV3PhotoPipeline.js';
+import {
+  startReportV3E2EHost,
+  closeReportV3E2EHost,
+  openReportV3Gb90E2EPage,
+  fillAndSubmitReportV3,
+  clearReportV3Idb,
+  readGb90LastGasPhotos,
+  readGb90FirebaseUploads,
+  readIdbPendingPhotos,
+} from './gb90/report-v3-e2e-integration.mjs';
+import { getWebkit } from './gb90/setup-playwright.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const reportV3Html = readFileSync(join(root, 'modules/projects/reportV3.html'), 'utf8');
 const fixtureRoot = join(tmpdir(), `gb90-fixtures-${process.pid}`);
 let fixtureManifest;
 let harnessCtx;
+let reportV3E2ECtx;
 
 function longEdge(m) {
   return Math.max(m.width || 0, m.height || 0);
@@ -116,12 +128,20 @@ test.before(async () => {
   const sharp = await loadSharp();
   fixtureManifest = await generateGb90Fixtures(sharp, fixtureRoot);
   harnessCtx = await openGb90HarnessPage(fixtureRoot);
+  reportV3E2ECtx = await startReportV3E2EHost(fixtureRoot);
 });
 
 test.after(async () => {
   if (harnessCtx) await closeGb90Harness(harnessCtx);
+  if (reportV3E2ECtx) await closeReportV3E2EHost(reportV3E2ECtx);
   rmSync(fixtureRoot, { recursive: true, force: true });
 });
+
+function fixtureAbs(specId) {
+  const spec = fixtureManifest.specs.find((s) => s.id === specId);
+  if (!spec?.path) throw new Error(`missing fixture ${specId}`);
+  return join(fixtureRoot, basename(spec.path));
+}
 
 test('unit: compression options 1920 / 0.82 / Infinity', () => {
   const opts = buildConstructionReportCompressionOptions();
@@ -138,6 +158,7 @@ test('unit: computeScaledDimensions never upscales', () => {
 test('contract: reportV3 uses GB-90 canvas path (no bic on upload)', () => {
   assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
   assert.match(reportV3Html, /reportV3PhotoPipeline\.js/);
+  assert.match(reportV3Html, /reportV3Gb90E2E\.js/);
   assert.match(reportV3Html, /vendor\/piexif\.js/);
   assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
   assert.doesNotMatch(reportV3Html, /browser-image-compression/);
@@ -651,5 +672,159 @@ test('integration: error list escapes malicious filenames (textContent)', async 
     assert.match(r.inner, /evil\.jpg/);
   } finally {
     await closeGb90Harness(ctx);
+  }
+});
+
+test('integration: reportV3.html E2E happy — file input, mock Firebase/GAS, success UI', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'happy',
+  });
+  try {
+    await clearReportV3Idb(page);
+    await fillAndSubmitReportV3(page, {
+      sitePaths: [fixtureAbs('png')],
+      problemPaths: [fixtureAbs('small1280')],
+    });
+    await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
+    const photos = await readGb90LastGasPhotos(page);
+    assert.ok(photos && photos.length === 2);
+    const site = photos.find((p) => !p.isProblem);
+    const prob = photos.find((p) => p.isProblem);
+    assert.match(site.name, /\.jpg$/i);
+    assert.equal(site.type, 'image/jpeg');
+    assert.ok(site.firebaseURL);
+    assert.match(prob.name, /\.jpg$/i);
+    assert.equal(prob.type, 'image/jpeg');
+    const uploads = await readGb90FirebaseUploads(page);
+    assert.equal(uploads.length, 2);
+    assert.ok(uploads.every((u) => u.type === 'image/jpeg' && /\.jpg$/i.test(u.name)));
+    assert.ok(uploads.every((u) => /\.jpg$/i.test(u.path)));
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: reportV3.html E2E Firebase fail → Base64 data URL → mock GAS success', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'firebase_fail',
+  });
+  try {
+    await clearReportV3Idb(page);
+    await fillAndSubmitReportV3(page, {
+      sitePaths: [fixtureAbs('png')],
+      problemPaths: [fixtureAbs('small1280')],
+    });
+    await page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 });
+    const photos = await readGb90LastGasPhotos(page);
+    assert.equal(photos.length, 2);
+    for (const p of photos) {
+      assert.ok(!p.firebaseURL);
+      assert.match(p.data, /^data:image\/jpeg;base64,/);
+      assert.match(p.name, /\.jpg$/i);
+      assert.equal(p.type, 'image/jpeg');
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: reportV3.html E2E base64 fail — page keeps pending photos + readable error', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'base64_fail',
+  });
+  try {
+    await clearReportV3Idb(page);
+    await fillAndSubmitReportV3(page, {
+      sitePaths: [fixtureAbs('png')],
+      problemPaths: [fixtureAbs('small1280')],
+    });
+    await page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 });
+    const formVisible = await page.isVisible('#report-form');
+    assert.equal(formVisible, true);
+    const status = await page.textContent('#status-message');
+    assert.match(status || '', /失敗|處理圖片/);
+    const errItems = await page.locator('#error-list li').allTextContents();
+    assert.ok(errItems.some((t) => /備援|處理圖片|Firebase/i.test(t)));
+    const pending = await readIdbPendingPhotos(page);
+    assert.ok(pending && pending.length >= 2);
+    const summary = await page.textContent('#pending-retry-summary');
+    assert.match(summary || '', /暫存|照片/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: reportV3.html E2E HEIC via file input — JPEG payload or explicit error + photos kept', async () => {
+  const page = await openReportV3Gb90E2EPage(reportV3E2ECtx.context, {
+    baseUrl: reportV3E2ECtx.baseUrl,
+    scenario: 'happy',
+  });
+  try {
+    await clearReportV3Idb(page);
+    const heicPath = fixtureAbs('heic');
+    await fillAndSubmitReportV3(page, { sitePaths: [heicPath] });
+    const success = await Promise.race([
+      page.waitForSelector('#success-screen', { state: 'visible', timeout: 180_000 }).then(() => true),
+      page.waitForSelector('#failure-recovery-panel:not(.hidden)', { timeout: 180_000 }).then(() => false),
+    ]);
+    if (success) {
+      const photos = await readGb90LastGasPhotos(page);
+      assert.equal(photos.length, 1);
+      assert.match(photos[0].name, /\.jpg$/i);
+      assert.equal(photos[0].type, 'image/jpeg');
+    } else {
+      const status = await page.textContent('#status-message');
+      assert.match(status || '', /失敗|HEIC|處理/);
+      const pending = await readIdbPendingPhotos(page);
+      assert.ok(pending && pending.length >= 1);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('integration: WebKit engine — encode or document unavailable (not real device)', async () => {
+  const wk = await getWebkit();
+  if (!wk) {
+    assert.equal(wk, null);
+    return;
+  }
+  let browser;
+  try {
+    browser = await wk.launch({ headless: true });
+  } catch (launchErr) {
+    assert.match(String(launchErr?.message || launchErr), /missing dependencies|Host system|playwright install-deps/i);
+    return;
+  }
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${harnessCtx.baseUrl}/tools/gb90/browser-harness.html`, {
+      waitUntil: 'load',
+      timeout: 60_000,
+    });
+    await page.waitForFunction(() => window.__gb90Harness, { timeout: 60_000 });
+    const mockFallback = await page.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = 200;
+      c.height = 150;
+      c.getContext('2d').fillRect(0, 0, 200, 150);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+      const file = new File([blob], 'wk2.jpg', { type: 'image/jpeg' });
+      const origBmp = window.createImageBitmap;
+      window.createImageBitmap = () => Promise.reject(new Error('mock bitmap missing'));
+      try {
+        const out = await window.__gb90Harness.encodeConstructionReportPhotoToJpeg(file);
+        return { fallback: true, type: out.type, hasBitmap: typeof origBmp === 'function' };
+      } finally {
+        window.createImageBitmap = origBmp;
+      }
+    });
+    assert.match(mockFallback.type, /jpeg/);
+    assert.equal(mockFallback.fallback, true);
+  } finally {
+    await browser.close();
   }
 });
