@@ -124,7 +124,6 @@ export async function runHarnessPrepare(page, { buffer, name, type }, opts = {})
       try {
         const out = await window.__gb90Harness.prepareConstructionReportPhoto(file, {
           shouldCompress: opts.shouldCompress !== false,
-          imageCompression: (f, o) => window.__gb90Harness.imageCompression(f, o),
         });
         const meta = await window.__gb90Harness.fileMeta(out);
         return { ok: true, meta, passthrough: out === file };

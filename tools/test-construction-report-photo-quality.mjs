@@ -84,7 +84,7 @@ function visualObservation(id, row) {
   }
   if (id === 'small1280') {
     return row.passthrough
-      ? `1280 小圖 passthrough：新舊皆 ${o.width}x${o.height}、${o.bytes} bytes，無升頻。`
+      ? `1280 小圖：僅新管線 passthrough ${o.width}x${o.height}／${o.bytes}B；舊管線仍壓成 ${ol.width}x${ol.height}／${ol.bytes}B。`
       : `小圖不應被重壓（異常）。`;
   }
   if (id === 'png') {
@@ -128,9 +128,10 @@ test('unit: computeScaledDimensions never upscales', () => {
   assert.deepEqual(computeScaledDimensions(800, 600), { width: 800, height: 600, scaled: false });
 });
 
-test('contract: reportV3 uses GB-90 module', () => {
+test('contract: reportV3 uses GB-90 canvas path (no bic on upload)', () => {
   assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
   assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
+  assert.doesNotMatch(reportV3Html, /browser-image-compression/);
 });
 
 test('inventory: no other submitFastReport upload UI', () => {
@@ -235,7 +236,11 @@ test('integration: real browser-image-compression comparison table', async () =>
     generatedAt: new Date().toISOString(),
     engine: 'chromium + browser-image-compression@2.0.1',
     legacy: LEGACY_REPORT_V3_COMPRESS_OPTIONS,
-    gb90: { ...buildConstructionReportCompressionOptions(), maxSizeMB: 'Infinity' },
+    gb90: {
+      encoder: 'canvas single-pass JPEG',
+      maxLongEdge: CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE,
+      quality: CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY,
+    },
     evidence1216,
     rows: rows.map((r) => ({
       case: r.case,
@@ -342,7 +347,7 @@ test('integration: HEIC real file → JPEG or explicit error', async () => {
   }
 });
 
-test('integration: worker failure then real compression succeeds', async () => {
+test('integration: transient encode failure retries once', async () => {
   const r = await harnessCtx.page.evaluate(async () => {
     const c = document.createElement('canvas');
     c.width = 2600;
@@ -356,20 +361,50 @@ test('integration: worker failure then real compression succeeds', async () => {
     }
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.95));
     const good = new File([blob], 'good.jpg', { type: 'image/jpeg' });
-    const attempts = [];
-    const ic = async (f, opts) => {
-      attempts.push(opts.useWebWorker);
-      if (opts.useWebWorker) throw new Error('Worker failed');
-      return window.__gb90Harness.imageCompression(good, opts);
+    let attempts = 0;
+    const encodeToJpeg = async (f) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('Worker busy');
+      return window.__gb90Harness.encodeConstructionReportPhotoToJpeg(f);
     };
-    const out = await window.__gb90Harness.prepareConstructionReportPhoto(good, {
-      imageCompression: ic,
-    });
+    const out = await window.__gb90Harness.prepareConstructionReportPhoto(good, { encodeToJpeg });
     const meta = await window.__gb90Harness.fileMeta(out);
     return { attempts, meta };
   });
-  assert.deepEqual(r.attempts, [true, false]);
+  assert.equal(r.attempts, 2);
   assert.ok(longEdge(r.meta) <= 1920);
+});
+
+test('integration: PNG output bytes match single-pass canvas 0.82 (not bic loop)', async () => {
+  const png = fixtureManifest.specs.find((s) => s.id === 'png');
+  const relPath = png.path.split('/').pop();
+  const url = `${harnessCtx.baseUrl}/fixtures/${relPath}`;
+  const r = await harnessCtx.page.evaluate(async ({ url, relPath }) => {
+    const res = await fetch(url);
+    const buf = await res.arrayBuffer();
+    const file = new File([buf], relPath, { type: 'image/png' });
+    const prepared = await window.__gb90Harness.prepareConstructionReportPhoto(file);
+    const reference = await window.__gb90Harness.encodeConstructionReportPhotoToJpeg(file);
+    const bicOut = await window.__gb90Harness.imageCompression(file, {
+      maxWidthOrHeight: 1920,
+      initialQuality: 0.82,
+      maxSizeMB: Number.POSITIVE_INFINITY,
+      useWebWorker: false,
+      fileType: 'image/jpeg',
+    });
+    return {
+      originalBytes: file.size,
+      preparedBytes: prepared.size,
+      referenceBytes: reference.size,
+      bicBytes: bicOut.size,
+    };
+  }, { url, relPath });
+  assert.equal(r.preparedBytes, r.referenceBytes);
+  assert.ok(r.preparedBytes > r.originalBytes, '0.82 JPEG may exceed small PNG size');
+  assert.ok(
+    r.bicBytes < r.preparedBytes,
+    `bic size loop should yield smaller file than single 0.82; bic=${r.bicBytes} ref=${r.preparedBytes}`,
+  );
 });
 
 test('integration: corrupted jpeg yields ConstructionReportPhotoError without transient', async () => {

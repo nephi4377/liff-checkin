@@ -217,10 +217,45 @@ function outputFileFromBlob(blob, sourceFile) {
 }
 
 /**
+ * 單次 canvas JPEG（0.82），不走 browser-image-compression 的「輸出大於原檔則降 quality」迴圈。
+ * createImageBitmap 會套用 EXIF 方向；長邊縮到 ≤ maxLongEdge，不放大。
+ * @param {File|Blob} file
+ * @param {{ quality?: number, maxLongEdge?: number }} [options]
+ * @returns {Promise<File|Blob>}
+ */
+export async function encodeConstructionReportPhotoToJpeg(file, options = {}) {
+  const quality = options.quality ?? CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY;
+  const maxLongEdge = options.maxLongEdge ?? CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE;
+  if (typeof createImageBitmap !== 'function') {
+    throw new Error('createImageBitmap unavailable');
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const { width, height } = computeScaledDimensions(bitmap.width, bitmap.height, maxLongEdge);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('canvas 2d unavailable');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))),
+        'image/jpeg',
+        quality,
+      );
+    });
+    return outputFileFromBlob(blob, file);
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
  * @param {File} file
  * @param {{
  *   shouldCompress?: boolean,
- *   imageCompression?: (file: File, opts: object) => Promise<File|Blob>,
+ *   encodeToJpeg?: (file: File) => Promise<File|Blob>,
  *   readBytes?: (file: File) => Promise<Uint8Array>,
  * }} [opts]
  * @returns {Promise<File|Blob>}
@@ -252,40 +287,32 @@ export async function prepareConstructionReportPhoto(file, opts = {}) {
     }
   }
 
-  const imageCompression = opts.imageCompression;
-  if (typeof imageCompression !== 'function') {
-    throw new ConstructionReportPhotoError(
-      'compress_lib_missing',
-      '照片壓縮元件未載入，請重新整理頁面後再試。',
-    );
-  }
-
-  const baseOpts = buildConstructionReportCompressionOptions();
-
-  async function runOnce(useWebWorker) {
-    const out = await imageCompression(file, { ...baseOpts, useWebWorker });
-    return outputFileFromBlob(out, file);
-  }
+  const encodeToJpeg =
+    opts.encodeToJpeg ||
+    ((f) => encodeConstructionReportPhotoToJpeg(f));
 
   try {
-    return await runOnce(true);
+    return await encodeToJpeg(file);
   } catch (e1) {
-    console.warn('[GB-90] 壓縮(WebWorker)失敗，改主執行緒', e1);
-    try {
-      return await runOnce(false);
-    } catch (e2) {
-      const transient = isLikelyTransientCompressionError(e1) || isLikelyTransientCompressionError(e2);
-      let hint = '請換一張或稍後再試；失敗時已填內容與照片會留在本機。';
-      if (kind === 'heic') {
-        hint =
-          '若您用的是電腦版瀏覽器，可能無法直接讀 HEIC。請在手機相簿先「儲存成 JPG」或改用 iPhone／Android 的 LINE 內建相簿選圖再試。';
+    if (isLikelyTransientCompressionError(e1)) {
+      console.warn('[GB-90] 照片編碼失敗，重試一次', e1);
+      try {
+        return await encodeToJpeg(file);
+      } catch (e2) {
+        e1 = e2;
       }
-      throw new ConstructionReportPhotoError(
-        kind === 'heic' ? 'heic_convert_failed' : 'compress_failed',
-        `照片「${file.name}」處理失敗：${e2?.message || e1?.message || '未知錯誤'}。${hint}`,
-        { cause: e2, transient },
-      );
     }
+    const transient = isLikelyTransientCompressionError(e1);
+    let hint = '請換一張或稍後再試；失敗時已填內容與照片會留在本機。';
+    if (kind === 'heic') {
+      hint =
+        '若您用的是電腦版瀏覽器，可能無法直接讀 HEIC。請在手機相簿先「儲存成 JPG」或改用 iPhone／Android 的 LINE 內建相簿選圖再試。';
+    }
+    throw new ConstructionReportPhotoError(
+      kind === 'heic' ? 'heic_convert_failed' : 'compress_failed',
+      `照片「${file.name}」處理失敗：${e1?.message || '未知錯誤'}。${hint}`,
+      { cause: e1, transient },
+    );
   }
 }
 

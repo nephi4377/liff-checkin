@@ -9,6 +9,7 @@
   <script type="module">
     import {
       prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
       buildConstructionReportCompressionOptions,
       LEGACY_REPORT_V3_COMPRESS_OPTIONS,
       ConstructionReportPhotoError,
@@ -31,10 +32,7 @@
     }
 
     async function compressGb90(file) {
-      return prepareConstructionReportPhoto(file, {
-        shouldCompress: true,
-        imageCompression: (f, opts) => imageCompression(f, opts),
-      });
+      return prepareConstructionReportPhoto(file, { shouldCompress: true });
     }
 
   /**
@@ -77,6 +75,7 @@
       buildConstructionReportCompressionOptions,
       ConstructionReportPhotoError,
       prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
       compressLegacyReportV3,
       compressGb90,
       fileMeta,

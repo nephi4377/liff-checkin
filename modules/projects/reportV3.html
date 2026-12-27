@@ -31,7 +31,7 @@
       PHOTO_UNIT_MAX_RETRIES: 3,  // 單張相片重試次數
       PHOTO_UNIT_RETRY_BASE_MS: 400,  // 單張相片重試間隔
       GAS_FETCH_TIMEOUT_MS: 120000,  // GAS 連線逾時  
-      CLIENT_VER: '2026.12.27-V3.17-gb90',  // 版本號
+      CLIENT_VER: '2026.12.27-V3.18-gb90-canvas',  // 版本號
       LIFF_INIT_TIMEOUT_MS: 15000,  // LIFF 初始化逾時（逾時仍保留表單 UI）
       FAILURE_REPORT_PREFIX: 'failure-report',  // 失敗報告前綴
       MAX_FAILURE_REPORT_JSON_BYTES: 480000,  // 失敗報告 JSON 大小上限
@@ -48,7 +48,6 @@
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.1/dist/browser-image-compression.js"></script>
 
   <script>
     // 頁面載入時，顯示頁面版本號
@@ -752,10 +751,7 @@
     }
 
     async function compressWithFallback(file, shouldCompress) {
-      return prepareConstructionReportPhoto(file, {
-        shouldCompress,
-        imageCompression: (f, opts) => imageCompression(f, opts),
-      });
+      return prepareConstructionReportPhoto(file, { shouldCompress });
     }
 
     async function uploadFirebaseWithRetry(storageRef, processedFile) {
