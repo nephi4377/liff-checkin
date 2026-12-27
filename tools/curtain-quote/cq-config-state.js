@@ -392,7 +392,7 @@
           : P.getParam('installBaseFabricTextile');
       var extraUnit = P.getParam('installExtraPer30cm');
       var detail = '基本 ' + base + ' 元（≤' + threshold + 'cm）';
-      if (w >= threshold) {
+      if (w > threshold) {
         detail +=
           ' · 超寬加收 ' + Math.ceil((w - threshold) / 30) + ' 段 × ' + extraUnit + ' 元';
       }
@@ -404,9 +404,13 @@
     }
     if (type.pricingMode === 'fabric_panel_ma') {
       var spreadThreshold = 150;
-      if (w < spreadThreshold) {
+      if (w <= spreadThreshold) {
         return (
-          '試算表 400＋400 元（窗寬＜' + spreadThreshold + 'cm）· 窗寬 ' + roundedW + ' cm'
+          '試算表 400＋400 元（窗寬≤' +
+          spreadThreshold +
+          'cm）· 窗寬 ' +
+          roundedW +
+          ' cm'
         );
       }
       var spreadExtra = 50 * Math.ceil((w - spreadThreshold) / 30);

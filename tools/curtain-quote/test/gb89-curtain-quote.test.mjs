@@ -264,7 +264,7 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     const legacyFabricInst = installLine(legacyFabric);
     assert.equal(legacyFabricInst.subtotal, 800);
     assertInstallTextMatchesFee(legacyFabricInst, 'legacy');
-    assert.match(legacyFabricInst.detail, /400＋400/);
+    assert.match(legacyFabricInst.detail, /試算表 400＋400/);
     assert.ok(!legacyFabricInst.detail.includes('700'));
 
     const proposalFabric = quoteResult(engine, [fabricWin], { installFeeMode: 'proposal' });
