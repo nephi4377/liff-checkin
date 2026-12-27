@@ -31,8 +31,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gb90-pw" && cd "$RUNNER_TEMP/gb90-pw"
           npm init -y >/dev/null
           npm install --no-audit --no-fund playwright@1.60.0
-          npx playwright install --with-deps chromium
-      - name: GB-90 photo quality tests (Chromium + real compression)
+          npx playwright install --with-deps chromium webkit
+      - name: GB-90 photo quality tests (Chromium + WebKit + real compression)
         env:
           NODE_PATH: ${{ runner.temp }}/gb90-pw/node_modules
+          GB90_REQUIRE_WEBKIT: '1'
         run: node --test tools/test-construction-report-photo-quality.mjs

@@ -9,6 +9,40 @@ import { createServer } from 'node:http';
 const __dir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dir, '../..');
 
+/** @typedef {{ url: string, method: string, reason: string }} Gb90ForbiddenHit */
+
+/** 正式寫入／GAS 主機（所有 scenario 含 happy 一律攔截） */
+export const GB90_FORBIDDEN_WRITE_REASONS = {
+  GAS: 'google-apps-script',
+  FIREBASE_STORAGE: 'firebase-storage',
+  FIREBASE_RTDB: 'firebase-rtdb',
+  GOOGLEAPIS_WRITE: 'googleapis-write',
+};
+
+/**
+ * @param {string} url
+ * @param {string} method
+ * @returns {string | null} reason key
+ */
+export function classifyForbiddenProductionRequest(url, method) {
+  const u = url.toLowerCase();
+  const m = method.toUpperCase();
+  const isWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m);
+  if (/script\.google\.com|script\.googleusercontent\.com/.test(u)) {
+    return GB90_FORBIDDEN_WRITE_REASONS.GAS;
+  }
+  if (/firebasestorage\.googleapis\.com/.test(u)) {
+    return GB90_FORBIDDEN_WRITE_REASONS.FIREBASE_STORAGE;
+  }
+  if (/\.firebaseio\.com/.test(u) && isWrite) {
+    return GB90_FORBIDDEN_WRITE_REASONS.FIREBASE_RTDB;
+  }
+  if (/googleapis\.com/.test(u) && isWrite) {
+    return GB90_FORBIDDEN_WRITE_REASONS.GOOGLEAPIS_WRITE;
+  }
+  return null;
+}
+
 function startStaticServer(fixtureRoot) {
   return new Promise((resolve) => {
     const server = createServer((req, res) => {
@@ -49,25 +83,37 @@ function startStaticServer(fixtureRoot) {
   });
 }
 
-/** @param {import('playwright').Page} page */
-export function blockRealGasAndFirebaseUploads(page) {
-  return page.route('**/*', async (route) => {
+/**
+ * @param {import('playwright').Page} page
+ * @returns {Gb90ForbiddenHit[]}
+ */
+export function attachGb90ProductionWriteGuard(page) {
+  /** @type {Gb90ForbiddenHit[]} */
+  const hits = [];
+  page.route('**/*', async (route) => {
     const url = route.request().url();
-    if (url.includes('script.google.com/macros')) {
+    const method = route.request().method();
+    const reason = classifyForbiddenProductionRequest(url, method);
+    if (reason) {
+      hits.push({ url, method, reason });
       await route.abort('failed');
       return;
     }
-    if (GB90_E2E_BLOCK_FIREBASE_UPLOAD && /firebasestorage\.googleapis\.com|googleapis\.com\/upload/.test(url)) {
-      if (route.request().method() === 'POST') {
-        await route.abort('failed');
-        return;
-      }
-    }
     await route.continue();
   });
+  page._gb90ForbiddenProductionHits = hits;
+  return hits;
 }
 
-let GB90_E2E_BLOCK_FIREBASE_UPLOAD = true;
+/** @param {import('playwright').Page} page */
+export function assertNoForbiddenProductionWrites(page) {
+  const hits = /** @type {Gb90ForbiddenHit[] | undefined} */ (page._gb90ForbiddenProductionHits);
+  const list = hits ?? [];
+  if (list.length > 0) {
+    const detail = list.map((h) => `${h.reason} ${h.method} ${h.url}`).join('; ');
+    throw new Error(`正式 Firebase／GAS 寫入路由被觸發（應為零）: ${detail}`);
+  }
+}
 
 /**
  * @param {import('playwright').BrowserContext} context
@@ -75,8 +121,7 @@ let GB90_E2E_BLOCK_FIREBASE_UPLOAD = true;
  */
 export async function openReportV3Gb90E2EPage(context, { baseUrl, scenario = 'happy' }) {
   const page = await context.newPage();
-  GB90_E2E_BLOCK_FIREBASE_UPLOAD = scenario !== 'happy';
-  await blockRealGasAndFirebaseUploads(page);
+  attachGb90ProductionWriteGuard(page);
   const q = new URLSearchParams({ gb90E2E: '1', gb90Scenario: scenario });
   await page.goto(`${baseUrl}/modules/projects/reportV3.html?${q}`, {
     waitUntil: 'load',
@@ -163,13 +208,21 @@ export async function readIdbPendingPhotos(page) {
   );
 }
 
-export async function startReportV3E2EHost(fixtureRoot) {
-  const { getChromium } = await import('./setup-playwright.mjs');
-  const chromium = await getChromium();
+/**
+ * @param {string} fixtureRoot
+ * @param {{ engine?: 'chromium' | 'webkit' }} [opts]
+ */
+export async function startReportV3E2EHost(fixtureRoot, opts = {}) {
+  const engine = opts.engine ?? 'chromium';
+  const { getChromium, getWebkit } = await import('./setup-playwright.mjs');
+  const launcher = engine === 'webkit' ? await getWebkit() : await getChromium();
+  if (!launcher) {
+    throw new Error(`Playwright ${engine} is not available`);
+  }
+  const browser = await launcher.launch({ headless: true });
   const { server, baseUrl } = await startStaticServer(fixtureRoot);
-  const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext();
-  return { browser, context, server, baseUrl };
+  return { browser, context, server, baseUrl, engine };
 }
 
 export async function closeReportV3E2EHost({ browser, server }) {

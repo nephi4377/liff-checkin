@@ -7,7 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dir = dirname(fileURLToPath(import.meta.url));
 let pwDir;
 
+/**
+ * CI 注入 NODE_PATH 時沿用 workflow 已 `install --with-deps chromium webkit` 的目錄。
+ */
 export function getPlaywrightModuleDir() {
+  if (process.env.NODE_PATH) {
+    return process.env.NODE_PATH;
+  }
   if (!pwDir) {
     pwDir = mkdtempSync(join(tmpdir(), 'gb90-playwright-'));
     spawnSync('npm', ['init', '-y'], { cwd: pwDir, stdio: 'ignore' });
@@ -17,42 +23,41 @@ export function getPlaywrightModuleDir() {
       { cwd: pwDir, encoding: 'utf8' },
     );
     if (install.status !== 0) throw new Error(`playwright npm failed: ${install.stderr}`);
-    const browsers = spawnSync('npx', ['playwright', 'install', 'chromium'], {
-      cwd: pwDir,
-      encoding: 'utf8',
-    });
-    if (browsers.status !== 0) throw new Error(`playwright chromium failed: ${browsers.stderr}`);
+    const requireWebkit = process.env.GB90_REQUIRE_WEBKIT === '1';
+    const browsers = requireWebkit ? ['chromium', 'webkit'] : ['chromium'];
+    const browsersInstall = spawnSync(
+      'npx',
+      ['playwright', 'install', '--with-deps', ...browsers],
+      { cwd: pwDir, encoding: 'utf8', stdio: 'pipe' },
+    );
+    if (browsersInstall.status !== 0) {
+      throw new Error(`playwright browsers failed: ${browsersInstall.stderr || browsersInstall.stdout}`);
+    }
   }
   return join(pwDir, 'node_modules');
 }
 
 let chromium;
 let webkit;
-let webkitInstallFailed = false;
+
+async function loadPlaywright() {
+  const modDir = getPlaywrightModuleDir();
+  return import(pathToFileURL(join(modDir, 'playwright/index.mjs')).href);
+}
 
 export async function getChromium() {
   if (!chromium) {
-    const modDir = getPlaywrightModuleDir();
-    const pw = await import(pathToFileURL(join(modDir, 'playwright/index.mjs')).href);
+    const pw = await loadPlaywright();
     chromium = pw.chromium;
   }
   return chromium;
 }
 
-/** @returns {Promise<import('playwright').BrowserType | null>} */
+/** @returns {Promise<import('playwright').BrowserType>} */
 export async function getWebkit() {
-  if (webkitInstallFailed) return null;
-  if (webkit) return webkit;
-  const modDir = getPlaywrightModuleDir();
-  const install = spawnSync('npx', ['playwright', 'install', 'webkit'], {
-    cwd: modDir,
-    encoding: 'utf8',
-  });
-  if (install.status !== 0) {
-    webkitInstallFailed = true;
-    return null;
+  if (!webkit) {
+    const pw = await loadPlaywright();
+    webkit = pw.webkit;
   }
-  const pw = await import(pathToFileURL(join(modDir, 'playwright/index.mjs')).href);
-  webkit = pw.webkit;
   return webkit;
 }

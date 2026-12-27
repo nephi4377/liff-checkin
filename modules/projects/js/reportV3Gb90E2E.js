@@ -1,5 +1,6 @@
 /**
  * GB-90：僅本機 E2E（127.0.0.1 / localhost + ?gb90E2E=1）啟用 mock，禁止打正式 GAS。
+ * 正式 Firebase／GAS 網路寫入由 Playwright `attachGb90ProductionWriteGuard` 一致封鎖（含 happy）。
  */
 
 /** @returns {boolean} */
