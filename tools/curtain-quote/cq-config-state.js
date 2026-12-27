@@ -32,6 +32,11 @@
     { id: 'horizontal', label: '橫向無接縫（紗）' },
   ];
 
+  var SHEER_VARIANTS = [
+    { id: 'standard', label: '普通紗' },
+    { id: 'seamless', label: '無接縫紗' },
+  ];
+
   var WINDOW_SHAPES = [
     { id: 'straight', label: '一般' },
     { id: 'l_shape', label: 'L 型' },
@@ -61,7 +66,7 @@
 
   var TYPE_ORDER_FIELDS = {
     fabric_drape: ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'fabricLayoutMode'],
-    fabric_sheer: ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'fabricLayoutMode'],
+    fabric_sheer: ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'sheerVariant', 'fabricLayoutMode'],
     fabric_sheer_light: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
     fabric_wave: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
     fabric_roller: ['pullDirection'],
@@ -235,6 +240,9 @@
       if (key === 'trackType' && win.trackType === 'curved') {
         parts.push('彎軌');
       }
+      if (key === 'sheerVariant' && win.sheerVariant === 'seamless') {
+        parts.push(labelFromOptions(SHEER_VARIANTS, win.sheerVariant));
+      }
       if (key === 'fabricLayoutMode' && win.fabricLayoutMode && win.fabricLayoutMode !== 'auto') {
         parts.push(labelFromOptions(FABRIC_LAYOUT_MODES, win.fabricLayoutMode));
       }
@@ -259,8 +267,8 @@
     if (w >= threshold) {
       fee += extraUnit * Math.ceil((w - threshold) / 30);
     }
-    if (type.installWave && P.getParam('installWaveSuffixExtra')) {
-      fee += P.getParam('installWaveSuffixExtra');
+    if (type.installWave) {
+      fee += P.getParam('installWaveSuffixExtra') || 0;
     }
     return Math.round(fee);
   }
@@ -315,6 +323,8 @@
       windowShape: partial && partial.windowShape ? partial.windowShape : 'straight',
       fabricLayoutMode:
         partial && partial.fabricLayoutMode ? partial.fabricLayoutMode : 'auto',
+      sheerVariant:
+        partial && partial.sheerVariant ? partial.sheerVariant : 'standard',
       sheerFabricPricePerMa:
         partial && partial.sheerFabricPricePerMa != null
           ? partial.sheerFabricPricePerMa
@@ -355,6 +365,7 @@
     DEFAULT_DIM_RULES: DEFAULT_DIM_RULES,
     FABRIC_PANEL_RULES: FABRIC_PANEL_RULES,
     FABRIC_LAYOUT_MODES: FABRIC_LAYOUT_MODES,
+    SHEER_VARIANTS: SHEER_VARIANTS,
     WINDOW_SHAPES: WINDOW_SHAPES,
     OPEN_STYLES: OPEN_STYLES,
     PULL_DIRECTIONS: PULL_DIRECTIONS,

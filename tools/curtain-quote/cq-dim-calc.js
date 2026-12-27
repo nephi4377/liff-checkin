@@ -33,6 +33,8 @@
 
   function resolveMaFactor(type) {
     if (type.id === 'fabric_wave') return P.getParam('fabricMaFactorWave');
+    if (type.id === 'fabric_sheer') return P.getParam('fabricMaFactorSheer');
+    if (type.id === 'fabric_drape') return P.getParam('fabricMaFactorTripleFold');
     return type.fabricMaFactor != null ? type.fabricMaFactor : P.getParam('fabricMaFactorTripleFold');
   }
 
@@ -54,7 +56,7 @@
    * @param {number} h
    */
   function computeFabricPanelMa(win, type, w, h) {
-    var layoutCmp = LAYOUT.compareLayouts(type, w, h, win.fabricLayoutMode || 'auto');
+    var layoutCmp = LAYOUT.compareLayouts(type, w, h, win.fabricLayoutMode || 'auto', win);
     var lay = layoutCmp.chosen;
     var fabricPrice = num(win.fabricPricePerCai) || type.defaultFabricPrice;
     var factor = resolveMaFactor(type);

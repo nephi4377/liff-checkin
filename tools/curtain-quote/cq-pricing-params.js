@@ -1,65 +1,112 @@
 /**
- * 窗簾估價 — 售價參數（可公開）；含「待豪哥確認」標記
- * 僅售價參數；內部係數在 backend cq-cost-internal.mjs
+ * 窗簾估價 — 售價參數（可公開）；計算一律讀 official
+ * 內部係數在 backend cq-cost-internal.mjs
  */
 (function (global) {
   'use strict';
 
   var ENGINE_VERSION = 'curtain-quote-2026-12-27-gb89';
 
-  /**
-   * @typedef {{ value: *, status: 'confirmed'|'pending_confirmation', note?: string }} Param
-   */
-
   var PRICING_PARAMS = {
-    engineVersion: { value: ENGINE_VERSION, status: 'confirmed' },
+    engineVersion: { official: ENGINE_VERSION, status: 'confirmed' },
     excelBaselineFile: {
-      value: 'SPEC/archive/窗簾試算表_20250104編修.xlsx',
+      official: 'SPEC/archive/窗簾試算表_20250104編修.xlsx',
       status: 'confirmed',
     },
-    fabricRollWidthCmVertical: { value: 150, status: 'confirmed', note: '直向接幅幅寬' },
-    fabricRollWidthCmHorizontalMin: { value: 270, status: 'pending_confirmation', note: '橫向無接縫幅寬下限' },
-    fabricRollWidthCmHorizontalMax: { value: 300, status: 'pending_confirmation', note: '橫向無接縫幅寬上限' },
-    fabricMaFactorTripleFold: { value: 0.5, status: 'confirmed', note: '三折布售價係數（布／紗／穿透碼價）' },
-    fabricMaFactorWave: { value: 0.6, status: 'pending_confirmation', note: '蛇形售價係數（Excel 0.65）' },
-    fabricCaiFactorBlindSell: { value: 0.6, status: 'confirmed', note: '捲簾／調光／羅馬售價係數' },
-    fabricCaiFactorVenetianCellular: { value: 0.6, status: 'confirmed', note: '百葉／蜂巢售價係數' },
-    trackPricePerShakuStandard: { value: 40, status: 'confirmed' },
-    trackPricePerShakuWave: { value: 80, status: 'confirmed', note: '蛇形軌道' },
-    trackPricePerShakuProposal: { value: 45, status: 'pending_confirmation', note: '提案價，正式預設仍 40' },
-    sewingPerPanelStandard: { value: 200, status: 'confirmed' },
-    sewingPerPanelWave: { value: 350, status: 'confirmed' },
-    leadWeightPerShaku: { value: 20, status: 'pending_confirmation', note: '鉛條元／尺（無接縫紗）' },
-    curvedTrackInstallLump: { value: 450, status: 'confirmed' },
-    curvedTrackExtraCharge: { value: null, status: 'pending_confirmation', note: '彎軌是否另加軌道材料費' },
-    romanMinFabricCai: { value: 20, status: 'pending_confirmation', note: '提案 15 才，正式預設 20' },
-    installBaseFabricTextile: { value: 800, status: 'confirmed', note: '布紗類 150cm 內' },
-    installBaseHardBlind: { value: 700, status: 'confirmed', note: '捲／調／百葉／蜂巢 150cm 內' },
-    installExtraPer30cm: { value: 50, status: 'confirmed' },
-    installWidthThresholdCm: { value: 150, status: 'confirmed' },
-    installWaveSuffixExtra: { value: 200, status: 'pending_confirmation', note: '蛇形較一般布簾安裝加收（Excel +600 vs +400）' },
-    caiAreaDivisor: { value: 900, status: 'confirmed' },
-    caiMinHeightCm: { value: 120, status: 'confirmed' },
-    caiMinDefault: { value: 20, status: 'confirmed' },
-    maLengthDivisor: { value: 90, status: 'confirmed' },
-    panelTopAllowanceCm: { value: 30, status: 'confirmed' },
-    panelBottomAllowanceCm: { value: 15, status: 'confirmed' },
+    fabricRollWidthCmVertical: { official: 150, status: 'confirmed', note: '直向接幅幅寬' },
+    fabricRollWidthCmHorizontalMin: {
+      official: 270,
+      proposal: 270,
+      status: 'pending_confirmation',
+      note: '橫向無接縫幅寬下限（試算用）',
+    },
+    fabricRollWidthCmHorizontalMax: {
+      official: 300,
+      proposal: 300,
+      status: 'pending_confirmation',
+      note: '橫向無接縫幅寬上限（試算用）',
+    },
+    fabricMaFactorTripleFold: {
+      official: 0.5,
+      status: 'confirmed',
+      note: '三折布（布簾）售價係數',
+    },
+    fabricMaFactorSheer: {
+      official: 0.55,
+      proposal: 0.5,
+      status: 'pending_confirmation',
+      note: '紗簾售價係數（提案 0.50）',
+    },
+    fabricMaFactorWave: {
+      official: 0.65,
+      proposal: 0.6,
+      status: 'pending_confirmation',
+      note: '蛇形售價係數（提案 0.60）',
+    },
+    fabricCaiFactorBlindSell: { official: 0.6, status: 'confirmed' },
+    fabricCaiFactorVenetianCellular: { official: 0.6, status: 'confirmed' },
+    trackPricePerShakuStandard: { official: 40, status: 'confirmed' },
+    trackPricePerShakuWave: { official: 80, status: 'confirmed', note: '蛇形軌道' },
+    trackPricePerShakuProposal: {
+      official: 40,
+      proposal: 45,
+      status: 'pending_confirmation',
+      note: '一般軌道提案 45／尺，計價仍 40',
+    },
+    sewingPerPanelStandard: { official: 200, status: 'confirmed' },
+    sewingPerPanelWave: { official: 350, status: 'confirmed' },
+    leadWeightPerShaku: {
+      official: 0,
+      proposal: 20,
+      status: 'pending_confirmation',
+      note: '鉛條元／尺（未計入合計）',
+    },
+    curvedTrackInstallLump: { official: 450, status: 'confirmed' },
+    romanMinFabricCai: {
+      official: 20,
+      proposal: 15,
+      status: 'pending_confirmation',
+      note: '羅馬簾基本才',
+    },
+    installBaseFabricTextile: { official: 800, status: 'confirmed' },
+    installBaseHardBlind: { official: 700, status: 'confirmed' },
+    installExtraPer30cm: { official: 50, status: 'confirmed' },
+    installWidthThresholdCm: { official: 150, status: 'confirmed' },
+    installWaveSuffixExtra: {
+      official: 0,
+      proposal: 200,
+      status: 'pending_confirmation',
+      note: '蛇形安裝加收（正式不加）',
+    },
+    caiAreaDivisor: { official: 900, status: 'confirmed' },
+    caiMinHeightCm: { official: 120, status: 'confirmed' },
+    caiMinDefault: { official: 20, status: 'confirmed' },
+    maLengthDivisor: { official: 90, status: 'confirmed' },
+    panelTopAllowanceCm: { official: 30, status: 'confirmed' },
+    panelBottomAllowanceCm: { official: 15, status: 'confirmed' },
   };
+
+  function getParam(key) {
+    var p = PRICING_PARAMS[key];
+    if (!p) return undefined;
+    if (p.official !== undefined && p.official !== null) return p.official;
+    return p.value;
+  }
 
   function listPendingConfirmation() {
     var out = [];
     Object.keys(PRICING_PARAMS).forEach(function (key) {
       var p = PRICING_PARAMS[key];
       if (p.status === 'pending_confirmation') {
-        out.push({ key: key, value: p.value, note: p.note || '' });
+        out.push({
+          key: key,
+          official: p.official,
+          proposal: p.proposal,
+          note: p.note || '',
+        });
       }
     });
     return out;
-  }
-
-  function getParam(key) {
-    var p = PRICING_PARAMS[key];
-    return p ? p.value : undefined;
   }
 
   global.CQ_PRICING_PARAMS = {

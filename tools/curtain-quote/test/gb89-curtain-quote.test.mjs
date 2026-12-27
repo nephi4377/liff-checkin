@@ -61,11 +61,28 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     }
   });
 
-  it('無接縫橫向 276／300：僅高＋縫份放得下且明選橫向', () => {
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 276), true);
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 300), true);
+  it('正式售價係數：紗 0.55、蛇形 0.65、蛇形安裝不加 200', () => {
+    assert.equal(P.getParam('fabricMaFactorSheer'), 0.55);
+    assert.equal(P.getParam('fabricMaFactorWave'), 0.65);
+    assert.equal(P.getParam('installWaveSuffixExtra'), 0);
+    const wave = windowResult(engine, { curtainTypeId: 'fabric_wave', openingWidthCm: 240, openingHeightCm: 260 });
+    const drape = windowResult(engine, { curtainTypeId: 'fabric_drape', openingWidthCm: 240, openingHeightCm: 260 });
+    const waveInstall = wave.lineItems.find((i) => i.key === 'install').subtotal;
+    const drapeInstall = drape.lineItems.find((i) => i.key === 'install').subtotal;
+    assert.equal(waveInstall, drapeInstall, '蛇形安裝不得再加待確認 +200');
+    const pending = P.listPendingConfirmation().find((x) => x.key === 'fabricMaFactorSheer');
+    assert.equal(pending.proposal, 0.5);
+    assert.equal(pending.official, 0.55);
+  });
+
+  it('無接縫橫向 276／300：僅無接縫紗、高＋縫份放得下；明選橫向 400cm 仍過', () => {
+    const seamlessWin = { sheerVariant: 'seamless' };
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 276, seamlessWin), true);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 300, seamlessWin), true);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, 220, 276, { sheerVariant: 'standard' }), false);
     const wide = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
       openingWidthCm: 400,
       openingHeightCm: 220,
       fabricLayoutMode: 'horizontal',
@@ -77,6 +94,7 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
   it('普通紗自動維持直向', () => {
     const r = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'standard',
       openingWidthCm: 120,
       openingHeightCm: 220,
       fabricLayoutMode: 'auto',
@@ -84,10 +102,30 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(r.layoutCompare.chosen.mode, 'vertical');
   });
 
+  it('無接縫紗 auto 比較直向與橫向取較省', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'auto',
+    });
+    assert.ok(['vertical', 'horizontal'].includes(r.layoutCompare.chosen.mode));
+    const vOnly = LAYOUT.compareLayouts(
+      CFG.getTypeById('fabric_sheer'),
+      400,
+      220,
+      'auto',
+      CFG.createWindow({ sheerVariant: 'standard', openingWidthCm: 400, openingHeightCm: 220 }),
+    );
+    assert.equal(vOnly.chosen.mode, 'vertical');
+  });
+
   it('窗高超過橫向布寬時橫向不合格', () => {
     const roll = P.getParam('fabricRollWidthCmHorizontalMax');
     const h = roll - P.getParam('panelTopAllowanceCm') - P.getParam('panelBottomAllowanceCm') + 5;
-    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, roll), false);
+    const win = { sheerVariant: 'seamless' };
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, roll, win), false);
   });
 
   it('蛇形軌 80／尺、車工 350／幅', () => {

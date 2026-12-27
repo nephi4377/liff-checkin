@@ -11,12 +11,13 @@
     return CFG.computePanelCount(openingWidthCm, fullnessRatio, rollWidthCm);
   }
 
-  /**
-   * 無接縫橫向：有效布寬 270–300cm，且（窗高＋上下縫份）須放得進布寬。
-   * 不以皺摺後需求寬度與布寬比較（避免寬窗誤判為不可橫向）。
-   */
-  function canUseHorizontalSheer(typeId, w, h, rollWidthCm) {
-    if (typeId !== 'fabric_sheer') return false;
+  function isSeamlessSheer(win, typeId) {
+    return typeId === 'fabric_sheer' && win && win.sheerVariant === 'seamless';
+  }
+
+  /** 僅「無接縫紗」：幅寬 270–300，且窗高＋上下縫份放得進 */
+  function canUseHorizontalSeamless(typeId, w, h, rollWidthCm, win) {
+    if (!isSeamlessSheer(win, typeId)) return false;
     var needLen = h + P.getParam('panelTopAllowanceCm') + P.getParam('panelBottomAllowanceCm');
     var minW = P.getParam('fabricRollWidthCmHorizontalMin');
     var maxW = P.getParam('fabricRollWidthCmHorizontalMax');
@@ -26,7 +27,7 @@
   function horizontalYardMa(w, fullness) {
     var top = P.getParam('panelTopAllowanceCm');
     var bottom = P.getParam('panelBottomAllowanceCm');
-  return Math.round(((w * fullness + top + bottom) / P.getParam('maLengthDivisor')) * 100) / 100;
+    return Math.round(((w * fullness + top + bottom) / P.getParam('maLengthDivisor')) * 100) / 100;
   }
 
   function computeVerticalLayout(type, w, h) {
@@ -52,7 +53,7 @@
     };
   }
 
-  function computeHorizontalLayout(type, w, h, rollWidthCm) {
+  function computeHorizontalLayout(type, w, h, rollWidthCm, win) {
     var fullness = type.fullnessRatio || 2;
     var yardMa = horizontalYardMa(w, fullness);
     return {
@@ -68,35 +69,50 @@
         ')/' +
         P.getParam('maLengthDivisor') +
         '（橫向無接縫）',
-      eligible: canUseHorizontalSheer(type.id, w, h, rollWidthCm),
+      eligible: canUseHorizontalSeamless(type.id, w, h, rollWidthCm, win),
     };
   }
 
-  function compareLayouts(type, w, h, preferMode) {
+  function pickCheaperLayout(vertical, horizontal, fabricPrice, fabricFactor) {
+    var vFabric = Math.floor(vertical.yardMa * fabricPrice * fabricFactor);
+    var hFabric = Math.floor(horizontal.yardMa * fabricPrice * fabricFactor);
+    return hFabric <= vFabric ? horizontal : vertical;
+  }
+
+  function compareLayouts(type, w, h, preferMode, win) {
     var vertical = computeVerticalLayout(type, w, h);
     var horizontalRoll = P.getParam('fabricRollWidthCmHorizontalMax');
-    var horizontal = computeHorizontalLayout(type, w, h, horizontalRoll);
-    var hor276 = computeHorizontalLayout(type, w, h, P.getParam('fabricRollWidthCmHorizontalMin'));
+    var horizontal = computeHorizontalLayout(type, w, h, horizontalRoll, win);
+    var hor276 = computeHorizontalLayout(type, w, h, P.getParam('fabricRollWidthCmHorizontalMin'), win);
+    var bestHorizontal = horizontal.eligible ? horizontal : hor276.eligible ? hor276 : null;
 
     var chosen = vertical;
-    if (preferMode === 'horizontal') {
-      if (horizontal.eligible) chosen = horizontal;
-      else if (hor276.eligible) chosen = hor276;
+    if (preferMode === 'horizontal' && bestHorizontal) {
+      chosen = bestHorizontal;
+    } else if (
+      (preferMode === 'auto' || !preferMode) &&
+      isSeamlessSheer(win, type.id) &&
+      bestHorizontal
+    ) {
+      var price = (win && win.fabricPricePerCai) || type.defaultFabricPrice;
+      var factor = P.getParam('fabricMaFactorSheer');
+      chosen = pickCheaperLayout(vertical, bestHorizontal, parseFloat(price) || type.defaultFabricPrice, factor);
     }
-    /* 普通紗：自動模式維持直向；僅明確選橫向且條件成立才用橫向 */
 
     return {
       chosen: chosen,
       vertical: vertical,
-      horizontal: horizontal.eligible ? horizontal : hor276.eligible ? hor276 : null,
+      horizontal: bestHorizontal,
       preferMode: preferMode || 'auto',
     };
   }
 
   global.CQ_LAYOUT = {
     compareLayouts: compareLayouts,
-    canUseHorizontalSheer: canUseHorizontalSheer,
+    canUseHorizontalSeamless: canUseHorizontalSeamless,
+    canUseHorizontalSheer: canUseHorizontalSeamless,
     computeVerticalLayout: computeVerticalLayout,
     horizontalYardMa: horizontalYardMa,
+    isSeamlessSheer: isSeamlessSheer,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
