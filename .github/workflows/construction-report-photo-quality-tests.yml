@@ -6,6 +6,7 @@ on:
       - 'modules/projects/reportV3.html'
       - 'modules/projects/js/constructionReportPhotoQuality.js'
       - 'tools/test-construction-report-photo-quality.mjs'
+      - 'tools/gb90/**'
       - 'SPEC/施工回報_系統完整_SPEC.md'
       - '.github/workflows/construction-report-photo-quality-tests.yml'
   workflow_dispatch:
@@ -16,11 +17,19 @@ permissions:
 jobs:
   node-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: GB-90 photo quality tests
+      - name: Install Playwright (temp dir, no repo lockfile)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gb90-pw" && cd "$RUNNER_TEMP/gb90-pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.60.0
+          npx playwright install --with-deps chromium
+      - name: GB-90 photo quality tests (Chromium + real compression)
+        env:
+          NODE_PATH: ${{ runner.temp }}/gb90-pw/node_modules
         run: node --test tools/test-construction-report-photo-quality.mjs

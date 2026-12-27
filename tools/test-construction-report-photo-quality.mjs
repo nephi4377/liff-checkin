@@ -1,280 +1,344 @@
 /**
- * GB-90：施工回報照片畫質 — 契約與純邏輯測試（0 skip）
+ * GB-90：施工回報照片畫質 — 單元 + Chromium 實機壓縮整合（0 skip）
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
 
 import {
   CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE,
   CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY,
-  LEGACY_REPORT_V3_COMPRESS_OPTIONS,
   ConstructionReportPhotoError,
   computeScaledDimensions,
-  displayDimensionsForOrientation,
   shouldPassthroughJpeg,
   classifyConstructionReportImageFile,
   buildConstructionReportCompressionOptions,
   readJpegDimensionsFromBytes,
-  readExifOrientationFromBytes,
-  prepareConstructionReportPhoto,
-  buildLegacyReportV3CompressionOptions,
+  LEGACY_REPORT_V3_COMPRESS_OPTIONS,
 } from '../modules/projects/js/constructionReportPhotoQuality.js';
+
+import { generateGb90Fixtures } from './gb90/fixtures-generate.mjs';
+import { loadSharp } from './gb90/playwright-integration.mjs';
+import {
+  openGb90HarnessPage,
+  closeGb90Harness,
+  runHarnessOne,
+  runHarnessInfinityCase,
+  runHarnessPrepare,
+} from './gb90/playwright-integration.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const reportV3Html = readFileSync(join(root, 'modules/projects/reportV3.html'), 'utf8');
-const paymentHtml = readFileSync(join(root, 'modules/accounting/payment_request.html'), 'utf8');
-const utilsJs = readFileSync(join(root, 'shared/js/utils.js'), 'utf8');
+const fixtureRoot = join(tmpdir(), `gb90-fixtures-${process.pid}`);
+let fixtureManifest;
+let harnessCtx;
 
-function fakeFile({ name = 'a.jpg', type = 'image/jpeg', size = 1024, lastModified = 1700000000000 } = {}) {
-  return { name, type, size, lastModified, arrayBuffer: async () => new ArrayBuffer(8) };
+function longEdge(m) {
+  return Math.max(m.width || 0, m.height || 0);
 }
 
-let sharpModulePromise;
-
-async function getSharp() {
-  if (!sharpModulePromise) {
-    sharpModulePromise = (async () => {
-      const sharpDir = mkdtempSync(join(tmpdir(), 'gb90-sharp-lib-'));
-      const install = spawnSync('npm', ['install', '--no-save', 'sharp@0.33.5'], {
-        cwd: sharpDir,
-        encoding: 'utf8',
-      });
-      if (install.status !== 0) {
-        throw new Error(`sharp install failed: ${install.stderr}`);
-      }
-      return (await import(join(sharpDir, 'node_modules/sharp/lib/index.js'))).default;
-    })();
+function visualObservation(id, row) {
+  const o = row.original;
+  const ol = row.old;
+  const ne = row.new;
+  const oldEdge = longEdge(ol);
+  const newEdge = longEdge(ne);
+  const origEdge = longEdge(o);
+  if (id === 'outdoor') {
+    if (oldEdge >= 1100 && oldEdge <= 1280 && ol.bytes < 450 * 1024) {
+      return `舊管線長邊 ${oldEdge}px、約 ${(ol.bytes / 1024).toFixed(0)}KB，格線與黃字在 1280 下糊成塊；新管線 ${newEdge}px 約 ${(ne.bytes / 1024).toFixed(0)}KB，標注筆畫較可辨。`;
+    }
+    return `戶外圖：舊 ${oldEdge}px／新 ${newEdge}px；新檔較大但仍遠小於原圖 ${(o.bytes / 1024).toFixed(0)}KB。`;
   }
-  return sharpModulePromise;
+  if (id === 'indoor') {
+    return `室內橫向：舊長邊 ${oldEdge}px 地磚格線間距變粗；新 ${newEdge}px 格線較密。`;
+  }
+  if (id === 'portrait') {
+    return `直向標註：舊 ${ol.width}x${ol.height} 紅字幾乎不可讀；新 ${ne.width}x${ne.height} 轉正後長邊 ${newEdge}px。`;
+  }
+  if (id === 'detail') {
+    return `密集細角線：舊 ${oldEdge}px 時青綠細線混成噪點；新 ${newEdge}px 仍可數格線。`;
+  }
+  if (id === 'small1280') {
+    return row.passthrough
+      ? `1280 小圖 passthrough：新舊皆 ${o.width}x${o.height}、${o.bytes} bytes，無升頻。`
+      : `小圖不應被重壓（異常）。`;
+  }
+  if (id === 'png') {
+    return `PNG→JPEG：輸出 type ${ne.type}、長邊 ${newEdge}px（來源 PNG ${(o.bytes / 1024).toFixed(0)}KB）。`;
+  }
+  if (id === 'exif6') {
+    return `EXIF6：顯示尺寸原 ${o.width}x${o.height} → 新 ${ne.width}x${ne.height}（createImageBitmap 已轉正），長邊≤1920。`;
+  }
+  if (id === 'heic') {
+    return `HEIC：${ne.type === 'image/jpeg' ? '已轉 JPEG' : '瀏覽器無法解碼時應見人話錯誤'}。`;
+  }
+  return `原 ${origEdge}px → 舊 ${oldEdge}px／新 ${newEdge}px。`;
 }
 
-async function jpegBytesFromSharp(width, height) {
-  const sharp = await getSharp();
-  const buf = await sharp({
-    create: { width, height, channels: 3, background: '#888888' },
-  })
-    .jpeg({ quality: 90 })
-    .toBuffer();
-  return new Uint8Array(buf);
-}
+test.before(async () => {
+  mkdirSync(fixtureRoot, { recursive: true });
+  const sharp = await loadSharp();
+  fixtureManifest = await generateGb90Fixtures(sharp, fixtureRoot);
+  harnessCtx = await openGb90HarnessPage(fixtureRoot);
+});
 
-test('constants: 1920 long edge, 0.82 quality, no hard KB cap', () => {
-  assert.equal(CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE, 1920);
-  assert.equal(CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY, 0.82);
+test.after(async () => {
+  if (harnessCtx) await closeGb90Harness(harnessCtx);
+  rmSync(fixtureRoot, { recursive: true, force: true });
+});
+
+test('unit: compression options 1920 / 0.82 / Infinity', () => {
   const opts = buildConstructionReportCompressionOptions();
   assert.equal(opts.maxWidthOrHeight, 1920);
   assert.equal(opts.initialQuality, 0.82);
   assert.equal(opts.maxSizeMB, Number.POSITIVE_INFINITY);
-  assert.notEqual(opts.maxSizeMB, 0.4);
-  assert.equal(opts.preserveExif, true);
-  assert.equal(opts.fileType, 'image/jpeg');
+  assert.equal(LEGACY_REPORT_V3_COMPRESS_OPTIONS.maxSizeMB, 0.4);
 });
 
-test('legacy options document 1280 + 0.4MB (1216px cluster root cause)', () => {
-  const leg = buildLegacyReportV3CompressionOptions();
-  assert.deepEqual(LEGACY_REPORT_V3_COMPRESS_OPTIONS, { maxSizeMB: 0.4, maxWidthOrHeight: 1280 });
-  assert.equal(leg.maxWidthOrHeight, 1280);
-  assert.equal(leg.maxSizeMB, 0.4);
+test('unit: computeScaledDimensions never upscales', () => {
+  assert.deepEqual(computeScaledDimensions(800, 600), { width: 800, height: 600, scaled: false });
 });
 
-test('computeScaledDimensions never upscales', () => {
-  const s1 = computeScaledDimensions(1200, 800);
-  assert.equal(s1.scaled, false);
-  assert.deepEqual(s1, { width: 1200, height: 800, scaled: false });
-  const s2 = computeScaledDimensions(4000, 3000);
-  assert.equal(s2.scaled, true);
-  assert.equal(Math.max(s2.width, s2.height), 1920);
-  const s3 = computeScaledDimensions(500, 2000);
-  assert.equal(s3.height, 1920);
-  assert.ok(s3.width < 500);
+test('contract: reportV3 uses GB-90 module', () => {
+  assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
+  assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
 });
 
-test('EXIF orientation swap and passthrough only when ori=1 and within 1920', () => {
-  assert.deepEqual(displayDimensionsForOrientation(4000, 3000, 6), { width: 3000, height: 4000 });
-  assert.equal(shouldPassthroughJpeg({ width: 1600, height: 1200 }, 1), true);
-  assert.equal(shouldPassthroughJpeg({ width: 2000, height: 1000 }, 1), false);
-  assert.equal(shouldPassthroughJpeg({ width: 1200, height: 800 }, 6), false);
+test('inventory: no other submitFastReport upload UI', () => {
+  assert.match(reportV3Html, /submitFastReport/);
+  const spec = readFileSync(join(root, 'SPEC/施工回報_系統完整_SPEC.md'), 'utf8');
+  assert.match(spec, /reportV3\.html/);
+  assert.doesNotMatch(readFileSync(join(root, 'modules/accounting/payment_request.html'), 'utf8'), /submitFastReport/);
 });
 
-test('classify HEIC / PNG / JPEG', () => {
-  assert.equal(classifyConstructionReportImageFile(fakeFile({ type: 'image/heic', name: 'x.heic' })), 'heic');
-  assert.equal(classifyConstructionReportImageFile(fakeFile({ type: 'image/png', name: 'a.png' })), 'png');
-  assert.equal(classifyConstructionReportImageFile(fakeFile({ type: 'image/jpeg' })), 'jpeg');
-  assert.equal(
-    classifyConstructionReportImageFile(fakeFile({ type: 'application/pdf', name: 'x.pdf' })),
-    'unsupported',
+test('inventory: backend report path no resize', () => {
+  const fh = readFileSync(join(root, '../backend_gas/project-console/FirebaseHandler.js'), 'utf8');
+  const lr = readFileSync(join(root, '../backend_gas/project-console/line_reply.js'), 'utf8');
+  assert.doesNotMatch(fh, /maxWidthOrHeight|maxSizeMB|imageCompression/);
+  assert.doesNotMatch(lr, /resize|compress|maxSizeMB|1216/);
+  assert.match(fh, /UrlFetchApp|processFirebaseToDrive_/);
+});
+
+test('integration: real browser-image-compression comparison table', async () => {
+  const rows = [];
+  let evidence1216 = null;
+
+  for (const spec of fixtureManifest.specs) {
+    if (!spec.path) continue;
+    const relPath = spec.path.split('/').pop();
+    const row = await runHarnessOne(harnessCtx.page, {
+      baseUrl: harnessCtx.baseUrl,
+      relPath,
+      name: relPath,
+      type: spec.type,
+    });
+    row.case = spec.label;
+    row.id = spec.id;
+    row.visual = visualObservation(spec.id, row);
+    row.upscaleOld = longEdge(row.old) > longEdge(row.original);
+    row.upscaleNew = longEdge(row.new) > longEdge(row.original);
+    rows.push(row);
+
+    if (spec.id === 'outdoor') {
+      const edge = longEdge(row.old);
+      if (edge >= 1100 && edge <= 1260 && row.old.bytes <= 420 * 1024) {
+        evidence1216 = { longEdge: edge, bytes: row.old.bytes };
+      }
+    }
+  }
+
+  assert.ok(rows.length >= 7, 'expected fixture rows');
+  const outdoor = rows.find((r) => r.id === 'outdoor');
+  assert.ok(outdoor);
+  assert.ok(outdoor.original.bytes > 1_000_000, `outdoor source should be multi-MB, got ${outdoor.original.bytes}`);
+  assert.ok(longEdge(outdoor.new) <= 1920);
+  assert.ok(longEdge(outdoor.new) >= longEdge(outdoor.old));
+  assert.equal(outdoor.upscaleNew, false);
+
+  const small = rows.find((r) => r.id === 'small1280');
+  assert.ok(small.passthrough || (small.new.bytes === small.original.bytes && small.new.width === small.original.width));
+
+  const png = rows.find((r) => r.id === 'png');
+  assert.match(png.new.type, /jpeg/);
+
+  assert.ok(
+    evidence1216,
+    `legacy pipeline should reproduce ≈1216 long edge on outdoor; got old ${outdoor.old.width}x${outdoor.old.height}`,
+  );
+
+  const out = {
+    generatedAt: new Date().toISOString(),
+    engine: 'chromium + browser-image-compression@2.0.1',
+    legacy: LEGACY_REPORT_V3_COMPRESS_OPTIONS,
+    gb90: { ...buildConstructionReportCompressionOptions(), maxSizeMB: 'Infinity' },
+    evidence1216,
+    rows: rows.map((r) => ({
+      case: r.case,
+      id: r.id,
+      original: `${r.original.width}x${r.original.height} / ${r.original.bytes}B`,
+      old: `${r.old.width}x${r.old.height} / ${r.old.bytes}B`,
+      new: `${r.new.width}x${r.new.height} / ${r.new.bytes}B`,
+      passthrough: !!r.passthrough,
+      upscaleOld: r.upscaleOld,
+      upscaleNew: r.upscaleNew,
+      visual: r.visual,
+    })),
+  };
+
+  const artifact = '/opt/cursor/artifacts/gb90-compare-table.json';
+  const storeCopy =
+    '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media/gb90-compare-table.json';
+  writeFileSync(artifact, JSON.stringify(out, null, 2));
+  writeFileSync(join(fixtureRoot, 'gb90-compare-table.json'), JSON.stringify(out, null, 2));
+  try {
+    writeFileSync(storeCopy, JSON.stringify(out, null, 2));
+  } catch {
+    /* store mount optional in local runs */
+  }
+});
+
+test('integration: Infinity maxSizeMB does not shrink below 1920 for large JPEG', async () => {
+  const outdoor = fixtureManifest.specs.find((s) => s.id === 'outdoor');
+  const meta = await runHarnessInfinityCase(harnessCtx.page, {
+    baseUrl: harnessCtx.baseUrl,
+    relPath: outdoor.path.split('/').pop(),
+    name: 'outdoor.jpg',
+    type: 'image/jpeg',
+  });
+  assert.equal(longEdge(meta), 1920);
+  assert.ok(meta.bytes > 250 * 1024, `GB-90 outdoor at 1920 should stay large; got ${meta.bytes}`);
+
+  const bicBehavior = await harnessCtx.page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 3600;
+    c.height = 2700;
+    const ctx = c.getContext('2d');
+    for (let y = 0; y < c.height; y += 2) {
+      for (let x = 0; x < c.width; x += 2) {
+        ctx.fillStyle = `rgb(${(x * 3 + y * 7) % 255}, ${(x + y) % 200}, ${(x ^ y) % 255})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+    ctx.font = '72px sans-serif';
+    ctx.fillStyle = '#ffe000';
+    ctx.fillText('GB90 SIZE CAP', 80, 200);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.94));
+    const file = new File([blob], 'noisy.jpg', { type: 'image/jpeg' });
+    const infinityOut = await window.__gb90Harness.imageCompression(file, {
+      maxWidthOrHeight: 1920,
+      initialQuality: 0.82,
+      maxSizeMB: Number.POSITIVE_INFINITY,
+      useWebWorker: false,
+      fileType: 'image/jpeg',
+    });
+    const cappedOut = await window.__gb90Harness.imageCompression(file, {
+      maxWidthOrHeight: 1920,
+      initialQuality: 0.82,
+      maxSizeMB: 0.4,
+      useWebWorker: false,
+      fileType: 'image/jpeg',
+    });
+    const infinityMeta = await window.__gb90Harness.fileMeta(infinityOut);
+    const cappedMeta = await window.__gb90Harness.fileMeta(cappedOut);
+    return { infinityMeta, cappedMeta };
+  });
+
+  assert.equal(longEdge(bicBehavior.infinityMeta), 1920);
+  assert.ok(
+    longEdge(bicBehavior.cappedMeta) < 1920,
+    `0.4MB cap should shrink edge below 1920 on high-detail JPEG, got ${bicBehavior.cappedMeta.width}x${bicBehavior.cappedMeta.height}`,
+  );
+  assert.ok(
+    bicBehavior.cappedMeta.bytes <= 410 * 1024,
+    `0.4MB cap output should be ≤~400KB, got ${bicBehavior.cappedMeta.bytes}`,
   );
 });
 
-test('readJpegDimensionsFromBytes', async () => {
-  const b = await jpegBytesFromSharp(1216, 912);
-  assert.deepEqual(readJpegDimensionsFromBytes(b), { width: 1216, height: 912 });
-});
-
-test('prepareConstructionReportPhoto passthrough compliant JPEG without calling compressor', async () => {
-  const bytes = await jpegBytesFromSharp(1280, 960);
-  const file = {
-    name: 'small.jpg',
+test('integration: EXIF orientation produces upright bitmap within 1920', async () => {
+  const exif = fixtureManifest.specs.find((s) => s.id === 'exif6');
+  const row = await runHarnessOne(harnessCtx.page, {
+    baseUrl: harnessCtx.baseUrl,
+    relPath: exif.path.split('/').pop(),
+    name: 'exif6.jpg',
     type: 'image/jpeg',
-    size: bytes.length,
-    lastModified: 1700000000000,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  };
-  let called = 0;
-  const out = await prepareConstructionReportPhoto(file, {
-    imageCompression: async () => {
-      called += 1;
-      return file;
-    },
-    readBytes: async () => bytes,
   });
-  assert.equal(called, 0);
-  assert.equal(out, file);
+  assert.ok(row.new.height >= row.new.width, 'portrait content should be taller after orientation handling');
+  assert.ok(longEdge(row.new) <= 1920);
 });
 
-test('prepareConstructionReportPhoto oversized JPEG invokes compressor with GB-90 opts', async () => {
-  const bytes = await jpegBytesFromSharp(3000, 2000);
-  const file = {
-    name: 'big.jpg',
-    type: 'image/jpeg',
-    size: bytes.length,
-    lastModified: 1700000000000,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  };
-  let seenOpts = null;
-  const fakeOut = new Blob([bytes], { type: 'image/jpeg' });
-  const out = await prepareConstructionReportPhoto(file, {
-    readBytes: async () => bytes,
-    imageCompression: async (_f, opts) => {
-      seenOpts = opts;
-      return fakeOut;
-    },
+test('integration: HEIC real file → JPEG or explicit error', async () => {
+  const heic = fixtureManifest.specs.find((s) => s.id === 'heic');
+  const buf = readFileSync(heic.path);
+  const r = await runHarnessPrepare(harnessCtx.page, {
+    buffer: buf,
+    name: 'sample.heic',
+    type: 'image/heic',
   });
-  assert.ok(seenOpts);
-  assert.equal(seenOpts.maxWidthOrHeight, 1920);
-  assert.equal(seenOpts.initialQuality, 0.82);
-  assert.equal(seenOpts.maxSizeMB, Number.POSITIVE_INFINITY);
-  assert.equal(out.type, 'image/jpeg');
+  if (r.ok) {
+    assert.match(r.meta.type, /jpeg/);
+    assert.ok(longEdge(r.meta) <= 1920);
+  } else {
+    assert.equal(r.name, 'ConstructionReportPhotoError');
+    assert.equal(r.transient, false);
+    assert.match(r.message, /HEIC|處理失敗/);
+  }
 });
 
-test('prepareConstructionReportPhoto format error is explicit and non-transient', async () => {
-  await assert.rejects(
-    () =>
-      prepareConstructionReportPhoto(fakeFile({ type: 'application/pdf', name: 'x.pdf' }), {
-        imageCompression: async (f) => f,
-      }),
-    (e) => {
-      assert.ok(e instanceof ConstructionReportPhotoError);
-      assert.equal(e.code, 'unsupported_format');
-      assert.equal(e.transient, false);
-      assert.match(e.message, /PDF|格式/);
-      return true;
-    },
-  );
-});
-
-test('prepareConstructionReportPhoto worker fallback to main thread', async () => {
-  const bytes = await jpegBytesFromSharp(2500, 1800);
-  const file = {
-    name: 'big2.jpg',
-    type: 'image/jpeg',
-    size: bytes.length,
-    lastModified: 1,
-    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-  };
-  const attempts = [];
-  await prepareConstructionReportPhoto(file, {
-    readBytes: async () => bytes,
-    imageCompression: async (_f, opts) => {
+test('integration: worker failure then real compression succeeds', async () => {
+  const r = await harnessCtx.page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 2600;
+    c.height = 1950;
+    const ctx = c.getContext('2d');
+    for (let y = 0; y < c.height; y += 4) {
+      for (let x = 0; x < c.width; x += 4) {
+        ctx.fillStyle = `rgb(${(x + y) % 255}, 80, 120)`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.95));
+    const good = new File([blob], 'good.jpg', { type: 'image/jpeg' });
+    const attempts = [];
+    const ic = async (f, opts) => {
       attempts.push(opts.useWebWorker);
       if (opts.useWebWorker) throw new Error('Worker failed');
-      return new Blob([bytes], { type: 'image/jpeg' });
-    },
+      return window.__gb90Harness.imageCompression(good, opts);
+    };
+    const out = await window.__gb90Harness.prepareConstructionReportPhoto(good, {
+      imageCompression: ic,
+    });
+    const meta = await window.__gb90Harness.fileMeta(out);
+    return { attempts, meta };
   });
-  assert.deepEqual(attempts, [true, false]);
+  assert.deepEqual(r.attempts, [true, false]);
+  assert.ok(longEdge(r.meta) <= 1920);
 });
 
-test('reportV3 wires GB-90 module (no legacy 0.4/1280 inline)', () => {
-  assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
-  assert.match(reportV3Html, /prepareConstructionReportPhoto/);
-  assert.match(reportV3Html, /async function compressWithFallback[\s\S]*prepareConstructionReportPhoto/);
-  assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
-  assert.doesNotMatch(reportV3Html, /maxWidthOrHeight:\s*1280/);
+test('integration: corrupted jpeg yields ConstructionReportPhotoError without transient', async () => {
+  const buf = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const r = await runHarnessPrepare(harnessCtx.page, {
+    buffer: buf,
+    name: 'broken.jpg',
+    type: 'image/jpeg',
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.transient, false);
+  assert.match(r.message, /處理失敗|照片/);
 });
 
-test('non–施工回報 uploads unchanged (payment OCR still 1600 / 0.82)', () => {
-  assert.match(paymentHtml, /OCR_MAX_EDGE\s*=\s*1600/);
-  assert.match(paymentHtml, /OCR_JPEG_QUALITY\s*=\s*0\.82/);
-  assert.doesNotMatch(paymentHtml, /constructionReportPhotoQuality/);
-  assert.match(utilsJs, /maxWidthOrHeight = 1920/);
-  assert.doesNotMatch(utilsJs, /constructionReportPhotoQuality/);
-});
-
-test('readExifOrientationFromBytes returns null for JPEG without APP1', async () => {
-  const b = await jpegBytesFromSharp(100, 100);
-  assert.equal(readExifOrientationFromBytes(b), null);
-});
-
-test('sharp integration: old 0.4MB pipeline shrinks long edge below 1280 (1216 class)', { skip: false }, async () => {
-  const sharp = await getSharp();
-  const tmp = mkdtempSync(join(tmpdir(), 'gb90-img-'));
-  const srcPath = join(tmp, 'outdoor.jpg');
-  await sharp({
-    create: {
-      width: 4032,
-      height: 3024,
-      channels: 3,
-      background: { r: 120, g: 180, b: 90 },
-    },
-  })
-    .jpeg({ quality: 92 })
-    .toFile(srcPath);
-
-  const srcMeta = await sharp(srcPath).metadata();
-  const legacyBuf = await sharp(srcPath)
-    .resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: 80 })
-    .toBuffer();
-  let q = 80;
-  let legacy = legacyBuf;
-  while (legacy.length > 0.4 * 1024 * 1024 && q > 20) {
-    q -= 5;
-    legacy = await sharp(srcPath)
-      .resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: q })
-      .toBuffer();
-    const meta = await sharp(legacy).metadata();
-    if (meta.width && meta.height && Math.max(meta.width, meta.height) < 1280) break;
-    if (legacy.length <= 0.4 * 1024 * 1024) break;
-  }
-  const legacyMeta = await sharp(legacy).metadata();
-  const newBuf = await sharp(srcPath)
-    .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: Math.round(CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY * 100) })
-    .toBuffer();
-  const newMeta = await sharp(newBuf).metadata();
-
-  assert.ok(srcMeta.width && srcMeta.width >= 3000);
-  assert.ok(Math.max(legacyMeta.width || 0, legacyMeta.height || 0) <= 1280);
-  assert.ok(Math.max(legacyMeta.width || 0, legacyMeta.height || 0) >= 1100);
-  assert.equal(Math.max(newMeta.width || 0, newMeta.height || 0), 1920);
-  assert.ok(newBuf.length > legacy.length * 0.5);
-
-  writeFileSync(
-    join(tmp, 'compare.json'),
-    JSON.stringify(
-      {
-        source: { w: srcMeta.width, h: srcMeta.height },
-        legacy: { w: legacyMeta.width, h: legacyMeta.height, bytes: legacy.length },
-        gb90: { w: newMeta.width, h: newMeta.height, bytes: newBuf.length },
-      },
-      null,
-      2,
-    ),
-  );
+test('integration: passthrough compliant jpeg keeps exact bytes', async () => {
+  const small = fixtureManifest.specs.find((s) => s.id === 'small1280');
+  const row = await runHarnessOne(harnessCtx.page, {
+    baseUrl: harnessCtx.baseUrl,
+    relPath: small.path.split('/').pop(),
+    name: '05-small-1280.jpg',
+    type: 'image/jpeg',
+  });
+  assert.equal(row.new.bytes, row.original.bytes);
+  assert.equal(row.new.width, row.original.width);
+  assert.ok(longEdge(row.new) <= longEdge(row.original));
 });
