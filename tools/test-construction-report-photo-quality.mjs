@@ -25,10 +25,17 @@ import { loadSharp } from './gb90/playwright-integration.mjs';
 import {
   openGb90HarnessPage,
   closeGb90Harness,
+  openReportV3PipelineHarnessPage,
   runHarnessOne,
   runHarnessInfinityCase,
   runHarnessPrepare,
 } from './gb90/playwright-integration.mjs';
+import {
+  sanitizeStorageFileSegment,
+  buildProcessedPhotoGasPayload,
+  buildReportsStoragePath,
+  wrapBase64AsDataUrl,
+} from '../modules/projects/js/reportV3PhotoPipeline.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const reportV3Html = readFileSync(join(root, 'modules/projects/reportV3.html'), 'utf8');
@@ -130,9 +137,33 @@ test('unit: computeScaledDimensions never upscales', () => {
 
 test('contract: reportV3 uses GB-90 canvas path (no bic on upload)', () => {
   assert.match(reportV3Html, /constructionReportPhotoQuality\.js/);
+  assert.match(reportV3Html, /reportV3PhotoPipeline\.js/);
   assert.match(reportV3Html, /vendor\/piexif\.js/);
   assert.doesNotMatch(reportV3Html, /maxSizeMB:\s*0\.4/);
   assert.doesNotMatch(reportV3Html, /browser-image-compression/);
+});
+
+test('unit: storage path and GAS payload match processed name/type', () => {
+  const processed = { name: 'diagram.jpg', type: 'image/jpeg' };
+  const path = buildReportsStoragePath('774', 'b1', processed, 2);
+  assert.match(path, /^reports\/774\/b1\/\d+_2_[a-z0-9]+_diagram\.jpg$/);
+  const payload = buildProcessedPhotoGasPayload(
+    { file: { name: 'diagram.png' }, isProblem: true },
+    processed,
+    { firebaseURL: 'https://mock/fire' },
+  );
+  assert.equal(payload.name, 'diagram.jpg');
+  assert.equal(payload.type, 'image/jpeg');
+  assert.equal(payload.originalFileName, 'diagram.png');
+  assert.equal(payload.isProblem, true);
+  const b64 = wrapBase64AsDataUrl('image/jpeg', 'YWJj');
+  assert.equal(b64, 'data:image/jpeg;base64,YWJj');
+});
+
+test('unit: malicious upload name sanitized for Firebase object segment', () => {
+  const safe = sanitizeStorageFileSegment('<svg onload=alert(1)>.HEIC');
+  assert.doesNotMatch(safe, /[<>]/);
+  assert.match(safe, /\.HEIC$/i);
 });
 
 test('inventory: no other submitFastReport upload UI', () => {
@@ -454,4 +485,171 @@ test('integration: passthrough compliant jpeg keeps exact bytes', async () => {
   assert.equal(row.new.bytes, row.original.bytes);
   assert.equal(row.new.width, row.original.width);
   assert.ok(longEdge(row.new) <= longEdge(row.original));
+});
+
+async function fetchFixtureFile(page, baseUrl, spec, displayName, type) {
+  const relPath = spec.path.split('/').pop();
+  return page.evaluate(
+    async ({ url, name, type }) => {
+      const res = await fetch(url);
+      const buf = await res.arrayBuffer();
+      return { buffer: Array.from(new Uint8Array(buf)), name, type };
+    },
+    { url: `${baseUrl}/fixtures/${relPath}`, name: displayName, type },
+  );
+}
+
+function bufferToInput(evalResult) {
+  return {
+    name: evalResult.name,
+    type: evalResult.type,
+    buffer: evalResult.buffer,
+  };
+}
+
+test('integration: reportV3 pipeline PNG+site / passthrough / no-compress name·MIME·path', async () => {
+  const ctx = await openReportV3PipelineHarnessPage(fixtureRoot);
+  try {
+    const pngSpec = fixtureManifest.specs.find((s) => s.id === 'png');
+    const smallSpec = fixtureManifest.specs.find((s) => s.id === 'small1280');
+    const pngIn = bufferToInput(await fetchFixtureFile(ctx.page, ctx.baseUrl, pngSpec, 'site.png', 'image/png'));
+    const smallIn = bufferToInput(
+      await fetchFixtureFile(ctx.page, ctx.baseUrl, smallSpec, 'ok.jpg', 'image/jpeg'),
+    );
+
+    const compressed = await ctx.page.evaluate(async ({ pngIn, smallIn }) => {
+      const toFile = (x) => new File([new Uint8Array(x.buffer)], x.name, { type: x.type });
+      const png = toFile(pngIn);
+      const small = toFile(smallIn);
+      const r1 = await window.__gb90PipelineHarness.runPipelineBatch({
+        files: [{ file: png, isProblem: false }],
+        shouldCompress: true,
+        firebaseMode: 'ok',
+        projectId: '774',
+        batchId: 't-batch',
+      });
+      const r2 = await window.__gb90PipelineHarness.runPipelineBatch({
+        files: [{ file: small, isProblem: false }],
+        shouldCompress: true,
+        firebaseMode: 'ok',
+        projectId: '774',
+        batchId: 't-batch',
+      });
+      const r3 = await window.__gb90PipelineHarness.runPipelineBatch({
+        files: [{ file: png, isProblem: true }],
+        shouldCompress: false,
+        firebaseMode: 'ok',
+        projectId: '774',
+        batchId: 't-batch',
+      });
+      return { r1, r2, r3 };
+    }, { pngIn, smallIn });
+
+    assert.equal(compressed.r1.ok, true);
+    assert.match(compressed.r1.uploads[0].storagePath, /\.jpg$/);
+    assert.match(compressed.r1.uploads[0].type, /jpeg/);
+    assert.match(compressed.r1.photos[0].name, /\.jpg$/i);
+    assert.equal(compressed.r1.photos[0].type, 'image/jpeg');
+    assert.equal(compressed.r1.photos[0].originalFileName, 'site.png');
+
+    assert.equal(compressed.r2.ok, true);
+    assert.match(compressed.r2.uploads[0].storagePath, /ok\.jpg$/);
+    assert.equal(compressed.r2.photos[0].name, 'ok.jpg');
+
+    assert.equal(compressed.r3.ok, true);
+    assert.match(compressed.r3.uploads[0].storagePath, /site\.png$/i);
+    assert.equal(compressed.r3.photos[0].type, 'image/png');
+    assert.equal(compressed.r3.photos[0].name, 'site.png');
+  } finally {
+    await closeGb90Harness(ctx);
+  }
+});
+
+test('integration: pipeline Firebase fail → base64 data URL; decode fail human error', async () => {
+  const ctx = await openReportV3PipelineHarnessPage(fixtureRoot);
+  try {
+    const smallSpec = fixtureManifest.specs.find((s) => s.id === 'small1280');
+    const smallIn = bufferToInput(
+      await fetchFixtureFile(ctx.page, ctx.baseUrl, smallSpec, 'fallback.jpg', 'image/jpeg'),
+    );
+    const ok = await ctx.page.evaluate(async (smallIn) => {
+      const file = new File([new Uint8Array(smallIn.buffer)], smallIn.name, { type: smallIn.type });
+      const r = await window.__gb90PipelineHarness.runPipelineBatch({
+        files: [
+          { file, isProblem: false },
+          { file, isProblem: true },
+        ],
+        shouldCompress: true,
+        firebaseMode: 'fail',
+        projectId: '9999',
+        batchId: 'fb-fail',
+      });
+      const gasOk = await window.__gb90PipelineHarness.mockGasAcceptsPayload(r.photos);
+      return { r, gasOk };
+    }, smallIn);
+    assert.equal(ok.r.ok, true);
+    assert.equal(ok.r.photos.length, 2);
+    assert.ok(ok.r.photos.every((p) => !p.firebaseURL && p.data.startsWith('data:image/jpeg;base64,')));
+    assert.equal(ok.gasOk, true);
+
+    const bad = await ctx.page.evaluate(async (smallIn) => {
+      const file = new File([new Uint8Array(smallIn.buffer)], smallIn.name, { type: smallIn.type });
+      return window.__gb90PipelineHarness.runPipelineBatch({
+        files: [{ file, isProblem: false }],
+        shouldCompress: true,
+        firebaseMode: 'fail',
+        base64FailOnIndex: 0,
+        projectId: '9999',
+        batchId: 'b64-fail',
+      });
+    }, smallIn);
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /備援格式|讀取失敗/);
+  } finally {
+    await closeGb90Harness(ctx);
+  }
+});
+
+test('integration: createImageBitmap missing uses Image fallback (not real device)', async () => {
+  const r = await harnessCtx.page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 400;
+    c.height = 300;
+    c.getContext('2d').fillStyle = '#336699';
+    c.getContext('2d').fillRect(0, 0, 400, 300);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+    const file = new File([blob], 'fallback-src.jpg', { type: 'image/jpeg' });
+    const orig = window.createImageBitmap;
+    window.createImageBitmap = () => Promise.reject(new Error('mock WebKit missing'));
+    try {
+      const out = await window.__gb90Harness.encodeConstructionReportPhotoToJpeg(file);
+      return {
+        bytes: out.size,
+        name: out.name,
+        type: out.type,
+      };
+    } finally {
+      window.createImageBitmap = orig;
+    }
+  });
+  assert.match(r.type, /jpeg/);
+  assert.match(r.name, /\.jpg$/);
+  assert.ok(r.bytes > 1000);
+});
+
+test('integration: error list escapes malicious filenames (textContent)', async () => {
+  const ctx = await openReportV3PipelineHarnessPage(fixtureRoot);
+  try {
+    const r = await ctx.page.evaluate(() => {
+      const payload = '<img src=x onerror="window.__gb90xss=1">evil.jpg';
+      const el = window.__gb90PipelineHarness.createSafeErrorListItem('Firebase', payload);
+      document.body.appendChild(el);
+      return { inner: el.innerHTML, xss: window.__gb90xss };
+    });
+    assert.equal(r.xss, undefined);
+    assert.doesNotMatch(r.inner, /<img/i);
+    assert.match(r.inner, /evil\.jpg/);
+  } finally {
+    await closeGb90Harness(ctx);
+  }
 });

@@ -205,4 +205,20 @@ export async function runHarnessRetry(page) {
   });
 }
 
+/** @returns {Promise<{ browser, context, page, server, baseUrl }>} */
+export async function openReportV3PipelineHarnessPage(fixtureRoot) {
+  const { getChromium } = await import('./setup-playwright.mjs');
+  const chromium = await getChromium();
+  const { server, baseUrl } = await startStaticServer(fixtureRoot);
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/tools/gb90/report-v3-pipeline-harness.html`, {
+    waitUntil: 'load',
+    timeout: 60_000,
+  });
+  await page.waitForFunction(() => window.__gb90PipelineHarness, { timeout: 60_000 });
+  return { browser, context, page, server, baseUrl };
+}
+
 export { loadSharp };

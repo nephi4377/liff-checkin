@@ -274,7 +274,11 @@
     import {
       prepareConstructionReportPhoto,
       ConstructionReportPhotoError,
-    } from './js/constructionReportPhotoQuality.js?v=20261227-gb90-exif';
+    } from './js/constructionReportPhotoQuality.js?v=20261227-gb90-p1';
+    import {
+      processSingleConstructionReportPhoto,
+      createSafeErrorListItem,
+    } from './js/reportV3PhotoPipeline.js?v=20261227-gb90-p1';
     import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
     import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-storage.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
@@ -892,9 +896,7 @@
         const errorList = document.getElementById('error-list');
         if (errorListContainer && errorList) {
           errorListContainer.classList.remove('hidden');
-          const listItem = document.createElement('li');
-          listItem.innerHTML = `<strong>[${source}]</strong> ${msg}`;
-          errorList.appendChild(listItem);
+          errorList.appendChild(createSafeErrorListItem(source, msg));
         } else {
           console.error(`無法渲染 UI 錯誤: [${source}] ${msg}`);
         }
@@ -1566,38 +1568,32 @@
         const devSimMode = isDevSimAllowed() ? getDevSimMode() : 'none';
 
         async function processSinglePhotoOnce(photoInfo, idx) {
-          let processedFile = photoInfo.file;
-          let firebaseURL = '';
-          let base64 = null;
-
-          processedFile = await compressWithFallback(photoInfo.file, shouldCompress);
-
-          const safeName = photoInfo.file.name.replace(/[^a-zA-Z0-9.\-_]/g, '') || 'photo.jpg';
-          const fileName = `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}_${safeName}`;
-          const storagePath = `reports/${projectId}/${batchId}/${fileName}`;
-          const storageRef = ref(storageInst, storagePath);
-
-          try {
-            const { firebaseURL: url } = await uploadFirebaseWithRetry(storageRef, processedFile);
-            firebaseURL = url;
-            uploadedChunksBytes += processedFile.size;
-            console.log(`[V3] Firebase OK: ${photoInfo.file.name}`);
-          } catch (fbError) {
-            const debugMsg = fbError.code || fbError.message || '未知錯誤';
-            reportTrace(`[主流程 Firebase] ${photoInfo.file.name} 失敗 code=${fbError.code || '無'} msg=${debugMsg}`);
-            console.error(`[V3] Firebase 仍失敗: ${photoInfo.file.name}`, fbError);
-            appendErrorToList(`${photoInfo.file.name} (Firebase)`, debugMsg);
-            base64 = await readFileAsBase64(processedFile);
-            uploadedChunksBytes += base64.length;
+          const payload = await processSingleConstructionReportPhoto(photoInfo, idx, {
+            shouldCompress,
+            projectId,
+            batchId,
+            compress: compressWithFallback,
+            uploadFirebase: async (storagePath, processedFile) => {
+              const storageRef = ref(storageInst, storagePath);
+              return uploadFirebaseWithRetry(storageRef, processedFile);
+            },
+            readBase64: readFileAsBase64,
+            onFirebaseOk: (processedFile) => {
+              uploadedChunksBytes += processedFile.size;
+              console.log(`[V3] Firebase OK: ${photoInfo.file.name}`);
+            },
+            onFirebaseFail: (pi, fbError) => {
+              const debugMsg = fbError.code || fbError.message || '未知錯誤';
+              reportTrace(`[主流程 Firebase] ${pi.file.name} 失敗 code=${fbError.code || '無'} msg=${debugMsg}`);
+              console.error(`[V3] Firebase 仍失敗: ${pi.file.name}`, fbError);
+              appendErrorToList(`${pi.file.name} (Firebase)`, debugMsg);
+            },
+          });
+          if (payload.data && !payload.firebaseURL) {
+            const rawLen = payload.data.replace(/^data:[^;]+;base64,/, '').length;
+            uploadedChunksBytes += rawLen;
           }
-
-          return {
-            name: photoInfo.file.name,
-            type: processedFile.type,
-            data: base64,
-            isProblem: photoInfo.isProblem,
-            firebaseURL,
-          };
+          return payload;
         }
 
         return mapWithConcurrency(photoInfoList, PHOTO_UPLOAD_CONCURRENCY, async (photoInfo, idx) => {

@@ -284,39 +284,160 @@ function outputFileFromBlob(blob, sourceFile) {
   }
 }
 
+async function loadHtmlImageFromFile(file) {
+  if (typeof URL === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('Image element fallback unavailable');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Image element decode failed'));
+      img.src = url;
+    });
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * 在 canvas 上依 EXIF orientation（2–8）繪製；canvas 尺寸應為縮放後的「顯示」寬高。
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {HTMLImageElement} img
+ * @param {number} orientation
+ * @param {number} canvasWidth
+ * @param {number} canvasHeight
+ */
+export function drawImageWithExifOrientation(ctx, img, orientation, canvasWidth, canvasHeight) {
+  const o = Number(orientation) || 1;
+  ctx.save();
+  switch (o) {
+    case 2:
+      ctx.translate(canvasWidth, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
+      break;
+    case 3:
+      ctx.translate(canvasWidth, canvasHeight);
+      ctx.rotate(Math.PI);
+      ctx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
+      break;
+    case 4:
+      ctx.translate(0, canvasHeight);
+      ctx.scale(1, -1);
+      ctx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
+      break;
+    case 5:
+      ctx.rotate(0.5 * Math.PI);
+      ctx.scale(1, -1);
+      ctx.drawImage(img, 0, 0, canvasHeight, canvasWidth);
+      break;
+    case 6:
+      ctx.rotate(0.5 * Math.PI);
+      ctx.translate(0, -canvasHeight);
+      ctx.drawImage(img, 0, 0, canvasHeight, canvasWidth);
+      break;
+    case 7:
+      ctx.rotate(0.5 * Math.PI);
+      ctx.translate(canvasWidth, -canvasHeight);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0, canvasHeight, canvasWidth);
+      break;
+    case 8:
+      ctx.rotate(-0.5 * Math.PI);
+      ctx.translate(-canvasWidth, 0);
+      ctx.drawImage(img, 0, 0, canvasHeight, canvasWidth);
+      break;
+    default:
+      ctx.drawImage(img, 0, 0, canvasWidth, canvasHeight);
+  }
+  ctx.restore();
+}
+
+/**
+ * WebKit／舊版 WebView 備援：HTMLImageElement + EXIF 方向手動轉正（可測、非實機保證）。
+ * @param {File|Blob} file
+ * @param {{ quality?: number, maxLongEdge?: number, orientation?: number }} [options]
+ */
+export async function encodeConstructionReportPhotoViaImageElement(file, options = {}) {
+  const quality = options.quality ?? CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY;
+  const maxLongEdge = options.maxLongEdge ?? CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE;
+  const orientation = options.orientation ?? 1;
+  const img = await loadHtmlImageFromFile(file);
+  const natW = Math.max(1, img.naturalWidth || img.width || 1);
+  const natH = Math.max(1, img.naturalHeight || img.height || 1);
+  const disp = displayDimensionsForOrientation(natW, natH, orientation);
+  const { width, height } = computeScaledDimensions(disp.width, disp.height, maxLongEdge);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('canvas 2d unavailable');
+  if (orientation === 1) {
+    ctx.drawImage(img, 0, 0, width, height);
+  } else {
+    drawImageWithExifOrientation(ctx, img, orientation, width, height);
+  }
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))),
+      'image/jpeg',
+      quality,
+    );
+  });
+  return outputFileFromBlob(blob, file);
+}
+
 /**
  * 單次 canvas JPEG（0.82），不走 browser-image-compression 的「輸出大於原檔則降 quality」迴圈。
- * createImageBitmap 會套用 EXIF 方向；長邊縮到 ≤ maxLongEdge，不放大。
+ * createImageBitmap 會套用 EXIF 方向；失敗時改 Image + EXIF 手動轉正。
  * @param {File|Blob} file
- * @param {{ quality?: number, maxLongEdge?: number }} [options]
+ * @param {{ quality?: number, maxLongEdge?: number, forceImageElementFallback?: boolean }} [options]
  * @returns {Promise<File|Blob>}
  */
 export async function encodeConstructionReportPhotoToJpeg(file, options = {}) {
   const quality = options.quality ?? CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY;
   const maxLongEdge = options.maxLongEdge ?? CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE;
-  if (typeof createImageBitmap !== 'function') {
-    throw new Error('createImageBitmap unavailable');
-  }
-  const bitmap = await createImageBitmap(file);
+  let orientation = 1;
   try {
-    const { width, height } = computeScaledDimensions(bitmap.width, bitmap.height, maxLongEdge);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('canvas 2d unavailable');
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    const blob = await new Promise((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))),
-        'image/jpeg',
-        quality,
-      );
-    });
-    return outputFileFromBlob(blob, file);
-  } finally {
-    bitmap.close();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    orientation = readExifOrientationFromBytes(bytes) || 1;
+  } catch {
+    orientation = 1;
   }
+
+  const useBitmap =
+    !options.forceImageElementFallback && typeof createImageBitmap === 'function';
+  if (useBitmap) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        const { width, height } = computeScaledDimensions(bitmap.width, bitmap.height, maxLongEdge);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('canvas 2d unavailable');
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))),
+            'image/jpeg',
+            quality,
+          );
+        });
+        return outputFileFromBlob(blob, file);
+      } finally {
+        bitmap.close();
+      }
+    } catch (e) {
+      console.warn('[GB-90] createImageBitmap 失敗，改用 Image 備援', e);
+    }
+  }
+
+  return encodeConstructionReportPhotoViaImageElement(file, { quality, maxLongEdge, orientation });
 }
 
 /**
