@@ -109,6 +109,14 @@
         '</select></label>'
       );
     }
+    if (fields.indexOf('fabricLayoutMode') >= 0) {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">版型</span>' +
+        '<select data-field="fabricLayoutMode" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.FABRIC_LAYOUT_MODES, win.fabricLayoutMode || 'auto') +
+        '</select></label>'
+      );
+    }
 
     return '<div class="cq-order-row">' + parts.join('') + '</div>';
   }
@@ -278,7 +286,7 @@
 
     win.clientNote = card.querySelector('[data-field="clientNote"]').value.trim();
 
-    ['openStyle', 'pullDirection', 'layerCount', 'trackType'].forEach(function (field) {
+    ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'fabricLayoutMode'].forEach(function (field) {
       var node = card.querySelector('[data-field="' + field + '"]');
       if (node) win[field] = node.value;
     });

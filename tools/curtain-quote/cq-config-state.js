@@ -4,6 +4,8 @@
 (function (global) {
   'use strict';
 
+  var P = global.CQ_PRICING_PARAMS;
+
   var SHAKU_CM = 30.3;
   var CAI_SIDE_CM = 30.3;
   var TRACK_SHAKU_CM = 30;
@@ -12,61 +14,61 @@
     trackExtendEachSideCm: 15,
     topAllowanceCm: 15,
     bottomAllowanceFloorCm: 10,
-    bottomAllowanceSillCm: 0
+    bottomAllowanceSillCm: 0,
   };
 
-  /** 布簾類試算表參數（§3.3.1） */
   var FABRIC_PANEL_RULES = {
     fabricRollWidthCm: 150,
     topAllowanceCm: 30,
     bottomAllowanceCm: 15,
     maLengthDivisor: 90,
     trackPricePerShaku: 40,
-    sewingPerPanel: 200
+    sewingPerPanel: 200,
   };
 
-  var INSTALL_RULES = {
-    baseShakuIncluded: 5,
-    perExtraShaku: 50,
-    curvedTrackLump: 450,
-    tiers: {
-      general: { label: '一般', baseFee: 200 },
-      wave: { label: 'S 形', baseFee: 250 },
-      dimming: { label: '調光', baseFee: 200 }
-    }
-  };
+  var FABRIC_LAYOUT_MODES = [
+    { id: 'auto', label: '自動比較' },
+    { id: 'vertical', label: '直向接幅' },
+    { id: 'horizontal', label: '橫向無接縫（紗）' },
+  ];
+
+  var WINDOW_SHAPES = [
+    { id: 'straight', label: '一般' },
+    { id: 'l_shape', label: 'L 型' },
+    { id: 'octagon', label: '八角' },
+  ];
 
   var OPEN_STYLES = [
     { id: 'single', label: '單開' },
-    { id: 'double', label: '雙開（對開）' }
+    { id: 'double', label: '雙開（對開）' },
   ];
 
   var PULL_DIRECTIONS = [
     { id: 'left', label: '左拉' },
     { id: 'right', label: '右拉' },
-    { id: 'both', label: '雙向' }
+    { id: 'both', label: '雙向' },
   ];
 
   var LAYER_COUNTS = [
     { id: 'single', label: '單層' },
-    { id: 'double', label: '雙層（布＋紗）' }
+    { id: 'double', label: '雙層（布＋紗）' },
   ];
 
   var TRACK_TYPES = [
     { id: 'straight', label: '直軌' },
-    { id: 'curved', label: '彎軌' }
+    { id: 'curved', label: '彎軌' },
   ];
 
   var TYPE_ORDER_FIELDS = {
-    fabric_drape: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
-    fabric_sheer: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
+    fabric_drape: ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'fabricLayoutMode'],
+    fabric_sheer: ['openStyle', 'pullDirection', 'layerCount', 'trackType', 'fabricLayoutMode'],
     fabric_sheer_light: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
     fabric_wave: ['openStyle', 'pullDirection', 'layerCount', 'trackType'],
     fabric_roller: ['pullDirection'],
     blind_dimming: ['pullDirection'],
     fabric_roman: ['pullDirection'],
     blind_cellular: [],
-    blind_venetian: []
+    blind_venetian: [],
   };
 
   var CURTAIN_TYPES = [
@@ -76,10 +78,10 @@
       category: '布簾／紗簾類',
       pricingMode: 'fabric_panel_ma',
       fullnessRatio: 2.0,
-      fabricMaFactor: 0.55,
+      fabricMaFactor: 0.5,
       defaultFabricPrice: 860,
-      installTier: 'general',
-      measureHint: '布料單價為元／碼，每窗輸入；含車工。'
+      installCategory: 'fabric_textile',
+      measureHint: '布料單價為元／碼，每窗輸入；含車工。',
     },
     {
       id: 'fabric_sheer',
@@ -87,21 +89,23 @@
       category: '布簾／紗簾類',
       pricingMode: 'fabric_panel_ma',
       fullnessRatio: 2.0,
-      fabricMaFactor: 0.55,
+      fabricMaFactor: 0.5,
       defaultFabricPrice: 650,
-      installTier: 'general',
-      measureHint: '同布簾計價；可與布簾分軌或同軌雙層。'
+      installCategory: 'fabric_textile',
+      measureHint: '同布簾計價；可與布簾分軌或同軌雙層。',
     },
     {
       id: 'fabric_sheer_light',
       label: '穿透簾',
       category: '布簾／紗簾類',
-      pricingMode: 'fabric_panel_ma',
-      fullnessRatio: 2.0,
-      fabricMaFactor: 0.55,
+      pricingMode: 'cai_only',
+      fullnessRatio: 1.0,
+      minFabricCai: 20,
+      fabricCaiFactor: 0.6,
+      minHeightCm: 120,
       defaultFabricPrice: 700,
-      installTier: 'general',
-      measureHint: '量法同紗簾。'
+      installCategory: 'fabric_textile',
+      measureHint: '以才計價（寬×高／900，含基本才）。',
     },
     {
       id: 'fabric_wave',
@@ -109,10 +113,13 @@
       category: '布簾／紗簾類',
       pricingMode: 'fabric_panel_ma',
       fullnessRatio: 3.0,
-      fabricMaFactor: 0.65,
+      fabricMaFactor: 0.6,
       defaultFabricPrice: 650,
-      installTier: 'wave',
-      measureHint: '布幅倍率 3；布料係數 0.65。'
+      installCategory: 'fabric_textile',
+      installWave: true,
+      waveTrack: true,
+      waveSewing: true,
+      measureHint: '布幅倍率 3；蛇形軌 80／尺、車工 350／幅。',
     },
     {
       id: 'fabric_roller',
@@ -124,8 +131,8 @@
       fabricCaiFactor: 0.6,
       minHeightCm: 120,
       defaultFabricPrice: 240,
-      installTier: 'general',
-      measureHint: '布料單價為元／才，每窗輸入。'
+      installCategory: 'hard_blind',
+      measureHint: '布料單價為元／才，每窗輸入。',
     },
     {
       id: 'blind_dimming',
@@ -137,8 +144,8 @@
       fabricCaiFactor: 0.6,
       minHeightCm: 120,
       defaultFabricPrice: 330,
-      installTier: 'dimming',
-      measureHint: '布料單價為元／才，每窗輸入。'
+      installCategory: 'hard_blind',
+      measureHint: '布料單價為元／才，每窗輸入。',
     },
     {
       id: 'fabric_roman',
@@ -150,8 +157,8 @@
       fabricCaiFactor: 0.6,
       minHeightCm: 120,
       defaultFabricPrice: 260,
-      installTier: 'general',
-      measureHint: '布料單價為元／才，每窗輸入。'
+      installCategory: 'hard_blind',
+      measureHint: '布料單價為元／才，每窗輸入。',
     },
     {
       id: 'blind_cellular',
@@ -160,11 +167,11 @@
       pricingMode: 'cai_only',
       fullnessRatio: 1.0,
       minFabricCai: 20,
-      fabricCaiFactor: 1.0,
+      fabricCaiFactor: 0.6,
       minHeightCm: 120,
       defaultFabricPrice: 300,
-      installTier: 'general',
-      measureHint: '布料單價為元／才，每窗輸入。'
+      installCategory: 'hard_blind',
+      measureHint: '布料單價為元／才，每窗輸入。',
     },
     {
       id: 'blind_venetian',
@@ -173,19 +180,19 @@
       pricingMode: 'cai_only',
       fullnessRatio: 1.0,
       minFabricCai: 20,
-      fabricCaiFactor: 1.0,
+      fabricCaiFactor: 0.6,
       minHeightCm: 120,
       defaultFabricPrice: 280,
-      installTier: 'general',
-      measureHint: '布料單價為元／才，每窗輸入。'
-    }
+      installCategory: 'hard_blind',
+      measureHint: '布料單價為元／才，每窗輸入。',
+    },
   ];
 
   var DEFAULT_DISCLAIMER = [
     '本估價依您自填寬高與系統推算，僅供參考，不構成報價承諾。',
     '實際費用以現場複尺、窗型、選料與安裝難度為準。',
-    '布簾類布料以碼價計；安裝費依試算表公式估算。',
-    '金額為未稅參考價；定案前請與添心設計師確認。'
+    '布簾類布料以碼價計；硬質簾與穿透簾以才計價；安裝費依試算表公式估算。',
+    '金額為未稅參考價；定案前請與添心設計師確認。',
   ].join('\n');
 
   function getTypeById(id) {
@@ -228,32 +235,46 @@
       if (key === 'trackType' && win.trackType === 'curved') {
         parts.push('彎軌');
       }
+      if (key === 'fabricLayoutMode' && win.fabricLayoutMode && win.fabricLayoutMode !== 'auto') {
+        parts.push(labelFromOptions(FABRIC_LAYOUT_MODES, win.fabricLayoutMode));
+      }
     });
+    if (win.windowShape && win.windowShape !== 'straight') {
+      parts.push(labelFromOptions(WINDOW_SHAPES, win.windowShape));
+    }
     return parts.filter(Boolean).join(' · ');
   }
 
-  /** 試算表客戶安裝費（§3.3.1 步驟 5） */
-  function computeSpreadsheetInstallFee(widthCm) {
+  /** 客戶安裝費（GB-89）：150cm 內基本費；超出每 30cm +50（無條件進位） */
+  function computeClientInstallFee(widthCm, type, win) {
     var w = parseFloat(widthCm) || 0;
     if (w <= 0) return 0;
-    var extra = w < 150 ? 0 : 50 * Math.ceil((w - 150) / 30);
-    return Math.round(400 + extra + 400);
+    var threshold = P.getParam('installWidthThresholdCm');
+    var extraUnit = P.getParam('installExtraPer30cm');
+    var base =
+      type.installCategory === 'hard_blind'
+        ? P.getParam('installBaseHardBlind')
+        : P.getParam('installBaseFabricTextile');
+    var fee = base;
+    if (w >= threshold) {
+      fee += extraUnit * Math.ceil((w - threshold) / 30);
+    }
+    if (type.installWave && P.getParam('installWaveSuffixExtra')) {
+      fee += P.getParam('installWaveSuffixExtra');
+    }
+    return Math.round(fee);
+  }
+
+  /** @deprecated 保留舊名稱供測試過渡 */
+  function computeSpreadsheetInstallFee(widthCm) {
+    return computeClientInstallFee(widthCm, getTypeById('fabric_drape'), {});
   }
 
   function computeInstallFee(widthCm, type, win) {
     if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
       return Math.round(parseFloat(win.installFeeOverride) || 0);
     }
-    if (type.pricingMode === 'fabric_panel_ma') {
-      return computeSpreadsheetInstallFee(widthCm);
-    }
-    var rules = INSTALL_RULES;
-    var tier = rules.tiers[type.installTier] || rules.tiers.general;
-    var w = parseFloat(widthCm) || 0;
-    if (w <= 0) return 0;
-    var shaku = Math.max(1, Math.ceil(w / SHAKU_CM));
-    var extra = Math.max(0, shaku - rules.baseShakuIncluded);
-    return Math.round(tier.baseFee + extra * rules.perExtraShaku);
+    return computeClientInstallFee(widthCm, type, win);
   }
 
   function computePanelCount(openingWidthCm, fullnessRatio, rollWidthCm) {
@@ -267,22 +288,53 @@
     var type = getTypeById(partial && partial.curtainTypeId);
     var fields = getOrderFieldsForType(type.id);
     return {
-      id: (partial && partial.id) || 'win-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      id:
+        (partial && partial.id) ||
+        'win-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       roomLabel: (partial && partial.roomLabel) || '',
       curtainTypeId: type.id,
       brandModel: (partial && partial.brandModel) || '',
-      openingWidthCm: partial && partial.openingWidthCm != null ? partial.openingWidthCm : '',
-      openingHeightCm: partial && partial.openingHeightCm != null ? partial.openingHeightCm : '',
-      openStyle: partial && partial.openStyle ? partial.openStyle : (fields.indexOf('openStyle') >= 0 ? 'double' : ''),
-      pullDirection: partial && partial.pullDirection ? partial.pullDirection : (fields.indexOf('pullDirection') >= 0 ? 'left' : ''),
+      openingWidthCm:
+        partial && partial.openingWidthCm != null ? partial.openingWidthCm : '',
+      openingHeightCm:
+        partial && partial.openingHeightCm != null ? partial.openingHeightCm : '',
+      openStyle:
+        partial && partial.openStyle
+          ? partial.openStyle
+          : fields.indexOf('openStyle') >= 0
+            ? 'double'
+            : '',
+      pullDirection:
+        partial && partial.pullDirection
+          ? partial.pullDirection
+          : fields.indexOf('pullDirection') >= 0
+            ? 'left'
+            : '',
       layerCount: partial && partial.layerCount ? partial.layerCount : 'single',
       trackType: partial && partial.trackType ? partial.trackType : 'straight',
-      fabricPricePerCai: partial && partial.fabricPricePerCai != null ? partial.fabricPricePerCai : type.defaultFabricPrice,
-      installFeeOverride: partial && partial.installFeeOverride != null ? partial.installFeeOverride : '',
-      includeTrack: partial && partial.includeTrack != null ? partial.includeTrack : type.pricingMode === 'fabric_panel_ma',
-      includeSewing: partial && partial.includeSewing != null ? partial.includeSewing : type.pricingMode === 'fabric_panel_ma',
+      windowShape: partial && partial.windowShape ? partial.windowShape : 'straight',
+      fabricLayoutMode:
+        partial && partial.fabricLayoutMode ? partial.fabricLayoutMode : 'auto',
+      sheerFabricPricePerMa:
+        partial && partial.sheerFabricPricePerMa != null
+          ? partial.sheerFabricPricePerMa
+          : getTypeById('fabric_sheer').defaultFabricPrice,
+      fabricPricePerCai:
+        partial && partial.fabricPricePerCai != null
+          ? partial.fabricPricePerCai
+          : type.defaultFabricPrice,
+      installFeeOverride:
+        partial && partial.installFeeOverride != null ? partial.installFeeOverride : '',
+      includeTrack:
+        partial && partial.includeTrack != null
+          ? partial.includeTrack
+          : type.pricingMode === 'fabric_panel_ma',
+      includeSewing:
+        partial && partial.includeSewing != null
+          ? partial.includeSewing
+          : type.pricingMode === 'fabric_panel_ma',
       includeInstall: partial && partial.includeInstall != null ? partial.includeInstall : true,
-      clientNote: (partial && partial.clientNote) || ''
+      clientNote: (partial && partial.clientNote) || '',
     };
   }
 
@@ -290,9 +342,9 @@
     return {
       quoteTitle: '',
       customerName: '',
-      priceBookVersionDate: '2025-01-04',
+      priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
-      windows: [createWindow({ roomLabel: '客廳' })]
+      windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
 
@@ -302,7 +354,8 @@
     TRACK_SHAKU_CM: TRACK_SHAKU_CM,
     DEFAULT_DIM_RULES: DEFAULT_DIM_RULES,
     FABRIC_PANEL_RULES: FABRIC_PANEL_RULES,
-    INSTALL_RULES: INSTALL_RULES,
+    FABRIC_LAYOUT_MODES: FABRIC_LAYOUT_MODES,
+    WINDOW_SHAPES: WINDOW_SHAPES,
     OPEN_STYLES: OPEN_STYLES,
     PULL_DIRECTIONS: PULL_DIRECTIONS,
     LAYER_COUNTS: LAYER_COUNTS,
@@ -314,9 +367,10 @@
     fabricPriceUnit: fabricPriceUnit,
     formatOrderSpecs: formatOrderSpecs,
     computeInstallFee: computeInstallFee,
+    computeClientInstallFee: computeClientInstallFee,
     computeSpreadsheetInstallFee: computeSpreadsheetInstallFee,
     computePanelCount: computePanelCount,
     createWindow: createWindow,
-    createDefaultState: createDefaultState
+    createDefaultState: createDefaultState,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
