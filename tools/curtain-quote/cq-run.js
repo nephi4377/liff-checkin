@@ -342,7 +342,7 @@
       }
       return;
     }
-    state.installFeeMode = v || 'legacy';
+    state.installFeeMode = v || 'proposal';
   }
 
   function syncInstallFeeModeToWindows() {

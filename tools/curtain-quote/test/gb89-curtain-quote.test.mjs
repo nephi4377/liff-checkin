@@ -158,6 +158,16 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
   });
 
+  it('新建狀態預設 proposal；resolve 缺欄仍 legacy（舊草稿相容）', () => {
+    assert.equal(CFG.createDefaultState().installFeeMode, 'proposal');
+    assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
+    const newQ = quoteResult(engine, [
+      { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
+    ]);
+    assert.equal(newQ.installFeeMode, 'proposal');
+    assert.equal(newQ.grandTotal, 2860);
+  });
+
   it('installFeeMode：缺欄 legacy、顯式 proposal、未知值一律拒絕', () => {
     assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
     assert.equal(CFG.resolveQuoteInstallFeeMode('proposal').mode, 'proposal');

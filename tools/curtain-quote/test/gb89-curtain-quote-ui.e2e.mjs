@@ -33,6 +33,19 @@ test.describe('CurtainQuote draft installFeeMode', () => {
     await page.evaluate((key) => localStorage.removeItem(key), DRAFT_KEY);
   });
 
+  test('全新開頁（無草稿）預設 proposal 且顯式計價', async ({ page }) => {
+    await expect(page.locator('#cqInstallFeeMode')).toHaveValue('proposal');
+    await page.locator('[data-field="openingWidthCm"]').first().fill('124');
+    await page.locator('[data-field="openingHeightCm"]').first().fill('128');
+    await page.locator('[data-field="fabricPricePerCai"]').first().fill('180');
+    await expect(page.locator('#cqGrandTotal')).not.toHaveText('—');
+    await page.locator('#cqGenerateBtn').click();
+    await expect(page.locator('.cq-quote-install-mode')).toContainText('GB-89');
+    await expect(page.locator('.cq-quote-install-mode')).toContainText(
+      'install-v2-proposal-pending',
+    );
+  });
+
   test('缺欄舊草稿載入為 legacy 且估價單顯示版本標示', async ({ page }) => {
     const draft = draftPayload();
     delete draft.installFeeMode;

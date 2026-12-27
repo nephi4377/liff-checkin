@@ -336,7 +336,7 @@
       return { ok: true, mode: 'legacy', label: 'legacy（顯式指定）' };
     }
     if (s === 'proposal' || s === '提案' || s === 'gb89') {
-      return { ok: true, mode: 'proposal', label: 'proposal 試算（GB-89，待拍板）' };
+      return { ok: true, mode: 'proposal', label: 'proposal（GB-89 正式安裝費）' };
     }
     return {
       ok: false,
@@ -453,7 +453,7 @@
       customerName: '',
       priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
-      installFeeMode: 'legacy',
+      installFeeMode: 'proposal',
       windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
