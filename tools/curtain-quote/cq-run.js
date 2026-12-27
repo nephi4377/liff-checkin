@@ -306,7 +306,7 @@
   function readMetaFromDom() {
     state.quoteTitle = el.quoteTitle.value.trim();
     state.customerName = el.customerName.value.trim();
-    if (el.installFeeMode) state.installFeeMode = el.installFeeMode.value || 'proposal';
+    if (el.installFeeMode) state.installFeeMode = el.installFeeMode.value || 'legacy';
   }
 
   function readWindowFromCard(card) {
@@ -491,7 +491,10 @@
     if (!draft || !draft.windows || !draft.windows.length) return;
     state.quoteTitle = draft.quoteTitle || '';
     state.customerName = draft.customerName || '';
-    state.installFeeMode = draft.installFeeMode || 'proposal';
+    state.installFeeMode =
+      draft.installFeeMode !== undefined && draft.installFeeMode !== null && draft.installFeeMode !== ''
+        ? draft.installFeeMode
+        : 'legacy';
     state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
     el.quoteTitle.value = state.quoteTitle;
     el.customerName.value = state.customerName;

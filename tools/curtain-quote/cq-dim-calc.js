@@ -240,7 +240,7 @@
     var installSubRef = [0];
     appendInstallLines(lineItems, win, type, w, installSubRef, win.installFeeMode);
     var installSub = installSubRef[0];
-    var installCompare = CFG.buildInstallCompare(w, type, win);
+    var installCompare = CFG.buildInstallCompare(w, type, win, win.installFeeMode);
 
     return {
       lineItems: lineItems,
@@ -261,6 +261,15 @@
     var out = [];
     if (layoutCmp && layoutCmp.horizontalRejected && LAYOUT.horizontalInfeasibleMessage) {
       out.push(LAYOUT.horizontalInfeasibleMessage(h, winForMsg));
+    }
+    return out;
+  }
+
+  function collectLayoutMaterialWarnings(layoutCmp) {
+    var out = [];
+    if (!layoutCmp || !layoutCmp.chosen) return out;
+    if (layoutCmp.chosen.alternateMaterialScheme && layoutCmp.chosen.materialSchemeNote) {
+      out.push(layoutCmp.chosen.materialSchemeNote);
     }
     return out;
   }
@@ -295,10 +304,12 @@
       var dbl = computeDoubleLayerDrape(win, type, w, h);
       warnings = warnings.concat(
         collectHorizontalWarnings(h, dbl.layoutCompare, win),
+        collectLayoutMaterialWarnings(dbl.layoutCompare),
         collectHorizontalWarnings(h, dbl.sheerLayoutCompare, {
           fabricRollWidthCm: win.sheerFabricRollWidthCm,
           sheerVariant: win.sheerLayerVariant,
         }),
+        collectLayoutMaterialWarnings(dbl.sheerLayoutCompare),
       );
       return {
         valid: true,
@@ -334,7 +345,10 @@
       trackShaku = fp.trackShaku;
       fabricSub = fp.fabricSub;
       layoutCompare = fp.layoutCompare;
-      warnings = warnings.concat(collectHorizontalWarnings(h, layoutCompare, win));
+      warnings = warnings.concat(
+        collectHorizontalWarnings(h, layoutCompare, win),
+        collectLayoutMaterialWarnings(layoutCompare),
+      );
       lineItems.push(buildFabricLineItem(type, fp, h, ''));
       appendSharedHardware(lineItems, win, type, w, fp, {});
       trackSub = win.includeTrack !== false ? fp.trackSub : 0;
@@ -368,7 +382,7 @@
     var installSubRef = [0];
     appendInstallLines(lineItems, win, type, w, installSubRef, win.installFeeMode);
     var installSub = installSubRef[0];
-    var installCompare = CFG.buildInstallCompare(w, type, win);
+    var installCompare = CFG.buildInstallCompare(w, type, win, win.installFeeMode);
 
     var lineTotal = fabricSub + trackSub + sewingSub + installSub;
 
@@ -393,9 +407,15 @@
     var results = [];
     var grandTotal = 0;
     var hasValid = false;
+    var quoteWarnings = [];
+    var modeRes = CFG.resolveQuoteInstallFeeMode(state.installFeeMode);
+    var installFeeMode = modeRes.mode;
+    var installFeeModeLabel = modeRes.label;
+    var installFeeVersion = CFG.installFeeModeVersionLabel(installFeeMode);
+    if (modeRes.warning) quoteWarnings.push(modeRes.warning);
 
     (state.windows || []).forEach(function (win) {
-      win.installFeeMode = state.installFeeMode || 'proposal';
+      win.installFeeMode = installFeeMode;
       var r = computeWindow(win);
       r.windowId = win.id;
       r.roomLabel = win.roomLabel || '（未命名空間）';
@@ -413,7 +433,10 @@
       grandTotal: grandTotal,
       hasValid: hasValid,
       engineVersion: P.ENGINE_VERSION,
-      installFeeMode: state.installFeeMode || 'proposal',
+      installFeeMode: installFeeMode,
+      installFeeModeLabel: installFeeModeLabel,
+      installFeeVersion: installFeeVersion,
+      quoteWarnings: quoteWarnings,
       generatedAt: new Date().toISOString(),
     };
   }

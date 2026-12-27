@@ -63,15 +63,25 @@ export function windowResult(engine, partial) {
   return engine.CALC.computeWindow(win);
 }
 
-export function quoteResult(engine, windowsPartial) {
-  const state = engine.CFG.createDefaultState();
+export function quoteResult(engine, windowsPartial, statePartial) {
+  const state = Object.assign(engine.CFG.createDefaultState(), statePartial || {});
   state.windows = windowsPartial.map((p) => engine.CFG.createWindow(p));
+  return engine.CALC.computeQuote(state);
+}
+
+/** 模擬 pre-GB89 草稿（state 無 installFeeMode 鍵） */
+export function quoteResultLegacyDraft(engine, windowsPartial) {
+  const state = {
+    windows: windowsPartial.map((p) => engine.CFG.createWindow(p)),
+  };
   return engine.CALC.computeQuote(state);
 }
 
 export {
   CASE_790_CURTAIN_QUOTE_ROWS,
   CASE_790_EXPECTED_GRAND_TOTAL,
+  CASE_790_EXPECTED_GRAND_TOTAL_LEGACY,
+  CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL,
   case790RowToApiWindow,
 } from './gb89-case-790.mjs';
 

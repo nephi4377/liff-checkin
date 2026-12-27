@@ -112,10 +112,16 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
   },
 ];
 
-export const CASE_790_EXPECTED_GRAND_TOTAL = CASE_790_CURTAIN_QUOTE_ROWS.reduce(
+/** 顯式 installFeeMode=proposal 時之合計（試算用，非已送客戶定價） */
+export const CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL = CASE_790_CURTAIN_QUOTE_ROWS.reduce(
   (s, r) => s + r.expectedLineTotal,
   0,
 );
+
+/** 缺欄預設 legacy 時之合計（浴室百葉安裝 200 而非 700） */
+export const CASE_790_EXPECTED_GRAND_TOTAL_LEGACY = 21312;
+
+export const CASE_790_EXPECTED_GRAND_TOTAL = CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL;
 
 const TYPE_TO_API = {
   fabric_drape: '布簾',

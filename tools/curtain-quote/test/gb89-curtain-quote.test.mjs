@@ -5,6 +5,8 @@ import { describe, it } from 'node:test';
 import {
   CASE_790_CURTAIN_QUOTE_ROWS,
   CASE_790_EXPECTED_GRAND_TOTAL,
+  CASE_790_EXPECTED_GRAND_TOTAL_LEGACY,
+  CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL,
   assertCase790LineItemsMatch,
   CQ_DIR,
   FORBIDDEN_RUNTIME_LEAK,
@@ -12,6 +14,7 @@ import {
   assertPublicPricingParamsClean,
   loadPublicEngine,
   quoteResult,
+  quoteResultLegacyDraft,
   windowResult,
 } from './gb89-acceptance-harness.mjs';
 
@@ -155,27 +158,47 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
   });
 
-  it('安裝級距在 listPendingConfirmation（試算 proposal／對照 legacy）', () => {
-    const pending = P.listPendingConfirmation();
-    const keys = pending.map((x) => x.key);
-    assert.ok(keys.includes('installBaseFabricTextile'));
-    assert.equal(P.getParam('installBaseFabricTextile'), 800);
-    assert.equal(CFG.computeSpreadsheetInstallFee(189), 900);
-    const proposal = windowResult(engine, {
-      curtainTypeId: 'fabric_drape',
-      openingWidthCm: 189,
+  it('installFeeMode：缺欄 legacy、顯式 proposal、resolve API 一致', () => {
+    assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('proposal').mode, 'proposal');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('legacy').mode, 'legacy');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('invalid', { strictApi: true }).ok, false);
+    const draftQ = quoteResultLegacyDraft(engine, [
+      { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
+    ]);
+    assert.equal(draftQ.installFeeMode, 'legacy');
+    assert.equal(draftQ.installFeeVersion, 'install-v1-legacy-baseline');
+    assert.equal(draftQ.grandTotal, 2360);
+    const proposalQ = quoteResult(
+      engine,
+      [{ curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 }],
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(proposalQ.installFeeMode, 'proposal');
+    assert.equal(proposalQ.grandTotal, 2860);
+  });
+
+  it('無接縫紗直向：有幅寬用同 SKU；無幅寬標 150 替代方案', () => {
+    const withRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      fabricRollWidthCm: 285,
+      openingWidthCm: 400,
       openingHeightCm: 220,
+      fabricLayoutMode: 'vertical',
     });
-    assert.equal(proposal.installCompare.proposal, 900);
-    assert.equal(proposal.installCompare.legacySpreadsheet, 900);
-    const bath = windowResult(engine, {
-      curtainTypeId: 'blind_venetian',
-      openingWidthCm: 124,
-      openingHeightCm: 128,
-      fabricPricePerCai: 180,
+    assert.equal(withRoll.layoutCompare.chosen.rollWidthCm, 285);
+    assert.equal(withRoll.layoutCompare.chosen.sameSkuVertical, true);
+    const noRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      openingWidthCm: 120,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'vertical',
     });
-    assert.equal(bath.installCompare.proposal, 700);
-    assert.equal(bath.installCompare.legacySpreadsheet, 200);
+    assert.equal(noRoll.layoutCompare.chosen.rollWidthCm, 150);
+    assert.equal(noRoll.layoutCompare.chosen.alternateMaterialScheme, true);
+    assert.ok(noRoll.warnings.some((w) => w.includes('非同 SKU')));
   });
 
   it('蛇形軌 80／尺、車工 350／幅', () => {
@@ -201,13 +224,23 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(r.lineItems[0].qty, 20);
   });
 
-  it('長窗安裝 416cm = 1250', () => {
-    const install = windowResult(engine, {
-      curtainTypeId: 'fabric_drape',
-      openingWidthCm: 416,
-      openingHeightCm: 229,
-    }).lineItems.find((i) => i.key === 'install');
-    assert.equal(install.subtotal, 1250);
+  it('長窗安裝 416cm = 1250（legacy／proposal 布簾同額）', () => {
+    const leg = quoteResultLegacyDraft(engine, [
+      { curtainTypeId: 'fabric_drape', openingWidthCm: 416, openingHeightCm: 229 },
+    ]);
+    const prop = quoteResult(
+      engine,
+      [{ curtainTypeId: 'fabric_drape', openingWidthCm: 416, openingHeightCm: 229 }],
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(
+      leg.windows[0].lineItems.find((i) => i.key === 'install').subtotal,
+      1250,
+    );
+    assert.equal(
+      prop.windows[0].lineItems.find((i) => i.key === 'install').subtotal,
+      1250,
+    );
   });
 
   it('彎軌加價 450', () => {
@@ -282,22 +315,36 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assertNoCostLeakInRuntimePayload('computeQuote', quote);
   });
 
-  it('#790 五組暫估尺寸：引擎總額／明細／合計（正式參數）', () => {
-    let sum = 0;
-    for (const row of CASE_790_CURTAIN_QUOTE_ROWS) {
-      const r = windowResult(engine, row.partial);
-      assert.equal(r.valid, true, row.id);
-      assert.equal(r.lineTotal, row.expectedLineTotal, `${row.id} lineTotal`);
-      sum += r.lineTotal;
-      assert.ok(r.lineItems.length >= 1, row.id);
-    }
-    assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL);
-    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 21812);
-    const quote = quoteResult(
+  it('#790 legacy 預設合計（缺 installFeeMode）', () => {
+    const quote = quoteResultLegacyDraft(
       engine,
       CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
     );
-    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL);
+    assert.equal(quote.installFeeMode, 'legacy');
+    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_LEGACY);
+    assert.equal(quote.grandTotal, 21312);
+    assert.equal(quote.windows[0].lineTotal, 2860 - 500);
+  });
+
+  it('#790 顯式 proposal 合計（試算錨點，非客戶定價）', () => {
+    let sum = 0;
+    for (const row of CASE_790_CURTAIN_QUOTE_ROWS) {
+      const win = CFG.createWindow(row.partial);
+      win.installFeeMode = 'proposal';
+      const r = CALC.computeWindow(win);
+      assert.equal(r.valid, true, row.id);
+      assert.equal(r.lineTotal, row.expectedLineTotal, `${row.id} lineTotal`);
+      sum += r.lineTotal;
+    }
+    assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL);
+    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL, 21812);
+    const quote = quoteResult(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(quote.installFeeMode, 'proposal');
+    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL);
     assertNoCostLeakInRuntimePayload('#790 quote', quote);
   });
 });

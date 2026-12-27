@@ -54,27 +54,54 @@
     return (w * fullness + top + bottom) / P.getParam('maLengthDivisor');
   }
 
-  function computeVerticalLayout(type, w, h) {
-    var roll = P.getParam('fabricRollWidthCmVertical');
+  function computeVerticalLayout(type, w, h, win) {
+    win = win || {};
+    var defaultRoll = P.getParam('fabricRollWidthCmVertical');
+    var roll = defaultRoll;
+    var alternateMaterialScheme = false;
+    var materialSchemeNote = '';
+    if (isSeamlessSheer(win, type.id)) {
+      var skuRoll = resolveFabricRollWidthCm(win);
+      if (skuRoll != null) {
+        roll = skuRoll;
+        materialSchemeNote = '直向接幅（同 SKU 幅寬 ' + roll + ' cm）';
+      } else {
+        alternateMaterialScheme = true;
+        materialSchemeNote =
+          '直向參考一般紗 ' +
+          defaultRoll +
+          ' cm 幅（不同材料／幅寬方案，非同 SKU，需核對庫存）';
+      }
+    }
     var panels = verticalPanelCount(w, type.fullnessRatio || 2, roll);
     var maHeight =
       (h + P.getParam('panelTopAllowanceCm') + P.getParam('panelBottomAllowanceCm')) /
       P.getParam('maLengthDivisor');
     var yardMaRaw = maHeight * panels;
+    var formulaNote =
+      '幅數×(高+' +
+      P.getParam('panelTopAllowanceCm') +
+      '+' +
+      P.getParam('panelBottomAllowanceCm') +
+      ')/' +
+      P.getParam('maLengthDivisor') +
+      '（幅寬 ' +
+      roll +
+      ' cm）';
+    if (materialSchemeNote) {
+      formulaNote += ' · ' + materialSchemeNote;
+    }
     return {
       mode: 'vertical',
       panels: panels,
       rollWidthCm: roll,
       yardMaRaw: yardMaRaw,
       yardMa: roundMaDisplay(yardMaRaw),
-      formulaNote:
-        '幅數×(高+' +
-        P.getParam('panelTopAllowanceCm') +
-        '+' +
-        P.getParam('panelBottomAllowanceCm') +
-        ')/' +
-        P.getParam('maLengthDivisor'),
+      formulaNote: formulaNote,
       eligible: true,
+      alternateMaterialScheme: alternateMaterialScheme,
+      materialSchemeNote: materialSchemeNote,
+      sameSkuVertical: isSeamlessSheer(win, type.id) && !alternateMaterialScheme,
     };
   }
 
@@ -134,7 +161,8 @@
   }
 
   function compareLayouts(type, w, h, preferMode, win) {
-    var vertical = computeVerticalLayout(type, w, h);
+    win = win || {};
+    var vertical = computeVerticalLayout(type, w, h, win);
     var price = parseFloat((win && win.fabricPricePerCai) || type.defaultFabricPrice) || type.defaultFabricPrice;
     var factor =
       type.id === 'fabric_sheer' ? P.getParam('fabricMaFactorSheer') : resolveMaFactorFallback(type);
@@ -153,7 +181,12 @@
         horizontalRejected = true;
         chosen = vertical;
       }
-    } else if ((preferMode === 'auto' || !preferMode) && isSeamlessSheer(win, type.id) && bestHorizontal) {
+    } else if (
+      (preferMode === 'auto' || !preferMode) &&
+      isSeamlessSheer(win, type.id) &&
+      bestHorizontal &&
+      resolveFabricRollWidthCm(win) != null
+    ) {
       autoComparedFabricAndSewing = true;
       var vCost = layoutSellSubtotal(vertical, type, price, factor);
       var hCost = layoutSellSubtotal(bestHorizontal, type, price, factor);

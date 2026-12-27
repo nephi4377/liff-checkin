@@ -324,28 +324,61 @@
     return Math.round(tier.baseFee + extra * LEGACY_INSTALL_RULES.perExtraShaku);
   }
 
+  function resolveQuoteInstallFeeMode(raw, options) {
+    options = options || {};
+    if (raw === undefined || raw === null || raw === '') {
+      return { ok: true, mode: 'legacy', label: 'legacy（缺欄預設）' };
+    }
+    var s = String(raw).trim();
+    if (s === 'legacy' || s === '舊基線' || s === 'old') {
+      return { ok: true, mode: 'legacy', label: 'legacy（顯式指定）' };
+    }
+    if (s === 'proposal' || s === '提案' || s === 'gb89') {
+      return { ok: true, mode: 'proposal', label: 'proposal（GB-89 試算）' };
+    }
+    if (options.strictApi) {
+      return {
+        ok: false,
+        field: 'install_fee_mode',
+        message: 'install_fee_mode 須為 legacy 或 proposal（或中文：舊基線／提案）',
+      };
+    }
+    return {
+      ok: true,
+      mode: 'legacy',
+      label: 'legacy（無法辨識已退回）',
+      warning: '安裝費模式「' + s + '」無法辨識，已改以舊基線試算。',
+    };
+  }
+
+  function installFeeModeVersionLabel(mode) {
+    return mode === 'proposal' ? 'install-v2-proposal-pending' : 'install-v1-legacy-baseline';
+  }
+
   function computeInstallFee(widthCm, type, win, installFeeMode) {
     if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
       return Math.round(parseFloat(win.installFeeOverride) || 0);
     }
-    var mode = installFeeMode || (win && win.installFeeMode) || 'proposal';
+    var mode = installFeeMode || (win && win.installFeeMode) || 'legacy';
     if (mode === 'legacy') {
       return computeLegacyInstallFee(widthCm, type, win);
     }
     return computeClientInstallFee(widthCm, type, win);
   }
 
-  function buildInstallCompare(widthCm, type, win) {
+  function buildInstallCompare(widthCm, type, win, activeMode) {
     var proposal = computeClientInstallFee(widthCm, type, win);
     var legacy =
       type.pricingMode === 'fabric_panel_ma'
         ? computeSpreadsheetInstallFee(widthCm)
         : computeLegacyInstallFee(widthCm, type, win);
+    var mode = activeMode || 'legacy';
     return {
       proposal: proposal,
       legacySpreadsheet: legacy,
       deltaProposalMinusLegacy: proposal - legacy,
-      mode: 'proposal',
+      mode: mode,
+      version: installFeeModeVersionLabel(mode),
     };
   }
 
@@ -426,7 +459,7 @@
       customerName: '',
       priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
-      installFeeMode: 'proposal',
+      installFeeMode: 'legacy',
       windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
@@ -458,6 +491,8 @@
     computeLegacyInstallFee: computeLegacyInstallFee,
     computeSpreadsheetInstallFee: computeSpreadsheetInstallFee,
     buildInstallCompare: buildInstallCompare,
+    resolveQuoteInstallFeeMode: resolveQuoteInstallFeeMode,
+    installFeeModeVersionLabel: installFeeModeVersionLabel,
     computePanelCount: computePanelCount,
     createWindow: createWindow,
     createDefaultState: createDefaultState,
