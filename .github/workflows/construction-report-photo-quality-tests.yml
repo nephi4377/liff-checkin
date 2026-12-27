@@ -1,0 +1,26 @@
+name: Construction report photo quality (GB-90)
+
+on:
+  pull_request:
+    paths:
+      - 'modules/projects/reportV3.html'
+      - 'modules/projects/js/constructionReportPhotoQuality.js'
+      - 'tools/test-construction-report-photo-quality.mjs'
+      - 'SPEC/施工回報_系統完整_SPEC.md'
+      - '.github/workflows/construction-report-photo-quality-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: GB-90 photo quality tests
+        run: node --test tools/test-construction-report-photo-quality.mjs

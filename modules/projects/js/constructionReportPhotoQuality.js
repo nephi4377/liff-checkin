@@ -1,0 +1,295 @@
+/**
+ * GB-90：施工回報上傳照片畫質（僅 reportV3 使用，勿共用至報價／選材等）
+ * 長邊 ≤1920px、JPEG quality 0.82、無硬 KB 上限、小圖不放大、保留 EXIF（含拍攝時間）
+ */
+
+export const CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE = 1920;
+export const CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY = 0.82;
+
+/** 舊版（GB-90 前）前端壓縮參數，供對照測試與文件說明 */
+export const LEGACY_REPORT_V3_COMPRESS_OPTIONS = Object.freeze({
+  maxSizeMB: 0.4,
+  maxWidthOrHeight: 1280,
+});
+
+export class ConstructionReportPhotoError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} message 使用者可讀（繁中）
+   * @param {{ transient?: boolean, cause?: Error }} [meta]
+   */
+  constructor(code, message, meta = {}) {
+    super(message);
+    this.name = 'ConstructionReportPhotoError';
+    this.code = code;
+    this.transient = meta.transient === true;
+    if (meta.cause) this.cause = meta.cause;
+  }
+}
+
+/**
+ * @param {number} w
+ * @param {number} h
+ * @param {number} maxLongEdge
+ * @returns {{ width: number, height: number, scaled: boolean }}
+ */
+export function computeScaledDimensions(w, h, maxLongEdge = CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE) {
+  const width = Math.max(1, Math.round(Number(w) || 1));
+  const height = Math.max(1, Math.round(Number(h) || 1));
+  const longEdge = Math.max(width, height);
+  if (longEdge <= maxLongEdge) {
+    return { width, height, scaled: false };
+  }
+  const scale = maxLongEdge / longEdge;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    scaled: true,
+  };
+}
+
+/**
+ * EXIF orientation 1–8 時，顯示用的寬高（交換 5–8）
+ * @returns {{ width: number, height: number }}
+ */
+export function displayDimensionsForOrientation(width, height, orientation) {
+  const o = Number(orientation) || 1;
+  const swap = o >= 5 && o <= 8;
+  return swap ? { width: height, height: width } : { width, height };
+}
+
+/**
+ * @param {{ width: number, height: number }} dims 已校正方向後的寬高
+ * @param {number} orientation
+ */
+export function shouldPassthroughJpeg(dims, orientation = 1) {
+  const o = Number(orientation) || 1;
+  if (o !== 1) return false;
+  const w = Number(dims?.width) || 0;
+  const h = Number(dims?.height) || 0;
+  if (!w || !h) return false;
+  return Math.max(w, h) <= CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE;
+}
+
+/** @param {File|{ name?: string, type?: string }} file */
+export function classifyConstructionReportImageFile(file) {
+  const type = String(file?.type || '').toLowerCase();
+  const name = String(file?.name || '').toLowerCase();
+  if (type === 'image/heic' || type === 'image/heif' || /\.(heic|heif)$/i.test(name)) {
+    return 'heic';
+  }
+  if (type === 'image/png' || /\.png$/i.test(name)) return 'png';
+  if (type === 'image/jpeg' || type === 'image/jpg' || /\.jpe?g$/i.test(name)) return 'jpeg';
+  if (type === 'image/webp' || /\.webp$/i.test(name)) return 'webp';
+  if (type.startsWith('image/')) return 'other_image';
+  return 'unsupported';
+}
+
+export function buildConstructionReportCompressionOptions(overrides = {}) {
+  return {
+    maxWidthOrHeight: CONSTRUCTION_REPORT_PHOTO_MAX_LONG_EDGE,
+    initialQuality: CONSTRUCTION_REPORT_PHOTO_JPEG_QUALITY,
+    maxSizeMB: Number.POSITIVE_INFINITY,
+    fileType: 'image/jpeg',
+    preserveExif: true,
+    ...overrides,
+  };
+}
+
+/**
+ * 從 JPEG 二進位讀 SOF 尺寸（不 decode 全圖）
+ * @param {Uint8Array} bytes
+ * @returns {{ width: number, height: number } | null}
+ */
+export function readJpegDimensionsFromBytes(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) {
+      i += 1;
+      continue;
+    }
+    const marker = bytes[i + 1];
+    if (marker === 0xd9 || marker === 0xda) break;
+    const len = (bytes[i + 2] << 8) + bytes[i + 3];
+    if (len < 2 || i + 2 + len > bytes.length) break;
+    const isSof =
+      marker === 0xc0 ||
+      marker === 0xc1 ||
+      marker === 0xc2 ||
+      marker === 0xc3 ||
+      marker === 0xc5 ||
+      marker === 0xc6 ||
+      marker === 0xc7 ||
+      marker === 0xc9 ||
+      marker === 0xca ||
+      marker === 0xcb ||
+      marker === 0xcd ||
+      marker === 0xce ||
+      marker === 0xcf;
+    if (isSof && i + 7 < bytes.length) {
+      const height = (bytes[i + 5] << 8) + bytes[i + 6];
+      const width = (bytes[i + 7] << 8) + bytes[i + 8];
+      if (width > 0 && height > 0) return { width, height };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+/**
+ * @param {Uint8Array} bytes
+ * @returns {number|null} 1–8 或 null
+ */
+export function readExifOrientationFromBytes(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) {
+      i += 1;
+      continue;
+    }
+    const marker = bytes[i + 1];
+    if (marker === 0xd9) break;
+    const len = (bytes[i + 2] << 8) + bytes[i + 3];
+    if (len < 2 || i + 2 + len > bytes.length) break;
+    if (marker === 0xe1 && i + 12 < bytes.length) {
+      const exif = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
+      if (exif !== 'Exif') return null;
+      const tiff = i + 10;
+      const little = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
+      const big = bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d;
+      if (!little && !big) return null;
+      const read16 = (off) =>
+        little ? bytes[off] | (bytes[off + 1] << 8) : (bytes[off] << 8) | bytes[off + 1];
+      const read32 = (off) =>
+        little
+          ? bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)
+          : (bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3];
+      const ifd0 = tiff + read32(tiff + 4);
+      if (ifd0 + 2 > bytes.length) return null;
+      const n = read16(ifd0);
+      for (let t = 0; t < n; t += 1) {
+        const ent = ifd0 + 2 + t * 12;
+        if (ent + 12 > bytes.length) break;
+        const tag = read16(ent);
+        if (tag === 0x0112) {
+          const val = read16(ent + 8);
+          if (val >= 1 && val <= 8) return val;
+          return 1;
+        }
+      }
+      return 1;
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+function humanFormatMessage(file, kind) {
+  const name = file?.name || '照片';
+  if (kind === 'unsupported' || kind === 'other_image') {
+    return new ConstructionReportPhotoError(
+      'unsupported_format',
+      `「${name}」不是支援的照片格式。請改用 JPG、PNG、HEIC（iPhone 原圖）或 WebP，再試一次。`,
+    );
+  }
+  return null;
+}
+
+function isLikelyTransientCompressionError(err) {
+  const msg = String(err?.message || err || '');
+  return /worker|Worker|memory|Memory|abort|Abort|busy/i.test(msg);
+}
+
+function outputFileFromBlob(blob, sourceFile) {
+  const base = String(sourceFile?.name || 'photo.jpg').replace(/\.[^.]+$/, '') || 'photo';
+  const outName = `${base}.jpg`;
+  const lastModified = typeof sourceFile?.lastModified === 'number' ? sourceFile.lastModified : Date.now();
+  try {
+    return new File([blob], outName, { type: 'image/jpeg', lastModified });
+  } catch {
+    blob.name = outName;
+    return blob;
+  }
+}
+
+/**
+ * @param {File} file
+ * @param {{
+ *   shouldCompress?: boolean,
+ *   imageCompression?: (file: File, opts: object) => Promise<File|Blob>,
+ *   readBytes?: (file: File) => Promise<Uint8Array>,
+ * }} [opts]
+ * @returns {Promise<File|Blob>}
+ */
+export async function prepareConstructionReportPhoto(file, opts = {}) {
+  const shouldCompress = opts.shouldCompress !== false;
+  if (!file) {
+    throw new ConstructionReportPhotoError('no_file', '請選擇至少一張照片。');
+  }
+  if (!shouldCompress) return file;
+
+  const kind = classifyConstructionReportImageFile(file);
+  const formatErr = humanFormatMessage(file, kind);
+  if (formatErr) throw formatErr;
+
+  const readBytes =
+    opts.readBytes ||
+    (async (f) => new Uint8Array(await f.arrayBuffer()));
+  const bytes = await readBytes(file);
+  const orientation = readExifOrientationFromBytes(bytes) || 1;
+
+  if (kind === 'jpeg') {
+    const raw = readJpegDimensionsFromBytes(bytes);
+    if (raw) {
+      const disp = displayDimensionsForOrientation(raw.width, raw.height, orientation);
+      if (shouldPassthroughJpeg(disp, orientation)) {
+        return file;
+      }
+    }
+  }
+
+  const imageCompression = opts.imageCompression;
+  if (typeof imageCompression !== 'function') {
+    throw new ConstructionReportPhotoError(
+      'compress_lib_missing',
+      '照片壓縮元件未載入，請重新整理頁面後再試。',
+    );
+  }
+
+  const baseOpts = buildConstructionReportCompressionOptions();
+
+  async function runOnce(useWebWorker) {
+    const out = await imageCompression(file, { ...baseOpts, useWebWorker });
+    return outputFileFromBlob(out, file);
+  }
+
+  try {
+    return await runOnce(true);
+  } catch (e1) {
+    console.warn('[GB-90] 壓縮(WebWorker)失敗，改主執行緒', e1);
+    try {
+      return await runOnce(false);
+    } catch (e2) {
+      const transient = isLikelyTransientCompressionError(e1) || isLikelyTransientCompressionError(e2);
+      let hint = '請換一張或稍後再試；失敗時已填內容與照片會留在本機。';
+      if (kind === 'heic') {
+        hint =
+          '若您用的是電腦版瀏覽器，可能無法直接讀 HEIC。請在手機相簿先「儲存成 JPG」或改用 iPhone／Android 的 LINE 內建相簿選圖再試。';
+      }
+      throw new ConstructionReportPhotoError(
+        kind === 'heic' ? 'heic_convert_failed' : 'compress_failed',
+        `照片「${file.name}」處理失敗：${e2?.message || e1?.message || '未知錯誤'}。${hint}`,
+        { cause: e2, transient },
+      );
+    }
+  }
+}
+
+/** 舊版極速回報壓縮（僅測試／對照用，正式上傳請勿呼叫） */
+export function buildLegacyReportV3CompressionOptions() {
+  return { ...LEGACY_REPORT_V3_COMPRESS_OPTIONS, useWebWorker: true };
+}
