@@ -36,7 +36,7 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
     id: '790-2-octagon-curved-double',
     title: '八角落地彎軌對開',
     note:
-      '189×208.2（49.5+80+49.5+10=189、211.2-3=208.2）；430 元／碼；雙開＋彎軌＋八角窗形（對開彎軌不重複 +450 彎軌安裝列）',
+      '189×208.2（49.5+80+49.5+10=189、211.2-3=208.2）；430 元／碼；雙開＋彎軌＋八角；彎軌安裝 +450（一組對開計一次）',
     partial: {
       roomLabel: '八角',
       curtainTypeId: 'fabric_drape',
@@ -48,7 +48,7 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
       trackType: 'curved',
       windowShape: 'octagon',
     },
-    expectedLineTotal: 3594,
+    expectedLineTotal: 4044,
     legacyOnlineUntaxed: 4226,
     excel20250104Untaxed: 3776,
   },
@@ -56,7 +56,7 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
     id: '790-3-lshape-curved-double',
     title: 'L 型落地彎軌對開',
     note:
-      '475.8×208.3（121.1+340.7+15右-1左=475.8、211.3-3=208.3）；430 元／碼；雙開＋彎軌＋L 窗形（對開彎軌不重複 +450）',
+      '475.8×208.3（121.1+340.7+15右-1左=475.8、211.3-3=208.3）；430 元／碼；雙開＋彎軌＋L 窗形；彎軌安裝 +450（一組對開計一次）',
     partial: {
       roomLabel: 'L 型',
       curtainTypeId: 'fabric_drape',
@@ -68,7 +68,7 @@ export const CASE_790_CURTAIN_QUOTE_ROWS = [
       trackType: 'curved',
       windowShape: 'l_shape',
     },
-    expectedLineTotal: 7625,
+    expectedLineTotal: 8075,
     legacyOnlineUntaxed: 8499,
     excel20250104Untaxed: 8049,
   },

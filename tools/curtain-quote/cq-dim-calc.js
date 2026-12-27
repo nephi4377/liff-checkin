@@ -164,16 +164,12 @@
     });
   installSubRef[0] += installFee;
 
-    var shapeDup =
-      (win.windowShape === 'l_shape' || win.windowShape === 'octagon') &&
-      win.openStyle === 'double' &&
-      win.trackType === 'curved';
-    if (win.trackType === 'curved' && type.pricingMode === 'fabric_panel_ma' && !shapeDup) {
+    if (win.trackType === 'curved' && type.pricingMode === 'fabric_panel_ma') {
       var curvedLump = P.getParam('curvedTrackInstallLump');
       lineItems.push({
         key: 'curved_install',
         label: '彎軌安裝',
-        detail: '師傅請款參考（一組對開不重複計軌道材料）',
+        detail: '一組對開計一次加價（彎軌安裝）',
         qty: 1,
         unit: '式',
         unitPrice: curvedLump,

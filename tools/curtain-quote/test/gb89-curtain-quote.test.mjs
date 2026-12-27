@@ -212,7 +212,7 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
       assert.ok(r.lineItems.length >= 1, row.id);
     }
     assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL);
-    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 20913);
+    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL, 21813);
     const quote = quoteResult(
       engine,
       CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
