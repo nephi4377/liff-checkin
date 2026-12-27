@@ -384,6 +384,18 @@
     .cq-quote-brand-sub { font-size: 0.75rem; color: var(--cq-muted); margin: 0.15rem 0 0; }
     .cq-quote-title { font-size: 1.125rem; font-weight: 600; margin: 0 0 0.35rem; color: var(--cq-ink); }
     .cq-quote-meta { font-size: 0.8125rem; color: var(--cq-muted); margin: 0.15rem 0; }
+    .cq-quote-mode-error { font-size: 0.8125rem; color: #b91c1c; margin: 0.35rem 0 0; }
+    .cq-quote-warnings {
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      border-radius: 0.5rem;
+      padding: 0.65rem 0.85rem;
+      margin-bottom: 1rem;
+      font-size: 0.8125rem;
+    }
+    .cq-quote-warnings-title { font-weight: 600; margin: 0 0 0.35rem; color: #92400e; }
+    .cq-quote-warnings ul { margin: 0; padding-left: 1.2rem; }
+    .cq-quote-error { color: #b91c1c; font-weight: 500; }
 
     .cq-quote-table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
     .cq-quote-table th {
@@ -450,6 +462,14 @@
           <span class="cq-label">客戶姓名（選填）</span>
           <input id="cqCustomerName" type="text" class="cq-input" placeholder="例：王小明" />
         </label>
+        <label class="cq-field sm:col-span-2">
+          <span class="cq-label">安裝費試算</span>
+          <select id="cqInstallFeeMode" class="cq-input cq-select">
+            <option value="proposal" selected>GB-89 正式安裝費（預設；install-v2-proposal-pending）</option>
+            <option value="legacy">舊安裝基線（對照；install-v1-legacy-baseline）</option>
+          </select>
+          <p id="cqQuoteModeError" class="cq-quote-mode-error hidden" role="alert"></p>
+        </label>
       </div>
     </section>
 
@@ -511,7 +531,9 @@
     </div>
   </div>
 
+  <script src="curtain-quote/cq-pricing-params.js"></script>
   <script src="curtain-quote/cq-config-state.js"></script>
+  <script src="curtain-quote/cq-layout.js"></script>
   <script src="curtain-quote/cq-dim-calc.js"></script>
   <script src="curtain-quote/cq-persist.js"></script>
   <script src="curtain-quote/cq-quote-render.js"></script>

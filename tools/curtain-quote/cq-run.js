@@ -12,6 +12,8 @@
   var state = CFG.createDefaultState();
   var saveTimer = null;
   var quoteVisible = false;
+  /** 草稿含無效 installFeeMode 時為 true：不 autosave、不讓 select 空值默默改 legacy */
+  var installFeeModeDraftInvalid = false;
 
   var el = {
     windowList: document.getElementById('cqWindowList'),
@@ -27,10 +29,35 @@
     printBtn: document.getElementById('cqPrintBtn'),
     draftStatus: document.getElementById('cqDraftStatus'),
     applyGlobalBtn: document.getElementById('cqApplyGlobalPrices'),
-    globalFabric: document.getElementById('cqGlobalFabric')
+    globalFabric: document.getElementById('cqGlobalFabric'),
+    installFeeMode: document.getElementById('cqInstallFeeMode'),
+    quoteModeError: document.getElementById('cqQuoteModeError'),
   };
 
+  function applyQuoteToUi(quote) {
+    if (quote.ok === false) {
+      if (el.quoteModeError) {
+        el.quoteModeError.textContent = quote.message || '安裝費模式無法試算';
+        el.quoteModeError.classList.remove('hidden');
+      }
+      el.grandTotal.textContent = '—';
+      if (el.perWindowSummary) el.perWindowSummary.classList.add('hidden');
+      if (quoteVisible) {
+        el.quoteOut.innerHTML =
+          '<p class="cq-quote-error" role="alert">' + esc(quote.message || '無法產生估價單') + '</p>';
+      }
+      return;
+    }
+    if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+    el.grandTotal.textContent = RENDER.formatMoney(quote.grandTotal);
+    renderPerWindowSummary(quote);
+    if (quoteVisible && quote.hasValid) {
+      el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
+    }
+  }
+
   function scheduleSave() {
+    if (installFeeModeDraftInvalid) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () {
       if (PERSIST.saveDraft(state)) {
@@ -109,6 +136,53 @@
         '</select></label>'
       );
     }
+    if (fields.indexOf('sheerVariant') >= 0) {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗品項</span>' +
+        '<select data-field="sheerVariant" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.SHEER_VARIANTS, win.sheerVariant || 'standard') +
+        '</select></label>'
+      );
+    }
+    if (fields.indexOf('fabricLayoutMode') >= 0) {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">版型</span>' +
+        '<select data-field="fabricLayoutMode" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.FABRIC_LAYOUT_MODES, win.fabricLayoutMode || 'auto') +
+        '</select></label>'
+      );
+    }
+    if (type.id === 'fabric_sheer' && win.sheerVariant === 'seamless') {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗幅寬（cm）</span>' +
+        '<input data-field="fabricRollWidthCm" type="number" min="1" step="1" class="cq-input cq-input-compact" ' +
+        'placeholder="實際布幅" value="' + esc(win.fabricRollWidthCm) + '" /></label>'
+      );
+    }
+    if (type.id === 'fabric_drape' && win.layerCount === 'double') {
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗品項</span>' +
+        '<select data-field="sheerLayerVariant" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.SHEER_VARIANTS, win.sheerLayerVariant || 'standard') +
+        '</select></label>' +
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗版型</span>' +
+        '<select data-field="sheerFabricLayoutMode" class="cq-input cq-select cq-input-compact">' +
+        buildSelectOptions(CFG.FABRIC_LAYOUT_MODES, win.sheerFabricLayoutMode || 'auto') +
+        '</select></label>'
+      );
+      if (win.sheerLayerVariant === 'seamless') {
+        parts.push(
+          '<label class="cq-field cq-field-compact"><span class="cq-label">紗幅寬（cm）</span>' +
+          '<input data-field="sheerFabricRollWidthCm" type="number" min="1" step="1" class="cq-input cq-input-compact" ' +
+          'placeholder="實際布幅" value="' + esc(win.sheerFabricRollWidthCm) + '" /></label>'
+        );
+      }
+      parts.push(
+        '<label class="cq-field cq-field-compact"><span class="cq-label">紗簾單價（元／碼）</span>' +
+        '<input data-field="sheerFabricPricePerMa" type="number" min="0" step="1" class="cq-input cq-input-compact" ' +
+        'value="' + esc(win.sheerFabricPricePerMa != null ? win.sheerFabricPricePerMa : CFG.getTypeById('fabric_sheer').defaultFabricPrice) + '" /></label>'
+      );
+    }
 
     return '<div class="cq-order-row">' + parts.join('') + '</div>';
   }
@@ -116,6 +190,7 @@
   function buildAdvancedHtml(win, type) {
     var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win);
     var isPanel = type.pricingMode === 'fabric_panel_ma';
+    var trackPerShaku = CFG.getTrackPricePerShaku(type);
     return (
       '<details class="cq-advanced">' +
       '<summary>其他選項（安裝覆寫、備註）</summary>' +
@@ -123,7 +198,13 @@
       '<label class="cq-field"><span class="cq-label">安裝費覆寫（留空自動算）</span>' +
       '<input data-field="installFeeOverride" type="number" min="0" step="1" class="cq-input" placeholder="自動 ' + installPreview + ' 元" value="' + esc(win.installFeeOverride) + '" /></label>' +
       '<div class="cq-field cq-checks">' +
-      (isPanel ? '<label class="cq-check"><input data-field="includeTrack" type="checkbox"' + (win.includeTrack !== false ? ' checked' : '') + ' /> 含軌道（40元／尺）</label>' : '') +
+      (isPanel
+        ? '<label class="cq-check"><input data-field="includeTrack" type="checkbox"' +
+          (win.includeTrack !== false ? ' checked' : '') +
+          ' /> 含軌道（' +
+          trackPerShaku +
+          '元／尺）</label>'
+        : '') +
       (isPanel ? '<label class="cq-check"><input data-field="includeSewing" type="checkbox"' + (win.includeSewing !== false ? ' checked' : '') + ' /> 含車工</label>' : '') +
       '<label class="cq-check"><input data-field="includeInstall" type="checkbox"' + (win.includeInstall !== false ? ' checked' : '') + ' /> 含安裝</label>' +
       '</div>' +
@@ -251,6 +332,25 @@
   function readMetaFromDom() {
     state.quoteTitle = el.quoteTitle.value.trim();
     state.customerName = el.customerName.value.trim();
+    if (!el.installFeeMode) return;
+    var v = el.installFeeMode.value;
+    if (installFeeModeDraftInvalid) {
+      if (v === 'legacy' || v === 'proposal') {
+        installFeeModeDraftInvalid = false;
+        state.installFeeMode = v;
+        if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+      }
+      return;
+    }
+    state.installFeeMode = v || 'proposal';
+  }
+
+  function syncInstallFeeModeToWindows() {
+    if (installFeeModeDraftInvalid) return;
+    var mode = state.installFeeMode || 'legacy';
+    state.windows.forEach(function (w) {
+      w.installFeeMode = mode;
+    });
   }
 
   function readWindowFromCard(card) {
@@ -278,10 +378,25 @@
 
     win.clientNote = card.querySelector('[data-field="clientNote"]').value.trim();
 
-    ['openStyle', 'pullDirection', 'layerCount', 'trackType'].forEach(function (field) {
+    [
+      'openStyle',
+      'pullDirection',
+      'layerCount',
+      'trackType',
+      'sheerVariant',
+      'sheerLayerVariant',
+      'fabricLayoutMode',
+      'sheerFabricLayoutMode',
+    ].forEach(function (field) {
       var node = card.querySelector('[data-field="' + field + '"]');
       if (node) win[field] = node.value;
     });
+    var rollW = card.querySelector('[data-field="fabricRollWidthCm"]');
+    if (rollW) win.fabricRollWidthCm = rollW.value;
+    var sheerRollW = card.querySelector('[data-field="sheerFabricRollWidthCm"]');
+    if (sheerRollW) win.sheerFabricRollWidthCm = sheerRollW.value;
+    var sheerPrice = card.querySelector('[data-field="sheerFabricPricePerMa"]');
+    if (sheerPrice) win.sheerFabricPricePerMa = sheerPrice.value;
   }
 
   function readAllFromDom() {
@@ -332,13 +447,10 @@
 
   function updateSummaryBar() {
     readAllFromDom();
+    syncInstallFeeModeToWindows();
     var quote = CALC.computeQuote(state);
-    el.grandTotal.textContent = RENDER.formatMoney(quote.grandTotal);
     el.windowCount.textContent = String(state.windows.length);
-    renderPerWindowSummary(quote);
-    if (quoteVisible && quote.hasValid) {
-      el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
-    }
+    applyQuoteToUi(quote);
     scheduleSave();
   }
 
@@ -352,6 +464,12 @@
 
     if (e.target.dataset.field === 'curtainTypeId') {
       applyTypeDefaults(win, card);
+    }
+    if (
+      ['sheerVariant', 'layerCount', 'sheerLayerVariant'].indexOf(e.target.dataset.field) >= 0
+    ) {
+      renderWindows();
+      return;
     }
     if (e.target.dataset.field === 'roomLabel') {
       card.querySelector('.cq-card-title').textContent = win.roomLabel || '新窗戶';
@@ -399,13 +517,20 @@
   function showQuote() {
     readAllFromDom();
     var quote = CALC.computeQuote(state);
+    if (quote.ok === false) {
+      quoteVisible = true;
+      el.quotePanel.classList.remove('hidden');
+      applyQuoteToUi(quote);
+      el.quotePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (!quote.hasValid) {
       alert('請至少完成一扇窗的寬度與高度。');
       return;
     }
     quoteVisible = true;
     el.quotePanel.classList.remove('hidden');
-    el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
+    applyQuoteToUi(quote);
     el.quotePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -414,10 +539,30 @@
     if (!draft || !draft.windows || !draft.windows.length) return;
     state.quoteTitle = draft.quoteTitle || '';
     state.customerName = draft.customerName || '';
+    var rawMode = draft.installFeeMode;
+    var hasExplicit =
+      rawMode !== undefined && rawMode !== null && String(rawMode).trim() !== '';
+    var modeRes = CFG.resolveQuoteInstallFeeMode(hasExplicit ? rawMode : undefined);
+    if (!modeRes.ok) {
+      installFeeModeDraftInvalid = true;
+      state.installFeeMode = String(rawMode).trim();
+      if (el.installFeeMode) el.installFeeMode.value = '';
+      if (el.quoteModeError) {
+        el.quoteModeError.textContent =
+          modeRes.message + '（草稿未自動覆寫，請重選安裝費模式）';
+        el.quoteModeError.classList.remove('hidden');
+      }
+    } else {
+      installFeeModeDraftInvalid = false;
+      state.installFeeMode = modeRes.mode;
+      if (el.installFeeMode) el.installFeeMode.value = modeRes.mode;
+    }
     state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
     el.quoteTitle.value = state.quoteTitle;
     el.customerName.value = state.customerName;
-    el.draftStatus.textContent = '已載入上次草稿';
+    el.draftStatus.textContent = installFeeModeDraftInvalid
+      ? '已載入草稿（安裝費模式需修正）'
+      : '已載入上次草稿';
     el.draftStatus.classList.remove('hidden');
   }
 
@@ -432,6 +577,9 @@
     el.quoteTitle.addEventListener('input', updateSummaryBar);
     el.customerName.addEventListener('input', updateSummaryBar);
     el.applyGlobalBtn.addEventListener('click', applyGlobalPrices);
+    if (el.installFeeMode) {
+      el.installFeeMode.addEventListener('change', updateSummaryBar);
+    }
     el.genBtn.addEventListener('click', showQuote);
     el.printBtn.addEventListener('click', function () {
       if (el.quotePanel.classList.contains('hidden')) showQuote();

@@ -1,0 +1,400 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  CASE_790_CURTAIN_QUOTE_ROWS,
+  CASE_790_EXPECTED_GRAND_TOTAL,
+  CASE_790_EXPECTED_GRAND_TOTAL_LEGACY,
+  CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL,
+  assertCase790LineItemsMatch,
+  CQ_DIR,
+  FORBIDDEN_RUNTIME_LEAK,
+  assertNoCostLeakInRuntimePayload,
+  assertPublicPricingParamsClean,
+  loadPublicEngine,
+  quoteResult,
+  quoteResultLegacyDraft,
+  windowResult,
+} from './gb89-acceptance-harness.mjs';
+
+describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
+  const engine = loadPublicEngine();
+  const { CFG, CALC, LAYOUT, P } = engine;
+
+  it('公開參數檔無成本／毛利欄位', () => {
+    assertPublicPricingParamsClean(P);
+    const src = fs.readFileSync(path.join(CQ_DIR, 'cq-pricing-params.js'), 'utf8');
+    for (const token of [
+      'dimmingCost',
+      '調光成本',
+      '0.40-0.45',
+      '0.30',
+      'procurement',
+      '毛利',
+      '採購成本',
+    ]) {
+      assert.ok(!src.includes(token), `cq-pricing-params.js 含 ${token}`);
+    }
+  });
+
+  it('普通 150cm 直向接幅', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 150,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'vertical',
+    });
+    assert.equal(r.layoutCompare.chosen.mode, 'vertical');
+    assert.equal(r.computedPanels, 3);
+  });
+
+  it('整除邊界 150／225／300cm 幅數', () => {
+    for (const [w, panels] of [
+      [150, 3],
+      [225, 4],
+      [300, 5],
+    ]) {
+      const fp = CALC.computeFabricPanelMa(
+        CFG.createWindow({ curtainTypeId: 'fabric_drape', openingWidthCm: w, openingHeightCm: 200 }),
+        CFG.getTypeById('fabric_drape'),
+        w,
+        200,
+      );
+      assert.equal(fp.panels, panels, 'width ' + w);
+    }
+  });
+
+  it('正式售價係數：紗 0.55、蛇形 0.65、蛇形安裝不加 200', () => {
+    assert.equal(P.getParam('fabricMaFactorSheer'), 0.55);
+    assert.equal(P.getParam('fabricMaFactorWave'), 0.65);
+    assert.equal(P.getParam('installWaveSuffixExtra'), 0);
+    const wave = windowResult(engine, { curtainTypeId: 'fabric_wave', openingWidthCm: 240, openingHeightCm: 260 });
+    const drape = windowResult(engine, { curtainTypeId: 'fabric_drape', openingWidthCm: 240, openingHeightCm: 260 });
+    const waveInstall = wave.lineItems.find((i) => i.key === 'install').subtotal;
+    const drapeInstall = drape.lineItems.find((i) => i.key === 'install').subtotal;
+    assert.equal(waveInstall, drapeInstall, '蛇形安裝不得再加待確認 +200');
+    const pending = P.listPendingConfirmation().find((x) => x.key === 'fabricMaFactorSheer');
+    assert.equal(pending.proposal, 0.5);
+    assert.equal(pending.official, 0.55);
+  });
+
+  it('無接縫橫向依使用者幅寬：高 240＋縫份 285，270／276 不可、285 可', () => {
+    const seamlessWin = { sheerVariant: 'seamless' };
+    const h = 240;
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 270, seamlessWin), false);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 276, seamlessWin), false);
+    assert.equal(LAYOUT.canUseHorizontalSheer('fabric_sheer', 400, h, 285, seamlessWin), true);
+    assert.equal(
+      LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, {
+        sheerVariant: 'seamless',
+        fabricRollWidthCm: 285,
+      }).length,
+      1,
+    );
+    assert.equal(
+      LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, {
+        sheerVariant: 'seamless',
+        fabricRollWidthCm: '',
+      }).length,
+      0,
+    );
+    const wide = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      fabricRollWidthCm: 300,
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'horizontal',
+    });
+    assert.equal(wide.layoutCompare.chosen.mode, 'horizontal');
+    assert.ok(wide.lineTotal > 0);
+  });
+
+  it('普通紗自動維持直向', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'standard',
+      openingWidthCm: 120,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'auto',
+    });
+    assert.equal(r.layoutCompare.chosen.mode, 'vertical');
+  });
+
+  it('無接縫紗 auto 比較直向與橫向取較省（須填幅寬）', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      fabricRollWidthCm: 300,
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'auto',
+    });
+    assert.ok(['vertical', 'horizontal'].includes(r.layoutCompare.chosen.mode));
+    const vOnly = LAYOUT.compareLayouts(
+      CFG.getTypeById('fabric_sheer'),
+      400,
+      220,
+      'auto',
+      CFG.createWindow({ sheerVariant: 'standard', openingWidthCm: 400, openingHeightCm: 220 }),
+    );
+    assert.equal(vOnly.chosen.mode, 'vertical');
+  });
+
+  it('窗高超過橫向布寬時橫向不合格', () => {
+    const h = 256;
+    const win = { sheerVariant: 'seamless', fabricRollWidthCm: 285 };
+    assert.equal(LAYOUT.listEligibleHorizontalRolls('fabric_sheer', 400, h, win).length, 0);
+    const rejected = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      fabricRollWidthCm: 285,
+      openingWidthCm: 400,
+      openingHeightCm: h,
+      fabricLayoutMode: 'horizontal',
+    });
+    assert.equal(rejected.layoutCompare.chosen.mode, 'vertical');
+    assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
+  });
+
+  it('新建狀態預設 proposal；resolve 缺欄仍 legacy（舊草稿相容）', () => {
+    assert.equal(CFG.createDefaultState().installFeeMode, 'proposal');
+    assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
+    const newQ = quoteResult(engine, [
+      { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
+    ]);
+    assert.equal(newQ.installFeeMode, 'proposal');
+    assert.equal(newQ.grandTotal, 2860);
+  });
+
+  it('installFeeMode：缺欄 legacy、顯式 proposal、未知值一律拒絕', () => {
+    assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('proposal').mode, 'proposal');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('legacy').mode, 'legacy');
+    assert.equal(CFG.resolveQuoteInstallFeeMode('invalid').ok, false);
+    const badQuote = quoteResult(
+      engine,
+      [{ curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128 }],
+      { installFeeMode: 'invalid' },
+    );
+    assert.equal(badQuote.ok, false);
+    assert.equal(badQuote.grandTotal, 0);
+    assert.match(badQuote.message, /legacy|proposal/);
+    const draftQ = quoteResultLegacyDraft(engine, [
+      { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
+    ]);
+    assert.equal(draftQ.installFeeMode, 'legacy');
+    assert.equal(draftQ.installFeeVersion, 'install-v1-legacy-baseline');
+    assert.equal(draftQ.grandTotal, 2360);
+    const proposalQ = quoteResult(
+      engine,
+      [{ curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 }],
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(proposalQ.installFeeMode, 'proposal');
+    assert.equal(proposalQ.grandTotal, 2860);
+  });
+
+  it('computeInstallFee：非 proposal 模式不走提案安裝價', () => {
+    const type = CFG.getTypeById('blind_venetian');
+    const win = CFG.createWindow({
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+    });
+    const legacyFee = CFG.computeInstallFee(124, type, win, 'legacy');
+    const bogusFee = CFG.computeInstallFee(124, type, win, 'bogus');
+    const proposalFee = CFG.computeInstallFee(124, type, win, 'proposal');
+    assert.equal(bogusFee, legacyFee);
+    assert.notEqual(proposalFee, legacyFee);
+    assert.equal(proposalFee, 700);
+    assert.equal(legacyFee, 200);
+  });
+
+  it('無接縫紗直向：有幅寬用同 SKU；無幅寬標 150 替代方案', () => {
+    const withRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      fabricRollWidthCm: 285,
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'vertical',
+    });
+    assert.equal(withRoll.layoutCompare.chosen.rollWidthCm, 285);
+    assert.equal(withRoll.layoutCompare.chosen.sameSkuVertical, true);
+    const noRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_sheer',
+      sheerVariant: 'seamless',
+      openingWidthCm: 120,
+      openingHeightCm: 220,
+      fabricLayoutMode: 'vertical',
+    });
+    assert.equal(noRoll.layoutCompare.chosen.rollWidthCm, 150);
+    assert.equal(noRoll.layoutCompare.chosen.alternateMaterialScheme, true);
+    assert.ok(noRoll.warnings.some((w) => w.includes('非同 SKU')));
+  });
+
+  it('蛇形軌 80／尺、車工 350／幅', () => {
+    const r = windowResult(engine, { curtainTypeId: 'fabric_wave', openingWidthCm: 240, openingHeightCm: 260 });
+    const track = r.lineItems.find((i) => i.key === 'track');
+    const sewing = r.lineItems.find((i) => i.key === 'sewing');
+    assert.equal(track.unitPrice, 80);
+    assert.equal(track.qty, Math.ceil(240 / 30));
+    assert.equal(sewing.unitPrice, 350);
+    assert.ok(sewing.qty >= 1);
+  });
+
+  it('穿透簾以才計價', () => {
+    const r = windowResult(engine, { curtainTypeId: 'fabric_sheer_light', openingWidthCm: 160, openingHeightCm: 200 });
+    const fabric = r.lineItems.find((i) => i.key === 'fabric');
+    assert.equal(fabric.unit, '才');
+    assert.match(fabric.detail, /900/);
+  });
+
+  it('羅馬簾基本才預設 20', () => {
+    const r = windowResult(engine, { curtainTypeId: 'fabric_roman', openingWidthCm: 80, openingHeightCm: 90 });
+    assert.equal(CALC.computeCaiOnlyQuantity(80, 90, CFG.getTypeById('fabric_roman')), 20);
+    assert.equal(r.lineItems[0].qty, 20);
+  });
+
+  it('長窗安裝 416cm = 1250（legacy／proposal 布簾同額）', () => {
+    const leg = quoteResultLegacyDraft(engine, [
+      { curtainTypeId: 'fabric_drape', openingWidthCm: 416, openingHeightCm: 229 },
+    ]);
+    const prop = quoteResult(
+      engine,
+      [{ curtainTypeId: 'fabric_drape', openingWidthCm: 416, openingHeightCm: 229 }],
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(
+      leg.windows[0].lineItems.find((i) => i.key === 'install').subtotal,
+      1250,
+    );
+    assert.equal(
+      prop.windows[0].lineItems.find((i) => i.key === 'install').subtotal,
+      1250,
+    );
+  });
+
+  it('彎軌加價 450', () => {
+    const curved = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 210,
+      openingHeightCm: 229,
+      trackType: 'curved',
+    });
+    assert.ok(curved.lineItems.some((i) => i.key === 'curved_install' && i.subtotal === 450));
+  });
+
+  it('雙層紗品項／幅寬獨立於主布', () => {
+    const mainStd = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'standard',
+    });
+    const sheerSeamlessNoRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricLayoutMode: 'horizontal',
+    });
+    assert.equal(mainStd.sheerLayoutCompare.chosen.mode, 'vertical');
+    assert.equal(sheerSeamlessNoRoll.layoutCompare.chosen.mode, 'vertical');
+    assert.ok(sheerSeamlessNoRoll.warnings.some((w) => w.includes('實際布幅')));
+    const withRoll = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricRollWidthCm: 300,
+      sheerFabricLayoutMode: 'horizontal',
+    });
+    assert.equal(withRoll.sheerLayoutCompare.chosen.mode, 'horizontal');
+  });
+
+  it('雙層無接縫紗直向：sheerFabricRollWidthCm 用同 SKU 幅寬', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricRollWidthCm: 285,
+      sheerFabricLayoutMode: 'vertical',
+    });
+    assert.equal(r.sheerLayoutCompare.chosen.mode, 'vertical');
+    assert.equal(r.sheerLayoutCompare.chosen.rollWidthCm, 285);
+    assert.equal(r.sheerLayoutCompare.chosen.sameSkuVertical, true);
+    assert.ok(!r.warnings.some((w) => w.includes('非同 SKU')));
+  });
+
+  it('雙層自訂紗價影響合計', () => {
+    const low = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerFabricPricePerMa: 500,
+    });
+    const high = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 200,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerFabricPricePerMa: 900,
+    });
+    assert.ok(high.lineTotal > low.lineTotal);
+  });
+
+  it('執行估價後輸出不含成本／毛利', () => {
+    const quote = quoteResult(engine, [
+      {
+        curtainTypeId: 'fabric_drape',
+        openingWidthCm: 210,
+        openingHeightCm: 229,
+        layerCount: 'double',
+        sheerFabricPricePerMa: 720,
+      },
+    ]);
+    assertNoCostLeakInRuntimePayload('computeQuote', quote);
+  });
+
+  it('#790 legacy 預設合計（缺 installFeeMode）', () => {
+    const quote = quoteResultLegacyDraft(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+    );
+    assert.equal(quote.installFeeMode, 'legacy');
+    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_LEGACY);
+    assert.equal(quote.grandTotal, 21312);
+    assert.equal(quote.windows[0].lineTotal, 2860 - 500);
+  });
+
+  it('#790 顯式 proposal 合計（試算錨點，非客戶定價）', () => {
+    let sum = 0;
+    for (const row of CASE_790_CURTAIN_QUOTE_ROWS) {
+      const win = CFG.createWindow(row.partial);
+      win.installFeeMode = 'proposal';
+      const r = CALC.computeWindow(win);
+      assert.equal(r.valid, true, row.id);
+      assert.equal(r.lineTotal, row.expectedLineTotal, `${row.id} lineTotal`);
+      sum += r.lineTotal;
+    }
+    assert.equal(sum, CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL);
+    assert.equal(CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL, 21812);
+    const quote = quoteResult(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+      { installFeeMode: 'proposal' },
+    );
+    assert.equal(quote.installFeeMode, 'proposal');
+    assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL);
+    assertNoCostLeakInRuntimePayload('#790 quote', quote);
+  });
+});

@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const CQ_DIR = path.resolve(__dirname, '..');
+
+export const FORBIDDEN_RUNTIME_LEAK = [
+  'INTERNAL_FABRIC_PROCUREMENT',
+  'INTERNAL_PRICING_PARAMS',
+  'estimateProcurementCost',
+  'procurementFactor',
+  'procurement',
+  'dimmingCost',
+  '調光成本',
+  '毛利',
+  '採購成本',
+  '0.30',
+  '0.40',
+  '0.45',
+  '成本',
+];
+
+export function assertPublicPricingParamsClean(P) {
+  const blob = JSON.stringify(P.PRICING_PARAMS);
+  for (const token of FORBIDDEN_RUNTIME_LEAK) {
+    assert.ok(!blob.includes(token), `公開 PRICING_PARAMS 含禁止字串：${token}`);
+  }
+}
+
+export function loadPublicEngine(cqDir = CQ_DIR) {
+  const sandbox = { globalThis: {} };
+  vm.createContext(sandbox);
+  for (const f of [
+    'cq-pricing-params.js',
+    'cq-config-state.js',
+    'cq-layout.js',
+    'cq-dim-calc.js',
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(cqDir, f), 'utf8'), sandbox);
+  }
+  const engine = {
+    CFG: sandbox.globalThis.CQ_CONFIG,
+    CALC: sandbox.globalThis.CQ_CALC,
+    P: sandbox.globalThis.CQ_PRICING_PARAMS,
+    LAYOUT: sandbox.globalThis.CQ_LAYOUT,
+  };
+  assertPublicPricingParamsClean(engine.P);
+  return engine;
+}
+
+export function assertNoCostLeakInRuntimePayload(label, payload) {
+  const blob = JSON.stringify(payload);
+  for (const token of FORBIDDEN_RUNTIME_LEAK) {
+    assert.ok(!blob.includes(token), `${label} runtime leak: ${token}`);
+  }
+}
+
+export function windowResult(engine, partial) {
+  const win = engine.CFG.createWindow(partial);
+  return engine.CALC.computeWindow(win);
+}
+
+export function quoteResult(engine, windowsPartial, statePartial) {
+  const state = Object.assign(engine.CFG.createDefaultState(), statePartial || {});
+  state.windows = windowsPartial.map((p) => engine.CFG.createWindow(p));
+  return engine.CALC.computeQuote(state);
+}
+
+/** 模擬 pre-GB89 草稿（state 無 installFeeMode 鍵） */
+export function quoteResultLegacyDraft(engine, windowsPartial) {
+  const state = {
+    windows: windowsPartial.map((p) => engine.CFG.createWindow(p)),
+  };
+  return engine.CALC.computeQuote(state);
+}
+
+export {
+  CASE_790_CURTAIN_QUOTE_ROWS,
+  CASE_790_EXPECTED_GRAND_TOTAL,
+  CASE_790_EXPECTED_GRAND_TOTAL_LEGACY,
+  CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL,
+  case790RowToApiWindow,
+} from './gb89-case-790.mjs';
+
+export function assertCase790LineItemsMatch(a, b, label) {
+  assert.equal(a.length, b.length, `${label} line item count`);
+  for (let i = 0; i < a.length; i++) {
+    assert.equal(a[i].key, b[i].key, `${label} item[${i}].key`);
+    assert.equal(a[i].subtotal, b[i].subtotal, `${label} item[${i}].subtotal`);
+  }
+}

@@ -22,7 +22,8 @@
         savedAt: new Date().toISOString(),
         quoteTitle: state.quoteTitle,
         customerName: state.customerName,
-        windows: state.windows
+        installFeeMode: state.installFeeMode,
+        windows: state.windows,
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
       return true;
