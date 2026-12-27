@@ -324,30 +324,24 @@
     return Math.round(tier.baseFee + extra * LEGACY_INSTALL_RULES.perExtraShaku);
   }
 
-  function resolveQuoteInstallFeeMode(raw, options) {
-    options = options || {};
+  function resolveQuoteInstallFeeMode(raw) {
     if (raw === undefined || raw === null || raw === '') {
       return { ok: true, mode: 'legacy', label: 'legacy（缺欄預設）' };
     }
     var s = String(raw).trim();
+    if (s === '') {
+      return { ok: true, mode: 'legacy', label: 'legacy（缺欄預設）' };
+    }
     if (s === 'legacy' || s === '舊基線' || s === 'old') {
       return { ok: true, mode: 'legacy', label: 'legacy（顯式指定）' };
     }
     if (s === 'proposal' || s === '提案' || s === 'gb89') {
-      return { ok: true, mode: 'proposal', label: 'proposal（GB-89 試算）' };
-    }
-    if (options.strictApi) {
-      return {
-        ok: false,
-        field: 'install_fee_mode',
-        message: 'install_fee_mode 須為 legacy 或 proposal（或中文：舊基線／提案）',
-      };
+      return { ok: true, mode: 'proposal', label: 'proposal 試算（GB-89，待拍板）' };
     }
     return {
-      ok: true,
-      mode: 'legacy',
-      label: 'legacy（無法辨識已退回）',
-      warning: '安裝費模式「' + s + '」無法辨識，已改以舊基線試算。',
+      ok: false,
+      field: 'install_fee_mode',
+      message: 'install_fee_mode 須為 legacy 或 proposal（或中文：舊基線／提案）',
     };
   }
 
@@ -360,10 +354,10 @@
       return Math.round(parseFloat(win.installFeeOverride) || 0);
     }
     var mode = installFeeMode || (win && win.installFeeMode) || 'legacy';
-    if (mode === 'legacy') {
-      return computeLegacyInstallFee(widthCm, type, win);
+    if (mode === 'proposal') {
+      return computeClientInstallFee(widthCm, type, win);
     }
-    return computeClientInstallFee(widthCm, type, win);
+    return computeLegacyInstallFee(widthCm, type, win);
   }
 
   function buildInstallCompare(widthCm, type, win, activeMode) {

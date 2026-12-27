@@ -158,11 +158,19 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
   });
 
-  it('installFeeMode：缺欄 legacy、顯式 proposal、resolve API 一致', () => {
+  it('installFeeMode：缺欄 legacy、顯式 proposal、未知值一律拒絕', () => {
     assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
     assert.equal(CFG.resolveQuoteInstallFeeMode('proposal').mode, 'proposal');
     assert.equal(CFG.resolveQuoteInstallFeeMode('legacy').mode, 'legacy');
-    assert.equal(CFG.resolveQuoteInstallFeeMode('invalid', { strictApi: true }).ok, false);
+    assert.equal(CFG.resolveQuoteInstallFeeMode('invalid').ok, false);
+    const badQuote = quoteResult(
+      engine,
+      [{ curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128 }],
+      { installFeeMode: 'invalid' },
+    );
+    assert.equal(badQuote.ok, false);
+    assert.equal(badQuote.grandTotal, 0);
+    assert.match(badQuote.message, /legacy|proposal/);
     const draftQ = quoteResultLegacyDraft(engine, [
       { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
     ]);
@@ -176,6 +184,22 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     );
     assert.equal(proposalQ.installFeeMode, 'proposal');
     assert.equal(proposalQ.grandTotal, 2860);
+  });
+
+  it('computeInstallFee：非 proposal 模式不走提案安裝價', () => {
+    const type = CFG.getTypeById('blind_venetian');
+    const win = CFG.createWindow({
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+    });
+    const legacyFee = CFG.computeInstallFee(124, type, win, 'legacy');
+    const bogusFee = CFG.computeInstallFee(124, type, win, 'bogus');
+    const proposalFee = CFG.computeInstallFee(124, type, win, 'proposal');
+    assert.equal(bogusFee, legacyFee);
+    assert.notEqual(proposalFee, legacyFee);
+    assert.equal(proposalFee, 700);
+    assert.equal(legacyFee, 200);
   });
 
   it('無接縫紗直向：有幅寬用同 SKU；無幅寬標 150 替代方案', () => {
@@ -282,6 +306,22 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
       sheerFabricLayoutMode: 'horizontal',
     });
     assert.equal(withRoll.sheerLayoutCompare.chosen.mode, 'horizontal');
+  });
+
+  it('雙層無接縫紗直向：sheerFabricRollWidthCm 用同 SKU 幅寬', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 400,
+      openingHeightCm: 220,
+      layerCount: 'double',
+      sheerLayerVariant: 'seamless',
+      sheerFabricRollWidthCm: 285,
+      sheerFabricLayoutMode: 'vertical',
+    });
+    assert.equal(r.sheerLayoutCompare.chosen.mode, 'vertical');
+    assert.equal(r.sheerLayoutCompare.chosen.rollWidthCm, 285);
+    assert.equal(r.sheerLayoutCompare.chosen.sameSkuVertical, true);
+    assert.ok(!r.warnings.some((w) => w.includes('非同 SKU')));
   });
 
   it('雙層自訂紗價影響合計', () => {

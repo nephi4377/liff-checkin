@@ -29,7 +29,30 @@
     applyGlobalBtn: document.getElementById('cqApplyGlobalPrices'),
     globalFabric: document.getElementById('cqGlobalFabric'),
     installFeeMode: document.getElementById('cqInstallFeeMode'),
+    quoteModeError: document.getElementById('cqQuoteModeError'),
   };
+
+  function applyQuoteToUi(quote) {
+    if (quote.ok === false) {
+      if (el.quoteModeError) {
+        el.quoteModeError.textContent = quote.message || '安裝費模式無法試算';
+        el.quoteModeError.classList.remove('hidden');
+      }
+      el.grandTotal.textContent = '—';
+      if (el.perWindowSummary) el.perWindowSummary.classList.add('hidden');
+      if (quoteVisible) {
+        el.quoteOut.innerHTML =
+          '<p class="cq-quote-error" role="alert">' + esc(quote.message || '無法產生估價單') + '</p>';
+      }
+      return;
+    }
+    if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+    el.grandTotal.textContent = RENDER.formatMoney(quote.grandTotal);
+    renderPerWindowSummary(quote);
+    if (quoteVisible && quote.hasValid) {
+      el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
+    }
+  }
 
   function scheduleSave() {
     clearTimeout(saveTimer);
@@ -404,12 +427,8 @@
   function updateSummaryBar() {
     readAllFromDom();
     var quote = CALC.computeQuote(state);
-    el.grandTotal.textContent = RENDER.formatMoney(quote.grandTotal);
     el.windowCount.textContent = String(state.windows.length);
-    renderPerWindowSummary(quote);
-    if (quoteVisible && quote.hasValid) {
-      el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
-    }
+    applyQuoteToUi(quote);
     scheduleSave();
   }
 
@@ -476,13 +495,20 @@
   function showQuote() {
     readAllFromDom();
     var quote = CALC.computeQuote(state);
+    if (quote.ok === false) {
+      quoteVisible = true;
+      el.quotePanel.classList.remove('hidden');
+      applyQuoteToUi(quote);
+      el.quotePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (!quote.hasValid) {
       alert('請至少完成一扇窗的寬度與高度。');
       return;
     }
     quoteVisible = true;
     el.quotePanel.classList.remove('hidden');
-    el.quoteOut.innerHTML = RENDER.renderQuoteHtml(state, quote);
+    applyQuoteToUi(quote);
     el.quotePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 

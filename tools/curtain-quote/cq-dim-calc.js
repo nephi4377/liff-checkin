@@ -407,12 +407,22 @@
     var results = [];
     var grandTotal = 0;
     var hasValid = false;
-    var quoteWarnings = [];
     var modeRes = CFG.resolveQuoteInstallFeeMode(state.installFeeMode);
+    if (!modeRes.ok) {
+      return {
+        ok: false,
+        field: modeRes.field,
+        message: modeRes.message,
+        windows: [],
+        grandTotal: 0,
+        hasValid: false,
+        quoteWarnings: [],
+      };
+    }
+    var quoteWarnings = [];
     var installFeeMode = modeRes.mode;
     var installFeeModeLabel = modeRes.label;
     var installFeeVersion = CFG.installFeeModeVersionLabel(installFeeMode);
-    if (modeRes.warning) quoteWarnings.push(modeRes.warning);
 
     (state.windows || []).forEach(function (win) {
       win.installFeeMode = installFeeMode;
@@ -429,6 +439,7 @@
     });
 
     return {
+      ok: true,
       windows: results,
       grandTotal: grandTotal,
       hasValid: hasValid,

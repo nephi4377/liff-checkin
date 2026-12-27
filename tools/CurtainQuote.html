@@ -384,6 +384,18 @@
     .cq-quote-brand-sub { font-size: 0.75rem; color: var(--cq-muted); margin: 0.15rem 0 0; }
     .cq-quote-title { font-size: 1.125rem; font-weight: 600; margin: 0 0 0.35rem; color: var(--cq-ink); }
     .cq-quote-meta { font-size: 0.8125rem; color: var(--cq-muted); margin: 0.15rem 0; }
+    .cq-quote-mode-error { font-size: 0.8125rem; color: #b91c1c; margin: 0.35rem 0 0; }
+    .cq-quote-warnings {
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      border-radius: 0.5rem;
+      padding: 0.65rem 0.85rem;
+      margin-bottom: 1rem;
+      font-size: 0.8125rem;
+    }
+    .cq-quote-warnings-title { font-weight: 600; margin: 0 0 0.35rem; color: #92400e; }
+    .cq-quote-warnings ul { margin: 0; padding-left: 1.2rem; }
+    .cq-quote-error { color: #b91c1c; font-weight: 500; }
 
     .cq-quote-table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
     .cq-quote-table th {
@@ -456,6 +468,7 @@
             <option value="legacy" selected>舊安裝基線（預設；install-v1-legacy-baseline）</option>
             <option value="proposal">提案級距 GB-89 試算（install-v2-proposal-pending）</option>
           </select>
+          <p id="cqQuoteModeError" class="cq-quote-mode-error hidden" role="alert"></p>
         </label>
       </div>
     </section>
