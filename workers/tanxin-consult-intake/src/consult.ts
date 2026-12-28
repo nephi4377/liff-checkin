@@ -1,5 +1,7 @@
+import { isAgentTestRequest, resolveAgentTestConsult } from './agent-test';
 import { corsHeaders, jsonResponse } from './cors';
 import { nextConsultationId, randomUuid, sha256Hex } from './id';
+import { formatLineMessagePreview } from './line-preview';
 import { checkIpRateLimit, isDuplicateContact } from './rate-limit';
 import { syncConsultationToSheets } from './sheets';
 import { verifyTurnstile } from './turnstile';
@@ -20,25 +22,43 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
   const ua = request.headers.get('User-Agent') || '';
 
   const raw = await request.text();
-  const parsed = parseConsultBody(raw);
+  let allowMissingTurnstile = false;
+  if (env.AGENT_TEST_MODE === '1' && isAgentTestRequest(request, null)) {
+    allowMissingTurnstile = true;
+  }
+  try {
+    const peek = JSON.parse(raw) as { agent_test?: boolean };
+    if (env.AGENT_TEST_MODE === '1' && peek.agent_test === true) {
+      allowMissingTurnstile = true;
+    }
+  } catch {
+    /* parseConsultBody will handle */
+  }
+  const parsed = parseConsultBody(raw, { allowMissingTurnstile });
   if (!parsed.ok) {
     return jsonResponse({ ok: false, error: parsed.error }, 400, cors);
   }
   const body = parsed.data;
+
+  const agentCtx = resolveAgentTestConsult(env, request, body);
+  const isTest = agentCtx.isTest ? 1 : 0;
 
   const timingErr = validateFormTiming(body.form_started_at);
   if (timingErr) {
     return jsonResponse({ ok: false, error: timingErr }, 400, cors);
   }
 
-  const turnstileOk = await verifyTurnstile(
-    body.turnstile_token,
-    env.TURNSTILE_SECRET_KEY,
-    ip === 'unknown' ? null : ip,
-    env.TURNSTILE_BYPASS,
-  );
-  if (!turnstileOk) {
-    return jsonResponse({ ok: false, error: 'turnstile_failed' }, 403, cors);
+  const skipTurnstile = agentCtx.isTest;
+  if (!skipTurnstile) {
+    const turnstileOk = await verifyTurnstile(
+      body.turnstile_token,
+      env.TURNSTILE_SECRET_KEY,
+      ip === 'unknown' ? null : ip,
+      env.TURNSTILE_BYPASS,
+    );
+    if (!turnstileOk) {
+      return jsonResponse({ ok: false, error: 'turnstile_failed' }, 403, cors);
+    }
   }
 
   const ipAllowed = await checkIpRateLimit(env.DB, ip);
@@ -49,7 +69,7 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
   const contactNorm = normalizeContact(body.contact_type, body.contact_value);
   const contactHash = await sha256Hex(`${body.contact_type}:${contactNorm}`);
 
-  if (await isDuplicateContact(env.DB, contactHash)) {
+  if (!isTest && (await isDuplicateContact(env.DB, contactHash))) {
     return jsonResponse({ ok: false, error: 'duplicate_contact' }, 409, cors);
   }
 
@@ -68,6 +88,7 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
 
   const storedPayload = {
     ...body,
+    agent_test: isTest ? true : undefined,
     turnstile_token: '[redacted]',
     client_meta: { ip, ua: ua.slice(0, 300) },
   };
@@ -75,8 +96,8 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
   try {
     await env.DB.prepare(
       `INSERT INTO consultations
-        (id, consultation_id, submission_id, payload_json, contact_hash, client_ip, user_agent, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, consultation_id, submission_id, payload_json, contact_hash, client_ip, user_agent, created_at, is_test)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         rowId,
@@ -87,6 +108,7 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
         ip,
         ua.slice(0, 500),
         createdAt,
+        isTest,
       )
       .run();
   } catch (e) {
@@ -94,16 +116,30 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
     return jsonResponse({ ok: false, error: 'storage_failed' }, 500, cors);
   }
 
-  void syncConsultationToSheets(env, consultationId, {
-    created_at: createdAt,
-    payload: storedPayload,
-  }).then(async (sync) => {
-    if (sync.ok && !sync.skipped) {
-      await env.DB.prepare('UPDATE consultations SET sheets_synced = 1 WHERE id = ?')
-        .bind(rowId)
-        .run();
-    }
-  });
+  if (!isTest) {
+    void syncConsultationToSheets(env, consultationId, {
+      created_at: createdAt,
+      payload: storedPayload,
+    }).then(async (sync) => {
+      if (sync.ok && !sync.skipped) {
+        await env.DB.prepare('UPDATE consultations SET sheets_synced = 1 WHERE id = ?')
+          .bind(rowId)
+          .run();
+      }
+    });
+  }
 
-  return jsonResponse({ ok: true, consultation_id: consultationId }, 200, cors);
+  const response: Record<string, unknown> = {
+    ok: true,
+    consultation_id: consultationId,
+  };
+  if (isTest) {
+    response.is_test = true;
+    response.line_message_preview = formatLineMessagePreview(
+      consultationId,
+      storedPayload as Record<string, unknown>,
+    );
+  }
+
+  return jsonResponse(response, 200, cors);
 }

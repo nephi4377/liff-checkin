@@ -1,6 +1,8 @@
+import { isAgentTestModeEnabled } from './agent-test';
 import { handleConsultPost } from './consult';
 import { corsHeaders, jsonResponse } from './cors';
-import { handleInternalAck, handleInternalPending } from './internal';
+import { handleInternalAck, handleInternalPending, handleInternalTestSubmission } from './internal';
+import { handlePreviewRequest } from './preview';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -8,7 +10,30 @@ export default {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     if (path === '/health') {
-      return jsonResponse({ ok: true, service: 'tanxin-consult-intake' }, 200);
+      const body: Record<string, unknown> = { ok: true, service: 'tanxin-consult-intake' };
+      if (isAgentTestModeEnabled(env)) {
+        body.agent_test_mode = true;
+      }
+      return jsonResponse(body, 200);
+    }
+
+    const previewResponse = handlePreviewRequest(request, env);
+    if (previewResponse !== null) {
+      return previewResponse;
+    }
+    if (
+      path.startsWith('/preview') &&
+      !isAgentTestModeEnabled(env)
+    ) {
+      return jsonResponse({ ok: false, error: 'not_found' }, 404);
+    }
+
+    const testSubmissionMatch = path.match(/^\/internal\/test-submissions\/([^/]+)$/);
+    if (testSubmissionMatch) {
+      if (!isAgentTestModeEnabled(env)) {
+        return jsonResponse({ ok: false, error: 'not_found' }, 404);
+      }
+      return handleInternalTestSubmission(request, env, decodeURIComponent(testSubmissionMatch[1]));
     }
 
     if (path === '/consult') {

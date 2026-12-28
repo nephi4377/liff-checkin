@@ -33,7 +33,8 @@ describe('tanxin-consult-intake', () => {
         user_agent TEXT,
         created_at TEXT NOT NULL,
         notified_at TEXT,
-        sheets_synced INTEGER NOT NULL DEFAULT 0
+        sheets_synced INTEGER NOT NULL DEFAULT 0,
+        is_test INTEGER NOT NULL DEFAULT 0
       )`,
     ).run();
     await env.DB.prepare(
@@ -96,6 +97,25 @@ describe('tanxin-consult-intake', () => {
     });
     const pending2 = (await pendingAgain.json()) as { pending: { consultation_id: string }[] };
     expect(pending2.pending.some((p) => p.consultation_id === created.consultation_id)).toBe(false);
+  });
+
+  it('agent test channel unavailable when AGENT_TEST_MODE=0', async () => {
+    const preview = await SELF.fetch(`${API}/preview`);
+    expect(preview.status).toBe(404);
+
+    const testGet = await SELF.fetch(`${API}/internal/test-submissions/TXC-20260101-001`, {
+      headers: { Authorization: 'Bearer test-internal-token' },
+    });
+    expect(testGet.status).toBe(404);
+
+    const res = await SELF.fetch(`${API}/consult`, {
+      method: 'POST',
+      headers: { ...HEADERS, 'X-Agent-Test': '1' },
+      body: JSON.stringify(validBody({ contact_value: '0933444555' })),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { is_test?: boolean };
+    expect(json.is_test).toBeUndefined();
   });
 
   it('parseConsultBody validation unit', async () => {

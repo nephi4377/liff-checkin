@@ -35,4 +35,11 @@ npx wrangler deploy
 ## 環境變數
 
 - `ALLOWED_ORIGIN` — 預設 `https://tanxin.space`（`wrangler.jsonc` vars）
+- `AGENT_TEST_MODE` — 預設 `0`；設 `1` 啟用 `/preview`、測試 consult 通道與 `GET /internal/test-submissions/:id`（僅非正式部署建議）
 - `TURNSTILE_BYPASS=1` — 僅本地／測試，跳過 Turnstile HTTP 驗證
+
+## Agent 測試通道
+
+1. `npm run sync-preview`（`pretest` 會自動跑）— 自 `deliverables/free-consultation-v2` 同步預覽靜態檔
+2. `AGENT_TEST_MODE=1` + `wrangler dev` 後開啟 `/preview`
+3. 送單：`POST /consult` 加標頭 `X-Agent-Test: 1`（或 body `agent_test: true`）→ `is_test=1`、`line_message_preview`；**不會**出現在 `/internal/pending`

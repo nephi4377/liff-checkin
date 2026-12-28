@@ -13,6 +13,7 @@
     }
   ],
   "vars": {
-    "ALLOWED_ORIGIN": "https://tanxin.space"
+    "ALLOWED_ORIGIN": "https://tanxin.space",
+    "AGENT_TEST_MODE": "0"
   }
 }

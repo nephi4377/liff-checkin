@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "vitest run",
+    "sync-preview": "node scripts/sync-preview-assets.mjs",
+    "pretest": "npm run sync-preview",
+    "test": "vitest run --config vitest.config.ts && vitest run --config vitest.config.agent-test-mode.ts",
     "test:watch": "vitest",
     "types": "wrangler types"
   },

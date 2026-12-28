@@ -1,4 +1,6 @@
+import { isAgentTestModeEnabled } from './agent-test';
 import { jsonResponse } from './cors';
+import { formatLineMessagePreview } from './line-preview';
 
 function authorizeInternal(request: Request, env: Env): boolean {
   const header = request.headers.get('Authorization') || '';
@@ -17,7 +19,7 @@ export async function handleInternalPending(request: Request, env: Env): Promise
   const rows = await env.DB.prepare(
     `SELECT consultation_id, payload_json, created_at
      FROM consultations
-     WHERE notified_at IS NULL
+     WHERE notified_at IS NULL AND is_test = 0
      ORDER BY created_at ASC
      LIMIT ?`,
   )
@@ -60,7 +62,8 @@ export async function handleInternalAck(request: Request, env: Env): Promise<Res
 
   const notifiedAt = new Date().toISOString();
   const result = await env.DB.prepare(
-    'UPDATE consultations SET notified_at = ? WHERE consultation_id = ? AND notified_at IS NULL',
+    `UPDATE consultations SET notified_at = ?
+     WHERE consultation_id = ? AND notified_at IS NULL AND is_test = 0`,
   )
     .bind(notifiedAt, id)
     .run();
@@ -70,4 +73,67 @@ export async function handleInternalAck(request: Request, env: Env): Promise<Res
   }
 
   return jsonResponse({ ok: true, consultation_id: id, notified_at: notifiedAt }, 200);
+}
+
+export async function handleInternalTestSubmission(
+  request: Request,
+  env: Env,
+  consultationId: string,
+): Promise<Response> {
+  if (!isAgentTestModeEnabled(env)) {
+    return jsonResponse({ ok: false, error: 'not_found' }, 404);
+  }
+  if (!authorizeInternal(request, env)) {
+    return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+  }
+  if (request.method !== 'GET') {
+    return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
+  }
+
+  const id = consultationId.trim();
+  if (!id || !/^TXC-\d{8}-\d{3}$/.test(id)) {
+    return jsonResponse({ ok: false, error: 'invalid_consultation_id' }, 400);
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT consultation_id, payload_json, created_at, is_test, notified_at, sheets_synced
+     FROM consultations WHERE consultation_id = ? LIMIT 1`,
+  )
+    .bind(id)
+    .first<{
+      consultation_id: string;
+      payload_json: string;
+      created_at: string;
+      is_test: number;
+      notified_at: string | null;
+      sheets_synced: number;
+    }>();
+
+  if (!row || row.is_test !== 1) {
+    return jsonResponse({ ok: false, error: 'not_found' }, 404);
+  }
+
+  let payload: unknown = {};
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    payload = {};
+  }
+
+  return jsonResponse(
+    {
+      ok: true,
+      consultation_id: row.consultation_id,
+      created_at: row.created_at,
+      is_test: true,
+      notified_at: row.notified_at,
+      sheets_synced: row.sheets_synced,
+      payload,
+      line_message_preview: formatLineMessagePreview(
+        row.consultation_id,
+        (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>,
+      ),
+    },
+    200,
+  );
 }

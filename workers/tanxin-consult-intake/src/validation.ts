@@ -29,9 +29,13 @@ export type ConsultPayload = {
   floor_plan_note?: string;
   quiz?: Record<string, string>;
   utm?: Record<string, string>;
+  agent_test?: boolean;
 };
 
-export function parseConsultBody(raw: string): { ok: true; data: ConsultPayload } | { ok: false; error: string } {
+export function parseConsultBody(
+  raw: string,
+  opts?: { allowMissingTurnstile?: boolean },
+): { ok: true; data: ConsultPayload } | { ok: false; error: string } {
   if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
     return { ok: false, error: 'payload_too_large' };
   }
@@ -79,7 +83,7 @@ export function parseConsultBody(raw: string): { ok: true; data: ConsultPayload 
   }
 
   const turnstileToken = trimStr(b.turnstile_token);
-  if (!turnstileToken) {
+  if (!turnstileToken && !opts?.allowMissingTurnstile) {
     return { ok: false, error: 'turnstile_required' };
   }
 
@@ -119,6 +123,7 @@ export function parseConsultBody(raw: string): { ok: true; data: ConsultPayload 
     floor_plan_note: optionalStr(b.floor_plan_note),
     quiz: optionalStrRecord(b.quiz),
     utm: optionalStrRecord(b.utm),
+    agent_test: b.agent_test === true ? true : undefined,
   };
 
   return { ok: true, data };
