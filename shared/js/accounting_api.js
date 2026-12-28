@@ -2148,6 +2148,32 @@ var AccountingApi = (function () {
         reset_sent: payload.reset_sent || ''
       }));
     },
+    /** 線上簽署表格 GB-95 — project-console */
+    esignFormTemplates: function (sessionOrToken) {
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'esign_form_templates',
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    esignFormCreateLink: function (sessionOrToken, payload) {
+      payload = payload || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'esign_form_create_link',
+        template_id: payload.template_id || '',
+        project_no: payload.project_no || '',
+        prefilled: payload.prefilled || payload.answers || {},
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
+    esignFormList: function (sessionOrToken, opts) {
+      opts = opts || {};
+      return postMaterial(buildMaterialPostBody_(sessionOrToken, {
+        action: 'esign_form_list',
+        project_no: opts.project_no || '',
+        limit: opts.limit || '',
+        userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
+      }));
+    },
     /** 線上報價 QUOTE-EDITOR-3 — project-console */
     quoteEditorCatalog: function (sessionOrToken, projectNo, opts) {
       opts = opts || {};

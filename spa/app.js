@@ -352,6 +352,11 @@ const App = {
                 title: '線上合約',
                 params: '&route=designer-customer-finance.html'
             },
+            '#/esign-form-staff': {
+                name: 'iframe',
+                src: 'modules/projects/esign-form-staff.html?v=gb95-1',
+                title: '線上簽署表格'
+            },
             '#/budget-audit': { name: 'iframe', src: 'tools/BudgetAuditor_Standalone_V2.html', title: '案場驗收表' },
             '#/accounting-ingest': { name: 'iframe', src: 'modules/accounting/index.html', title: '收支登錄', params: '&route=accounting_ingest.html' },
             '#/accounting': { name: 'iframe', src: 'modules/accounting/index.html', title: '會計系統' },

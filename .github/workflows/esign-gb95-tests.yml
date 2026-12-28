@@ -1,0 +1,33 @@
+name: E-sign GB-95 tests
+
+on:
+  pull_request:
+    paths:
+      - 'modules/projects/esign-contract.html'
+      - 'modules/projects/esign-form.html'
+      - 'modules/projects/esign-form-staff.html'
+      - 'modules/projects/js/esign-contract-main.js'
+      - 'modules/projects/js/esign-form-*.js'
+      - 'modules/projects/data/esign-forms/**'
+      - 'modules/accounting/designer-customer-finance.html'
+      - 'shared/js/accounting_api.js'
+      - 'spa/Dashboard.js'
+      - 'spa/app.js'
+      - 'tools/test-esign-contract.mjs'
+      - 'tools/test-esign-form.mjs'
+      - '.github/workflows/esign-gb95-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: E-sign node tests
+        run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs
