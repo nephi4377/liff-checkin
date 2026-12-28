@@ -180,6 +180,33 @@
     box.hidden = !text;
   }
 
+  function isSubmitSuccess(status, body) {
+    return (
+      body &&
+      body.ok &&
+      body.consultation_id &&
+      (status === 201 || status === 200)
+    );
+  }
+
+  function showSuccessReceipt(consultationId) {
+    var receipt = $('#tx-success-receipt');
+    var form = $('#tx-consult-form');
+    var idEl = $('#tx-success-id');
+    var msg = $('#tx-form-message');
+    if (msg) msg.hidden = true;
+    if (idEl) setText(idEl, '諮詢編號：' + consultationId);
+    if (form) form.hidden = true;
+    if (receipt) {
+      receipt.hidden = false;
+      try {
+        receipt.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) {
+        receipt.scrollIntoView(true);
+      }
+    }
+  }
+
   function getTurnstileToken() {
     var input = $('[name="cf-turnstile-response"]');
     return input && input.value ? input.value : '';
@@ -355,17 +382,11 @@
           return res.json().then(function (body) { return { status: res.status, body: body }; });
         })
         .then(function (result) {
-          if (result.body && result.body.ok && result.body.consultation_id) {
+          if (isSubmitSuccess(result.status, result.body)) {
             trackEvent('design_consultation_submit', {
               consultation_id: result.body.consultation_id,
             });
-            showMessage(
-              msg,
-              'ok',
-              '已收到您的諮詢（編號 ' +
-                result.body.consultation_id +
-                '）。我們會依您方便的時段聯絡，也可先加入官方 LINE 加速溝通。',
-            );
+            showSuccessReceipt(result.body.consultation_id);
             form.reset();
             submissionId = crypto.randomUUID();
             formStartedAt = Date.now();
@@ -385,13 +406,15 @@
         });
     });
 
-    var lineLink = $('#link-line-official');
-    if (lineLink) {
-      lineLink.href = lineUrl;
-      lineLink.addEventListener('click', function () {
+    function wireLineLink(el) {
+      if (!el) return;
+      el.href = lineUrl;
+      el.addEventListener('click', function () {
         trackEvent('design_consultation_line', {});
       });
     }
+    wireLineLink($('#link-line-official'));
+    wireLineLink($('#link-line-success'));
   }
 
   document.addEventListener('DOMContentLoaded', function () {

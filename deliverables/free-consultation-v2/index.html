@@ -20,7 +20,16 @@
     <h1>預約裝修諮詢</h1>
     <p class="tx-lead">歡迎預約裝修諮詢；丈量、設計及估價依案件需求另行確認。服務以台南、高雄、嘉義以南為主，其他地區個案評估。</p>
 
+    <div id="tx-success-receipt" class="tx-success-receipt" hidden tabindex="-1" role="status" aria-live="polite">
+      <p class="tx-success-kicker">送出成功</p>
+      <h2 class="tx-success-title">已收到您的諮詢</h2>
+      <p class="tx-success-id" id="tx-success-id"></p>
+      <p class="tx-success-note">我們會依您方便的時段聯絡，也可先加入官方 LINE 加速溝通。</p>
+      <a class="tx-btn-line tx-success-line" id="link-line-success" href="https://lin.ee/2HMnY5u" target="_blank" rel="noopener">加入官方 LINE</a>
+    </div>
+
     <form id="tx-consult-form" class="tx-form" novalidate>
+      <div id="tx-form-message" class="tx-msg" hidden></div>
       <div class="tx-field">
         <label for="field-name">怎麼稱呼您 <span aria-hidden="true">*</span></label>
         <input id="field-name" name="name" type="text" maxlength="20" required autocomplete="name" placeholder="例：陳小姐">
@@ -33,7 +42,7 @@
           <button type="button" id="btn-contact-phone">手機</button>
           <button type="button" id="btn-contact-line">LINE</button>
         </div>
-        <label class="tx-hp" for="field-contact" id="label-contact">手機號碼</label>
+        <label class="tx-contact-label" for="field-contact" id="label-contact">手機號碼</label>
         <input id="field-contact" name="contact" type="tel" required>
       </div>
 
@@ -44,7 +53,7 @@
         </label>
       </div>
 
-      <div class="tx-hp" aria-hidden="true">
+      <div class="tx-honeypot" aria-hidden="true">
         <label for="field-website">Website</label>
         <input type="text" id="field-website" name="website" tabindex="-1" autocomplete="off">
       </div>
@@ -205,7 +214,6 @@
         <button type="submit" class="tx-btn-primary" id="btn-submit">送出諮詢</button>
         <a class="tx-btn-line" id="link-line-official" href="https://lin.ee/2HMnY5u" target="_blank" rel="noopener">或加入官方 LINE</a>
       </div>
-      <div id="tx-form-message" class="tx-msg" hidden></div>
     </form>
   </div>
   <script src="consult-catalog.js"></script>

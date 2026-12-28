@@ -2,7 +2,7 @@ import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config';
 
 export default defineWorkersConfig({
   test: {
-    include: ['test/consult.test.ts', 'test/dot-l2.test.ts'],
+    include: ['test/consult.test.ts', 'test/dot-l2.test.ts', 'test/consult-form-ux.test.ts'],
     poolOptions: {
       workers: {
         wrangler: { configPath: './wrangler.jsonc' },
