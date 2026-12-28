@@ -47,7 +47,18 @@ const BRIDGE_INPUT_ALLOWED_KEYS = new Set([
   'idempotency_key',
   'instruction_text',
   'controlled_links',
+  'task_type',
 ]);
+
+export const GB92_TASK_TYPES = Object.freeze([
+  'doc_search_internal',
+  'doc_summarize',
+  'format_cleanup',
+  'draft_proposal',
+  'confirm_pending_data',
+]);
+
+const CONTROLLED_LINK_ALLOWED_KEYS = new Set(['kind', 'file_id', 'url', 'label']);
 
 const INSTRUCTION_FORBIDDEN_PATTERNS = [
   { re: /個資|身分證|健保卡|護照號/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求處理個資' },
@@ -173,15 +184,28 @@ export function buildBridgeJobSubmitPayload(input) {
   if (!idempotencyKey) return { ok: false, code: 'INVALID_ARGUMENT', message: '缺少 idempotency_key' };
   const instrCheck = scanInstructionForForbiddenRequests(instruction);
   if (!instrCheck.ok) return instrCheck;
+  const taskType = String(input.task_type || '').trim();
+  if (!GB92_TASK_TYPES.includes(taskType)) {
+    return { ok: false, code: 'INVALID_TASK_TYPE', message: '缺少或無效的 task_type' };
+  }
   for (const l of links) {
     if (!l || typeof l !== 'object') return { ok: false, code: 'INVALID_ARGUMENT', message: '連結格式錯誤' };
-    const urlCheck = l.url ? validateControlledDropboxReference({ url: l.url }) : { ok: true };
+    const linkKeys = rejectUnknownControlledLinkKeys(l);
+    if (!linkKeys.ok) return linkKeys;
+    const urlCheck = validateControlledDropboxReference({ file_id: l.file_id, url: l.url });
     if (!urlCheck.ok) return urlCheck;
+    if (l.url && l.metadata) {
+      const metaCheck = evaluateSharedLinkMetadata(l.metadata);
+      if (!metaCheck.ok) return metaCheck;
+    } else if (l.url && !l.file_id) {
+      return { ok: false, code: 'LINK_METADATA_REQUIRED', message: '分享連結須附後端查詢之 metadata' };
+    }
   }
   const payload = {
     task_ref: GB92_TASK_ID,
     job_id: jobId,
     idempotency_key: idempotencyKey,
+    task_type: taskType,
     instruction_text: instruction,
     controlled_links: links.map((l) => ({
       kind: String(l.kind || 'dropbox'),
@@ -196,8 +220,18 @@ export function buildBridgeJobSubmitPayload(input) {
   return { ok: true, payload };
 }
 
+function rejectUnknownControlledLinkKeys(link) {
+  for (const key of Object.keys(link)) {
+    if (key === 'metadata') continue;
+    if (!CONTROLLED_LINK_ALLOWED_KEYS.has(key)) {
+      return { ok: false, code: 'UNKNOWN_FIELD', message: `連結物件不允許欄位：${key}` };
+    }
+  }
+  return { ok: true };
+}
+
 /**
- * 受控連結：拒絕已知匿名公開下載形式；其餘需搭配後端 file metadata 再查（列待確認）。
+ * 受控連結以 file_id 為主；URL 不可單獨視為受控（rlkey／scl 仍可能是公開分享）。
  */
 export function validateControlledDropboxReference(ref) {
   const url = String(ref?.url || '').trim();
@@ -205,7 +239,8 @@ export function validateControlledDropboxReference(ref) {
   if (fileId && !fileId.startsWith('id:')) {
     return { ok: false, code: 'INVALID_FILE_ID', message: 'file_id 格式無效' };
   }
-  if (!url) return { ok: true };
+  if (fileId) return { ok: true };
+  if (!url) return { ok: false, code: 'FILE_ID_REQUIRED', message: '須提供 file_id' };
   let parsed;
   try {
     parsed = new URL(url);
@@ -221,10 +256,68 @@ export function validateControlledDropboxReference(ref) {
   if (host.includes('dropboxusercontent.com') && parsed.searchParams.get('dl') === '1') {
     return { ok: false, code: 'PUBLIC_LINK_FORBIDDEN', message: '不可使用匿名公開下載連結' };
   }
-  const isScl = parsed.pathname.includes('/scl/fi/');
-  const hasRlkey = parsed.searchParams.has('rlkey');
-  if (!isScl && !hasRlkey && !fileId) {
-    return { ok: false, code: 'UNCONTROLLED_LINK', message: '無法確認為受控連結（需 rlkey 或 file_id）' };
+  return { ok: false, code: 'FILE_ID_REQUIRED', message: '分享連結須由後端換成 file_id 並查 metadata' };
+}
+
+/**
+ * 後端呼叫 sharing/get_shared_link_metadata 的結果（假資料／合約）
+ * @param {{ resolved?: boolean, link_permissions?: { requested_visibility?: { '.tag'?: string } } }} metadata
+ */
+export function evaluateSharedLinkMetadata(metadata) {
+  if (!metadata || typeof metadata !== 'object') {
+    return { ok: false, code: 'LINK_METADATA_MISSING', message: '查不到分享設定' };
+  }
+  if (metadata.resolved === false) {
+    return { ok: false, code: 'LINK_METADATA_MISSING', message: '查不到分享設定' };
+  }
+  const tag = String(
+    metadata.link_permissions?.requested_visibility?.['.tag']
+      || metadata.link_permissions?.requested_visibility
+      || metadata.visibility
+      || '',
+  ).toLowerCase();
+  if (!tag || tag === 'public' || tag === 'anyone') {
+    return { ok: false, code: 'PUBLIC_LINK_FORBIDDEN', message: '拒絕公開或無法確認之分享連結' };
+  }
+  return { ok: true };
+}
+
+/**
+ * LINE 員工與 Dropbox 帳號對照（實作期寫入；現行程式庫尚無此欄）
+ */
+export function assertEmployeeDropboxBinding(binding) {
+  const lineUserId = String(binding?.line_user_id || '').trim();
+  const dropboxAccountId = String(binding?.dropbox_account_id || '').trim();
+  const verified = binding?.binding_verified === true;
+  if (!lineUserId || !dropboxAccountId) {
+    return { ok: false, code: 'DROPBOX_BINDING_MISSING', message: '尚無 Dropbox 帳號對照' };
+  }
+  if (!verified) {
+    return { ok: false, code: 'DROPBOX_BINDING_UNVERIFIED', message: 'Dropbox 對照未通過查證' };
+  }
+  return { ok: true, dropbox_account_id: dropboxAccountId };
+}
+
+/**
+ * upload_session/append_v2 若 offset 錯誤，官方回 correct_offset（假資料合約）
+ */
+export function resolveUploadSessionAppendOffset(apiError) {
+  const offset = apiError?.correct_offset ?? apiError?.error?.correct_offset;
+  if (offset == null || !Number.isFinite(Number(offset))) {
+    return { ok: false, code: 'UPLOAD_SESSION_NO_OFFSET', message: '無法依官方 offset 續傳' };
+  }
+  return { ok: true, resume_offset: Number(offset) };
+}
+
+export function validateStagingFolderIsolation(ctx) {
+  if (ctx?.staging_acl_isolated !== true) {
+    return { ok: false, code: 'STAGING_NOT_ISOLATED', message: '暫存目錄未確認僅該員工可讀寫' };
+  }
+  const members = Array.isArray(ctx?.folder_members) ? ctx.folder_members : [];
+  const ownerDbx = String(ctx?.dropbox_account_id || '').trim();
+  const extras = members.filter((m) => m !== ownerDbx);
+  if (extras.some((m) => m === 'team_everyone' || m === 'public')) {
+    return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存目錄不可對全公司或公開' };
   }
   return { ok: true };
 }
@@ -242,6 +335,18 @@ export function validateUploadVerificationGate(ctx) {
   if (ctx.permission_verified !== true) {
     return gateFail('PERMISSION_UNVERIFIED', '權限須由伺服器查證為 true');
   }
+  const binding = assertEmployeeDropboxBinding({
+    line_user_id: ownerUserId,
+    dropbox_account_id: ctx.dropbox_account_id,
+    binding_verified: ctx.dropbox_binding_verified,
+  });
+  if (!binding.ok) return gateFail(binding.code, binding.message);
+  const isolation = validateStagingFolderIsolation({
+    staging_acl_isolated: ctx.staging_acl_isolated,
+    folder_members: ctx.folder_members,
+    dropbox_account_id: ctx.dropbox_account_id,
+  });
+  if (!isolation.ok) return gateFail(isolation.code, isolation.message);
 
   if (!jobId) return gateFail('MISSING_JOB_ID', '缺少工作編號');
   if (!fileId || !fileId.startsWith('id:')) return gateFail('INVALID_FILE_ID', '檔案 ID 無效');

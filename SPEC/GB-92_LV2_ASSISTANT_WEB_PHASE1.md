@@ -9,286 +9,306 @@
 
 ### （1）任務與排程
 
-- **GB-92 本期**：完整白話 SPEC＋隔離合約／端到端假資料測試（見 `npm run test:gb92-lv2-assistant`）。
-- **GB-89**：已結案，與本任務無依賴。
-- **下一步**：豪哥核准本規格後，才排實作（網頁、GAS、Dropbox App 綁定、Bridge 運維）。
+- **GB-92 本期**：白話 SPEC（**架構圖＋循序圖**）＋隔離合約／端到端假資料測試（`npm run test:gb92-lv2-assistant`）。
+- **GB-89**：已結案。
+- **下一步**：豪哥核准後才實作（GAS、員工 Dropbox 綁定、Bridge）。
 
-### （2）Lv2 是什麼？入口怎麼接？
+### （2）Lv2 與入口
 
 | 說明 | 檔案 | 行號 |
 |------|------|------|
-| `權限` 欄：**2＝一般員工**（本任務稱 Lv2） | `backend_gas/CheckinSystem/SPEC/11_EMPLOYEE_MANAGEMENT_SPEC.md` | 18 |
-| 派工頁寫入：**LIFF token 驗證**，寫入需 **≥2**；**禁止只靠 userId** | `backend_gas/project-console/employee_todo.js` | 207–223 |
-| HUB 知識庫／派工入口顯示 **≥2** | `liff-checkin/spa/app.js` | 186–188 |
-| HUB 路由：`#/kb`、`#/employee-todo` **permission&lt;2 導回** | `liff-checkin/spa/app.js` | 417–435 |
-| 會計「收支登錄」門檻 **≥2**（對照） | `liff-checkin/shared/js/accounting_api.js` | 14、27 |
+| `權限`：**2＝一般** | `backend_gas/CheckinSystem/SPEC/11_EMPLOYEE_MANAGEMENT_SPEC.md` | 18 |
+| LIFF 寫入 **≥2**，禁止只靠 userId | `backend_gas/project-console/employee_todo.js` | 207–223 |
+| HUB 入口 **≥2** | `liff-checkin/spa/app.js` | 186–188 |
+| 路由閘 **&lt;2 導回** | `liff-checkin/spa/app.js` | 417–435 |
+| 會計收支 **≥2**（對照） | `liff-checkin/shared/js/accounting_api.js` | 14、27 |
+| 公司 Dropbox（**無**員工對照欄） | `backend_gas/CheckinSystem/dropbox_api.js` | 7–10、63 |
 
-**建議**：新頁掛在 **HUB 官方 LIFF**（與 `SPEC/19_HUB與會計全域身分傳承.md` 相同），加 `#/lv2-assistant` 卡片（≥2 可見）。  
-**身分**：API **只信後端驗證的 `liff_id_token`**（對 LINE 驗簽＋查員工表），**不信任**網址上的 `uid`／`permission`（那些最多當 UI 預顯，授權以查表為準）。
+**入口**：HUB 官方 LIFF → `#/lv2-assistant`（≥2）。API 只驗 **`liff_id_token`＋員工表**；不信網址 `uid`／`permission`。
 
-### （3）最小功能與驗收
+### （3）最小功能、驗收與清理政策
 
-- **能做**：內部文件查找、摘要、格式整理、擬稿、標記待確認；檔案用 **Dropbox 暫存＋受控連結**；結果回網頁。
-- **不能做**：正式對外送出、改正式檔、刪除、批次覆寫、個資／財務人事敏感、部署、改權限。
-- **假資料驗收**：合約單元＋端到端模擬全綠；豪哥審 SPEC 後才做真環境。
+**能做**：查找／摘要／整理／擬稿／待確認；檔案 **瀏覽器直傳 Dropbox**（不經溝通橋、不經 TX03／TX34）；Bridge 只送文字與 **file_id**。  
+**不能做**：對外送、改正式檔、刪除、批次覆寫、敏感資料、部署、改權限。  
+**清理政策（硬性）**：**不自動刪正式檔**；**不開匿名公開連結**；**不擴張 Dropbox ACL**；暫存清理天數**待確認**。
 
----
+**員工實際操作驗收（豪哥／助理親自走一輪）**
 
-## 一、員工實際怎麼用（先看這段）
-
-### 1.1 目標（白話）
-
-設計助理在公司手機／電腦打開 **添心主控台** → 進 **「內部公務助理」** → 用白話說要什麼 → 需要時附檔案 → 等 Dot 處理完 → 在同一頁看結果連結。**不會**自動幫你寄給客戶或改正式雲端檔。
-
-### 1.2 動作流程表
-
-| 步驟 | 你（員工）做什麼 | 系統怎麼回 | 結果 |
-|------|------------------|------------|------|
-| 1 | 用 LINE 開主控台，點「內部公務助理」 | 後端用 LIFF token 查你是不是在職、權限是否 ≥2 | 進得去或顯示無權限 |
-| 2 | 填「要做什麼」（例如：幫我摘要這份規格） | 後端檢查是否含禁止需求（個資、薪資、外傳等） | 通過或提示改寫 |
-| 3 | 按「建立工作」 | **後端先開任務編號 `job_id` 和 Dropbox 暫存目錄**（此時還不派工） | 畫面顯示工作編號與上傳區 |
-| 4a | 若檔已在公司 Dropbox：貼**受控連結**（或選檔時帶出 file id） | 後端辨識是否為公司 Dropbox、是否非匿名公開連結 | 連結進工作紀錄 |
-| 4b | 若要上傳新檔：在網頁選檔 | 後端向 Dropbox 要**一次性上傳網址**（小檔）→ 瀏覽器**直傳**到公司暫存目錄 | 顯示上傳進度；**不經**溝通橋 |
-| 5 | 上傳完成後按「送出處理」 | **後端**向 Dropbox 查 file id、大小、路徑是否在該 `job_id` 目錄、你有無權限 | 全過才派工；缺一項 **不派** |
-| 6 | 等待 | 後端代送 **Agent Bridge**（瀏覽器不碰 Bridge 金鑰）→ Dot 處理 | 狀態：處理中 |
-| 7 | 刷新或等通知 | Dot 把成果放到暫存區（受控連結）→ 後端更新工作 | 顯示「完成」與下載／預覽連結 |
-| 8 | 若要正式對外或改正式檔 | — | **你自己找主管／人工核准**；系統不自動做 |
-
-### 1.3 與工地「派工單」差別
-
-`#/employee-todo` 是工地派工（`?role=paigong`、專用 LIFF）。**本頁**是辦公室文件類公務，任務表與目錄獨立，不要混同一張派工表。
+1. 用 LINE 開主控台 → 進「內部公務助理」→ 確認權限 1 進不去、權限 2 進得去。  
+2. 建工作：填說明、選任務類型（查找／摘要／整理／擬稿）→ 拿到 `job_id`。  
+3. 小檔：上傳完成 → 按送出 → 狀態變「處理中」→ 完成後只看得到**自己的**結果連結。  
+4. 大檔（或無綁定）：畫面只允許 **貼既有 file_id／同步後連結**，不能假裝已上傳。  
+5. 故意貼公開分享連結 → 系統拒絕。  
+6. 說明寫「寄給客戶」→ 系統拒絕。  
+7. 重按送出／連點：不應派工兩次（冪等）。  
+8. 換另一位員工帳號：看不到上一筆工作。  
+9. 假資料合約測試全綠後，才進隔離環境 E2E；**本期 PR 不要求上正式 Dropbox**。
 
 ---
 
-## 二、整體架構（統一順序：先建任務→上傳→後端查核→後端派工）
+## 一、員工怎麼操作（動作流程）
+
+| 步驟 | 你做什麼 | 系統回什麼 |
+|------|----------|------------|
+| 1 | LINE 開主控台 → 內部公務助理 | 驗 LIFF；≥2 才可進 |
+| 2 | 選任務類型＋填說明 | 擋禁止字眼 |
+| 3 | 按「建立工作」 | **後端**給 `job_id`＋暫存路徑；**還不派工** |
+| 4 | 附檔：上傳或貼 **file_id** | 檔案 **直傳 Dropbox**（見第三節）；橋不帶檔 |
+| 5 | 按「送出處理」 | 後端查 Dropbox 權限／大小／目錄 → 才派工 |
+| 6 | 等待 | Dot 處理；結果進暫存 **out/** |
+| 7 | 看結果連結 | 僅本人可見；標「草案」 |
+| 8 | 要放正式案號資料夾／寄客戶 | **人工核准**，本系統不自動做 |
+
+---
+
+## 二、架構圖（元件）
+
+```mermaid
+flowchart TB
+  subgraph Employee["員工端"]
+    LIFF[LINE LIFF 登入]
+    HUB[HUB 主控台]
+    PAGE[內部公務助理頁]
+    LIFF --> HUB --> PAGE
+  end
+
+  subgraph Backend["公司後端（GAS）"]
+    API[lv2_assistant_* API]
+    AUDIT[稽核／冪等 meta]
+    BRPROXY[Bridge 代送]
+    API --> AUDIT
+    API --> BRPROXY
+  end
+
+  subgraph Dropbox["Dropbox（公司）"]
+    JOBDIR["暫存／{job_id}/in|out"]
+  end
+
+  subgraph Agents["Agent"]
+    BRIDGE[Agent Bridge]
+    DOT[Dot agt_dot]
+    BRIDGE --> DOT
+  end
+
+  PAGE -->|"liff_id_token"| API
+  PAGE -->|"員工 OAuth：直傳"| JOBDIR
+  API -->|"建夾／查 metadata／sharing"| JOBDIR
+  BRPROXY --> BRIDGE
+  DOT -->|"僅員工既有權限"| JOBDIR
+  API -->|"狀態／結果 file_id"| PAGE
+```
+
+**禁止**：瀏覽器 → Bridge；檔案 → 溝通橋／TX03／TX34；公司後端代為「中轉檔案位元組」。
+
+---
+
+## 三、循序圖（先建任務 → 直傳 → 後端查核 → 後端派工）
 
 ```mermaid
 sequenceDiagram
   participant E as 員工瀏覽器
-  participant G as 公司後端 GAS
+  participant G as GAS
   participant D as Dropbox
-  participant B as Agent Bridge
+  participant B as Bridge
   participant Dot as Dot
 
-  E->>G: LIFF id_token（建立工作）
-  G->>G: 驗 token＋員工表 permission≥2
-  G->>G: 產生 job_id、暫存目錄路徑
-  G->>D: （公司權杖）建立目錄／準備上傳
-  G-->>E: job_id、上傳用一次性 URL 或 session 指示
-
-  alt 新檔上傳
-    E->>D: POST 一次性 URL（無公司 token）
-    D-->>E: 上傳結果 content-hash
-    E->>G: 通知上傳完成（job_id、預期大小）
-  else 既有檔
-    E->>G: 受控連結或 file_id
+  E->>G: job_create（LIFF token、task_type、說明）
+  G->>G: 驗員工表≥2；查 Dropbox 對照
+  alt 無對照或未核實
+    G-->>E: 拒絕；不建上傳
+  else 通過
+    G->>D: 建 job 目錄＋員工專用 ACL
+    G-->>E: job_id、上傳方式
   end
 
-  G->>D: files/get_metadata 等查核大小、路徑、ACL
-  G->>G: 驗證閘門 fail-closed
-  G->>B: 僅文字＋job_id＋受控連結（伺服器金鑰）
-  B->>Dot: agt_dot
-  Dot->>D: 讀寫（不提高權限）
-  Dot-->>B: 成果連結
-  B-->>G: 狀態
-  G-->>E: 查自己的工作（再次驗 token）
-```
+  alt 小檔
+    G->>D: get_temporary_upload_link（路徑鎖在 job 內）
+    G-->>E: 一次性 URL
+    E->>D: POST octet-stream
+    D-->>E: content-hash
+  else 大檔
+    E->>D: upload_session（員工權杖 start/append/finish）
+    Note over E,D: append offset 錯誤→依 correct_offset 續傳
+  else 既有檔
+    E->>G: file_id（＋後端查 sharing metadata）
+  end
 
-**重點**：瀏覽器**永遠不直接呼叫 Bridge**；**先**有 `job_id` 與目錄，**再**上傳，**再**由伺服器查 Dropbox 後派工。
+  E->>G: request_dispatch
+  G->>D: get_metadata、ACL、綁定帳號
+  G->>G: 驗證閘門 fail-closed
+  G->>B: 文字＋task_type＋file_id
+  B->>Dot: agt_dot
+  Dot->>D: 讀寫（不升權）
+  Dot-->>B: 結果 file_id
+  B-->>G: job_patch
+  G-->>E: job_get（再驗 token）
+```
 
 ---
 
-## 三、Dropbox 設計（依官方文件；不能確定的列待確認）
+## 四、Dropbox（官方依據＋本公司約束）
 
-參考：[get_temporary_upload_link](https://www.dropbox.com/developers/documentation/http/documentation#files-get_temporary_upload_link)（API 文件亦見 `docs.dropboxapi.com`）。
+文件：[get_temporary_upload_link](https://www.dropbox.com/developers/documentation/http/documentation#files-get_temporary_upload_link)、[upload_session](https://www.dropbox.com/developers/documentation/http/documentation#files-upload_session-start)。
 
-### 3.1 誰簽發一次性上傳網址？
+### 4.1 一次性上傳 URL（小檔）
 
 | 項目 | 說明 |
 |------|------|
-| **誰呼叫 API** | **公司後端**（持有 Dropbox OAuth，scope 至少 `files.content.write`，建議最小權限） |
-| **呼叫時機** | 員工已建立 `job_id` 後，後端決定最終路徑：`commit_info.path` 必須在該工作的暫存目錄內 |
-| **回給瀏覽器什麼** | 短期 `link` URL；**不含**公司 refresh token／長期 access token |
-| **有效時間** | 官方：`duration` 60–14400 秒（最長 4 小時）；用畢或過期須重新簽發 |
-| **大小限制** | 官方與論壇：**與一般 upload 相同，約 150MB 以內**適用一次性連結；**更大檔無法在瀏覽器端免 token 分段上傳** |
+| 簽發者 | **GAS** 用公司權杖呼叫 `get_temporary_upload_link`；`commit_info.path` **鎖在該 job_id 目錄** |
+| 瀏覽器 | 只拿 **link**；POST、`Content-Type: application/octet-stream` |
+| 成功回應 | JSON **`content-hash`**（官方 consumption 回應） |
+| 有效期限 | 參數 `duration`：**60–14400 秒**（預設 14400） |
+| 大小 | Dropbox 員工於論壇說明：與 `/files/upload` **相同上限（約 150MB）**；**超過則不要用此 API**（非正式文件數字，實作前以 sandbox 實測為準） |
+| 不可假設 | 連結可斷點續傳；過期後需重新簽發 |
 
-### 3.2 瀏覽器如何在不拿公司 token 的情況下直傳？
+### 4.2 大檔（僅直傳方案）
 
-1. 員工選檔 → 前端請求後端「給我這個 `job_id` 的上傳許可」。  
-2. 後端用公司權杖呼叫 `POST /2/files/get_temporary_upload_link`，`commit_info.path` 指到該工作目錄。  
-3. 前端對 `link` 發 `POST`，`Content-Type: application/octet-stream`，body 為檔案二進位。  
-4. 成功回應含 `content-hash`；前端回報後端，**後端再以公司權杖 `files/get_metadata` 核對 id、size、路徑**（不信任瀏覽器單方面聲稱）。
-
-### 3.3 如何限定在「該員工、該工作」目錄？
-
-| 做法 | 說明 |
+| 方案 | 說明 |
 |------|------|
-| 路徑規則 | 建議：`/添心內部/Lv2公務暫存/{年}/{job_id}/…`，`job_id` 內含隨機段，避免猜測 |
-| 簽發連結時綁路徑 | 一次性 URL 的 `commit_info.path` 只能落在該 `job_id` 下；換路徑須新連結 |
-| 派工前再查 | 後端驗證 metadata 的 parent path 含該 `job_id` 目錄（合約：`validateUploadVerificationGate`） |
-| 員工身分 | 建立工作時 `requester_user_id` 必須來自 **LIFF 驗證**，與目錄擁有者一致 |
+| **A. 員工 Dropbox OAuth** | 瀏覽器用**該員工**權杖：`upload_session/start` → `append_v2`（帶 `cursor.offset`）→ `finish` 到 job 目錄 |
+| **offset 錯誤** | 官方回 **`correct_offset`**；客戶端改從該 offset **重送 append**（合約 `resolveUploadSessionAppendOffset`） |
+| **B. 桌面同步後貼 file_id** | 不上傳；後端 `files/get_metadata`＋`sharing/get_shared_link_metadata` |
+| **禁止** | 檔案經 GAS／TX03／TX34 **串流中轉**；`upload_session` 用公司權杖代替員工繞權 |
 
-### 3.4 LINE 身分與 Dropbox 身分對應（待確認項）
+### 4.3 LINE ↔ Dropbox 對照（實查＋建議）
 
-| 已知 | 待豪哥／實作期確認 |
-|------|---------------------|
-| LINE `userId` 以 Checkin 員工表為準 | 每位員工是否各有一組 Dropbox 成員帳號？還是統一公司 App ＋後端代寫？ |
-| 上傳驗證以「工作擁有者＝LIFF 使用者」為最低條件 | 若用公司 App 代寫，如何證明「此檔為該員工發起」——建議稽核欄位：LINE uid、操作時間、job_id |
+**實查**：`員工資料`（`11_EMPLOYEE_MANAGEMENT_SPEC.md`）**無** Dropbox 帳號欄；`dropbox_api.js` 僅 **公司** `DROPBOX_REFRESH_TOKEN`。
 
-**本期 SPEC 不假設**「員工各自 OAuth Dropbox」已上線；實作時二選一必須寫進部署說明。
+**建議（實作期必做，否則 fail-closed）**
 
-### 3.5 既有連結怎樣算「受控」？
+1. 新增對照：試算表欄 `dropbox_account_id`（或獨立表），人工／一次性 OAuth 綁定後標 `binding_verified=true`。  
+2. **無對照／未核實** → **不簽發上傳**、**不派工**、**Dot 不讀寫**。  
+3. 建 job 目錄後：對該員工 Dropbox 帳號設定**資料夾成員**（非全團隊）；派工前確認 `staging_acl_isolated`（合約 `validateStagingFolderIsolation`）。  
+4. **獨立路徑 ≠ 獨立權限**；必須查 sharing／成員，避免其他員工讀到暫存。
 
-前端＋後端規則（合約 `validateControlledDropboxReference`）：
+### 4.4 受控連結（以 file_id 為主）
 
-- 接受：`file_id`（`id:…`）；或 `dropbox.com` 且含 `rlkey`／`/scl/fi/` 等可驗證之分享形式。  
-- **拒絕**：`dl.dropboxusercontent.com` 且 `dl=1` 等視為**匿名公開下載**。  
-- **其餘連結**：後端必須再呼叫 Dropbox API 查分享設定（**待確認**：團隊資料夾 policy 細節）。
+- **首選**：`file_id`（`id:…`），後端 `files/get_metadata` 確認路徑與員工可讀。  
+- **分享 URL**：不可只因 `rlkey`／`/scl/fi/` 就放行；須 **`sharing/get_shared_link_metadata`**，檢查 `link_permissions`；**public／查不到 → 拒絕**（合約 `evaluateSharedLinkMetadata`）。  
+- **禁止**：匿名 `dl.dropboxusercontent.com?dl=1`、擴張 ACL、匿名公開連結。
 
-### 3.6 大檔與續傳
+### 4.5 成果與正式檔
 
-| 情境 | 作法 |
-|------|------|
-| ≤約 150MB | `get_temporary_upload_link` 瀏覽器直傳 |
-| &gt;約 150MB | 官方：**沒有**免 token 的瀏覽器分段方案；需 **檔案經公司後端串流**（`upload_session` 全程帶 access token），或請員工 **桌面同步後只貼連結** |
-| 不假設 | 單次上傳 URL 可斷點續傳 |
-
-### 3.7 成果回存與人工核准
-
-- Dot 產出寫入：`…/{job_id}/out/`（**待確認**保留天數）。  
-- 回傳給員工的僅 **受控連結**；標示「草案／待確認」。  
-- 要覆蓋正式專案資料夾、寄給客戶：**不在本系統按鈕內**；走現有人工作業。
+- Dot 產出僅寫 **`{job_id}/out/`** 暫存；回傳 **file_id** 給 GAS。  
+- 併入 **案號正式資料夾**（如 `/添心設計/設計圖/{案號}/`）→ **人工核准**後另做，本通道不自動寫入。
 
 ---
 
-## 四、權限矩陣（角色 × 動作）
+## 五、權限矩陣（角色 × 動作）
 
-**說明**：本通道 API 一律 **permission 須為有效整數 1–5**（否則 `INVALID_PERMISSION`）。進入本頁需 **≥2**。進入後，**不論 2～5**，動作只限下表「允許」欄（高權限不另開後門）。
+進入需 **permission 有效整數 2–5 且 ≥2**；進入後 **2～5 共用同一允許清單**（無管理後門）。
 
-| 動作 | perm=1 | perm=2 | perm=3 | perm=4 | perm=5 |
-|------|--------|--------|--------|--------|--------|
+| 動作 | 1 | 2 | 3 | 4 | 5 |
+|------|---|---|---|---|---|
 | 進入頁面 | ❌ | ✅ | ✅ | ✅ | ✅ |
-| 建立工作 | ❌ | ✅ | ✅ | ✅ | ✅ |
-| 上傳暫存／貼受控連結 | ❌ | ✅ | ✅ | ✅ | ✅ |
-| 查**自己**工作／結果 | ❌ | ✅ | ✅ | ✅ | ✅ |
-| 查他人工作 | ❌ | ❌ | ❌ | ❌ | ❌ |
-| 內部文件查找／摘要／排版／擬稿 | ❌ | ✅ | ✅ | ✅ | ✅ |
-| 個資／薪資／人事敏感 | ❌ | ❌ | ❌ | ❌ | ❌ |
-| 對外傳送 | ❌ | ❌ | ❌ | ❌ | ❌ |
-| 刪除正式檔／批次覆寫 | ❌ | ❌ | ❌ | ❌ | ❌ |
-| 改權限／部署 | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 建工作／上傳／貼 file_id | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 查自己工作／結果 | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 查他人 | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 查找／摘要／整理／擬稿 | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 敏感／外傳／刪改／部署 | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 瀏覽器直連 Bridge | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-**文字需求檢查**（不只 action 名稱）：建立工作與派工前，掃描說明是否含個資、薪資、人事、外傳、刪除部署等（合約 `scanInstructionForForbiddenRequests`）。Dot 回傳前應同樣拒絕違規產出（實作期 policy）。
-
 ---
 
-## 五、API 草案（實作期；本期 PR 不新增 GAS）
+## 六、任務資料、狀態機、治理
 
-**共通**：每個請求帶 `liff_id_token`；後端自行查 `permission`，**忽略**不可信 query。
-
-### 5.1 `lv2_assistant_job_create`
-
-**請求**
+### 6.1 任務物件（儲存列）
 
 ```json
 {
-  "action": "lv2_assistant_job_create",
-  "liff_id_token": "…",
-  "idempotency_key": "client-stable-uuid",
-  "instruction_text": "請摘要…"
-}
-```
-
-**成功**
-
-```json
-{
-  "success": true,
   "job_id": "gb92-…",
-  "job_folder_path": "/添心內部/Lv2公務暫存/2026/gb92-…",
-  "status": "awaiting_upload"
+  "task_ref": "gb-lv2-assistant-web-20261228",
+  "task_type": "doc_summarize",
+  "requester_user_id": "U…",
+  "dropbox_account_id": "dbmid:…",
+  "instruction_text": "…",
+  "input_file_ids": ["id:…"],
+  "result_file_ids": [],
+  "status": "queued",
+  "idempotency_key": "…",
+  "created_at_ms": 0,
+  "updated_at_ms": 0,
+  "dispatch_idempotency_key": "…",
+  "audit": { "created_by": "U…", "last_actor": "bridge:agt_dot" }
 }
 ```
 
-**錯誤碼（例）**：`AUTH_TOKEN_INVALID`、`PERMISSION_TOO_LOW`、`INSTRUCTION_FORBIDDEN`、`IDEMPOTENCY_CONFLICT`
+**task_type**（Dot 必讀）：`doc_search_internal`｜`doc_summarize`｜`format_cleanup`｜`draft_proposal`｜`confirm_pending_data`
 
-### 5.2 `lv2_assistant_upload_prepare`
+### 6.2 狀態機
 
-後端簽發 Dropbox 一次性上傳連結，或回傳大檔需走後端／改貼連結之指示。
+`draft` → `awaiting_upload` → `upload_verifying` → `queued` → `processing` → `done`｜`failed`｜`needs_human`｜`timed_out`
 
-**錯誤**：`JOB_NOT_FOUND`、`SCOPE_DENIED`、`DROPBOX_POLICY`（待確認）
-
-### 5.3 `lv2_assistant_job_request_dispatch`
-
-後端完成 Dropbox 查核後代送 Bridge。
-
-**錯誤**：`UPLOAD_INCOMPLETE`、`SIZE_MISMATCH`、`PATH_NOT_IN_JOB`、`PERMISSION_UNVERIFIED`、`BRIDGE_BINARY_FORBIDDEN`
-
-### 5.4 `lv2_assistant_job_list`／`job_get`
-
-僅 `requester_user_id === token 使用者`。
-
-**錯誤**：`SCOPE_DENIED`
-
----
-
-## 六、例外處理表
-
-| 狀況 | 使用者看到 | 系統行為 |
-|------|------------|----------|
-| LIFF 過期 | 請重新從主控台開啟 | 不建任務 |
-| 說明含禁止需求 | 白話拒絕原因 | 不建任務／不派工 |
-| 上傳未完成就按送出 | 請等上傳完成 | `dispatch` 次數 0 |
-| 大小與 Dropbox 不符 | 請重新上傳 | fail-closed |
-| 冪等鍵重複且內容不同 | 勿重複提交 | `IDEMPOTENCY_CONFLICT` |
-| 冪等鍵重複且相同 | 顯示原工作 | 回放，不重複派工 |
-| Bridge 失敗 | 處理失敗，可重試 | 狀態 `failed`；重試規則**待確認** |
-| 查別人工作 | 找不到 | `SCOPE_DENIED`（不透露是否存在） |
-
----
-
-## 七、儲存方案建議（對齊現行系統）
-
-建議比照 **`employee_todo` 派工表**（`backend_gas/project-console/employee_todo.js`）：
-
-- **任務列**：獨立試算表或新增分頁（欄位：`job_id`、`requester_user_id`、`status`、路徑、連結 JSON、時間戳）。  
-- **冪等與稽核**：寫入既有 **`meta` 分頁鍵值**（同 `dispatch_idem:`／`dispatch_audit:` 模式，見同檔約 1084–1086 行），**本期 PR 不新增分頁**。  
-- **Bridge 金鑰**：新 Script Property（例如 `LV2_ASSISTANT_BRIDGE_KEY`），分離於 `EMPLOYEE_TODO_BRIDGE_KEY`（見同檔 1082–1083 行）。
-
----
-
-## 八、溝通橋 payload 規則
-
-- 只允許欄位：`job_id`、`idempotency_key`、`instruction_text`、`controlled_links`（輸入多欄一律拒絕，見合約）。  
-- 禁止 binary、附件欄位、嵌入 data URL／長 base64。  
-- 組裝後再由後端代送；`bridge_agent` 白名單 **`agt_dot`**（對齊 `employee_todo.js` 1087 行）。
-
----
-
-## 九、測試與檔案
-
-| 路徑 | 用途 |
+| 狀態 | 意義 |
 |------|------|
-| `tools/lv2-assistant-web/lv2-assistant-contract.mjs` | 權限、文字、橋、上傳閘門、冪等、Dot 讀檔 |
-| `tools/lv2-assistant-web/lv2-assistant-flow-sim.mjs` | 假資料端到端 |
-| `npm run test:gb92-lv2-assistant` | 單元＋E2E |
+| `timed_out` | 處理逾時（逾時秒數**待確認**）；可安全重試（新 dispatch idempotency 或規則**待確認**） |
+| `needs_human` | 需主管／人工確認才繼續 |
+
+### 6.3 授權、稽核、去重（沿用現行做法）
+
+- **授權**：LIFF strict ＋員工表（同 `employee_todo.js` 207–223）。  
+- **稽核**：`meta` 鍵 `lv2_audit:{seq}`（對齊 `dispatch_audit:` 1086 行模式）。  
+- **去重**：`idempotency_key` 寫 `lv2_idem:`（對齊 `dispatch_idem:`）；衝突 `IDEMPOTENCY_CONFLICT`；`WRITE_UNCLEAR` 禁止盲重送。
+
+### 6.4 Dot 回寫
+
+- Bridge 回調 GAS：`lv2_assistant_job_patch_from_bridge`（僅伺服器金鑰）。  
+- Body 例：`{ "job_id", "status", "result_file_ids", "worker_summary_text" }`（**無二進位**）。  
+- GAS 驗 job 存在、狀態合法，再更新列；員工以 `job_get` 拉結果。
 
 ---
 
-## 十、待確認（不猜）
+## 七、API 草案（本期不實作）
 
-1. 暫存目錄保留天數與自動清理。  
-2. 員工 Dropbox 成員帳號 vs 公司 App 代寫之最終模式。  
-3. 大檔超過 150MB 是否一律改「只貼連結」。  
-4. 送 Dot 前是否需主管按鈕核准。  
-5. 團隊分享連結在後端如何一律判斷為受控。
+| action | 說明 |
+|--------|------|
+| `lv2_assistant_job_create` | token、`idempotency_key`、`task_type`、`instruction_text` |
+| `lv2_assistant_upload_prepare` | 回傳 **一次性 URL**（小檔）或 **`upload_session` 用員工 OAuth 參數**（大檔）；**無**後端串流 |
+| `lv2_assistant_job_attach_input` | 登錄 **file_id**（含 sharing metadata 查核結果） |
+| `lv2_assistant_job_request_dispatch` | 驗證閘門通過後代送 Bridge |
+| `lv2_assistant_job_list` / `job_get` | 僅本人 |
+| `lv2_assistant_job_patch_from_bridge` | Dot 狀態／結果回寫 |
+
+**錯誤碼（補）**：`DROPBOX_BINDING_MISSING`、`DROPBOX_BINDING_UNVERIFIED`、`STAGING_NOT_ISOLATED`、`PUBLIC_LINK_FORBIDDEN`、`FILE_ID_REQUIRED`、`LINK_METADATA_REQUIRED`、`UPLOAD_SESSION_NO_OFFSET`
 
 ---
 
-## 十一、變更紀錄
+## 八、例外處理
+
+| 狀況 | 行為 |
+|------|------|
+| 無 Dropbox 綁定 | 不簽發上傳、不派工 |
+| 公開分享連結 | 拒絕 |
+| 驗證閘失敗 | `dispatch` 次數 0 |
+| 冪等 replay | 不重複派工 |
+| 處理逾時 | `timed_out`＋白話訊息 |
+
+---
+
+## 九、儲存建議
+
+比照 **`employee_todo`** 試算表＋**meta 冪等／稽核**（`project-console/employee_todo.js` 1082–1087 行）；新 Bridge 金鑰 `LV2_ASSISTANT_BRIDGE_KEY`。**本期 PR 不新增試算表分頁。**
+
+---
+
+## 十、測試
+
+`npm run test:gb92-lv2-assistant` — 合約＋`lv2-assistant-flow-sim.mjs` 端到端假資料。
+
+---
+
+## 十一、待確認
+
+1. 暫存保留天數與清理排程。  
+2. `dropbox_account_id` 上線方式（試算表欄 vs OAuth 自助綁定）。  
+3. 小檔 150MB 邊界實測。  
+4. 處理逾時秒數與重試上限。  
+5. 送 Dot 前是否需主管按鈕。
+
+---
+
+## 十二、變更紀錄
 
 | 日期 | 內容 |
 |------|------|
-| 2026-12-28 | 初版 |
-| 2026-12-28 | 修正流程（先建任務→後端派工）、Dropbox 細節、合約補洞、白話流程、矩陣與 API |
+| 2026-12-28 | 多輪：架構圖、Dropbox 直傳-only、file_id／sharing 查核、任務與狀態機、員工驗收流程 |

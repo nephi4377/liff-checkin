@@ -54,7 +54,7 @@ export function createInMemoryLv2Flow() {
       if (!scope.ok) return scope;
       return { ok: true, job };
     },
-    createJob: ({ token, idempotency_key, instruction_text }) =>
+    createJob: ({ token, idempotency_key, instruction_text, task_type = 'doc_summarize' }) =>
       withLock(async () => {
         const auth = verifyToken(token);
         if (!auth.ok) return auth;
@@ -78,6 +78,8 @@ export function createInMemoryLv2Flow() {
           job_id: jobId,
           requester_user_id: auth.user_id,
           instruction_text,
+          task_type,
+          dropbox_account_id: `dbx:${auth.user_id}`,
           job_folder_path: folder,
           status: 'awaiting_upload',
           result_links: [],
@@ -134,11 +136,16 @@ export function createInMemoryLv2Flow() {
           job_folder_path: file.job_folder_path,
           file_parent_path: file.file_parent_path,
           permission_verified: true,
+          dropbox_account_id: job.dropbox_account_id,
+          dropbox_binding_verified: true,
+          staging_acl_isolated: true,
+          folder_members: [job.dropbox_account_id],
         });
         if (!gate.ok) return { ok: false, gate, dispatched: false };
         const built = buildBridgeJobSubmitPayload({
           job_id,
           idempotency_key,
+          task_type: job.task_type,
           instruction_text: job.instruction_text,
           controlled_links: [{ kind: 'dropbox', file_id }],
         });
