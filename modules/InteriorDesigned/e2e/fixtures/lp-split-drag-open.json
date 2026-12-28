@@ -4,8 +4,8 @@
   "placedCabinets": [
     {
       "id": "drag-probe-cab",
-      "x": 900,
-      "y": 900,
+      "x": 420,
+      "y": 380,
       "rotation": 0,
       "mirrored": false,
       "currentW": 80,
