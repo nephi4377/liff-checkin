@@ -13,9 +13,12 @@ const require = createRequire(import.meta.url);
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 async function getChromium() {
+  const fromEnv = process.env.PLAYWRIGHT_MODULE_PATH;
   const candidates = [
+    () => (fromEnv ? require(fromEnv) : require('playwright')).chromium,
     () => require('playwright').chromium,
     () => require(path.join(root, 'node_modules', 'playwright')).chromium,
+    () => require(path.join(root, '.pw-ci', 'node_modules', 'playwright')).chromium,
   ];
   for (const load of candidates) {
     try {
