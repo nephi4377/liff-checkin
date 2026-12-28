@@ -9,12 +9,16 @@ on:
       - 'modules/projects/js/esign-contract-main.js'
       - 'modules/projects/js/esign-form-*.js'
       - 'modules/projects/data/esign-forms/**'
+      - 'modules/projects/data/esign-parity-manifest.json'
+      - 'tools/lib/esign-parity-manifest.mjs'
       - 'modules/accounting/designer-customer-finance.html'
       - 'shared/js/accounting_api.js'
       - 'spa/Dashboard.js'
       - 'spa/app.js'
       - 'tools/test-esign-contract.mjs'
       - 'tools/test-esign-form.mjs'
+      - 'tools/test-esign-form-playwright.mjs'
+      - 'tools/test-esign-form-print.mjs'
       - '.github/workflows/esign-gb95-tests.yml'
   workflow_dispatch:
 
@@ -23,11 +27,34 @@ permissions:
 
 jobs:
   node-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Install CJK fonts for PDF text extraction
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fontconfig
+          sudo tee /etc/fonts/local.conf >/dev/null <<'FC'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            <alias>
+              <family>Microsoft JhengHei</family>
+              <prefer><family>Noto Sans CJK TC</family></prefer>
+            </alias>
+          </fontconfig>
+          FC
+          fc-cache -f
+      - name: Install Playwright for esign UI tests
+        run: |
+          mkdir -p .pw-ci
+          npm install --prefix .pw-ci --no-save playwright@1.60.0 pdfjs-dist@4.10.38
+          npx --prefix .pw-ci playwright install chromium
       - name: E-sign node tests
-        run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs
+        env:
+          PLAYWRIGHT_MODULE_PATH: ${{ github.workspace }}/.pw-ci/node_modules/playwright
+        run: node --test --test-concurrency=1 tools/test-esign-contract.mjs tools/test-esign-form.mjs tools/test-esign-form-print.mjs tools/test-esign-form-playwright.mjs

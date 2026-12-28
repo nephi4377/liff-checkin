@@ -1,5 +1,17 @@
 import { test, expect } from '@playwright/test';
 
+/** 右緣拖曳延長：CI 環境預覽面板有時較慢掛載 */
+async function dragBarResizeRight(page, bar, extraPx = 100) {
+  await bar.scrollIntoViewIfNeeded();
+  const box = await bar.boundingBox();
+  expect(box).toBeTruthy();
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + extraPx, box.y + box.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 15000 });
+}
+
 /**
  * 關鍵流程驗收（?ganttTest=1&demo=1）
  * 拖曳改期／前置連動／Undo·Redo／撞期紅框／客人版匯出／讀取失敗擋存
@@ -48,12 +60,7 @@ test.describe('關鍵流程補強', () => {
     ).trim();
 
     const bar = page.getByTestId('gantt-bar').nth(3);
-    const box = await bar.boundingBox();
-    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
-    await page.mouse.up();
-    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await dragBarResizeRight(page, bar);
     await expect(page.getByTestId('gantt-preview')).toContainText(/連動|後續/);
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
@@ -842,12 +849,7 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
 
     // 拖木作右端延長並套用（連動整批算一步）
     const bar = page.getByTestId('gantt-bar').nth(3);
-    const box = await bar.boundingBox();
-    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
-    await page.mouse.up();
-    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await dragBarResizeRight(page, bar);
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
     const paintRangeAfter = await page

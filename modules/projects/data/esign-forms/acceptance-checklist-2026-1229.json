@@ -1,0 +1,60 @@
+{
+  "template_id": "acceptance-checklist",
+  "version": "2026-1229",
+  "form_layout": "simple",
+  "title": "添心設計會驗後缺失待改善清單",
+  "company": "添心室內裝修設計有限公司",
+  "preamble": "驗收日期：{{checklist_date}}\n案號：{{project_no}}\n業主：{{party_a_name}}　電話：{{party_a_phone}}\n地址：{{party_a_address}}\n檢驗員：{{inspector_name}}",
+  "acceptance_notices": [
+    "驗收當天應徹底檢查添心將儘速完成改善",
+    "以上記載項目經公司改善完成即視同工程驗收無誤 若入住後將視同驗收無誤",
+    "複驗欄為缺失已改善完成，請打勾",
+    "驗收日起算保固一年 非人為或不可抗力自然因素造成皆享有免費售後服務"
+  ],
+  "articles": [
+    {
+      "no": 1,
+      "title": "缺失明細",
+      "body": "下列位置之會驗後缺失與複驗備註，由業主確認後簽署。"
+    }
+  ],
+  "closing_block_title": "屋主確認",
+  "party_b_fixed": {
+    "name": "添心室內裝修設計有限公司"
+  },
+  "line_item_fields": {
+    "key": "defect_lines",
+    "label": "缺失明細",
+    "columns": [
+      { "key": "location", "label": "位置", "required": true },
+      { "key": "deficiency", "label": "會驗後缺失", "required": true },
+      { "key": "reinspection_note", "label": "複驗狀態／備註", "required": false }
+    ],
+    "min_rows": 0
+  },
+  "fields": [
+    { "key": "checklist_date", "label": "日期", "type": "text", "required": true },
+    { "key": "project_no", "label": "案號", "type": "text", "required": true },
+    { "key": "party_a_name", "label": "業主姓名", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_phone", "label": "電話", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_address", "label": "地址", "type": "text", "required": true, "party": "a" },
+    { "key": "inspector_name", "label": "檢驗員", "type": "text", "required": true },
+    {
+      "key": "no_defect",
+      "label": "本次會驗無缺失",
+      "type": "checkbox",
+      "required": false
+    },
+    {
+      "key": "defect_lines",
+      "label": "缺失明細",
+      "type": "line_items",
+      "required": false,
+      "line_item_ref": "defect_lines"
+    },
+    { "key": "roc_year", "label": "簽署民國年", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_month", "label": "簽署月", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_day", "label": "簽署日", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_signature", "label": "屋主簽名", "type": "signature", "required": true, "party": "a" }
+  ]
+}

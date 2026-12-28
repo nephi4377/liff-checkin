@@ -33,7 +33,7 @@
     {
       "no": 6,
       "title": "如何得知添心設計？",
-      "body": "□ Facebook    □ Youtube    □ 其他網路資訊平台（網站名：{{referral_web_name}}）\n\n□ 經過、路過、偶遇其他案場等    □ 透過親友介紹（介紹人姓名：{{referral_friend_name}}）\n\n□ 其他：{{referral_other_text}}"
+      "body": "請勾選以下得知管道（可複選）。若勾選「其他網路資訊平台」，請填寫網站名；若勾選「透過親友介紹」，請填介紹人姓名；若勾選「其他」，請於下方欄位說明。"
     }
   ],
   "closing_block_title": "立委任書人",

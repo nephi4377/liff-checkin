@@ -1,0 +1,57 @@
+{
+  "template_id": "change-order",
+  "version": "2026-1229",
+  "form_layout": "simple",
+  "title": "工程異動單（追加／減項）",
+  "company": "添心室內裝修設計有限公司",
+  "preamble": "案號：{{project_no}}\n業主：{{party_a_name}}\n填表日期：{{form_date}}\n工程地址：{{project_address}}",
+  "articles": [
+    {
+      "no": 1,
+      "title": "異動明細",
+      "body": "以下為雙方確認之異動項目（品項／單位／數量／單價／小計／備註），異動完成後追加減總計：{{change_total_amount}} 元。"
+    }
+  ],
+  "closing_block_title": "業主確認簽署",
+  "party_b_fixed": {
+    "name": "添心室內裝修設計有限公司"
+  },
+  "line_item_fields": {
+    "key": "change_lines",
+    "label": "異動明細",
+    "columns": [
+      { "key": "item_name", "label": "品項", "required": true },
+      { "key": "unit", "label": "單位", "required": true },
+      { "key": "qty", "label": "數量", "required": true },
+      { "key": "unit_price", "label": "單價", "required": true },
+      { "key": "subtotal", "label": "小計", "required": true },
+      { "key": "note", "label": "備註", "required": false }
+    ],
+    "min_rows": 1
+  },
+  "fields": [
+    { "key": "party_a_name", "label": "業主姓名", "type": "text", "required": true, "party": "a" },
+    { "key": "form_date", "label": "填表日期", "type": "text", "required": true },
+    { "key": "project_no", "label": "案號", "type": "text", "required": true },
+    { "key": "project_address", "label": "工程地址", "type": "text", "required": true },
+    {
+      "key": "change_lines",
+      "label": "異動明細",
+      "type": "line_items",
+      "required": true,
+      "prefill_locked": true,
+      "line_item_ref": "change_lines"
+    },
+    {
+      "key": "change_total_amount",
+      "label": "追加減總計（元）",
+      "type": "text",
+      "required": true,
+      "prefill_locked": true
+    },
+    { "key": "roc_year", "label": "簽署民國年", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_month", "label": "簽署月", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_day", "label": "簽署日", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_signature", "label": "客戶簽名", "type": "signature", "required": true, "party": "a" }
+  ]
+}

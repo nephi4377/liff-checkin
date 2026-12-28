@@ -6,7 +6,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import {
+  assertFrontMatchesManifest,
+  DEFAULT_BACKEND_REPO_DIRS,
+  loadEsignParityManifest,
+  manifestEntryForFrontRelPath,
+  sha256CanonicalJsonFile,
+  tryReadBackendSibling,
+} from './lib/esign-parity-manifest.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dataPath = join(root, 'modules/projects/data/esign-contract-2025-0922.json');
@@ -44,22 +51,23 @@ test('contract template JSON exists with version and 29 articles', () => {
   assert.ok(json.paper_option_note);
 });
 
-const missingBackendMsg =
-  '找不到後端 esign-contract-2025-0922.json。本機可將 backend_gas 放在 repo 同層，或設定 ESIGN_BACKEND_CONTRACT_JSON（完整路徑）／ESIGN_BACKEND_REPO_DIR（repo 目錄）。';
+const FRONT_CONTRACT_REL = 'modules/projects/data/esign-contract-2025-0922.json';
 
-test('frontend template matches backend copy when present', function () {
-  const front = JSON.parse(readFileSync(dataPath, 'utf8'));
-  let backPath = backendCandidates.find((p) => existsSync(p));
-  if (!backPath) {
-    console.warn('[test-esign-contract] skip backend parity — ' + missingBackendMsg);
-    this.skip();
-    return;
+test('frontend contract template matches parity manifest (and backend copy when present)', () => {
+  const manifest = loadEsignParityManifest();
+  const entry = manifestEntryForFrontRelPath(manifest, FRONT_CONTRACT_REL);
+  assert.ok(entry, 'manifest entry for contract');
+  const fh = assertFrontMatchesManifest(entry, dataPath);
+  const backPath =
+    backendCandidates.find((p) => existsSync(p)) ||
+    tryReadBackendSibling(entry, DEFAULT_BACKEND_REPO_DIRS);
+  if (backPath) {
+    const bh = sha256CanonicalJsonFile(backPath);
+    assert.equal(fh, bh, 'frontend/backend contract JSON');
+    assert.equal(fh, entry.sha256, 'manifest contract sha256');
+  } else {
+    assert.equal(fh, entry.sha256, 'frontend contract sha256 vs manifest');
   }
-  const back = JSON.parse(readFileSync(backPath, 'utf8'));
-  assert.deepEqual(front, back);
-  const fh = createHash('sha256').update(JSON.stringify(front), 'utf8').digest('hex');
-  const bh = createHash('sha256').update(JSON.stringify(back), 'utf8').digest('hex');
-  assert.equal(fh, bh);
 });
 
 test('customer page has review, dual signature pads, print and paper option', () => {
