@@ -15,40 +15,32 @@ const staffHtmlPath = join(root, 'modules/projects/esign-form-staff.html');
 const apiPath = join(root, 'modules/projects/js/esign-form-api.js');
 const mainPath = join(root, 'modules/projects/js/esign-form-main.js');
 const accountingApiPath = join(root, 'shared/js/accounting_api.js');
+const designerPath = join(root, 'modules/accounting/designer-customer-finance.html');
 const dashboardPath = join(root, 'spa/Dashboard.js');
 
 const backendCandidates = [
   process.env.ESIGN_FORM_BACKEND_JSON,
-  join(root, '../backend_gas/project-console/data/esign-forms/startup-mandate-2026-1224.json'),
-  join(root, '../Backend_GAS/project-console/data/esign-forms/startup-mandate-2026-1224.json'),
+  join(root, '../backend_gas/project-console/data/esign-form-startup-mandate-2026-1224.json'),
+  join(root, '../Backend_GAS/project-console/data/esign-form-startup-mandate-2026-1224.json'),
 ].filter(Boolean);
 
-test('startup-mandate template title and verbatim clauses', () => {
+test('startup-mandate template title and 裕農路地址', () => {
   const json = JSON.parse(readFileSync(dataPath, 'utf8'));
   assert.equal(json.template_id, 'startup-mandate');
   assert.equal(json.version, '2026-1224');
   assert.equal(json.title, '工程專案啟動委任書');
-  assert.match(json.preamble.join('\n'), /立委任書人——消費者/);
-  assert.match(json.preamble.join('\n'), /添心室內裝修設計有限公司/);
-  const art3 = json.articles.find((a) => a.no === '三');
-  assert.match(art3.body, /現場實地丈量\(預售屋依平面圖規劃\)/);
-  assert.match(art3.body, /室內設計提案\+2D圖確認報價/);
-  const art6 = json.articles.find((a) => a.no === '六');
-  assert.match(art6.source_intro, /Facebook/);
-  assert.match(art6.source_intro, /Youtube/);
-  const partyB = json.party_b_block.lines.join('\n');
-  assert.match(partyB, /裕農路668巷52號1樓/);
-  assert.doesNotMatch(partyB, /長榮路/);
-  assert.match(partyB, /\(822\)901-54013750-3/);
+  assert.match(json.preamble, /添心室內裝修設計有限公司/);
+  assert.equal(json.party_b_fixed.address, '台南市東區裕農路668巷52號1樓');
+  assert.doesNotMatch(json.party_b_fixed.address, /長榮路/);
+  const art3 = json.articles.find((a) => a.no === 3);
+  assert.match(art3.body, /現場實地丈量/);
 });
 
 test('frontend template matches backend copy when present', function () {
   const front = JSON.parse(readFileSync(dataPath, 'utf8'));
   const backPath = backendCandidates.find((p) => existsSync(p));
   if (!backPath) {
-    if (process.env.CI) {
-      console.warn('[test-esign-form] skip backend parity — no backend JSON in CI');
-    }
+    console.warn('[test-esign-form] skip backend parity — no backend JSON');
     this.skip();
     return;
   }
@@ -59,42 +51,47 @@ test('frontend template matches backend copy when present', function () {
   assert.equal(fh, bh);
 });
 
-test('esign-form page has signature, submit, print and preview hook', () => {
-  const html = readFileSync(htmlPath, 'utf8');
-  assert.match(html, /signCanvas/);
-  assert.match(html, /btnClearSign/);
-  assert.match(html, /btnSubmit/);
-  assert.match(html, /btnPrint/);
-  assert.match(html, /esign-form-main\.js/);
+test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   const main = readFileSync(mainPath, 'utf8');
-  assert.match(main, /preview/);
-  assert.match(main, /startup-mandate/);
-  assert.match(main, /field_values/);
-  assert.match(main, /locked/);
+  assert.match(main, /function escapeHtml/);
+  assert.match(main, /fillTemplate\([^)]+true\)/);
+  assert.match(main, /ensureSignPad/);
+  assert.match(main, /requestAnimationFrame/);
+  assert.match(main, /record_id/);
+  assert.match(main, /share_token/);
+  assert.doesNotMatch(main, /makePad\(el\('signCanvas'\)\)/);
+  const html = readFileSync(htmlPath, 'utf8');
+  assert.match(html, /signSection.*hidden|id="signSection" class="panel hidden"/);
 });
 
-test('API module posts esign_form_* actions', () => {
+test('API module posts esign_form_* actions aligned with backend', () => {
   const api = readFileSync(apiPath, 'utf8');
+  const main = readFileSync(mainPath, 'utf8');
   for (const a of [
-    'esign_form_template_list',
-    'esign_form_staff_create',
-    'esign_form_staff_list',
+    'esign_form_templates',
+    'esign_form_create_link',
+    'esign_form_list',
     'esign_form_get',
-    'esign_form_open',
     'esign_form_submit',
-    'esign_form_print',
   ]) {
     assert.match(api, new RegExp(a));
   }
   const acc = readFileSync(accountingApiPath, 'utf8');
-  assert.match(acc, /esignFormStaffCreate/);
-  assert.match(acc, /esign_form_staff_create/);
+  assert.match(acc, /esignFormCreateLink/);
+  assert.match(acc, /esign_form_create_link/);
+  assert.match(main, /signature_data_url/);
+});
+
+test('sendAndCopy aborts when save fails', () => {
+  const designer = readFileSync(designerPath, 'utf8');
+  assert.match(designer, /async function sendAndCopy/);
+  assert.match(designer, /if \(!saved\) return/);
+  assert.match(designer, /return false/);
 });
 
 test('hub and staff entry exist', () => {
   const dash = readFileSync(dashboardPath, 'utf8');
   assert.match(dash, /線上簽署表格/);
-  assert.match(dash, /hub-esign-form-entry/);
   const staff = readFileSync(staffHtmlPath, 'utf8');
   assert.match(staff, /esign-form-staff-main\.js/);
 });

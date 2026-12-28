@@ -2,128 +2,140 @@
   "template_id": "startup-mandate",
   "version": "2026-1224",
   "title": "工程專案啟動委任書",
-  "preamble": [
-    "立委任書人——消費者：{{party_a_name}}（以下簡稱甲方）",
-    "業者：添心室內裝修設計有限公司（以下簡稱乙方）",
-    "茲因甲方委託乙方辦理室內規劃設計，經雙方同意訂立本委任書，約定條款如下："
-  ],
+  "company": "添心室內裝修設計有限公司",
+  "preamble": "立委任書人──消費者：{{party_a_name}}（以下簡稱甲方）\n\n業者：添心室內裝修設計有限公司（以下簡稱乙方）\n\n茲因甲方委託乙方辦理室內規劃設計，經雙方同意訂立本委任書，約定條款如下：",
   "articles": [
     {
-      "no": "一",
+      "no": 1,
       "title": "設計案地點",
-      "body": "設計案地點：{{site_address}}",
-      "fields": [
-        {
-          "id": "site_address",
-          "label": "設計案地點",
-          "type": "text",
-          "required": true
-        }
-      ]
+      "body": "設計案地點：{{design_site}}"
     },
     {
-      "no": "二",
-      "title": "設計案空間數量與規劃費用",
-      "body": "設計案空間數量：{{space_count}}　規劃費用：{{planning_fee}} 元 (3000-6000元)",
-      "fields": [
-        {
-          "id": "space_count",
-          "label": "設計案空間數量",
-          "type": "text",
-          "required": true
-        },
-        {
-          "id": "planning_fee",
-          "label": "規劃費用（元）",
-          "type": "text",
-          "required": true,
-          "hint": "3000–6000 元"
-        }
-      ]
+      "no": 2,
+      "title": "設計案空間數量",
+      "body": "設計案空間數量：{{space_count}}    規劃費用：{{planning_fee}} 元 (3000-6000 元)"
     },
     {
-      "no": "三",
+      "no": 3,
       "title": "乙方設計服務範圍及服務費用估價",
-      "body": "1. 現場實地丈量(預售屋依平面圖規劃)　2. 繪製2D圖面　3. 室內設計提案+2D圖確認報價"
+      "body": "1. 現場實地丈量(預售屋依平面圖規劃)  2. 繪製 2D 圖面  3. 室內設計提案+2D 圖確認報價"
     },
     {
-      "no": "四",
+      "no": 4,
       "title": "服務期間及交付圖說義務",
-      "body": "乙方於甲方確認施工項目及相關報價後，甲方支付約工程總金額百分之十之設計訂金，乙方始進入3D設計階段，並依雙方確認之設計內容進行圖面製作及後續規劃。"
+      "body": "乙方於甲方確認施工項目及相關報價後，甲方支付約工程總金額百分之十之設計訂金，乙方始進入 3D 設計階段，並依雙方確認之設計內容進行圖面製作及後續規劃。"
     },
     {
-      "no": "五",
+      "no": 5,
       "title": "規劃費用減免方式",
       "body": "甲方於本案細節規劃後，前述規劃費用得全額折抵本案工程款。"
     },
     {
-      "no": "六",
+      "no": 6,
       "title": "如何得知添心設計？",
-      "body": "（可複選，並於有填空處補充）",
-      "fields": [
-        {
-          "id": "source_facebook",
-          "label": "Facebook",
-          "type": "checkbox"
-        },
-        {
-          "id": "source_youtube",
-          "label": "Youtube",
-          "type": "checkbox"
-        },
-        {
-          "id": "source_web_platform",
-          "label": "其他網路資訊平台",
-          "type": "checkbox",
-          "detail_id": "source_web_platform_name",
-          "detail_label": "網站名",
-          "detail_placeholder": "網站名"
-        },
-        {
-          "id": "source_pass_by",
-          "label": "經過、路過、偶遇其他案場等",
-          "type": "checkbox"
-        },
-        {
-          "id": "source_referral",
-          "label": "透過親友介紹",
-          "type": "checkbox",
-          "detail_id": "source_referral_name",
-          "detail_label": "介紹人姓名",
-          "detail_placeholder": "介紹人姓名"
-        },
-        {
-          "id": "source_other",
-          "label": "其他",
-          "type": "checkbox",
-          "detail_id": "source_other_text",
-          "detail_label": "其他說明",
-          "detail_placeholder": "請簡述"
-        }
-      ],
-      "source_intro": "□ Facebook / □ Youtube / □ 其他網路資訊平台（網站名：____） / □ 經過、路過、偶遇其他案場等 / □ 透過親友介紹（介紹人姓名：____） / □ 其他：____"
+      "body": "□ Facebook    □ Youtube    □ 其他網路資訊平台（網站名：{{referral_web_name}}）\n\n□ 經過、路過、偶遇其他案場等    □ 透過親友介紹（介紹人姓名：{{referral_friend_name}}）\n\n□ 其他：{{referral_other_text}}"
     }
   ],
-  "party_a_block": {
-    "heading": "【立委任書人】",
-    "fields": [
-      { "id": "party_a_name", "label": "甲方姓名", "type": "text", "required": true, "preamble": true },
-      { "id": "party_a_address", "label": "地址", "type": "text", "required": true },
-      { "id": "party_a_phone", "label": "電話", "type": "tel", "required": true }
-    ],
-    "signature_label": "甲方簽名"
+  "closing_block_title": "立委任書人",
+  "party_b_fixed": {
+    "name": "添心室內裝修設計有限公司",
+    "owner": "邱琛雯",
+    "tax_id": "83188655",
+    "address": "台南市東區裕農路668巷52號1樓",
+    "phone": "06-2649819",
+    "bank": {
+      "name": "中華郵政",
+      "code": "822",
+      "branch": "901",
+      "account": "54013750-3",
+      "display": "匯款帳號：(822)901-54013750-3"
+    }
   },
-  "party_b_block": {
-    "heading": "乙方",
-    "lines": [
-      "添心室內裝修設計有限公司",
-      "負責人：邱琛雯",
-      "統一編號：83188655",
-      "地址：台南市東區裕農路668巷52號1樓",
-      "電話：06-2649819",
-      "匯款資料：(822)901-54013750-3"
-    ]
-  },
-  "date_label": "民國年月日",
-  "date_roc_default": true
+  "fields": [
+    { "key": "party_a_name", "label": "甲方姓名", "type": "text", "required": true, "party": "a" },
+    { "key": "design_site", "label": "設計案地點", "type": "text", "required": true, "article": 1 },
+    { "key": "space_count", "label": "設計案空間數量", "type": "text", "required": true, "article": 2 },
+    { "key": "planning_fee", "label": "規劃費用（元）", "type": "text", "required": true, "article": 2 },
+    {
+      "key": "referral_facebook",
+      "label": "Facebook",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_youtube",
+      "label": "Youtube",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_web",
+      "label": "其他網路資訊平台",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_web_name",
+      "label": "網站名",
+      "type": "text",
+      "required_if": "referral_web",
+      "article": 6
+    },
+    {
+      "key": "referral_passby",
+      "label": "經過、路過、偶遇其他案場等",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_friend",
+      "label": "透過親友介紹",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_friend_name",
+      "label": "介紹人姓名",
+      "type": "text",
+      "required_if": "referral_friend",
+      "article": 6
+    },
+    {
+      "key": "referral_other",
+      "label": "其他",
+      "type": "checkbox",
+      "group": "referral",
+      "required_group": "referral",
+      "article": 6
+    },
+    {
+      "key": "referral_other_text",
+      "label": "其他說明",
+      "type": "text",
+      "required_if": "referral_other",
+      "article": 6
+    },
+    { "key": "party_a_address", "label": "甲方地址", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_phone", "label": "甲方電話", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_year", "label": "民國年", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_month", "label": "月", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_day", "label": "日", "type": "text", "required": true, "party": "a" },
+    {
+      "key": "party_a_signature",
+      "label": "甲方簽名",
+      "type": "signature",
+      "required": true,
+      "party": "a"
+    }
+  ]
 }

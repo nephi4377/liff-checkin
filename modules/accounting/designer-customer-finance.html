@@ -806,20 +806,22 @@
             showMsg('請先標記已寄出，再複製連結傳給客人（避免客人開啟被拒絕）。');
             return;
           }
-          await save(true);
+          var saved = await save(true);
+          if (!saved) return;
           rec = esigncLastRec || {};
         }
         var text = ($('esigncLinkText') && $('esigncLinkText').textContent) || clientLink;
         await copyLinkText(text);
       }
       async function sendAndCopy() {
-        await save(true);
+        var saved = await save(true);
+        if (!saved) return;
         var text = ($('esigncLinkText') && $('esigncLinkText').textContent) || clientLink;
         await copyLinkText(text);
       }
       async function save(markSent) {
         try {
-          if (localMockMode) { showMsg('本機模擬無法儲存'); return; }
+          if (localMockMode) { showMsg('本機模擬無法儲存'); return false; }
           var payload = {
             payment_schedule: readPayFromDom(),
             case_fields: {}
@@ -828,11 +830,13 @@
           if (tot && String(tot).trim()) payload.case_fields.total_amount = String(tot).trim();
           if (markSent) payload.mark_sent = '1';
           var res = await AccountingApi.esignContractStaffSave(session, pno, payload);
-          if (!res || !res.success) { showMsg((res && res.message) || '儲存失敗'); return; }
+          if (!res || !res.success) { showMsg((res && res.message) || '儲存失敗'); return false; }
           showOk(res.message || '已儲存');
           await refreshStatus();
+          return true;
         } catch (eSave) {
           showMsg((eSave && eSave.message) || '儲存失敗');
+          return false;
         }
       }
       async function resendLink() {

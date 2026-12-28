@@ -133,6 +133,7 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /線上合約/);
   assert.match(designer, /btnEsigncCopy/);
   assert.match(designer, /btnEsigncSendCopy/);
+  assert.match(designer, /if \(!saved\) return/);
   assert.match(designer, /esigncPhaseLine/);
   assert.match(designer, /esigncHealthLine/);
   assert.match(designer, /drive_folder_configured/);

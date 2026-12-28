@@ -2149,26 +2149,26 @@ var AccountingApi = (function () {
       }));
     },
     /** 線上簽署表格 GB-95 — project-console */
-    esignFormTemplateList: function (sessionOrToken) {
+    esignFormTemplates: function (sessionOrToken) {
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'esign_form_template_list',
+        action: 'esign_form_templates',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
-    esignFormStaffCreate: function (sessionOrToken, payload) {
+    esignFormCreateLink: function (sessionOrToken, payload) {
       payload = payload || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'esign_form_staff_create',
+        action: 'esign_form_create_link',
         template_id: payload.template_id || '',
         project_no: payload.project_no || '',
+        prefilled: payload.prefilled || payload.answers || {},
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''
       }));
     },
-    esignFormStaffList: function (sessionOrToken, opts) {
+    esignFormList: function (sessionOrToken, opts) {
       opts = opts || {};
       return postMaterial(buildMaterialPostBody_(sessionOrToken, {
-        action: 'esign_form_staff_list',
-        template_id: opts.template_id || '',
+        action: 'esign_form_list',
         project_no: opts.project_no || '',
         limit: opts.limit || '',
         userId: (sessionOrToken && sessionOrToken.auth && sessionOrToken.auth.user_id) || ''

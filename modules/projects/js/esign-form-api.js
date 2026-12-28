@@ -1,5 +1,5 @@
 /**
- * 通用線上簽署表格 API（GB-95，走 project-console GAS）
+ * 通用線上簽署表格 API（GB-95，對齊 Backend_GAS EsignForm.js）
  */
 import { CONFIG } from '/shared/js/config.js';
 
@@ -28,25 +28,19 @@ async function postAction(action, body) {
 }
 
 export const EsignFormApi = {
-  templateList(authBody) {
-    return postAction('esign_form_template_list', authBody);
+  templates(authBody) {
+    return postAction('esign_form_templates', authBody);
   },
-  staffCreate(authBody) {
-    return postAction('esign_form_staff_create', authBody);
+  createLink(authBody) {
+    return postAction('esign_form_create_link', authBody);
   },
-  staffList(authBody) {
-    return postAction('esign_form_staff_list', authBody);
+  list(authBody) {
+    return postAction('esign_form_list', authBody);
   },
-  get(authBody) {
-    return postAction('esign_form_get', authBody);
+  get(body) {
+    return postAction('esign_form_get', body);
   },
-  open(authBody) {
-    return postAction('esign_form_open', authBody);
-  },
-  submit(authBody) {
-    return postAction('esign_form_submit', authBody);
-  },
-  print(authBody) {
-    return postAction('esign_form_print', authBody);
+  submit(body) {
+    return postAction('esign_form_submit', body);
   },
 };

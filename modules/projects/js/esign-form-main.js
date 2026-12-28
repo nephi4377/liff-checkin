@@ -1,9 +1,8 @@
 /**
- * 通用線上簽署表格（GB-95）
+ * 通用線上簽署表格（GB-95）— 對齊後端 EsignForm
  */
 import { EsignFormApi } from './esign-form-api.js';
 
-const LIFF_ID = typeof ESIGN_FORM_LIFF_ID !== 'undefined' ? ESIGN_FORM_LIFF_ID : '';
 const TEMPLATE_FILES = {
   'startup-mandate': './data/esign-forms/startup-mandate-2026-1224.json',
 };
@@ -38,16 +37,35 @@ function isPreview() {
   return v === '1' || v === 'true';
 }
 
-function rocDateParts(d) {
-  const tz = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
-  const rocY = tz.getFullYear() - 1911;
-  return { y: rocY, m: tz.getMonth() + 1, d: tz.getDate() };
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-function fillTemplate(str, values) {
+function rocDateParts(d) {
+  const tz = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+  return { y: tz.getFullYear() - 1911, m: tz.getMonth() + 1, d: tz.getDate() };
+}
+
+function defaultRocValues() {
+  const roc = rocDateParts(new Date());
+  return {
+    roc_year: String(roc.y),
+    roc_month: String(roc.m),
+    roc_day: String(roc.d),
+  };
+}
+
+function fillTemplate(str, values, escapeValues) {
   return String(str || '').replace(/\{\{(\w+)\}\}/g, (_, k) => {
-    const v = values[k];
-    return v != null && String(v).trim() !== '' ? String(v).trim() : '＿＿＿';
+    const raw = values[k];
+    const text =
+      raw != null && String(raw).trim() !== '' ? String(raw).trim() : '＿＿＿';
+    return escapeValues ? escapeHtml(text) : text;
   });
 }
 
@@ -59,8 +77,11 @@ function makePad(canvas) {
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
+    const w = rect.width > 2 ? rect.width : canvas.parentElement
+      ? canvas.parentElement.clientWidth
+      : 320;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.width = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(180 * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.lineWidth = 2.2;
@@ -104,10 +125,10 @@ function makePad(canvas) {
   canvas.addEventListener('touchstart', start, { passive: false });
   canvas.addEventListener('touchmove', move, { passive: false });
   canvas.addEventListener('touchend', end);
-  resize();
   window.addEventListener('resize', resize);
 
   return {
+    resize,
     clear() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       dirty = false;
@@ -121,6 +142,19 @@ function makePad(canvas) {
   };
 }
 
+let signPad = null;
+
+function ensureSignPad() {
+  const canvas = el('signCanvas');
+  if (!canvas) return null;
+  if (!signPad) signPad = makePad(canvas);
+  show('signSection', true);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => signPad.resize());
+  });
+  return signPad;
+}
+
 async function loadLocalTemplate(templateId) {
   const path = TEMPLATE_FILES[templateId];
   if (!path) throw new Error('找不到範本：' + templateId);
@@ -129,87 +163,46 @@ async function loadLocalTemplate(templateId) {
   return res.json();
 }
 
-async function ensureAuth() {
-  const formId = qs('form_id');
-  const preview = isPreview();
-
-  if (preview && isLocalHost()) {
-    return {
-      mode: 'preview',
-      preview: true,
-      form_id: formId || '',
-      template_id: qs('template') || 'startup-mandate',
-      device_ua: navigator.userAgent || '',
-    };
-  }
-
-  if (isLocalHost() && qs('dev') === '1') {
-    return {
-      mode: 'customer',
-      form_id: formId,
-      uid: qs('uid') || 'Uboundboundboundboundboundboundb',
-      display_name: '本機測試客戶',
-      device_ua: navigator.userAgent || '',
-    };
-  }
-
-  if (!window.liff) throw new Error('請用 LINE 開啟此連結');
-  await liff.init({ liffId: LIFF_ID });
-  if (!liff.isLoggedIn()) {
-    liff.login({ redirectUri: location.href });
-    return null;
-  }
-  const profile = await liff.getProfile();
-  const idToken = liff.getIDToken && liff.getIDToken();
-  return {
-    mode: 'customer',
-    form_id: formId,
-    uid: profile.userId,
-    display_name: profile.displayName || '',
-    liff_id_token: idToken || '',
-    device_ua: navigator.userAgent || '',
-  };
+function fieldValue(values, key) {
+  const v = values[key];
+  if (v === true || v === '1' || v === 1) return true;
+  if (v === false || v === '0' || v === 0 || v == null) return '';
+  return String(v);
 }
 
-function collectFieldValues(root, template) {
-  const values = {};
-  const inputs = root.querySelectorAll('[data-field-id]');
-  inputs.forEach((inp) => {
-    const id = inp.getAttribute('data-field-id');
-    if (!id) return;
-    if (inp.type === 'checkbox') values[id] = inp.checked ? '1' : '';
-    else values[id] = inp.value;
+function collectAnswers(root) {
+  const answers = {};
+  if (!root) return answers;
+  root.querySelectorAll('[data-field-key]').forEach((inp) => {
+    const key = inp.getAttribute('data-field-key');
+    if (!key) return;
+    if (inp.type === 'checkbox') answers[key] = inp.checked;
+    else answers[key] = inp.value;
   });
-  if (template && template.party_a_block) {
-    template.party_a_block.fields.forEach((f) => {
-      if (f.preamble && values[f.id]) {
-        /* preamble uses party_a_name */
-      }
-    });
-  }
-  return values;
+  return answers;
 }
 
-function validateRequired(root, template) {
+function validateTemplate(tpl, answers) {
+  const fields = tpl.fields || [];
   let ok = true;
-  root.querySelectorAll('[data-required="1"]').forEach((inp) => {
-    const wrap = inp.closest('label.field');
+  fields.forEach((f) => {
+    if (f.type === 'signature') return;
+    const inp = el('formRoot') && el('formRoot').querySelector('[data-field-key="' + f.key + '"]');
+    const wrap = inp && inp.closest('label.field');
     let valid = true;
-    if (inp.type === 'checkbox') {
-      valid = true;
-    } else {
-      valid = String(inp.value || '').trim() !== '';
+    if (f.required && f.type !== 'checkbox') {
+      valid = String(answers[f.key] || '').trim() !== '';
+    }
+    if (f.required_if && answers[f.required_if]) {
+      valid = String(answers[f.key] || '').trim() !== '';
     }
     if (wrap) wrap.classList.toggle('invalid', !valid);
     if (!valid) ok = false;
   });
-  const article6 = template.articles.find((a) => a.no === '六');
-  if (article6 && article6.fields) {
-    const anySource = article6.fields.some((f) => {
-      const box = root.querySelector('[data-field-id="' + f.id + '"]');
-      return box && box.checked;
-    });
-    if (!anySource) {
+  const referral = fields.filter((f) => f.required_group === 'referral' && f.type === 'checkbox');
+  if (referral.length) {
+    const any = referral.some((f) => answers[f.key]);
+    if (!any) {
       ok = false;
       setStatus('請至少勾選一項「如何得知添心設計」', 'warn');
     }
@@ -217,73 +210,68 @@ function validateRequired(root, template) {
   return ok;
 }
 
-function renderForm(template, values, readOnly) {
+function renderPartyBFixed(pb) {
+  if (!pb) return '';
+  const bank =
+    (pb.bank && pb.bank.display) ||
+    (pb.bank ? '匯款帳號：(' + pb.bank.code + ')' + pb.bank.branch + '-' + pb.bank.account : '');
+  return (
+    '<div class="party-b">' +
+    '<div>' +
+    escapeHtml(pb.name || '') +
+    '</div>' +
+    '<div>負責人：' +
+    escapeHtml(pb.owner || '') +
+    '</div>' +
+    '<div>統一編號：' +
+    escapeHtml(pb.tax_id || '') +
+    '</div>' +
+    '<div>地址：' +
+    escapeHtml(pb.address || '') +
+    '</div>' +
+    '<div>電話：' +
+    escapeHtml(pb.phone || '') +
+    '</div>' +
+    '<div>' +
+    escapeHtml(bank) +
+    '</div>' +
+    '</div>'
+  );
+}
+
+function renderFormTemplate(tpl, values, readOnly) {
   const root = el('formRoot');
-  if (!root) return;
-  values = values || {};
+  if (!root || !tpl) return;
+  values = Object.assign({}, defaultRocValues(), values || {});
   const parts = [];
-  const pre = (template.preamble || []).map((line) => fillTemplate(line, values)).join('\n');
+
+  const pre = fillTemplate(tpl.preamble || '', values, true);
   parts.push('<pre class="preamble">' + pre + '</pre>');
 
-  (template.articles || []).forEach((art) => {
+  (tpl.articles || []).forEach((art) => {
     parts.push('<section class="article">');
-    parts.push('<h3>第' + art.no + '條　' + (art.title || '') + '</h3>');
-    if (art.source_intro) {
-      parts.push('<p class="body muted" style="font-size:0.85rem;color:#5b6675">' + art.source_intro + '</p>');
-    }
-    parts.push('<div class="body">' + fillTemplate(art.body || '', values) + '</div>');
-    if (art.fields && art.fields.length) {
-      art.fields.forEach((f) => {
-        if (f.type === 'checkbox') {
-          const checked = values[f.id] === '1' || values[f.id] === true;
-          parts.push(
-            '<label class="check"><input type="checkbox" data-field-id="' + f.id + '" ' +
-            (checked ? 'checked ' : '') + (readOnly ? 'disabled ' : '') + '/><span>' + f.label + '</span></label>'
-          );
-          if (f.detail_id) {
-            const dv = values[f.detail_id] || '';
-            parts.push(
-              '<input class="detail-inp" type="text" data-field-id="' + f.detail_id + '" placeholder="' +
-              (f.detail_placeholder || '') + '" value="' + String(dv).replace(/"/g, '&quot;') + '" ' +
-              (readOnly ? 'disabled' : '') + '/>'
-            );
-          }
-        } else {
-          parts.push(
-            '<label class="field"><span>' + f.label +
-            (f.required ? '<span class="req">*</span>' : '') + '</span>' +
-            '<input type="' + (f.type || 'text') + '" data-field-id="' + f.id + '" data-required="' +
-            (f.required ? '1' : '0') + '" value="' + String(values[f.id] || '').replace(/"/g, '&quot;') + '" ' +
-            (readOnly ? 'disabled' : '') + '/></label>'
-          );
-        }
-      });
-    }
+    parts.push(
+      '<h3>第' +
+        escapeHtml(String(art.no)) +
+        '條　' +
+        escapeHtml(art.title || '') +
+        '</h3>'
+    );
+    parts.push('<div class="body">' + fillTemplate(art.body || '', values, true) + '</div>');
+    const fields = (tpl.fields || []).filter((f) => f.article === art.no && f.type !== 'signature');
+    fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
     parts.push('</section>');
   });
 
-  parts.push('<div class="cols">');
-  parts.push('<div>');
-  parts.push('<h3 style="margin:0.5rem 0">' + (template.party_a_block && template.party_a_block.heading) + '</h3>');
-  (template.party_a_block && template.party_a_block.fields || []).forEach((f) => {
-    parts.push(
-      '<label class="field"><span>' + f.label + '<span class="req">*</span></span>' +
-      '<input type="' + (f.type || 'text') + '" data-field-id="' + f.id + '" data-required="1" value="' +
-      String(values[f.id] || '').replace(/"/g, '&quot;') + '" ' + (readOnly ? 'disabled' : '') + '/></label>'
-    );
-  });
-  parts.push('</div><div>');
-  parts.push('<h3 style="margin:0.5rem 0">' + (template.party_b_block && template.party_b_block.heading) + '</h3>');
-  parts.push('<div class="party-b">');
-  (template.party_b_block && template.party_b_block.lines || []).forEach((line) => {
-    parts.push('<div>' + line + '</div>');
-  });
-  parts.push('</div></div></div>');
-
-  const roc = rocDateParts(new Date());
-  parts.push(
-    '<p style="margin-top:1rem;font-size:0.95rem">民國' + roc.y + '年' + roc.m + '月' + roc.d + '日</p>'
+  const partyFields = (tpl.fields || []).filter(
+    (f) => f.party === 'a' && !f.article && f.type !== 'signature'
   );
+  parts.push('<div class="cols"><div>');
+  parts.push('<h3 style="margin:0.5rem 0">' + escapeHtml(tpl.closing_block_title || '立委任書人') + '</h3>');
+  partyFields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+  parts.push('</div><div><h3 style="margin:0.5rem 0">乙方</h3>');
+  parts.push(renderPartyBFixed(tpl.party_b_fixed));
+  parts.push('</div></div>');
 
   root.innerHTML = parts.join('\n');
   show('formRoot', true);
@@ -298,173 +286,202 @@ function renderForm(template, values, readOnly) {
   }
 }
 
-function buildPrintHtml(template, values, sigUrl, signedAt) {
-  const roc = rocDateParts(signedAt ? new Date(signedAt) : new Date());
-  let html = '<h1>' + (template.title || '') + '</h1>';
-  html += '<pre style="white-space:pre-wrap;font-family:inherit">' +
-    (template.preamble || []).map((l) => fillTemplate(l, values)).join('\n') + '</pre>';
-  (template.articles || []).forEach((art) => {
-    html += '<h3>第' + art.no + '條　' + (art.title || '') + '</h3>';
-    html += '<p>' + fillTemplate(art.body || '', values) + '</p>';
-    if (art.fields) {
-      art.fields.forEach((f) => {
-        if (f.type === 'checkbox' && (values[f.id] === '1' || values[f.id] === true)) {
-          let line = '■ ' + f.label;
-          if (f.detail_id && values[f.detail_id]) line += '：' + values[f.detail_id];
-          html += '<p>' + line + '</p>';
+function renderFieldControl(f, values, readOnly) {
+  const key = f.key;
+  if (f.type === 'checkbox') {
+    const checked = !!fieldValue(values, key);
+    return (
+      '<label class="check"><input type="checkbox" data-field-key="' +
+      escapeHtml(key) +
+      '" ' +
+      (checked ? 'checked ' : '') +
+      (readOnly ? 'disabled ' : '') +
+      '/><span>' +
+      escapeHtml(f.label || key) +
+      '</span></label>'
+    );
+  }
+  const val = fieldValue(values, key);
+  const req = f.required ? '<span class="req">*</span>' : '';
+  return (
+    '<label class="field"><span>' +
+    escapeHtml(f.label || key) +
+    req +
+    '</span><input type="' +
+    (f.type === 'tel' ? 'tel' : 'text') +
+    '" data-field-key="' +
+    escapeHtml(key) +
+    '" data-required="' +
+    (f.required ? '1' : '0') +
+    '" value="' +
+    escapeHtml(val) +
+    '" ' +
+    (readOnly ? 'disabled' : '') +
+    '/></label>'
+  );
+}
+
+function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
+  const values = Object.assign({}, answers || {});
+  let html = '<h1>' + escapeHtml(tpl.title || '') + '</h1>';
+  html += '<pre style="white-space:pre-wrap;font-family:inherit">';
+  html += fillTemplate(tpl.preamble || '', values, true);
+  html += '</pre>';
+  (tpl.articles || []).forEach((art) => {
+    html += '<h3>第' + escapeHtml(String(art.no)) + '條　' + escapeHtml(art.title || '') + '</h3>';
+    html += '<p>' + fillTemplate(art.body || '', values, true) + '</p>';
+    (tpl.fields || [])
+      .filter((f) => f.article === art.no && f.type === 'checkbox' && values[f.key])
+      .forEach((f) => {
+        let line = '■ ' + escapeHtml(f.label || f.key);
+        const detailKey = f.key.replace(/_web$/, '_web_name').replace(/_friend$/, '_friend_name');
+        if (values[detailKey]) line += '：' + escapeHtml(values[detailKey]);
+        if (f.key === 'referral_other' && values.referral_other_text) {
+          line += '：' + escapeHtml(values.referral_other_text);
         }
+        html += '<p>' + line + '</p>';
       });
-    }
   });
   html += '<div style="display:flex;gap:24px;margin-top:16px">';
-  html += '<div><strong>【立委任書人】</strong><br/>姓名：' + (values.party_a_name || '') +
-    '<br/>地址：' + (values.party_a_address || '') + '<br/>電話：' + (values.party_a_phone || '') +
-    (sigUrl ? '<br/><img class="sig-img" src="' + sigUrl + '" alt="簽名"/>' : '') + '</div>';
-  html += '<div><strong>乙方</strong><br/>' +
-    (template.party_b_block.lines || []).join('<br/>') + '</div></div>';
-  html += '<p>民國' + roc.y + '年' + roc.m + '月' + roc.d + '日</p>';
-  if (signedAt) html += '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + signedAt + '</p>';
+  html += '<div><strong>【立委任書人】</strong><br/>姓名：' + escapeHtml(values.party_a_name || '');
+  html += '<br/>地址：' + escapeHtml(values.party_a_address || '');
+  html += '<br/>電話：' + escapeHtml(values.party_a_phone || '');
+  if (sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
+    html += '<br/><img class="sig-img" src="' + sigUrl + '" alt="簽名"/>';
+  }
+  html += '</div><div><strong>乙方</strong><br/>';
+  const pb = tpl.party_b_fixed || {};
+  html +=
+    escapeHtml(pb.name || '') +
+    '<br/>負責人：' +
+    escapeHtml(pb.owner || '') +
+    '<br/>統編：' +
+    escapeHtml(pb.tax_id || '') +
+    '<br/>' +
+    escapeHtml(pb.address || '') +
+    '<br/>' +
+    escapeHtml(pb.phone || '') +
+    '</div></div>';
+  html +=
+    '<p>民國' +
+    escapeHtml(values.roc_year || '') +
+    '年' +
+    escapeHtml(values.roc_month || '') +
+    '月' +
+    escapeHtml(values.roc_day || '') +
+    '日</p>';
+  if (signedAt) html += '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + escapeHtml(signedAt) + '</p>';
   return html;
 }
 
-async function boot() {
-  const pad = makePad(el('signCanvas'));
-  let auth;
-  try {
-    auth = await ensureAuth();
-    if (!auth) return;
-  } catch (e) {
-    setStatus(e.message || '無法驗證身分', 'err');
-    return;
-  }
+function linkContext() {
+  return {
+    record_id: qs('record_id') || qs('form_id') || '',
+    share_token: qs('token') || qs('share_token') || '',
+    device_ua: navigator.userAgent || '',
+  };
+}
 
-  const preview = auth.mode === 'preview' || isPreview();
-  let template;
-  let record = null;
-  let formHash = '';
+async function boot() {
+  const preview = isPreview() && isLocalHost();
 
   if (preview) {
-    const tid = qs('template') || auth.template_id || 'startup-mandate';
+    const tid = qs('template') || 'startup-mandate';
+    let tpl;
     try {
-      template = await loadLocalTemplate(tid);
+      tpl = await loadLocalTemplate(tid);
     } catch (e) {
       setStatus(e.message || '預覽載入失敗', 'err');
       return;
     }
-    el('formTitle').textContent = template.title || '線上簽署表格';
-    if (el('formSub')) {
-      el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
-    }
-    renderForm(template, {}, false);
-    show('signSection', true);
+    if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
+    if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
+    renderFormTemplate(tpl, {}, false);
+    const pad = ensureSignPad();
     setStatus('預覽模式（未開單）', 'ok');
+    el('btnClearSign').onclick = () => pad && pad.clear();
     el('btnSubmit').onclick = () => {
-      const root = el('formRoot');
-      if (!validateRequired(root, template)) {
+      const answers = collectAnswers(el('formRoot'));
+      if (!validateTemplate(tpl, answers)) {
         setStatus('請完成紅框必填欄位', 'warn');
         return;
       }
-      if (!pad.isDirty()) {
+      if (!pad || !pad.isDirty()) {
         setStatus('請先完成手寫簽名', 'warn');
         return;
       }
       setStatus('預覽：欄位與簽名完成（未送出）', 'ok');
     };
-    el('btnClearSign').onclick = () => pad.clear();
     el('btnPrint').onclick = () => {
-      const values = collectFieldValues(el('formRoot'), template);
-      values.party_a_name = values.party_a_name || '（預覽）';
-      el('printArea').innerHTML = buildPrintHtml(template, values, pad.toDataUrl(), '');
+      const answers = collectAnswers(el('formRoot'));
+      answers.party_a_name = answers.party_a_name || '（預覽）';
+      el('printArea').innerHTML = buildPrintHtml(tpl, answers, pad.toDataUrl(), '');
       window.print();
     };
+    show('doneSection', true);
+    if (el('doneMsg')) el('doneMsg').textContent = '預覽模式：可用上方「列印／另存 PDF」。';
     return;
   }
 
-  if (!auth.form_id) {
-    setStatus('連結缺少表單編號，請向添心同事索取正確連結', 'err');
+  const ctx = linkContext();
+  if (!ctx.record_id || !ctx.share_token) {
+    setStatus('連結不完整（需要 record_id 與 token），請向添心同事索取正確連結', 'err');
     return;
   }
 
   let data;
   try {
-    data = await EsignFormApi.get(auth);
+    data = await EsignFormApi.get(ctx);
   } catch (e) {
     setStatus(e.message || '載入失敗', 'err');
     return;
   }
-  if (!data.success) {
+  if (!data.success || !data.form) {
     setStatus(data.message || '無法開啟表格', 'err');
     return;
   }
 
-  template = data.template || data.form_template;
-  record = data.record || null;
-  formHash = data.form_content_hash || data.template_content_hash || '';
+  const form = data.form;
+  const tpl = form.template;
+  if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
 
-  el('formTitle').textContent = (template && template.title) || '線上簽署表格';
-  const values = (record && record.field_values) || data.prefill || {};
-
-  if (record && record.locked) {
-    renderForm(template, values, true);
+  if (form.locked) {
+    const snap = form.snapshot || {};
+    const answers = snap.answers || form.prefilled || {};
+    renderFormTemplate(tpl, answers, true);
     show('signSection', false);
     show('doneSection', true);
-    if (el('doneMsg')) {
-      el('doneMsg').textContent = '此表格已完成簽署並鎖定，無法再修改。';
-    }
+    if (el('doneMsg')) el('doneMsg').textContent = '此表格已完成簽署並鎖定，無法再修改。';
     setStatus('已簽署', 'ok');
-    el('btnPrint').onclick = async () => {
-      try {
-        const res = await EsignFormApi.print(auth);
-        if (!res.success) {
-          setStatus(res.message || '無法列印', 'err');
-          return;
-        }
-        const p = res.print || res;
-        el('printArea').innerHTML = buildPrintHtml(
-          p.template || template,
-          p.field_values || values,
-          p.signature_data_url || '',
-          p.signed_at || record.signed_at
-        );
-        window.print();
-      } catch (eP) {
-        setStatus(eP.message || '無法列印', 'err');
-      }
+    el('btnPrint').onclick = () => {
+      const sig = snap.party_a_signature_data_url || '';
+      el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, form.party_a_signed_at || '');
+      window.print();
     };
     return;
   }
 
-  try {
-    const opened = await EsignFormApi.open(auth);
-    if (opened.success && opened.record) record = opened.record;
-    else if (!opened.success) setStatus(opened.message || '無法開啟紀錄', 'warn');
-  } catch (_) {
-    /* open 失敗時仍允許閱讀 */
-  }
-
-  renderForm(template, values, false);
-  show('signSection', true);
+  renderFormTemplate(tpl, form.prefilled || {}, false);
+  const pad = ensureSignPad();
   setStatus('請填寫並簽名後送出', '');
-
-  el('btnClearSign').onclick = () => pad.clear();
+  el('btnClearSign').onclick = () => pad && pad.clear();
 
   el('btnSubmit').onclick = async () => {
-    const root = el('formRoot');
-    if (!validateRequired(root, template)) {
+    const answers = collectAnswers(el('formRoot'));
+    if (!validateTemplate(tpl, answers)) {
       setStatus('請完成紅框必填欄位', 'warn');
       return;
     }
-    if (!pad.isDirty()) {
+    if (!pad || !pad.isDirty()) {
       setStatus('請先完成手寫簽名', 'warn');
       return;
     }
     el('btnSubmit').disabled = true;
     setStatus('送出中…', '');
-    const fieldValues = collectFieldValues(root, template);
-    const body = Object.assign({}, auth, {
-      field_values: fieldValues,
+    const body = Object.assign({}, ctx, {
+      contract_content_hash: form.contract_content_hash,
       signature_data_url: pad.toDataUrl(),
-      form_content_hash: formHash,
+      answers,
     });
     try {
       const res = await EsignFormApi.submit(body);
@@ -473,21 +490,35 @@ async function boot() {
         el('btnSubmit').disabled = false;
         return;
       }
-      renderForm(template, fieldValues, true);
+      const signed = res.form || form;
+      renderFormTemplate(tpl, answers, true);
       show('signSection', false);
       show('doneSection', true);
       if (el('doneMsg')) el('doneMsg').textContent = '已完成簽署，感謝您！可列印留存。';
       setStatus('已送出', 'ok');
+      el('btnPrint').onclick = () => {
+        el('printArea').innerHTML = buildPrintHtml(
+          tpl,
+          answers,
+          pad.isDirty() ? pad.toDataUrl() : '',
+          signed.party_a_signed_at || ''
+        );
+        window.print();
+      };
     } catch (eSub) {
       setStatus(eSub.message || '送出失敗', 'err');
       el('btnSubmit').disabled = false;
     }
   };
 
-  el('btnPrint').onclick = async () => {
-    const valuesNow = collectFieldValues(el('formRoot'), template);
-    el('printArea').innerHTML = buildPrintHtml(template, valuesNow, pad.isDirty() ? pad.toDataUrl() : '', '');
-    window.print();
+  el('btnPrint').onclick = () => {
+    const answers = collectAnswers(el('formRoot'));
+    if (pad && pad.isDirty()) {
+      el('printArea').innerHTML = buildPrintHtml(tpl, answers, pad.toDataUrl(), '');
+      window.print();
+    } else {
+      setStatus('請先完成手寫簽名再列印', 'warn');
+    }
   };
 }
 
