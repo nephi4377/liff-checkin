@@ -968,7 +968,7 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
           });
           html += '</tr>';
           (values[f.key] || []).forEach((row) => {
-            html += '<tr>';
+            html += '<tr class="avoid-break">';
             (f.columns || []).forEach((c) => {
               html += '<td>' + escapeHtml(row[c.key] || '') + '</td>';
             });

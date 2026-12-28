@@ -4,6 +4,7 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { describe } from 'node:test';
@@ -134,6 +135,15 @@ async function assertChangeOrderLinesPrefilledReadonly(page) {
   assert.equal(await totalRo.getAttribute('readonly'), '', '總計應唯讀');
 }
 
+function acceptanceNoticeLines() {
+  const p = path.join(
+    root,
+    'modules/projects/data/esign-forms/acceptance-checklist-2026-1229.json'
+  );
+  const tpl = JSON.parse(readFileSync(p, 'utf8'));
+  return tpl.acceptance_notices || [];
+}
+
 const previewTemplates = [
   { id: 'startup-mandate', label: '委任書' },
   { id: 'change-order', label: '異動單' },
@@ -210,6 +220,82 @@ test('quote-confirmation 金額欄位唯讀', async () => {
     assert.equal(ro, '');
     const editable = await page.locator('[data-repeater-key="quote_lines"] .cell-inp').count();
     assert.equal(editable, 0);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('sign pad touch-action none on .sign-wrap', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await gotoPreview(page, base, 'change-order');
+    const touch = await page.evaluate(() => {
+      const wrap = document.querySelector('.sign-wrap');
+      const canvas = document.querySelector('#signCanvas');
+      return {
+        wrap: wrap ? getComputedStyle(wrap).touchAction : '',
+        canvas: canvas ? getComputedStyle(canvas).touchAction : '',
+      };
+    });
+    assert.equal(touch.wrap, 'none');
+    assert.ok(['none', 'auto', 'pan-x pan-y'].includes(touch.canvas) || touch.wrap === 'none');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('acceptance-checklist 客戶頁四句驗收說明皆顯示', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 740 } });
+    await gotoPreview(page, base, 'acceptance-checklist');
+    await page.waitForSelector('[data-testid="acceptance-notices"]');
+    for (const line of acceptanceNoticeLines()) {
+      await page.getByText(line, { exact: true }).waitFor({ state: 'visible' });
+    }
+    assert.equal(
+      await page.locator('[data-testid="acceptance-notices"] .notice-line').count(),
+      4
+    );
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('漏填必填：紅框並捲至第一個缺漏欄', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 420 } });
+    await gotoPreview(page, base, 'change-order');
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.locator('#btnSubmit').click();
+    await page.waitForSelector('label.field.invalid');
+    const snap = await page.evaluate(() => {
+      const wrap = document.querySelector('label.field.invalid');
+      const inp = wrap && (wrap.querySelector('input') || wrap);
+      if (!inp || !wrap) return { ok: false };
+      const r = inp.getBoundingClientRect();
+      const vh = window.innerHeight;
+      return {
+        ok: true,
+        invalid: wrap.classList.contains('invalid'),
+        inView: r.top >= -2 && r.bottom <= vh + 2,
+        key: inp.getAttribute && inp.getAttribute('data-field-key'),
+      };
+    });
+    assert.ok(snap.ok && snap.invalid, '應標示 invalid');
+    assert.ok(snap.inView, '第一個缺漏欄應捲入視窗');
+    assert.match(await page.locator('#statusLine').textContent(), /必填|紅框/);
   } finally {
     await browser.close();
     server.close();
