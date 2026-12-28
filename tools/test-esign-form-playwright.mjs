@@ -133,66 +133,110 @@ async function startStaticServer(opts = {}) {
   return { server, base: 'http://127.0.0.1:' + server.address().port };
 }
 
+const INK_RGB_SUM_MAX = 320;
+const INK_ALPHA_MIN = 180;
+const INK_PIXEL_MIN = 280;
+
+async function waitSignPadReady(page) {
+  await page.waitForFunction(() => {
+    const c = document.getElementById('signCanvas');
+    if (!c) return false;
+    const r = c.getBoundingClientRect();
+    return r.width > 40 && c.width > 4 && c.height > 4;
+  });
+  await page.waitForTimeout(200);
+}
+
+async function canvasInkStats(page) {
+  return page.evaluate(
+    ({ rgbMax, alphaMin }) => {
+      const c = document.getElementById('signCanvas');
+      if (!c) return { ink: 0, w: 0, h: 0 };
+      const ctx = c.getContext('2d');
+      const img = ctx.getImageData(0, 0, c.width, c.height).data;
+      let ink = 0;
+      for (let i = 0; i < img.length; i += 4) {
+        const a = img[i + 3];
+        const sum = img[i] + img[i + 1] + img[i + 2];
+        if (a >= alphaMin && sum <= rgbMax) ink += 1;
+      }
+      return { ink, w: c.width, h: c.height };
+    },
+    { rgbMax: INK_RGB_SUM_MAX, alphaMin: INK_ALPHA_MIN }
+  );
+}
+
+async function signCanvasShotRegion(page) {
+  return page.evaluate(() => {
+    const c = document.getElementById('signCanvas');
+    if (!c) throw new Error('sign canvas missing');
+    const r = c.getBoundingClientRect();
+    const scale = window.devicePixelRatio || 1;
+    return {
+      x: Math.max(0, Math.floor(r.x * scale)),
+      y: Math.max(0, Math.floor(r.y * scale)),
+      w: Math.max(1, Math.floor(r.width * scale)),
+      h: Math.max(1, Math.floor(r.height * scale)),
+    };
+  });
+}
+
 async function drawSignature(page) {
+  await waitSignPadReady(page);
   const canvas = page.locator('#signCanvas');
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   if (!box) throw new Error('sign canvas missing');
   await page.mouse.move(box.x + 24, box.y + 40);
   await page.mouse.down();
-  await page.mouse.move(box.x + 120, box.y + 90, { steps: 8 });
-  await page.mouse.move(box.x + 80, box.y + 30, { steps: 6 });
+  await page.mouse.move(box.x + 120, box.y + 90, { steps: 12 });
+  await page.mouse.move(box.x + 80, box.y + 30, { steps: 10 });
   await page.mouse.up();
   await page.waitForTimeout(80);
 }
 
-/** 觸控手勢簽名（給 hasTouch 視窗；不依賴 mouse）。 */
+/** 觸控手勢（CDP Input.dispatchTouchEvent，與 makePad 的 touches[0] 一致）。 */
 async function drawSignatureTouch(page) {
+  await waitSignPadReady(page);
   const canvas = page.locator('#signCanvas');
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   if (!box) throw new Error('sign canvas missing');
   const pathPts = [
-    [24, 40],
-    [72, 70],
-    [120, 90],
-    [90, 50],
-    [50, 30],
+    [28, 42],
+    [58, 68],
+    [96, 82],
+    [118, 52],
+    [72, 28],
+    [40, 56],
   ];
-  await canvas.evaluate((canvasEl, points) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const fire = (type, clientX, clientY) => {
-      const touch = new Touch({
-        identifier: 1,
-        target: canvasEl,
-        clientX,
-        clientY,
-        pageX: clientX,
-        pageY: clientY,
-        radiusX: 2,
-        radiusY: 2,
-        rotationAngle: 0,
-        force: 1,
-      });
-      const init = {
-        bubbles: true,
-        cancelable: true,
-        touches: type === 'touchend' ? [] : [touch],
-        targetTouches: type === 'touchend' ? [] : [touch],
-        changedTouches: [touch],
-      };
-      canvasEl.dispatchEvent(new TouchEvent(type, init));
-    };
-    points.forEach((p, idx) => {
-      const clientX = rect.left + p[0];
-      const clientY = rect.top + p[1];
-      if (idx === 0) fire('touchstart', clientX, clientY);
-      else fire('touchmove', clientX, clientY);
+  const cdp = await page.context().newCDPSession(page);
+  const touchPoint = (x, y) => ({
+    x: Math.round(x),
+    y: Math.round(y),
+    radiusX: 2.5,
+    radiusY: 2.5,
+    tangentialPressure: 0,
+    twist: 0,
+    id: 1,
+  });
+  for (let i = 0; i < pathPts.length; i++) {
+    const x = box.x + pathPts[i][0];
+    const y = box.y + pathPts[i][1];
+    const type = i === 0 ? 'touchStart' : 'touchMove';
+    await cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: [touchPoint(x, y)],
+      modifiers: 0,
     });
-    const last = points[points.length - 1];
-    fire('touchend', rect.left + last[0], rect.top + last[1]);
-  }, pathPts);
-  await page.waitForTimeout(80);
+    if (i > 0) await page.waitForTimeout(12);
+  }
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+    modifiers: 0,
+  });
+  await page.waitForTimeout(100);
 }
 
 async function fillChangeOrderEditableFields(page) {
@@ -501,20 +545,89 @@ async function saveShot(page, filename) {
 }
 
 async function assertSignatureVisible(page) {
-  const stats = await page.evaluate(() => {
+  const stats = await canvasInkStats(page);
+  assert.ok(
+    stats.ink >= INK_PIXEL_MIN,
+    `signature strokes on canvas (ink=${stats.ink}, min=${INK_PIXEL_MIN})`
+  );
+}
+
+/** headless 全頁截圖有時不 rasterize canvas；筆跡已寫入 canvas 後再同步成 img 供存檔。 */
+async function flattenSignCanvasForScreenshot(page) {
+  await page.evaluate(() => {
     const c = document.getElementById('signCanvas');
-    if (!c) return { ok: false };
-    const ctx = c.getContext('2d');
-    const w = c.width;
-    const h = c.height;
-    let dark = 0;
-    const img = ctx.getImageData(0, 0, w, h).data;
-    for (let i = 0; i < img.length; i += 4) {
-      if (img[i] + img[i + 1] + img[i + 2] < 720) dark += 1;
-    }
-    return { ok: dark > 40, dark };
+    if (!c || c.dataset.flattened === '1') return;
+    const url = c.toDataURL('image/png');
+    const img = document.createElement('img');
+    img.id = 'signCanvasFlat';
+    img.alt = '簽名';
+    img.src = url;
+    const r = c.getBoundingClientRect();
+    img.style.width = r.width + 'px';
+    img.style.height = r.height + 'px';
+    img.style.display = 'block';
+    img.style.maxWidth = '100%';
+    c.insertAdjacentElement('afterend', img);
+    c.style.visibility = 'hidden';
+    c.style.position = 'absolute';
+    c.style.pointerEvents = 'none';
+    c.dataset.flattened = '1';
   });
-  assert.ok(stats.ok, 'signature strokes visible on canvas');
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      })
+  );
+}
+
+async function assertScreenshotHasSignatureStroke(browser, pngPath, region) {
+  const dataUrl =
+    'data:image/png;base64,' + readFileSync(pngPath).toString('base64');
+  const page = await browser.newPage();
+  try {
+    const ink = await page.evaluate(
+      async ({ src, reg, rgbMax, alphaMin }) => {
+        const load = (url) =>
+          new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('screenshot load failed'));
+            img.src = url;
+          });
+        const img = await load(src);
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const x0 = Math.min(reg.x, c.width - 1);
+        const y0 = Math.min(reg.y, c.height - 1);
+        const w = Math.min(reg.w, c.width - x0);
+        const h = Math.min(reg.h, c.height - y0);
+        const data = ctx.getImageData(x0, y0, w, h).data;
+        let ink = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          const sum = data[i] + data[i + 1] + data[i + 2];
+          if (a >= alphaMin && sum <= rgbMax) ink += 1;
+        }
+        return ink;
+      },
+      {
+        src: dataUrl,
+        reg: region,
+        rgbMax: INK_RGB_SUM_MAX,
+        alphaMin: INK_ALPHA_MIN,
+      }
+    );
+    assert.ok(
+      ink >= INK_PIXEL_MIN,
+      `signature box in screenshot must show ink (ink=${ink}, min=${INK_PIXEL_MIN})`
+    );
+  } finally {
+    await page.close();
+  }
 }
 
 function resolvePdfJsModule() {
@@ -543,16 +656,53 @@ function resolvePdfJsModule() {
   throw new Error('pdfjs-dist not found for PDF text probe');
 }
 
-async function extractPdfPageTexts(pdfBuf) {
-  const pdfjs = await import(resolvePdfJsModule());
+async function loadPdfJs() {
+  return import(resolvePdfJsModule());
+}
+
+async function extractPdfPageTexts(pdfBuf, pdfjsMod) {
+  const pdfjs = pdfjsMod || (await loadPdfJs());
   const doc = await pdfjs.getDocument({ data: new Uint8Array(pdfBuf) }).promise;
   const pages = [];
+  const imageCounts = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const tc = await page.getTextContent();
     pages.push(tc.items.map((x) => x.str).join(''));
+    const opList = await page.getOperatorList();
+    const { fnArray } = opList;
+    const OPS = pdfjs.OPS;
+    let imgs = 0;
+    for (let j = 0; j < fnArray.length; j++) {
+      const fn = fnArray[j];
+      if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintJpegXObject ||
+        fn === OPS.paintInlineImageXObject
+      ) {
+        imgs += 1;
+      }
+    }
+    imageCounts.push(imgs);
   }
-  return { pages, numPages: doc.numPages };
+  return { pages, numPages: doc.numPages, imageCounts, doc };
+}
+
+async function makeSyntheticSigDataUrl(browser) {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(
+      '<canvas id="c" width="160" height="80"></canvas><script>' +
+        'const x=document.getElementById("c").getContext("2d");' +
+        'x.fillStyle="#ffffff";x.fillRect(0,0,160,80);' +
+        'x.strokeStyle="#1c2430";x.lineWidth=5;x.lineCap="round";x.lineJoin="round";' +
+        'x.beginPath();x.moveTo(10,42);x.lineTo(150,42);x.moveTo(50,12);x.lineTo(110,68);x.stroke();' +
+        '</script>'
+    );
+    return await page.evaluate(() => document.getElementById('c').toDataURL('image/png'));
+  } finally {
+    await page.close();
+  }
 }
 
 /** A4 高度（px，96dpi）下檢查區塊是否被分頁切開。 */
@@ -754,7 +904,12 @@ for (const width of [375, 390]) {
       assert.equal(overflow, false);
       const signBox = await page.locator('#signSection').boundingBox();
       assert.ok(signBox && signBox.height > 10);
-      await saveShot(page, `esign-touch-sign-${width}px.png`);
+      await flattenSignCanvasForScreenshot(page);
+      const shotRegion = await signCanvasShotRegion(page);
+      const shotName = `esign-touch-sign-${width}px.png`;
+      const artifactPath = path.join(screenshotOutputDir(), shotName);
+      await saveShot(page, shotName);
+      await assertScreenshotHasSignatureStroke(browser, artifactPath, shotRegion);
     } finally {
       await browser.close();
       server.close();
@@ -775,8 +930,9 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
   const tpl = JSON.parse(readFileSync(tplPath, 'utf8'));
   const lines = [];
   for (let i = 0; i < 36; i++) {
+    const rowTag = 'ROW_' + String(i + 1).padStart(2, '0');
     lines.push({
-      item_name: '合成工程項目' + String(i + 1),
+      item_name: rowTag + '_合成明細',
       unit: '式',
       qty: '1',
       unit_price: '1200',
@@ -795,53 +951,74 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
     roc_month: '12',
     roc_day: '29',
   };
-  const tinySig =
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-  let inner = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
-  inner = inner.replace(
-    '<div class="avoid-break sig-print">',
-    '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
-  );
-  inner = inner.replace(
-    '簽署時間（台北）',
-    '<span style="font-family:Helvetica,Arial,sans-serif;font-size:10pt">SIGNED_TIME_TPE</span>簽署時間（台北）'
-  );
   const formHtml = readFileSync(
     path.join(root, 'modules/projects/esign-form.html'),
     'utf8'
   );
   const printCss = formHtml.match(/@media print\s*\{[\s\S]*?\n    \}/)?.[0] || '';
-  const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
+
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const sigDataUrl = await makeSyntheticSigDataUrl(browser);
+    let inner = buildPrintHtml(tpl, answers, sigDataUrl, '2026-12-29T10:00:00+08:00');
+    inner = inner.replace(
+      '<div class="avoid-break sig-print">',
+      '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
+    );
+    inner = inner.replace(
+      '簽署時間（台北）',
+      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:10pt">SIGNED_TIME_TPE</span>簽署時間（台北）'
+    );
+    const fullHtmlWithSig = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
     @page { size: A4; margin: 12mm; }
     body{font-family:"Microsoft JhengHei",sans-serif;margin:0;padding:12px}
     ${printCss.replace('@media print', '@media all')}
     #printArea{display:block !important}
     </style></head><body><div id="printArea">${inner}</div></body></html>`;
 
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-  try {
     const page = await browser.newPage();
-    await page.setContent(fullHtml, { waitUntil: 'load' });
+    await page.setContent(fullHtmlWithSig, { waitUntil: 'load' });
     await page.emulateMedia({ media: 'print' });
     await assertPrintLayoutNoSplits(page);
     const pdfBuf = await page.pdf({ format: 'A4', printBackground: true });
-    const { pages, numPages } = await extractPdfPageTexts(pdfBuf);
+    const pdfjs = await loadPdfJs();
+    const { pages, numPages, imageCounts } = await extractPdfPageTexts(pdfBuf, pdfjs);
     assert.ok(numPages >= 2, 'expected multi-page PDF');
-    const fullText = pages.join('\n');
-    assert.match(fullText, /OWNER_SIGN_CLOSING/);
-    assert.match(fullText, /SIGNED_TIME_TPE/);
-    const closingPages = pages
-      .map((text, i) => ({ text, i }))
-      .filter((p) => /OWNER_SIGN_CLOSING|SIGNED_TIME_TPE/.test(p.text));
-    assert.ok(closingPages.length >= 1, 'signature block markers in PDF text');
-    const blockPage = closingPages[closingPages.length - 1].text;
-    assert.match(blockPage, /OWNER_SIGN_CLOSING/);
-    assert.match(blockPage, /SIGNED_TIME_TPE/);
+
+    for (let n = 1; n <= lines.length; n++) {
+      const needle = 'ROW_' + String(n).padStart(2, '0') + '_';
+      const hit = pages.filter((p) => p.includes(needle));
+      assert.equal(
+        hit.length,
+        1,
+        `${needle} must appear on exactly one PDF page (got ${hit.length})`
+      );
+    }
+
+    const closingTitle = tpl.closing_block_title || '業主確認簽署';
+    const closingHits = pages
+      .map((text, idx) => ({ text, idx }))
+      .filter((p) => p.text.includes(closingTitle));
+    assert.equal(closingHits.length, 1, 'closing title must not split across PDF pages');
+    const timeHits = pages
+      .map((text, idx) => ({ text, idx }))
+      .filter((p) => p.text.includes('簽署時間（台北）'));
+    assert.equal(timeHits.length, 1, 'signed time label must not split across PDF pages');
     assert.equal(
-      pages.filter((p) => p.includes('SIGNED_TIME_TPE')).length,
-      1,
-      'signed-time marker must not split across pages'
+      closingHits[0].idx,
+      timeHits[0].idx,
+      'closing title and signed time must share the same PDF page'
     );
+    const sigPageIdx = closingHits[0].idx;
+    assert.ok(
+      imageCounts[sigPageIdx] >= 1,
+      `signature image must render on closing page (page ${sigPageIdx + 1}, images=${imageCounts[sigPageIdx]})`
+    );
+
+    const helveticaHits = pages.filter((p) => /OWNER_SIGN_CLOSING/.test(p));
+    assert.equal(helveticaHits.length, 1, 'Helvetica probe must stay on one page');
+    assert.match(helveticaHits[0], /SIGNED_TIME_TPE/);
+    assert.equal(helveticaHits[0], pages[sigPageIdx], 'probes on same page as Chinese closing block');
   } finally {
     await browser.close();
   }
