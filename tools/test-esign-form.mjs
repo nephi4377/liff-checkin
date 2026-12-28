@@ -67,6 +67,9 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
 test('API module posts esign_form_* actions aligned with backend', () => {
   const api = readFileSync(apiPath, 'utf8');
   const main = readFileSync(mainPath, 'utf8');
+  const acc = readFileSync(accountingApiPath, 'utf8');
+  const staff = readFileSync(join(root, 'modules/projects/js/esign-form-staff-main.js'), 'utf8');
+  const bundle = api + acc + main + staff;
   for (const a of [
     'esign_form_templates',
     'esign_form_create_link',
@@ -76,10 +79,21 @@ test('API module posts esign_form_* actions aligned with backend', () => {
   ]) {
     assert.match(api, new RegExp(a));
   }
-  const acc = readFileSync(accountingApiPath, 'utf8');
+  for (const bad of [
+    'esign_form_template_list',
+    'esign_form_staff_create',
+    'esign_form_staff_list',
+    'esign_form_open',
+    'esign_form_print',
+  ]) {
+    assert.doesNotMatch(bundle, new RegExp(bad));
+  }
+  assert.match(acc, /esignFormTemplates/);
   assert.match(acc, /esignFormCreateLink/);
-  assert.match(acc, /esign_form_create_link/);
+  assert.match(acc, /esignFormList/);
+  assert.match(main, /share_token/);
   assert.match(main, /signature_data_url/);
+  assert.match(main, /\banswers\b/);
 });
 
 test('sendAndCopy aborts when save fails', () => {

@@ -375,9 +375,11 @@ function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
 }
 
 function linkContext() {
+  const shareToken = qs('token') || qs('share_token') || '';
   return {
-    record_id: qs('record_id') || qs('form_id') || '',
-    share_token: qs('token') || qs('share_token') || '',
+    record_id: qs('record_id') || '',
+    share_token: shareToken,
+    token: shareToken,
     device_ua: navigator.userAgent || '',
   };
 }
