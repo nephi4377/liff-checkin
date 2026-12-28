@@ -279,7 +279,7 @@ v17 另有吸附開關。程式會在拖曳後嘗試靠牆；若靠牆後會重�
 1. 打開就有一套客餐廳示範，可直接講配置與概算。
 2. 可改房間尺寸、套用房型、加門窗。
 3. 報價單含稅，並可從 523 項清單補不在圖上的工程。
-4. 可切雙視窗；**已核（GB-91 滑鼠實測）** 雙視窗下：**2D 側**以滑鼠拖曳 `.placed-cabinet`（示範門 `door-entry-1`）座標 248,860 → 527.5,1302；**3D 側**在 `#lp-3d-viewport` 以滑鼠右鍵拖曳轉視角（相機位移約 74）。截圖 `gb91-v17-split-mouse-2d.png`、`gb91-v17-split-mouse-3d.png`（store `media/`）。舊腳本 API 改 `cab.x` 不計入本次結論。
+4. 可切雙視窗；**部分已核（GB-91 滑鼠實測）** 雙視窗可開，且能接到滑鼠事件，但**拖曳是否正確仍待確認**。**2D 側**：滑鼠約移 55×35 像素，資料座標卻從 (248, 860) 跳到 (527.5, 1302.1)，門已落在示範房下緣 y=1180 **之外**（截圖 `gb91-v17-split-mouse-2d.png` 可見門在房間下方）。**3D 側**：僅驗證 **右鍵**拖 viewport **轉視角**（相機位移約 74），**未**驗證 3D 內選取／移動家具等編輯。雙視窗拖曳座標是否偏位，待進一步確認（本機 Playwright + SwiftShader）。
 
 ### 7.4 v17：仍然到不了的地方
 
@@ -429,7 +429,7 @@ v17 多出來、正式目錄沒有的主要檔：`LP_studio_shell.js`、`LP_stud
 | 1 | 主控台未登入時，看不看得到平面規劃卡片 | **已核** | 正式站須 LIFF 登入才進 Hub（`spa/app.js` 1130–1133）；卡片無權限 `v-if`（`spa/Dashboard.js` 713–721） |
 | 2 | 正式版 `04` §6.2 七條舊缺口是否仍在 | **已核，七條仍在** | 還原按取消仍不清備份（`LP_LayoutPlanner.js` 4843–4847）；載入 JSON 不認格式（2613–2621、4912 起）；自動備份失敗僅 `console.error`（4825）；`saveCanvasAsImage` 無 `.catch`（2565–2582）；3D rebuild 失敗僅 `console.warn`（108–118）；浮水印仍強制（2557–2558）；3D `getData` 不帶 `layerVisibility`（82–86） |
 | 3 | v17 3D 示範家具與牆是否都畫出來 | **已核** | 本機 WebGL：37 件＋1 牆；`media/gb91-v17-3d-orbit.png` |
-| 4 | v17 雙視窗兩邊能否繼續編輯 | **已核** | 滑鼠：2D 拖家具 OK；3D viewport **右鍵**拖曳 orbit OK。`gb91-v17-split-mouse-2d.png`、`gb91-v17-split-mouse-3d.png`；報告 `media/gb91-artifacts/gb91-split-mouse-report.json` |
+| 4 | v17 雙視窗兩邊能否繼續編輯 | **部分已核** | 2D：滑鼠 55×35px 卻大幅跳位，門至 y≈1302（房下緣 1180 外），**拖曳偏位待確認**；3D：僅驗轉視角，**未驗 3D 編輯**。`gb91-v17-split-mouse-2d.png`、`gb91-v17-split-mouse-3d.png`、`gb91-split-mouse-report.json` |
 | 5 | v17 擬真出圖內容與下載檔 | **已核** | 1920×1080 完成；PNG ≈1.21MB；`gb91-v17-photoreal-modal.png`、`gb91-v17-photoreal-download.png` |
 | 6 | v17 關分類後立體是否跟著藏 | **已核** | 關「家具」後可見件數 37→19；`gb91-v17-3d-layer-furniture-hidden.png` |
 | 7 | v17↔正式 JSON 能否完整互開 | **已核（非無損）** | 實測 37↔37、3↔3 核心幾何；欄位差異見 §14 |
