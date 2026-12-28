@@ -161,6 +161,22 @@ async function loadLocalTemplate(templateId) {
   return res.json();
 }
 
+function sampleChangeOrderPrefill() {
+  return {
+    change_lines: [
+      {
+        item_name: '（預覽）木地板',
+        unit: '式',
+        qty: '1',
+        unit_price: '1000',
+        subtotal: '1000',
+        note: '',
+      },
+    ],
+    change_total_amount: '1000',
+  };
+}
+
 function sampleQuotePrefill() {
   return {
     project_no: '（預覽）',
@@ -185,8 +201,13 @@ function mergePrefill(tpl, base) {
   Object.assign(merged, fromUrl);
   const lineName = fromUrl.line_display_name || merged.line_display_name;
   if (lineName && !merged.party_a_name) merged.party_a_name = lineName;
-  if (tpl.template_id === 'quote-confirmation-v32' && isPreview() && isLocalHost()) {
-    if (!merged.quote_lines) Object.assign(merged, sampleQuotePrefill());
+  if (isPreview() && isLocalHost()) {
+    if (tpl.template_id === 'quote-confirmation-v32' && !merged.quote_lines) {
+      Object.assign(merged, sampleQuotePrefill());
+    }
+    if (tpl.template_id === 'change-order' && !merged.change_lines) {
+      Object.assign(merged, sampleChangeOrderPrefill());
+    }
   }
   return merged;
 }

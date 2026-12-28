@@ -71,16 +71,25 @@ async function drawSignature(page) {
   await page.waitForTimeout(80);
 }
 
-async function fillChangeOrder(page) {
+async function fillChangeOrderEditableFields(page) {
   await page.locator('[data-field-key="party_a_name"]').fill('測試業主');
   await page.locator('[data-field-key="form_date"]').fill('2026-12-29');
   await page.locator('[data-field-key="project_no"]').fill('80001');
   await page.locator('[data-field-key="project_address"]').fill('台南市測試路1號');
-  const firstRow = page.locator('[data-repeater-key="change_lines"] tbody tr').first();
-  await firstRow.locator('.cell-inp[data-col="item_name"]').fill('木地板');
-  await firstRow.locator('.cell-inp[data-col="unit"]').fill('式');
-  await firstRow.locator('.cell-inp[data-col="qty"]').fill('1');
-  await firstRow.locator('.cell-inp[data-col="unit_price"]').fill('1000');
+}
+
+async function assertChangeOrderLinesPrefilledReadonly(page) {
+  const repeater = page.locator('[data-repeater-key="change_lines"]');
+  await repeater.waitFor({ state: 'visible' });
+  const editableCells = await repeater.locator('.cell-inp').count();
+  assert.equal(editableCells, 0, '異動明細應為公司預填唯讀');
+  const itemRo = repeater.locator('.ro-cell[data-col="item_name"]').first();
+  await itemRo.waitFor({ state: 'visible' });
+  const itemText = (await itemRo.textContent()) || '';
+  assert.ok(itemText.trim().length > 0, '預覽應帶入預填明細');
+  const totalRo = page.locator('[data-field-key="change_total_amount"]');
+  await totalRo.waitFor({ state: 'visible' });
+  assert.equal(await totalRo.getAttribute('readonly'), '', '總計應唯讀');
 }
 
 const previewTemplates = [
@@ -132,7 +141,8 @@ test('change-order 填寫＋預覽送出鎖定（防連點）', async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
     await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=change-order');
     await page.waitForSelector('#formRoot:not(.hidden)');
-    await fillChangeOrder(page);
+    await assertChangeOrderLinesPrefilledReadonly(page);
+    await fillChangeOrderEditableFields(page);
     await drawSignature(page);
     const btn = page.locator('#btnSubmit');
     await btn.click();
