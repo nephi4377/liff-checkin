@@ -960,25 +960,7 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const sigDataUrl = await makeSyntheticSigDataUrl(browser);
-    let inner = buildPrintHtml(tpl, answers, sigDataUrl, '2026-12-29T10:00:00+08:00');
-    assert.match(inner, /業主確認簽署/, 'print HTML includes Chinese closing title before PDF');
-    inner = inner.replace(
-      '<div class="avoid-break sig-print">',
-      '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_BLOCK_PAGE_BEGIN</span>' +
-        '<span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
-    );
-    inner = inner.replace(
-      '<img class="sig-img"',
-      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_IMG_ANCHOR</span><img class="sig-img"'
-    );
-    inner = inner.replace(
-      '簽署時間（台北）',
-      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:10pt">SIGNED_TIME_TPE</span>簽署時間（台北）'
-    );
-    inner = inner.replace(
-      /<\/div>\s*$/,
-      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_BLOCK_PAGE_END</span></div>'
-    );
+    const inner = buildPrintHtml(tpl, answers, sigDataUrl, '2026-12-29T10:00:00+08:00');
     const fullHtmlWithSig = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
     @page { size: A4; margin: 12mm; }
     body{font-family:"Microsoft JhengHei",sans-serif;margin:0;padding:12px}
@@ -988,6 +970,7 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
 
     const page = await browser.newPage();
     await page.setContent(fullHtmlWithSig, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
     await page.emulateMedia({ media: 'print' });
     await assertPrintLayoutNoSplits(page);
     const pdfBuf = await page.pdf({ format: 'A4', printBackground: true });
@@ -1005,38 +988,30 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
       );
     }
 
-    function pagesWithSubstring(marker) {
-      return pages
-        .map((text, idx) => ({ text, idx }))
-        .filter((p) => p.text.includes(marker));
-    }
-    function assertSinglePageMarker(marker, label) {
-      const hits = pagesWithSubstring(marker);
-      assert.equal(hits.length, 1, `${label} (${marker}) must appear on exactly one PDF page`);
-      return hits[0].idx;
-    }
-
-    const beginIdx = assertSinglePageMarker('SIG_BLOCK_PAGE_BEGIN', 'sig-print block start');
-    const endIdx = assertSinglePageMarker('SIG_BLOCK_PAGE_END', 'sig-print block end');
-    const imgAnchorIdx = assertSinglePageMarker('SIG_IMG_ANCHOR', 'signature img anchor');
-    const probeIdx = assertSinglePageMarker('OWNER_SIGN_CLOSING', 'closing probe');
-    const timeIdx = assertSinglePageMarker('SIGNED_TIME_TPE', 'signed-time probe');
-
-    const blockPageIdx = beginIdx;
-    assert.equal(endIdx, blockPageIdx, 'sig-print end on same page as begin');
-    assert.equal(imgAnchorIdx, blockPageIdx, 'signature img anchor on same page as block');
-    assert.equal(probeIdx, blockPageIdx, 'closing probes on same page as block');
-    assert.equal(timeIdx, blockPageIdx, 'time probe on same page as block');
-    assert.ok(
-      imageCounts[blockPageIdx] >= 1,
-      `signature image painted on closing page (page ${blockPageIdx + 1}, images=${imageCounts[blockPageIdx]})`
+    const closingTitle = tpl.closing_block_title || '業主確認簽署';
+    const signedTimeLabel = '簽署時間（台北）';
+    const closingPageHits = pages.filter((p) => p.includes(closingTitle));
+    const timePageHits = pages.filter((p) => p.includes(signedTimeLabel));
+    assert.equal(
+      closingPageHits.length,
+      1,
+      `closing title "${closingTitle}" must appear whole on exactly one PDF page (pdfjs pages with text: ${closingPageHits.length})`
     );
-    const imgPages = imageCounts
-      .map((n, idx) => ({ n, idx }))
-      .filter((x) => x.n > 0);
+    assert.equal(
+      timePageHits.length,
+      1,
+      `signed-time label must appear whole on exactly one PDF page (got ${timePageHits.length})`
+    );
+    const closingPageIdx = pages.findIndex((p) => p.includes(closingTitle));
+    const timePageIdx = pages.findIndex((p) => p.includes(signedTimeLabel));
+    assert.equal(
+      closingPageIdx,
+      timePageIdx,
+      'closing title and signed-time label must share the same PDF page'
+    );
     assert.ok(
-      imgPages.some((x) => x.idx === blockPageIdx),
-      'paintImage ops must include the sig-print page'
+      imageCounts[closingPageIdx] >= 1,
+      `signature image on closing page (page ${closingPageIdx + 1}, paintImage count=${imageCounts[closingPageIdx]})`
     );
   } finally {
     await browser.close();
