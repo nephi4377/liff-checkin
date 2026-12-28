@@ -36,4 +36,5 @@ Cloud Agent：`BACKEND_GAS_ROOT=/agent/repos/Backend_GAS`。
 
 ## GitHub Actions
 
-見 `.github/workflows/gb92-lv2-assistant-tests.yml`：`actions/checkout` 雙倉 + `BACKEND_GAS_REF: 1070cbac…`。
+見 `.github/workflows/gb92-lv2-assistant-tests.yml`：先嘗試 checkout `Backend_GAS`；若 private repo 權限不足，自動改用 repo 內  
+`tools/lv2-assistant-web/ci-vendor/Backend_GAS`（快照 @ `1070cbac`），仍 **0 skip**。

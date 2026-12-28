@@ -13,6 +13,7 @@ function resolveBackendRoot() {
   const candidates = [
     join(here, '../../../../Backend_GAS'),
     '/agent/repos/Backend_GAS',
+    join(here, '../ci-vendor/Backend_GAS'),
   ];
   for (const c of candidates) {
     if (existsSync(join(c, 'tools/lv2-assistant-web/gb92-gas-vm-sandbox.mjs'))) return c;
