@@ -64,6 +64,45 @@ export function computeLineSubtotal(row) {
   return parseNum(row.qty) * parseNum(row.unit_price);
 }
 
+export function rowAmount(row) {
+  if (row.subtotal != null && String(row.subtotal).trim() !== '') return parseNum(row.subtotal);
+  if (row.amount != null && String(row.amount).trim() !== '') return parseNum(row.amount);
+  return computeLineSubtotal(row);
+}
+
+/** 將後端 line_items 展開成前端 repeater 設定 */
+export function expandFieldDef(f, tpl) {
+  if (!f || f.type !== 'line_items') return f;
+  const def =
+    tpl.line_item_fields && tpl.line_item_fields.key === (f.line_item_ref || f.key)
+      ? tpl.line_item_fields
+      : null;
+  const columns = (def && def.columns) || f.line_item_columns || [];
+  const out = {
+    key: f.key,
+    label: f.label || (def && def.label) || f.key,
+    type: 'repeater',
+    required: !!f.required,
+    readonly: !!f.prefill_locked,
+    min_rows: (def && def.min_rows) || f.line_item_min_rows || 1,
+    columns: columns.map((c) => ({
+      key: c.key,
+      label: c.label,
+      type: f.prefill_locked ? 'readonly' : 'text',
+      required: !!c.required,
+      computed_from: c.key === 'subtotal' ? ['qty', 'unit_price'] : undefined,
+    })),
+  };
+  if (f.key === 'change_lines') {
+    out.summary = { key: 'change_total_amount', label: '追加減總計', sum_column: 'subtotal' };
+  }
+  return out;
+}
+
+export function isOrderedFieldsTemplate(tpl) {
+  return !!(tpl && (tpl.line_item_fields || (tpl.fields || []).some((x) => x.type === 'line_items')));
+}
+
 export function normalizeRepeaterRows(raw, minRows, columns, readonly) {
   let rows = [];
   if (Array.isArray(raw)) rows = raw;
@@ -100,16 +139,17 @@ export function normalizeRepeaterRows(raw, minRows, columns, readonly) {
 
 export function prefillsFromUrl(searchParams) {
   const map = {
-    name: 'owner_name',
-    owner_name: 'owner_name',
+    name: 'party_a_name',
+    owner_name: 'party_a_name',
     party_a_name: 'party_a_name',
-    tel: 'owner_phone',
-    phone: 'owner_phone',
+    tel: 'party_a_phone',
+    phone: 'party_a_phone',
     party_a_phone: 'party_a_phone',
-    email: 'owner_email',
-    address: 'work_address',
-    work_address: 'work_address',
-    site_address: 'site_address',
+    email: 'party_a_email',
+    address: 'party_a_address',
+    party_a_address: 'party_a_address',
+    work_address: 'project_address',
+    project_address: 'project_address',
     project_no: 'project_no',
     project_name: 'project_name',
     display_name: 'line_display_name',
@@ -127,8 +167,10 @@ export function defaultValuesForTemplate(tpl, values) {
   const today = todayIsoTaipei();
   (tpl.fields || []).forEach((f) => {
     if (f.default_today && f.type === 'date' && !base[f.key]) base[f.key] = today;
-    if (f.type === 'repeater' && !base[f.key]) {
-      base[f.key] = normalizeRepeaterRows([], f.min_rows, f.columns, f.readonly);
+    if ((f.key === 'form_date' || f.key === 'checklist_date') && !base[f.key]) base[f.key] = today;
+    const exp = f.type === 'line_items' ? expandFieldDef(f, tpl) : f;
+    if (exp.type === 'repeater' && !base[exp.key]) {
+      base[exp.key] = normalizeRepeaterRows([], exp.min_rows, exp.columns, exp.readonly);
     }
   });
   return base;
@@ -173,9 +215,12 @@ function renderCityQuick(key, val, readOnly) {
   return html;
 }
 
-export function renderFieldControl(f, values, readOnly) {
+export function renderFieldControl(f, values, readOnly, tpl) {
+  if (f.type === 'line_items' && tpl) {
+    return renderFieldControl(expandFieldDef(f, tpl), values, readOnly, tpl);
+  }
   const key = f.key;
-  const fieldReadOnly = readOnly || f.type === 'readonly' || f.readonly;
+  const fieldReadOnly = readOnly || f.type === 'readonly' || f.readonly || f.prefill_locked;
   if (f.type === 'city_quick') {
     return renderCityQuick(key, fieldValue(values, key), fieldReadOnly);
   }
@@ -263,7 +308,7 @@ function renderRepeater(f, values, readOnly) {
     (f.columns || []).forEach((c) => {
       html += '<td>';
       const cellVal =
-        c.computed_from && c.key === 'line_subtotal'
+        c.computed_from && (c.key === 'line_subtotal' || c.key === 'subtotal')
           ? String(Math.round(computeLineSubtotal(row) * 100) / 100 || '')
           : row[c.key] ?? '';
       if (c.type === 'readonly' || ro) {
@@ -350,7 +395,20 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
   const pre = fillTemplate(tpl.preamble || '', values, true);
   parts.push('<pre class="preamble">' + pre + '</pre>');
 
-  if (layout === 'simple') {
+  if (isOrderedFieldsTemplate(tpl)) {
+    let articleCursor = 0;
+    (tpl.fields || []).forEach((raw) => {
+      if (raw.type === 'signature') return;
+      if (raw.type === 'line_items' && tpl.articles && tpl.articles[articleCursor]) {
+        const art = tpl.articles[articleCursor++];
+        parts.push('<section class="article avoid-break">');
+        parts.push('<h3>' + escapeHtml(art.title || '第' + String(art.no)) + '</h3>');
+        parts.push('<div class="body">' + fillTemplate(art.body || '', values, true) + '</div>');
+        parts.push('</section>');
+      }
+      parts.push(renderFieldControl(raw, values, readOnly, tpl));
+    });
+  } else if (layout === 'simple') {
     const sections = ['header', 'lines', 'footer'];
     const sectionTitles = { header: '基本資料', lines: '明細', footer: '簽署資訊' };
     sections.forEach((sec) => {
@@ -360,7 +418,7 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
       if (!fields.length) return;
       parts.push('<section class="article section-' + sec + ' avoid-break">');
       parts.push('<h3>' + escapeHtml(sectionTitles[sec] || sec) + '</h3>');
-      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly, tpl)));
       parts.push('</section>');
     });
   } else {
@@ -377,7 +435,7 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
       const fields = (tpl.fields || []).filter(
         (f) => f.article === art.no && f.type !== 'signature'
       );
-      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly, tpl)));
       parts.push('</section>');
     });
 
@@ -388,7 +446,7 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
     parts.push(
       '<h3 style="margin:0.5rem 0">' + escapeHtml(tpl.closing_block_title || '立委任書人') + '</h3>'
     );
-    partyFields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+    partyFields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly, tpl)));
     parts.push('</div><div><h3 style="margin:0.5rem 0">乙方</h3>');
     parts.push(renderPartyBFixed(tpl.party_b_fixed));
     parts.push('</div></div>');
@@ -440,8 +498,20 @@ function bindCityQuick(root) {
   });
 }
 
+function repeaterFieldDefs(tpl) {
+  return (tpl.fields || [])
+    .map((f) => (f.type === 'line_items' ? expandFieldDef(f, tpl) : f))
+    .filter((f) => f.type === 'repeater' && !f.readonly);
+}
+
+function syncSummaryToField(root, summaryKey, amount) {
+  if (!summaryKey) return;
+  const inp = root.querySelector('[data-field-key="' + summaryKey + '"]');
+  if (inp && !inp.hasAttribute('data-readonly')) inp.value = String(amount);
+}
+
 function bindRepeaterInteractions(root, tpl) {
-  const repeaterFields = (tpl.fields || []).filter((f) => f.type === 'repeater' && !f.readonly);
+  const repeaterFields = repeaterFieldDefs(tpl);
   repeaterFields.forEach((f) => {
     const wrap = root.querySelector('[data-repeater-key="' + f.key + '"]');
     if (!wrap) return;
@@ -473,10 +543,12 @@ function bindRepeaterInteractions(root, tpl) {
         if (f.summary) {
           const rows = collectRepeaterFromDom(wrap, f);
           const sum = rows.reduce((acc, row) => {
-            return acc + parseNum(row[f.summary.sum_column] ?? computeLineSubtotal(row));
+            return acc + parseNum(row[f.summary.sum_column] ?? rowAmount(row));
           }, 0);
+          const rounded = Math.round(sum * 100) / 100;
           const sumEl = wrap.querySelector('[data-summary-key]');
-          if (sumEl) sumEl.textContent = String(Math.round(sum * 100) / 100);
+          if (sumEl) sumEl.textContent = String(rounded);
+          syncSummaryToField(root, f.summary.key, rounded);
           tr.querySelectorAll('[data-col="line_subtotal"]').forEach((cell) => {
             const row = {};
             tr.querySelectorAll('.cell-inp').forEach((inp) => {
@@ -538,7 +610,9 @@ function collectRepeaterFromDom(wrap, fieldDef) {
       row[span.getAttribute('data-col')] = span.textContent;
     });
     if (fieldDef.columns && fieldDef.columns.some((c) => c.computed_from)) {
-      row.line_subtotal = String(Math.round(computeLineSubtotal(row) * 100) / 100 || '');
+      const sub = Math.round(computeLineSubtotal(row) * 100) / 100 || '';
+      row.subtotal = String(sub);
+      row.line_subtotal = String(sub);
     }
     const hasContent = Object.values(row).some((v) => String(v || '').trim() !== '');
     if (hasContent) rows.push(row);
@@ -572,21 +646,22 @@ export function collectAnswers(root, tpl) {
     if (v && v !== '其他') answers[key] = v;
   });
   (tpl.fields || []).forEach((f) => {
-    if (f.type === 'readonly' || f.readonly) {
+    if (f.type === 'readonly' || f.readonly || f.prefill_locked) {
       const inp = root.querySelector('[data-field-key="' + f.key + '"]');
       if (inp && inp.value != null) answers[f.key] = inp.value;
     }
-    if (f.type !== 'repeater') return;
-    const wrap = root.querySelector('[data-repeater-key="' + f.key + '"]');
+    const repDef = f.type === 'line_items' ? expandFieldDef(f, tpl) : f;
+    if (repDef.type !== 'repeater') return;
+    const wrap = root.querySelector('[data-repeater-key="' + repDef.key + '"]');
     if (!wrap) return;
-    let rows = collectRepeaterFromDom(wrap, f);
-    if (f.summary && f.summary.key) {
+    let rows = collectRepeaterFromDom(wrap, repDef);
+    if (repDef.summary && repDef.summary.key) {
       const sum = rows.reduce((acc, row) => {
-        return acc + parseNum(row[f.summary.sum_column] ?? computeLineSubtotal(row));
+        return acc + parseNum(row[repDef.summary.sum_column] ?? rowAmount(row));
       }, 0);
-      answers[f.summary.key] = String(Math.round(sum * 100) / 100);
+      answers[repDef.summary.key] = String(Math.round(sum * 100) / 100);
     }
-    answers[f.key] = rows;
+    answers[repDef.key] = rows;
   });
   return answers;
 }
@@ -608,16 +683,17 @@ export function validateTemplate(tpl, answers, root) {
   let ok = true;
   fields.forEach((f) => {
     if (f.type === 'signature') return;
-    if (f.type === 'repeater') {
-      const rows = Array.isArray(answers[f.key]) ? answers[f.key] : [];
+    const repDef = f.type === 'line_items' ? expandFieldDef(f, tpl) : f;
+    if (repDef.type === 'repeater') {
+      const rows = Array.isArray(answers[repDef.key]) ? answers[repDef.key] : [];
       let repOk = true;
       if (f.required && !rows.length) repOk = false;
       rows.forEach((row) => {
-        (f.columns || []).forEach((c) => {
+        (repDef.columns || []).forEach((c) => {
           if (c.required && !String(row[c.key] || '').trim()) repOk = false;
         });
       });
-      const wrap = root && root.querySelector('[data-repeater-key="' + f.key + '"]');
+      const wrap = root && root.querySelector('[data-repeater-key="' + repDef.key + '"]');
       if (wrap) wrap.classList.toggle('invalid', !repOk);
       if (!repOk) ok = false;
       return;
@@ -644,12 +720,26 @@ export function validateTemplate(tpl, answers, root) {
 }
 
 export function mergeQuoteLockedAnswers(tpl, answers, lockedSnapshot) {
-  if (!tpl.lock_quote_amounts || !lockedSnapshot) return answers;
+  if (!lockedSnapshot) return answers;
   const out = Object.assign({}, answers);
   Object.keys(lockedSnapshot).forEach((k) => {
     out[k] = lockedSnapshot[k];
   });
   return out;
+}
+
+export function lockedPrefillSnapshot(tpl, prefilled) {
+  const snap = {};
+  (tpl.fields || []).forEach((f) => {
+    if (!f.prefill_locked) return;
+    if (prefilled[f.key] !== undefined) snap[f.key] = prefilled[f.key];
+  });
+  if (tpl.line_item_fields && tpl.line_item_fields.key) {
+    const lk = tpl.line_item_fields.key;
+    const lineField = (tpl.fields || []).find((x) => x.key === lk && x.prefill_locked);
+    if (lineField && prefilled[lk] !== undefined) snap[lk] = prefilled[lk];
+  }
+  return snap;
 }
 
 export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {

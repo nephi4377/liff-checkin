@@ -75,19 +75,22 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   assert.match(html, /touch-action:\s*none/);
 });
 
-test('GB-95 next templates exist with blank structure', () => {
-  const ids = [
-    ['change-order', 'change-order-2026-1229.json', '室內裝修異動單'],
-    ['acceptance-checklist', 'acceptance-checklist-2026-1229.json', '驗收／待改善清單'],
-    ['quote-confirmation-v32', 'quote-confirmation-v32-2026-1229.json', '估價單確認'],
-  ];
-  for (const [tid, file, title] of ids) {
-    const json = JSON.parse(
-      readFileSync(join(root, 'modules/projects/data/esign-forms', file), 'utf8')
-    );
-    assert.equal(json.template_id, tid);
-    assert.equal(json.title, title);
-    assert.ok(Array.isArray(json.fields) && json.fields.length > 0);
+test('GB-95 next templates match backend JSON when present', () => {
+  const ids = ['change-order', 'acceptance-checklist', 'quote-confirmation-v32'];
+  for (const tid of ids) {
+    const file = tid + '-2026-1229.json';
+    const frontPath = join(root, 'modules/projects/data/esign-forms', file);
+    const front = JSON.parse(readFileSync(frontPath, 'utf8'));
+    assert.equal(front.template_id, tid);
+    assert.equal(front.version, '2026-1229');
+    assert.ok((front.fields || []).some((f) => f.type === 'line_items' || f.type === 'text'));
+    const backPath = join(root, '../Backend_GAS/project-console/data/esign-form-' + file);
+    if (existsSync(backPath)) {
+      const back = JSON.parse(readFileSync(backPath, 'utf8'));
+      const fh = createHash('sha256').update(JSON.stringify(front), 'utf8').digest('hex');
+      const bh = createHash('sha256').update(JSON.stringify(back), 'utf8').digest('hex');
+      assert.equal(fh, bh, tid + ' frontend/backend parity');
+    }
   }
   const mandate = JSON.parse(readFileSync(dataPath, 'utf8'));
   const art6 = mandate.articles.find((a) => a.no === 6);

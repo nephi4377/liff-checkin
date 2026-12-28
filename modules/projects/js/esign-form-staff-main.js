@@ -37,9 +37,9 @@ async function boot() {
 
   const templates = [
     { id: 'startup-mandate', label: '工程專案啟動委任書', version: '2026-1224' },
-    { id: 'change-order', label: '室內裝修異動單', version: '2026-1229' },
-    { id: 'acceptance-checklist', label: '驗收／待改善清單', version: '2026-1229' },
-    { id: 'quote-confirmation-v32', label: '估價單確認', version: '2026-1229' },
+    { id: 'change-order', label: '工程異動單（追加／減項）', version: '2026-1229' },
+    { id: 'acceptance-checklist', label: '完工驗收缺失紀錄表', version: '2026-1229' },
+    { id: 'quote-confirmation-v32', label: '報價確認書（v3.2）', version: '2026-1229' },
   ];
   try {
     const res = await AccountingApi.esignFormTemplates(session);

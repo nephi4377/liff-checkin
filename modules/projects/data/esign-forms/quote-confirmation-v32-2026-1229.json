@@ -1,89 +1,60 @@
 {
   "template_id": "quote-confirmation-v32",
   "version": "2026-1229",
-  "title": "估價單確認",
+  "title": "報價確認書（v3.2）",
   "company": "添心室內裝修設計有限公司",
-  "form_layout": "simple",
-  "sign_section_title": "訂購人簽名",
-  "lock_quote_amounts": true,
-  "preamble": "下列報價明細由添心同仁開單時帶入，客戶端僅能確認內容並簽名，無法修改金額或項目。",
-  "articles": [],
+  "preamble": "案號：{{project_no}}\n案名：{{project_name}}\n業主：{{party_a_name}}　電話：{{party_a_phone}}\n住址：{{party_a_address}}",
+  "articles": [
+    {
+      "no": 1,
+      "title": "報價明細",
+      "body": "下列報價內容與總金額 {{quote_total_amount}} 元，經訂購人確認無誤後簽署。金額與明細由公司端預填，簽署時不可自行修改。"
+    }
+  ],
+  "closing_block_title": "訂購人確認",
+  "party_b_fixed": {
+    "name": "添心室內裝修設計有限公司"
+  },
+  "spec_notes": {
+    "quote_amount_edit_policy": "待豪哥拍板：目前僅同仁建立連結時預填報價明細與總金額；客戶簽署路徑後端強制唯讀，篡改將被拒絕。"
+  },
+  "line_item_fields": {
+    "key": "quote_lines",
+    "label": "報價明細",
+    "columns": [
+      { "key": "item_name", "label": "項目", "required": true },
+      { "key": "spec", "label": "規格／說明", "required": false },
+      { "key": "unit", "label": "單位", "required": false },
+      { "key": "qty", "label": "數量", "required": false },
+      { "key": "unit_price", "label": "單價", "required": false },
+      { "key": "amount", "label": "金額", "required": true }
+    ],
+    "min_rows": 1
+  },
   "fields": [
-    {
-      "key": "project_no",
-      "label": "案號",
-      "type": "readonly",
-      "required": true,
-      "section": "header"
-    },
-    {
-      "key": "project_name",
-      "label": "案名",
-      "type": "readonly",
-      "required": true,
-      "section": "header"
-    },
-    {
-      "key": "owner_name",
-      "label": "業主姓名",
-      "type": "text",
-      "autocomplete": "name",
-      "required": true,
-      "section": "header"
-    },
-    {
-      "key": "owner_phone",
-      "label": "電話",
-      "type": "tel",
-      "autocomplete": "tel",
-      "required": true,
-      "section": "header"
-    },
-    {
-      "key": "owner_address",
-      "label": "住址",
-      "type": "text",
-      "autocomplete": "street-address",
-      "required": true,
-      "section": "header"
-    },
+    { "key": "project_no", "label": "案號", "type": "text", "required": true, "prefill_locked": true },
+    { "key": "project_name", "label": "案名", "type": "text", "required": true, "prefill_locked": true },
+    { "key": "party_a_name", "label": "業主", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_phone", "label": "電話", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_address", "label": "住址", "type": "text", "required": true, "party": "a" },
     {
       "key": "quote_lines",
       "label": "報價明細",
-      "type": "repeater",
-      "readonly": true,
-      "section": "lines",
-      "min_rows": 0,
-      "columns": [
-        { "key": "seq", "label": "項次", "type": "readonly" },
-        { "key": "item_name", "label": "項目", "type": "readonly" },
-        { "key": "unit", "label": "單位", "type": "readonly" },
-        { "key": "qty", "label": "數量", "type": "readonly" },
-        { "key": "line_total", "label": "總價", "type": "readonly" },
-        { "key": "note", "label": "備註", "type": "readonly" }
-      ]
+      "type": "line_items",
+      "required": true,
+      "prefill_locked": true,
+      "line_item_ref": "quote_lines"
     },
     {
-      "key": "quote_grand_total",
+      "key": "quote_total_amount",
       "label": "總金額（元）",
-      "type": "readonly",
+      "type": "text",
       "required": true,
-      "section": "lines"
+      "prefill_locked": true
     },
-    {
-      "key": "signature_date",
-      "label": "簽署日期",
-      "type": "date",
-      "required": true,
-      "section": "footer",
-      "default_today": true
-    },
-    {
-      "key": "party_a_signature",
-      "label": "訂購人簽名",
-      "type": "signature",
-      "required": true,
-      "party": "a"
-    }
+    { "key": "roc_year", "label": "簽署民國年", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_month", "label": "簽署月", "type": "text", "required": true, "party": "a" },
+    { "key": "roc_day", "label": "簽署日", "type": "text", "required": true, "party": "a" },
+    { "key": "party_a_signature", "label": "訂購人簽名", "type": "signature", "required": true, "party": "a" }
   ]
 }

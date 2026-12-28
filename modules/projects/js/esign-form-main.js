@@ -6,6 +6,7 @@ import {
   buildPrintHtml,
   collectAnswers,
   defaultRocValues,
+  lockedPrefillSnapshot,
   mergeQuoteLockedAnswers,
   newIdempotencyKey,
   prefillsFromUrl,
@@ -142,7 +143,9 @@ function ensureSignPad() {
 function applySignSectionTitle(tpl) {
   const h2 = el('signSection') && el('signSection').querySelector('h2');
   if (h2 && tpl) {
-    h2.textContent = tpl.sign_section_title || '甲方簽名';
+    const sigField = (tpl.fields || []).find((f) => f.type === 'signature');
+    h2.textContent =
+      (sigField && sigField.label) || tpl.sign_section_title || tpl.closing_block_title || '甲方簽名';
   }
 }
 
@@ -164,27 +167,16 @@ function sampleQuotePrefill() {
     project_name: '（預覽案名）',
     quote_lines: [
       {
-        seq: '1',
         item_name: '（預覽項目）',
+        spec: '',
         unit: '式',
         qty: '1',
-        line_total: '0',
-        note: '',
+        unit_price: '0',
+        amount: '0',
       },
     ],
-    quote_grand_total: '0',
+    quote_total_amount: '0',
   };
-}
-
-function buildLockedSnapshot(tpl, prefilled) {
-  if (!tpl.lock_quote_amounts) return null;
-  const snap = {};
-  (tpl.fields || []).forEach((f) => {
-    if (f.readonly || f.type === 'readonly' || (f.type === 'repeater' && f.readonly)) {
-      snap[f.key] = prefilled[f.key];
-    }
-  });
-  return snap;
 }
 
 function mergePrefill(tpl, base) {
@@ -192,7 +184,7 @@ function mergePrefill(tpl, base) {
   const fromUrl = prefillsFromUrl(new URLSearchParams(location.search));
   Object.assign(merged, fromUrl);
   const lineName = fromUrl.line_display_name || merged.line_display_name;
-  if (lineName && !merged.owner_name && !merged.party_a_name) merged.owner_name = lineName;
+  if (lineName && !merged.party_a_name) merged.party_a_name = lineName;
   if (tpl.template_id === 'quote-confirmation-v32' && isPreview() && isLocalHost()) {
     if (!merged.quote_lines) Object.assign(merged, sampleQuotePrefill());
   }
@@ -288,7 +280,7 @@ async function boot() {
     if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
     if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
     const prefill = mergePrefill(tpl, {});
-    quoteLockedSnapshot = buildLockedSnapshot(tpl, prefill);
+    quoteLockedSnapshot = lockedPrefillSnapshot(tpl, prefill);
     renderFormTemplate(tpl, prefill, false, renderHooks());
     applySignSectionTitle(tpl);
     const pad = ensureSignPad();
@@ -352,7 +344,7 @@ async function boot() {
         articles: localTpl.articles,
         form_layout: localTpl.form_layout,
         sign_section_title: localTpl.sign_section_title,
-        lock_quote_amounts: localTpl.lock_quote_amounts,
+        line_item_fields: localTpl.line_item_fields,
         preamble: localTpl.preamble || (tpl && tpl.preamble),
         title: localTpl.title || (tpl && tpl.title),
       });
@@ -379,7 +371,7 @@ async function boot() {
   }
 
   const prefill = mergePrefill(tpl, form.prefilled || {});
-  quoteLockedSnapshot = buildLockedSnapshot(tpl, prefill);
+  quoteLockedSnapshot = lockedPrefillSnapshot(tpl, prefill);
   renderFormTemplate(tpl, prefill, false, renderHooks());
   applySignSectionTitle(tpl);
   const pad = ensureSignPad();

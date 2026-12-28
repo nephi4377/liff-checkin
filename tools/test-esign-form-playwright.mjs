@@ -69,13 +69,13 @@ async function drawSignature(page) {
 }
 
 async function fillChangeOrder(page) {
-  await page.locator('[data-field-key="owner_name"]').fill('測試業主');
+  await page.locator('[data-field-key="party_a_name"]').fill('測試業主');
   await page.locator('[data-field-key="form_date"]').fill('2026-12-29');
   await page.locator('[data-field-key="project_no"]').fill('80001');
-  await page.locator('[data-field-key="work_address"]').fill('台南市測試路1號');
-  await page.locator('[data-field-key="signature_date"]').fill('2026-12-29');
-  const firstRow = page.locator('[data-repeater-key="change_items"] tbody tr').first();
+  await page.locator('[data-field-key="project_address"]').fill('台南市測試路1號');
+  const firstRow = page.locator('[data-repeater-key="change_lines"] tbody tr').first();
   await firstRow.locator('.cell-inp[data-col="item_name"]').fill('木地板');
+  await firstRow.locator('.cell-inp[data-col="unit"]').fill('式');
   await firstRow.locator('.cell-inp[data-col="qty"]').fill('1');
   await firstRow.locator('.cell-inp[data-col="unit_price"]').fill('1000');
 }
@@ -154,8 +154,8 @@ test('quote-confirmation 金額欄位唯讀', async () => {
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 720 } });
     await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=quote-confirmation-v32');
-    await page.waitForSelector('[data-field-key="quote_grand_total"]');
-    const ro = await page.locator('[data-field-key="quote_grand_total"]').getAttribute('readonly');
+    await page.waitForSelector('[data-field-key="quote_total_amount"]');
+    const ro = await page.locator('[data-field-key="quote_total_amount"]').getAttribute('readonly');
     assert.equal(ro, '');
     const editable = await page.locator('[data-repeater-key="quote_lines"] .cell-inp').count();
     assert.equal(editable, 0);
