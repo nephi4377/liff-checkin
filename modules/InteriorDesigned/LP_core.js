@@ -79,6 +79,84 @@ export function normalizeDrawnAreaForImport(area) {
     return { ...area, areaInPing: 0 };
 }
 
+/** v17 工作室欄位：正式版匯入後再匯出時向後相容保留（原 JSON 無則不灌預設） */
+export const LP_LAYOUT_STUDIO_EXTRA_KEYS = [
+    'quoteExtras',
+    'roomHeightCm',
+    'wallFinish',
+    'counterFinish',
+    'lightingMood',
+    'snapEnabled',
+];
+
+/** 從 canvas 的 CSS transform 讀取實際縮放（避免 viewScale 變數與 DOM 不同步） */
+export function readCanvasViewScale(canvasEl, viewScaleFallback) {
+    if (!canvasEl) return viewScaleFallback || 1;
+    const offsetW = canvasEl.offsetWidth;
+    if (offsetW > 0) {
+        const renderedW = canvasEl.getBoundingClientRect().width;
+        if (renderedW > 0) {
+            const ratio = renderedW / offsetW;
+            if (Number.isFinite(ratio) && ratio > 0) return ratio;
+        }
+    }
+    const computed = typeof getComputedStyle === 'function' ? getComputedStyle(canvasEl).transform : '';
+    if (computed && computed !== 'none') {
+        const matrix = new DOMMatrix(computed);
+        const s = matrix.a;
+        if (Number.isFinite(s) && s > 0) return s;
+    }
+    const inline = canvasEl.style?.transform?.match(/scale\(([^)]+)\)/);
+    if (inline) {
+        const s = parseFloat(inline[1]);
+        if (Number.isFinite(s) && s > 0) return s;
+    }
+    return viewScaleFallback || 1;
+}
+
+/** 將視窗 client 座標轉為畫布邏輯座標（與 viewScale / CSS transform 一致） */
+export function clientToCanvasPoint(canvasEl, clientX, clientY, viewScale) {
+    if (!canvasEl) return { x: 0, y: 0 };
+    const rect = canvasEl.getBoundingClientRect();
+    const scale = readCanvasViewScale(canvasEl, viewScale);
+    return {
+        x: (clientX - rect.left) / scale,
+        y: (clientY - rect.top) / scale,
+    };
+}
+
+export function extractLayoutStudioExtras(layoutData) {
+    if (!layoutData || typeof layoutData !== 'object') return {};
+    const out = {};
+    for (const key of LP_LAYOUT_STUDIO_EXTRA_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(layoutData, key)) {
+            out[key] = layoutData[key];
+        }
+    }
+    const bg = layoutData.background;
+    if (bg && typeof bg === 'object' && Object.prototype.hasOwnProperty.call(bg, 'opacity')) {
+        out.backgroundOpacity = bg.opacity;
+    }
+    return out;
+}
+
+export function mergeLayoutStudioExtrasIntoExport(baseLayout, studioExtras) {
+    const layoutData = { ...baseLayout };
+    if (!studioExtras || typeof studioExtras !== 'object') return layoutData;
+    for (const key of LP_LAYOUT_STUDIO_EXTRA_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(studioExtras, key)) {
+            layoutData[key] = studioExtras[key];
+        }
+    }
+    if (Object.prototype.hasOwnProperty.call(studioExtras, 'backgroundOpacity')) {
+        layoutData.background = {
+            ...(layoutData.background && typeof layoutData.background === 'object' ? layoutData.background : {}),
+            opacity: studioExtras.backgroundOpacity,
+        };
+    }
+    return layoutData;
+}
+
 /**
  * 由平面點集計算軸對齊外框（畫布座標 1px ≈ 1cm）。
  * @param {{ x: number, y: number }[]} points

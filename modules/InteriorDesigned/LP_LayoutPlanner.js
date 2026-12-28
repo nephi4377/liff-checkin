@@ -18,6 +18,9 @@ import {
     collectVerticesFromDrawnAreas,
     resolveDrawingPointerPosition,
     segmentLengthCmRounded,
+    clientToCanvasPoint,
+    extractLayoutStudioExtras,
+    mergeLayoutStudioExtrasIntoExport,
 } from './LP_core.js';
 import { createHistoryGestureCoalescer } from './LP_layout_history.js';
 import { detachSelectedFromExistingLayoutGroups } from './LP_layout_group_logic.js';
@@ -38,6 +41,8 @@ let bgScale = 1.0;
 let bgPosition = { x: 0, y: 0 };
 /** 底圖 data URL 僅保留一份；history 快照只存位置／縮放與是否顯示 */
 let layoutPlannerActiveBgDataUrl = '';
+/** 自匯入 JSON 保留的工作室／v17 擴充欄位；save 時原樣帶出 */
+let layoutStudioExtras = {};
 let placedAnnotations = []; // [新增] 工程標註資料陣列
 let selectedCabId = null;
 /** @type {Set<string>} 多選櫃體（含 layout 群組成員） */
@@ -2105,10 +2110,7 @@ function dotProduct(v1, v2) {
  */
 function handleGlobalMove(e) {
     // [v8.14 修復] 拖曳時必須考慮畫布的縮放與位移，與 startCabDrag 保持一致
-    const rect = canvas.getBoundingClientRect();
-    const safeScale = viewScale || 1.0;
-    let mouseX = (e.clientX - rect.left) / safeScale;
-    let mouseY = (e.clientY - rect.top) / safeScale;
+    const { x: mouseX, y: mouseY } = clientToCanvasPoint(canvas, e.clientX, e.clientY, viewScale);
 
     if (isDrawing) {
         const resolved = resolveDrawingPointerPosition({
@@ -2204,18 +2206,11 @@ function handleGlobalMove(e) {
             }
         }
 
-        if (hasCollision) {
-            for (const unit of dragUnits) {
-                unit.cab.x += totalCorrection.x;
-                unit.cab.y += totalCorrection.y;
-            }
-        }
-
         for (const unit of dragUnits) {
             const el = document.getElementById(unit.cab.id);
             if (!el) continue;
             updateCabStyle(el, unit.cab);
-            if (checkCollision(unit.cab, unit.cab.id)) {
+            if (hasCollision || checkCollision(unit.cab, unit.cab.id)) {
                 el.classList.add('collision-warning');
             } else {
                 el.classList.remove('collision-warning');
@@ -2582,24 +2577,33 @@ function saveCanvasAsImage() {
     });
 }
 
-function saveLayout() {
+function buildLayoutDataForExport(options = {}) {
     const constructionAreaEl = document.getElementById('construction-area');
-    const layoutData = {
+  const bgImg = document.getElementById('bg-img');
+    const base = {
         version: '2.0',
-        timestamp: new Date().toISOString(),
-        placedCabinets: placedCabinets,
-        drawnAreas: drawnAreas,
-        placedAnnotations: placedAnnotations, // [修正] 加入標註資料
+        timestamp: options.timestampMs ? Date.now() : new Date().toISOString(),
+        placedCabinets,
+        drawnAreas,
+        placedAnnotations,
         workspaceSize: getWorkspaceCanvasPx(),
         background: {
             position: bgPosition,
             scale: bgScale,
-            src: document.getElementById('bg-img').src
+            src: bgImg ? bgImg.src : '',
         },
         constructionArea: constructionAreaEl ? constructionAreaEl.value : '',
-        quotationManualOverrides: quotationManualOverrides,
-        layerVisibility: layerVisibility
+        quotationManualOverrides,
+        layerVisibility,
     };
+    if (options.prettyTime) {
+        base.prettyTime = new Date().toLocaleString();
+    }
+    return mergeLayoutStudioExtrasIntoExport(base, layoutStudioExtras);
+}
+
+function saveLayout() {
+    const layoutData = buildLayoutDataForExport();
 
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(layoutData, null, 2));
     const downloadAnchorNode = document.createElement('a');
@@ -3944,17 +3948,10 @@ function startCabDrag(e, cab) {
     isDraggingCab = true;
     currentDragCab = cab;
     selectCabinet(cab.id);
-    const rect = canvas.getBoundingClientRect();
-    // 注意：拖曳開始時不儲存狀態，在 endDrag 時才儲存
-    // [v8.8 修正] 紀錄拖曳起始點時，需將滑鼠目前位置轉換為「畫布內座標」
-    // 公式: (clientX - rect.left) / viewScale
-    // [v8.12 修正] 加入安全檢查，防止 viewScale 為 0 或 undefined 導致座標 NaN 造成元件消失
-    const safeScale = viewScale || 1.0;
-    const canvasX = (e.clientX - rect.left) / safeScale;
-    const canvasY = (e.clientY - rect.top) / safeScale;
+    const { x: canvasX, y: canvasY } = clientToCanvasPoint(canvas, e.clientX, e.clientY, viewScale);
 
     if (isNaN(canvasX) || isNaN(canvasY)) {
-        console.error('拖曳座標計算錯誤 (NaN)', { clientX: e.clientX, rect, safeScale });
+        console.error('拖曳座標計算錯誤 (NaN)', { clientX: e.clientX, viewScale });
         isDraggingCab = false;
         currentDragCab = null;
         dragGroupSnapshot = null;
@@ -4796,24 +4793,7 @@ function initAutoSave() {
 function autoSave(silent = false) {
     try {
         // 收集當前狀態
-        const constructionAreaEl = document.getElementById('construction-area');
-        const layoutData = {
-            version: '2.0',
-            timestamp: new Date().getTime(), // 使用 timestamp 方便比較
-            prettyTime: new Date().toLocaleString(), // 易讀的時間格式
-            placedCabinets: placedCabinets,
-            drawnAreas: drawnAreas,
-            placedAnnotations: placedAnnotations, // [新增]
-            workspaceSize: getWorkspaceCanvasPx(),
-            background: {
-                position: bgPosition,
-                scale: bgScale,
-                src: document.getElementById('bg-img').src
-            },
-            constructionArea: constructionAreaEl ? constructionAreaEl.value : '',
-            quotationManualOverrides: quotationManualOverrides,
-            layerVisibility: layerVisibility
-        };
+        const layoutData = buildLayoutDataForExport({ timestampMs: true, prettyTime: true });
 
         localStorage.setItem(AUTO_SAVE_KEY, JSON.stringify(layoutData));
 
@@ -4910,6 +4890,7 @@ async function openLayoutPlanner3DForPreview(viewMode) {
 
 // 抽取原本 loadLayout 的核心邏輯，以便重用
 function loadLayoutFromData(layoutData, options = {}) {
+    layoutStudioExtras = extractLayoutStudioExtras(layoutData);
     const rawCabs = layoutData.placedCabinets || [];
     placedCabinets = rawCabs.map((cab) => {
         if (cab.data && cab.data.img && typeof cab.data.img === 'string' && cab.data.img.trim().startsWith('<svg')) {
@@ -4999,23 +4980,7 @@ async function downloadDesignFilesAsZip() {
 
         // 2. 加入佈局 JSON 檔案
         // [修正] 使用與 saveLayout 相同的資料結構，確保載入時格式正確
-        const constructionAreaEl = document.getElementById('construction-area');
-        const layoutData = {
-            version: '2.0',
-            timestamp: new Date().toISOString(),
-            placedCabinets: placedCabinets,
-            drawnAreas: drawnAreas,
-            placedAnnotations: placedAnnotations, // [新增]
-            workspaceSize: getWorkspaceCanvasPx(),
-            background: {
-                position: bgPosition,
-                scale: bgScale,
-                src: document.getElementById('bg-img').src
-            },
-            constructionArea: constructionAreaEl ? constructionAreaEl.value : '',
-            quotationManualOverrides: quotationManualOverrides,
-            layerVisibility: layerVisibility
-        };
+        const layoutData = buildLayoutDataForExport();
         zip.file(`佈局資料_${dateString}.json`, JSON.stringify(layoutData, null, 2));
 
         // 3. 加入預算 CSV 檔案

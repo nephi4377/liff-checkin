@@ -1,0 +1,25 @@
+{
+  "version": "2.0",
+  "workspaceSize": 2000,
+  "placedCabinets": [
+    {
+      "id": "drag-probe-cab",
+      "x": 900,
+      "y": 900,
+      "rotation": 0,
+      "mirrored": false,
+      "currentW": 80,
+      "currentH": 50,
+      "data": {
+        "name": "拖曳探針櫃",
+        "group": "家具",
+        "width": 80,
+        "depth": 50,
+        "allowOverlap": false
+      }
+    }
+  ],
+  "drawnAreas": [],
+  "placedAnnotations": [],
+  "layerVisibility": {}
+}
