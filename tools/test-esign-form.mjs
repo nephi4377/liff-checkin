@@ -76,6 +76,9 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   assert.match(engine, /ADDRESS_CITY_KEYS/);
   assert.match(engine, /party_a_name.*name/s);
   assert.match(engine, /focusFirstInvalid/);
+  assert.match(engine, /acceptance_notices/);
+  assert.match(engine, /validateAcceptanceChecklistRules/);
+  assert.match(main, /sessionStorage/);
 });
 
 test('GB-95 next templates match backend JSON when present', () => {
@@ -93,6 +96,11 @@ test('GB-95 next templates match backend JSON when present', () => {
       const fh = createHash('sha256').update(JSON.stringify(front), 'utf8').digest('hex');
       const bh = createHash('sha256').update(JSON.stringify(back), 'utf8').digest('hex');
       assert.equal(fh, bh, tid + ' frontend/backend parity');
+    }
+    if (tid === 'acceptance-checklist') {
+      assert.equal(front.title, '添心設計會驗後缺失待改善清單');
+      assert.ok((front.fields || []).some((f) => f.key === 'project_no'));
+      assert.ok((front.fields || []).some((f) => f.key === 'no_defect'));
     }
   }
   const mandate = JSON.parse(readFileSync(dataPath, 'utf8'));

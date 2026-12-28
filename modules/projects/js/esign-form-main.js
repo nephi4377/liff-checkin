@@ -128,6 +128,69 @@ let signPad = null;
 let submitLocked = false;
 const idempotencyKey = newIdempotencyKey();
 let quoteLockedSnapshot = null;
+let draftSaveTimer = null;
+
+const DRAFT_EXCLUDED_KEYS = new Set([
+  'party_a_signature',
+  'signature_data_url',
+  'share_token',
+  'token',
+  'record_id',
+]);
+
+function draftStorageKey(tpl, ctx) {
+  const tid = (tpl && tpl.template_id) || qs('template') || 'unknown';
+  const rid = (ctx && ctx.record_id) || 'preview';
+  return 'esign-form-draft:v1:' + tid + ':' + rid;
+}
+
+function stripDraftAnswers(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(raw).forEach((k) => {
+    if (DRAFT_EXCLUDED_KEYS.has(k)) return;
+    out[k] = raw[k];
+  });
+  return out;
+}
+
+function loadDraftAnswers(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.answers ? parsed.answers : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function scheduleDraftSave(key, tpl) {
+  if (!key || !tpl) return;
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    try {
+      const root = el('formRoot');
+      if (!root) return;
+      const answers = stripDraftAnswers(collectForSubmit(tpl));
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ updated_at: Date.now(), answers })
+      );
+    } catch (_) {
+      /* quota / private mode */
+    }
+  }, 280);
+}
+
+function clearDraft(key) {
+  if (!key) return;
+  try {
+    sessionStorage.removeItem(key);
+  } catch (_) {
+    /* ignore */
+  }
+}
 
 function ensureSignPad() {
   const canvas = el('signCanvas');
@@ -149,8 +212,12 @@ function applySignSectionTitle(tpl) {
   }
 }
 
-function renderHooks() {
-  return { root: el('formRoot'), show };
+function renderHooks(tpl, draftKey) {
+  return {
+    root: el('formRoot'),
+    show,
+    onDraftChange: () => scheduleDraftSave(draftKey, tpl),
+  };
 }
 
 async function loadLocalTemplate(templateId) {
@@ -266,11 +333,12 @@ async function handleSubmit(tpl, pad, ctx, form) {
       return;
     }
     const signed = res.form || form;
-    renderFormTemplate(tpl, answers, true, renderHooks());
+    renderFormTemplate(tpl, answers, true, renderHooks(tpl, draftStorageKey(tpl, ctx)));
     show('signSection', false);
     show('doneSection', true);
     if (el('doneMsg')) el('doneMsg').textContent = '已完成簽署，感謝您！可列印留存。';
     setStatus('已送出', 'ok');
+    clearDraft(draftStorageKey(tpl, ctx));
     el('btnPrint').onclick = () => {
       el('printArea').innerHTML = buildPrintHtml(
         tpl,
@@ -300,9 +368,13 @@ async function boot() {
     }
     if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
     if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
-    const prefill = mergePrefill(tpl, {});
+    activeTemplate = tpl;
+    const draftKey = draftStorageKey(tpl, { record_id: 'preview' });
+    let prefill = mergePrefill(tpl, {});
+    const draft = loadDraftAnswers(draftKey);
+    if (draft) Object.assign(prefill, draft);
     quoteLockedSnapshot = lockedPrefillSnapshot(tpl, prefill);
-    renderFormTemplate(tpl, prefill, false, renderHooks());
+    renderFormTemplate(tpl, prefill, false, renderHooks(tpl, draftKey));
     applySignSectionTitle(tpl);
     const pad = ensureSignPad();
     setStatus('預覽模式（未開單）', 'ok');
@@ -378,7 +450,7 @@ async function boot() {
   if (form.locked) {
     const snap = form.snapshot || {};
     const answers = snap.answers || form.prefilled || {};
-    renderFormTemplate(tpl, answers, true, renderHooks());
+    renderFormTemplate(tpl, answers, true, renderHooks(tpl, draftStorageKey(tpl, ctx)));
     show('signSection', false);
     show('doneSection', true);
     if (el('doneMsg')) el('doneMsg').textContent = '此表格已完成簽署並鎖定，無法再修改。';
@@ -391,9 +463,13 @@ async function boot() {
     return;
   }
 
-  const prefill = mergePrefill(tpl, form.prefilled || {});
+  activeTemplate = tpl;
+  const draftKey = draftStorageKey(tpl, ctx);
+  let prefill = mergePrefill(tpl, form.prefilled || {});
+  const draft = loadDraftAnswers(draftKey);
+  if (draft) Object.assign(prefill, draft);
   quoteLockedSnapshot = lockedPrefillSnapshot(tpl, prefill);
-  renderFormTemplate(tpl, prefill, false, renderHooks());
+  renderFormTemplate(tpl, prefill, false, renderHooks(tpl, draftKey));
   applySignSectionTitle(tpl);
   const pad = ensureSignPad();
   setStatus('請填寫並簽名後送出', '');

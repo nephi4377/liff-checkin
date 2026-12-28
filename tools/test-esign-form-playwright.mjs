@@ -178,6 +178,89 @@ test('quote-confirmation 金額欄位唯讀', async () => {
   }
 });
 
+test('acceptance-checklist 驗收說明＋無缺失可預覽送出', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 740 } });
+    await page.goto(
+      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist'
+    );
+    await page.waitForSelector('[data-testid="acceptance-notices"]');
+    await page.locator('[data-field-key="project_no"]').fill('7701');
+    await page.locator('[data-field-key="party_a_name"]').fill('測試屋主');
+    await page.locator('[data-field-key="party_a_phone"]').fill('0912000111');
+    await page.locator('[data-field-key="party_a_address"]').fill('台南市測試路2號');
+    await page.locator('[data-field-key="inspector_name"]').fill('王檢');
+    await page.locator('[data-field-key="checklist_date"]').fill('2026-12-29');
+    await page.locator('[data-field-key="no_defect"]').check();
+    await drawSignature(page);
+    await page.locator('#btnSubmit').click();
+    await page.waitForFunction(() => /預覽：欄位與簽名完成/.test(document.getElementById('statusLine').textContent || ''), null, {
+      timeout: 8000,
+    });
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('acceptance-checklist 草稿 sessionStorage 重整保留', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    const url =
+      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist';
+    await page.goto(url);
+    await page.locator('[data-field-key="project_no"]').fill('draft-8801');
+    await page.waitForTimeout(400);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-field-key="project_no"]');
+    const val = await page.locator('[data-field-key="project_no"]').inputValue();
+    assert.equal(val, 'draft-8801');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('acceptance-checklist 明細輸入游標不彈尾', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await page.goto(
+      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist'
+    );
+    const cell = page.locator('[data-repeater-key="defect_lines"] .cell-inp[data-col="location"]').first();
+    await cell.click();
+    await cell.fill('客廳');
+    await page.evaluate(() => {
+      const el = document.querySelector(
+        '[data-repeater-key="defect_lines"] .cell-inp[data-col="location"]'
+      );
+      el.focus();
+      el.setSelectionRange(1, 1);
+    });
+    await cell.type('x', { delay: 30 });
+    const caret = await page.evaluate(() => {
+      const el = document.querySelector(
+        '[data-repeater-key="defect_lines"] .cell-inp[data-col="location"]'
+      );
+      return { start: el.selectionStart, end: el.selectionEnd, val: el.value };
+    });
+    assert.equal(caret.val, '客x廳');
+    assert.ok(caret.start > 0 && caret.start < caret.val.length);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('startup-mandate 第六條無重複靜態方框', async () => {
   const chromium = await getChromium();
   const { server, base } = await startStaticServer();

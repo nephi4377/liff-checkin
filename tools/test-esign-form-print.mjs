@@ -86,3 +86,28 @@ test('buildPrintHtml simple: quote-confirmation-v32 tax fields and closing title
   assert.doesNotMatch(html, /立委任書人/);
   assert.doesNotMatch(html, /乙方/);
 });
+
+test('buildPrintHtml simple: acceptance-checklist title, notices, no_defect', () => {
+  const tpl = loadTpl('acceptance-checklist-2026-1229.json');
+  assert.equal(tpl.title, '添心設計會驗後缺失待改善清單');
+  assert.ok(Array.isArray(tpl.acceptance_notices) && tpl.acceptance_notices.length === 4);
+  const answers = {
+    checklist_date: '115/12/29',
+    project_no: '6601',
+    party_a_name: '陳屋主',
+    party_a_phone: '0911222333',
+    party_a_address: '台南市',
+    inspector_name: '李檢驗',
+    no_defect: true,
+    defect_lines: [],
+    roc_year: '115',
+    roc_month: '12',
+    roc_day: '29',
+  };
+  const html = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T12:00:00+08:00');
+  assert.match(html, /添心設計會驗後缺失待改善清單/);
+  assert.match(html, /驗收當天應徹底檢查添心將儘速完成改善/);
+  assert.match(html, /保固一年/);
+  assert.match(html, /本次會驗無缺失/);
+  assert.match(html, /6601/);
+});

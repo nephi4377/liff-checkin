@@ -192,6 +192,8 @@ function inputAutocomplete(f) {
 
 const ADDRESS_CITY_KEYS = new Set(['party_a_address', 'project_address', 'owner_address', 'site_address']);
 
+let currentDraftChangeHook = null;
+
 function renderAddressWithCityQuick(f, values, readOnly) {
   const key = f.key;
   const val = fieldValue(values, key);
@@ -420,14 +422,101 @@ export function renderPartyBFixed(pb) {
   );
 }
 
+function renderAcceptanceNotices(tpl) {
+  const lines = tpl.acceptance_notices;
+  if (!Array.isArray(lines) || !lines.length) return '';
+  let html = '<div class="acceptance-notices avoid-break" data-testid="acceptance-notices">';
+  lines.forEach((line) => {
+    html += '<p class="notice-line">' + escapeHtml(line) + '</p>';
+  });
+  html += '</div>';
+  return html;
+}
+
+function countFilledDefectRows(rows) {
+  if (!Array.isArray(rows)) return 0;
+  return rows.filter((row) => {
+    if (!row || typeof row !== 'object') return false;
+    return Object.values(row).some((v) => String(v || '').trim() !== '');
+  }).length;
+}
+
+export function validateAcceptanceChecklistRules(tpl, answers, root) {
+  if (!tpl || tpl.template_id !== 'acceptance-checklist') return true;
+  let ok = true;
+  const noDefect = !!fieldValue(answers, 'no_defect');
+  const filled = countFilledDefectRows(answers.defect_lines);
+  const wrap = root && root.querySelector('[data-repeater-key="defect_lines"]');
+  const noDefectInp = root && root.querySelector('[data-field-key="no_defect"]');
+  const noDefectLab = noDefectInp && noDefectInp.closest('label.check');
+  if (noDefect && filled > 0) {
+    ok = false;
+    if (wrap) wrap.classList.add('invalid');
+    if (noDefectLab) noDefectLab.classList.add('invalid');
+  }
+  if (!noDefect && filled < 1) {
+    ok = false;
+    if (wrap) wrap.classList.add('invalid');
+    if (noDefectLab) noDefectLab.classList.add('invalid');
+  }
+  if (ok) {
+    if (wrap) wrap.classList.remove('invalid');
+    if (noDefectLab) noDefectLab.classList.remove('invalid');
+  }
+  return ok;
+}
+
+function captureFocusState(root) {
+  const el = document.activeElement;
+  if (!el || !root || !root.contains(el)) return null;
+  const tr = el.closest && el.closest('tr[data-row-index]');
+  return {
+    key: el.getAttribute && el.getAttribute('data-field-key'),
+    col: el.getAttribute && el.getAttribute('data-col'),
+    rowIndex: tr ? tr.getAttribute('data-row-index') : null,
+    start: typeof el.selectionStart === 'number' ? el.selectionStart : null,
+    end: typeof el.selectionEnd === 'number' ? el.selectionEnd : null,
+  };
+}
+
+function restoreFocusState(root, state) {
+  if (!root || !state) return;
+  let target = null;
+  if (state.rowIndex != null && state.col) {
+    target = root.querySelector(
+      'tr[data-row-index="' + state.rowIndex + '"] .cell-inp[data-col="' + state.col + '"]'
+    );
+  }
+  if (!target && state.key) {
+    target = root.querySelector('[data-field-key="' + state.key + '"]');
+  }
+  if (!target || !target.focus) return;
+  target.focus();
+  if (state.start != null && state.end != null && typeof target.setSelectionRange === 'function') {
+    try {
+      target.setSelectionRange(state.start, state.end);
+    } catch (_) {
+      /* readonly */
+    }
+  }
+}
+
+function syncNoDefectRepeaterUi(root, checked) {
+  if (!root) return;
+  const wrap = root.querySelector('[data-repeater-key="defect_lines"]');
+  if (wrap) wrap.classList.toggle('repeater-muted', !!checked);
+}
+
 export function renderFormTemplate(tpl, values, readOnly, hooks) {
   const root = hooks && hooks.root;
   if (!root || !tpl) return;
+  currentDraftChangeHook = hooks && hooks.onDraftChange ? hooks.onDraftChange : null;
   values = defaultValuesForTemplate(tpl, values);
   const layout = tpl.form_layout || 'mandate';
   const parts = [];
   const pre = fillTemplate(tpl.preamble || '', values, true);
   parts.push('<pre class="preamble">' + pre + '</pre>');
+  parts.push(renderAcceptanceNotices(tpl));
 
   if (isOrderedFieldsTemplate(tpl)) {
     let articleCursor = 0;
@@ -492,12 +581,27 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
   if (!readOnly) {
     bindRepeaterInteractions(root, tpl);
     bindCityQuick(root);
+  }
+  syncNoDefectRepeaterUi(root, !!fieldValue(values, 'no_defect'));
+  if (!readOnly) {
+    const noDefectBox = root.querySelector('[data-field-key="no_defect"]');
+    if (noDefectBox) {
+      noDefectBox.addEventListener('change', () => {
+        syncNoDefectRepeaterUi(root, noDefectBox.checked);
+        const rep = root.querySelector('[data-repeater-key="defect_lines"]');
+        if (rep) rep.classList.remove('invalid');
+        const lab = noDefectBox.closest('label.check');
+        if (lab) lab.classList.remove('invalid');
+        if (hooks && typeof hooks.onDraftChange === 'function') hooks.onDraftChange();
+      });
+    }
     root.querySelectorAll('input').forEach((inp) => {
       inp.addEventListener('input', () => {
         const lab = inp.closest('label.field');
         if (lab) lab.classList.remove('invalid');
         const rep = inp.closest('.repeater-wrap');
         if (rep) rep.classList.remove('invalid');
+        if (hooks && typeof hooks.onDraftChange === 'function') hooks.onDraftChange();
       });
     });
   }
@@ -588,6 +692,7 @@ function bindRepeaterInteractions(root, tpl) {
     };
     wrap.querySelectorAll('[data-add-repeater]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const focusState = captureFocusState(root);
         const vals = collectAnswers(root, tpl);
         const rows = normalizeRepeaterRows(vals[f.key], 0, f.columns, false);
         const blank = {};
@@ -596,7 +701,12 @@ function bindRepeaterInteractions(root, tpl) {
         });
         rows.push(blank);
         vals[f.key] = rows;
-        renderFormTemplate(tpl, vals, false, { root, show: () => {} });
+        renderFormTemplate(tpl, vals, false, {
+          root,
+          show: () => {},
+          onDraftChange: currentDraftChangeHook,
+        });
+        restoreFocusState(root, focusState);
       });
     });
     if (tbody) {
@@ -652,10 +762,16 @@ function bindRepeaterInteractions(root, tpl) {
         const tr = rm.closest('tr');
         const all = tbody.querySelectorAll('tr');
         if (all.length <= (f.min_rows || 1)) return;
+        const focusState = captureFocusState(root);
         tr.remove();
         const vals = collectAnswers(root, tpl);
         vals[f.key] = collectRepeaterFromDom(wrap, f);
-        renderFormTemplate(tpl, vals, false, { root, show: () => {} });
+        renderFormTemplate(tpl, vals, false, {
+          root,
+          show: () => {},
+          onDraftChange: currentDraftChangeHook,
+        });
+        restoreFocusState(root, focusState);
       });
     }
     void rerender;
@@ -733,6 +849,8 @@ export function focusFirstInvalid(root) {
   if (!root) return;
   const target =
     root.querySelector('label.field.invalid input') ||
+    root.querySelector('label.check.invalid input') ||
+    root.querySelector('.repeater-wrap.invalid input') ||
     root.querySelector('.repeater-wrap.invalid') ||
     root.querySelector('label.field.invalid');
   if (target && target.scrollIntoView) {
@@ -748,6 +866,13 @@ export function validateTemplate(tpl, answers, root) {
     if (f.type === 'signature') return;
     const repDef = f.type === 'line_items' ? expandFieldDef(f, tpl) : f;
     if (repDef.type === 'repeater') {
+      if (tpl.template_id === 'acceptance-checklist' && repDef.key === 'defect_lines') {
+        if (fieldValue(answers, 'no_defect')) {
+          const wrapSkip = root && root.querySelector('[data-repeater-key="' + repDef.key + '"]');
+          if (wrapSkip) wrapSkip.classList.remove('invalid');
+          return;
+        }
+      }
       const rows = Array.isArray(answers[repDef.key]) ? answers[repDef.key] : [];
       let repOk = true;
       if (f.required && !rows.length) repOk = false;
@@ -778,6 +903,7 @@ export function validateTemplate(tpl, answers, root) {
     const any = referral.some((f) => answers[f.key]);
     if (!any) ok = false;
   }
+  if (!validateAcceptanceChecklistRules(tpl, answers, root)) ok = false;
   if (!ok) focusFirstInvalid(root);
   return ok;
 }
@@ -812,6 +938,16 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
   html += '<pre style="white-space:pre-wrap;font-family:inherit">';
   html += fillTemplate(tpl.preamble || '', values, true);
   html += '</pre>';
+  if (Array.isArray(tpl.acceptance_notices)) {
+    html += '<div class="avoid-break acceptance-notices">';
+    tpl.acceptance_notices.forEach((line) => {
+      html += '<p style="margin:0.35rem 0">' + escapeHtml(line) + '</p>';
+    });
+    html += '</div>';
+  }
+  if (fieldValue(values, 'no_defect')) {
+    html += '<p class="avoid-break"><strong>本次會驗無缺失</strong>：■</p>';
+  }
   if (layout === 'simple') {
     const closingTitle = tpl.closing_block_title || '簽署確認';
   const sigField = (tpl.fields || []).find((x) => x.type === 'signature');
