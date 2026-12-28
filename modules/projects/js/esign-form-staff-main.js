@@ -35,7 +35,12 @@ async function boot() {
     return;
   }
 
-  const templates = [{ id: 'startup-mandate', label: '工程專案啟動委任書', version: '2026-1224' }];
+  const templates = [
+    { id: 'startup-mandate', label: '工程專案啟動委任書', version: '2026-1224' },
+    { id: 'change-order', label: '室內裝修異動單', version: '2026-1229' },
+    { id: 'acceptance-checklist', label: '驗收／待改善清單', version: '2026-1229' },
+    { id: 'quote-confirmation-v32', label: '估價單確認', version: '2026-1229' },
+  ];
   try {
     const res = await AccountingApi.esignFormTemplates(session);
     if (res && res.success && Array.isArray(res.templates) && res.templates.length) {

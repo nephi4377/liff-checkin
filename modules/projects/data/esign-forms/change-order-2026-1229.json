@@ -1,0 +1,75 @@
+{
+  "template_id": "change-order",
+  "version": "2026-1229",
+  "title": "室內裝修異動單",
+  "company": "添心室內裝修設計有限公司",
+  "form_layout": "simple",
+  "sign_section_title": "客戶簽名",
+  "preamble": "本異動單經雙方確認後，作為原合約之補充約定。請逐項填寫異動內容與金額，並於下方簽名確認。",
+  "articles": [],
+  "fields": [
+    {
+      "key": "owner_name",
+      "label": "業主姓名",
+      "type": "text",
+      "autocomplete": "name",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "form_date",
+      "label": "填表日期",
+      "type": "date",
+      "required": true,
+      "section": "header",
+      "default_today": true
+    },
+    {
+      "key": "project_no",
+      "label": "案號",
+      "type": "text",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "work_address",
+      "label": "工程地址",
+      "type": "text",
+      "autocomplete": "street-address",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "change_items",
+      "label": "異動明細",
+      "type": "repeater",
+      "required": true,
+      "section": "lines",
+      "min_rows": 1,
+      "columns": [
+        { "key": "item_name", "label": "品項", "type": "text", "required": true },
+        { "key": "unit", "label": "單位", "type": "text" },
+        { "key": "qty", "label": "數量", "type": "text" },
+        { "key": "unit_price", "label": "單價", "type": "text" },
+        { "key": "line_subtotal", "label": "小計", "type": "readonly", "computed_from": ["qty", "unit_price"] },
+        { "key": "note", "label": "備註", "type": "text" }
+      ],
+      "summary": { "key": "change_total", "label": "追加減總計", "sum_column": "line_subtotal" }
+    },
+    {
+      "key": "signature_date",
+      "label": "簽署日期",
+      "type": "date",
+      "required": true,
+      "section": "footer",
+      "default_today": true
+    },
+    {
+      "key": "party_a_signature",
+      "label": "客戶簽名",
+      "type": "signature",
+      "required": true,
+      "party": "a"
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+/**
+ * GB-95 esign-form Playwright：375px＋桌面、防連點、多表單渲染
+ */
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const require = createRequire(import.meta.url);
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function getChromium() {
+  const candidates = [
+    () => require('playwright').chromium,
+    () => require(path.join(root, 'node_modules', 'playwright')).chromium,
+  ];
+  for (const load of candidates) {
+    try {
+      return load();
+    } catch (_) {
+      /* try next */
+    }
+  }
+  throw new Error('請先安裝 playwright（CI: npm install --no-save playwright@1.60.0）');
+}
+
+function contentType(file) {
+  if (file.endsWith('.js')) return 'text/javascript';
+  if (file.endsWith('.css')) return 'text/css';
+  if (file.endsWith('.json')) return 'application/json';
+  return 'text/html';
+}
+
+async function startStaticServer() {
+  const server = createServer(async (req, res) => {
+    try {
+      const u = new URL(req.url || '/', 'http://127.0.0.1');
+      let filePath = path.join(root, decodeURIComponent(u.pathname));
+      if (filePath.endsWith('/')) filePath += 'index.html';
+      if (!filePath.startsWith(root)) {
+        res.writeHead(403).end();
+        return;
+      }
+      const data = await readFile(filePath);
+      res.writeHead(200, { 'Content-Type': contentType(filePath) });
+      res.end(data);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, base: 'http://127.0.0.1:' + server.address().port };
+}
+
+async function drawSignature(page) {
+  const canvas = page.locator('#signCanvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('sign canvas missing');
+  await page.mouse.move(box.x + 24, box.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 120, box.y + 90, { steps: 8 });
+  await page.mouse.move(box.x + 80, box.y + 30, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+}
+
+async function fillChangeOrder(page) {
+  await page.locator('[data-field-key="owner_name"]').fill('測試業主');
+  await page.locator('[data-field-key="form_date"]').fill('2026-12-29');
+  await page.locator('[data-field-key="project_no"]').fill('80001');
+  await page.locator('[data-field-key="work_address"]').fill('台南市測試路1號');
+  await page.locator('[data-field-key="signature_date"]').fill('2026-12-29');
+  const firstRow = page.locator('[data-repeater-key="change_items"] tbody tr').first();
+  await firstRow.locator('.cell-inp[data-col="item_name"]').fill('木地板');
+  await firstRow.locator('.cell-inp[data-col="qty"]').fill('1');
+  await firstRow.locator('.cell-inp[data-col="unit_price"]').fill('1000');
+}
+
+const previewTemplates = [
+  { id: 'startup-mandate', label: '委任書' },
+  { id: 'change-order', label: '異動單' },
+  { id: 'acceptance-checklist', label: '驗收清單' },
+  { id: 'quote-confirmation-v32', label: '估價確認' },
+];
+
+for (const viewport of [
+  { name: 'mobile375', width: 375, height: 740 },
+  { name: 'desktop', width: 1024, height: 720 },
+]) {
+  for (const tpl of previewTemplates) {
+    test(`render ${tpl.id} @ ${viewport.name}`, async () => {
+      const chromium = await getChromium();
+      const { server, base } = await startStaticServer();
+      const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+      try {
+        const page = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height } });
+        const url =
+          base +
+          '/modules/projects/esign-form.html?preview=1&template=' +
+          encodeURIComponent(tpl.id);
+        await page.goto(url, { waitUntil: 'networkidle' });
+        await page.waitForSelector('#formRoot:not(.hidden)');
+        const overflow = await page.evaluate(() => {
+          const w = document.documentElement;
+          return w.scrollWidth > w.clientWidth + 2;
+        });
+        assert.equal(overflow, false, 'horizontal overflow');
+        const btnBox = await page.locator('#btnSubmit').boundingBox();
+        assert.ok(btnBox, 'submit visible');
+        const signBox = await page.locator('#signSection').boundingBox();
+        assert.ok(signBox && signBox.height > 10, 'sign section not covered away');
+      } finally {
+        await browser.close();
+        server.close();
+      }
+    });
+  }
+}
+
+test('change-order 填寫＋預覽送出鎖定（防連點）', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=change-order');
+    await page.waitForSelector('#formRoot:not(.hidden)');
+    await fillChangeOrder(page);
+    await drawSignature(page);
+    const btn = page.locator('#btnSubmit');
+    await btn.click();
+    await page.waitForFunction(() => document.getElementById('btnSubmit').disabled, null, {
+      timeout: 8000,
+    });
+    assert.match(await btn.textContent(), /送出中/);
+    const statusWhileLocked = await page.locator('#statusLine').textContent();
+    await btn.click({ force: true, timeout: 100 }).catch(() => {});
+    const statusAfterSpam = await page.locator('#statusLine').textContent();
+    assert.equal(statusWhileLocked, statusAfterSpam, '鎖定中連點不應改變狀態');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('quote-confirmation 金額欄位唯讀', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 720 } });
+    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=quote-confirmation-v32');
+    await page.waitForSelector('[data-field-key="quote_grand_total"]');
+    const ro = await page.locator('[data-field-key="quote_grand_total"]').getAttribute('readonly');
+    assert.equal(ro, '');
+    const editable = await page.locator('[data-repeater-key="quote_lines"] .cell-inp').count();
+    assert.equal(editable, 0);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('startup-mandate 第六條無重複靜態方框', async () => {
+  const chromium = await getChromium();
+  const { server, base } = await startStaticServer();
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=startup-mandate');
+    await page.waitForSelector('#formRoot:not(.hidden)');
+    const bodyText = await page.locator('.article').filter({ hasText: '如何得知' }).locator('.body').textContent();
+    assert.doesNotMatch(bodyText || '', /□ Facebook/);
+    const checks = await page.locator('input[data-field-key^="referral_"][type="checkbox"]').count();
+    assert.ok(checks >= 5);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

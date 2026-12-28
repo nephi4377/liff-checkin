@@ -1,0 +1,764 @@
+/**
+ * GB-95 動態表單渲染／驗證（共用於 esign-form-main）
+ */
+
+export function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function todayIsoTaipei() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return y && m && d ? `${y}-${m}-${d}` : '';
+}
+
+export function rocDateParts(d) {
+  const tz = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+  return { y: tz.getFullYear() - 1911, m: tz.getMonth() + 1, d: tz.getDate() };
+}
+
+export function defaultRocValues() {
+  const roc = rocDateParts(new Date());
+  return {
+    roc_year: String(roc.y),
+    roc_month: String(roc.m),
+    roc_day: String(roc.d),
+  };
+}
+
+export function fillTemplate(str, values, escapeValues) {
+  return String(str || '').replace(/\{\{(\w+)\}\}/g, (_, k) => {
+    const raw = values[k];
+    const text =
+      raw != null && String(raw).trim() !== '' ? String(raw).trim() : '＿＿＿';
+    return escapeValues ? escapeHtml(text) : text;
+  });
+}
+
+export function fieldValue(values, key) {
+  const v = values[key];
+  if (v === true || v === '1' || v === 1) return true;
+  if (v === false || v === '0' || v === 0 || v == null) return '';
+  if (Array.isArray(v)) return v;
+  return String(v);
+}
+
+export function parseNum(v) {
+  const n = parseFloat(String(v || '').replace(/,/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function computeLineSubtotal(row) {
+  return parseNum(row.qty) * parseNum(row.unit_price);
+}
+
+export function normalizeRepeaterRows(raw, minRows, columns, readonly) {
+  let rows = [];
+  if (Array.isArray(raw)) rows = raw;
+  else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) rows = p;
+    } catch (_) {
+      rows = [];
+    }
+  }
+  while (rows.length < (minRows || 0)) {
+    const blank = {};
+    (columns || []).forEach((c) => {
+      blank[c.key] = '';
+    });
+    rows.push(blank);
+  }
+  if (!rows.length && !readonly) {
+    const blank = {};
+    (columns || []).forEach((c) => {
+      blank[c.key] = '';
+    });
+    rows.push(blank);
+  }
+  return rows.map((row) => {
+    const out = Object.assign({}, row);
+    if (columns && columns.some((c) => c.computed_from)) {
+      out.line_subtotal = String(Math.round(computeLineSubtotal(out) * 100) / 100 || '');
+    }
+    return out;
+  });
+}
+
+export function prefillsFromUrl(searchParams) {
+  const map = {
+    name: 'owner_name',
+    owner_name: 'owner_name',
+    party_a_name: 'party_a_name',
+    tel: 'owner_phone',
+    phone: 'owner_phone',
+    party_a_phone: 'party_a_phone',
+    email: 'owner_email',
+    address: 'work_address',
+    work_address: 'work_address',
+    site_address: 'site_address',
+    project_no: 'project_no',
+    project_name: 'project_name',
+    display_name: 'line_display_name',
+  };
+  const out = {};
+  for (const [qp, key] of Object.entries(map)) {
+    const v = searchParams.get(qp);
+    if (v) out[key] = v;
+  }
+  return out;
+}
+
+export function defaultValuesForTemplate(tpl, values) {
+  const base = Object.assign({}, defaultRocValues(), values || {});
+  const today = todayIsoTaipei();
+  (tpl.fields || []).forEach((f) => {
+    if (f.default_today && f.type === 'date' && !base[f.key]) base[f.key] = today;
+    if (f.type === 'repeater' && !base[f.key]) {
+      base[f.key] = normalizeRepeaterRows([], f.min_rows, f.columns, f.readonly);
+    }
+  });
+  return base;
+}
+
+function inputAutocomplete(f) {
+  if (f.autocomplete) return f.autocomplete;
+  if (f.type === 'tel') return 'tel';
+  if (f.type === 'email') return 'email';
+  return 'off';
+}
+
+function renderCityQuick(key, val, readOnly) {
+  const cities = ['台南', '高雄', '嘉義', '屏東', '其他'];
+  const cur = String(val || '');
+  let html =
+    '<div class="city-quick" data-city-key="' + escapeHtml(key) + '"><span class="city-label">縣市快速點選</span><div class="city-btns">';
+  cities.forEach((c) => {
+    const on = cur === c || (c === '其他' && cur && !cities.slice(0, 4).includes(cur));
+    html +=
+      '<button type="button" class="city-btn' +
+      (on ? ' active' : '') +
+      '" data-city-val="' +
+      escapeHtml(c) +
+      '" ' +
+      (readOnly ? 'disabled ' : '') +
+      '>' +
+      escapeHtml(c) +
+      '</button>';
+  });
+  html += '</div>';
+  html +=
+    '<input type="text" class="city-other' +
+    (cur && !cities.slice(0, 4).includes(cur) ? '' : ' hidden') +
+    '" data-field-key="' +
+    escapeHtml(key) +
+    '" value="' +
+    escapeHtml(cur) +
+    '" placeholder="請輸入縣市" ' +
+    (readOnly ? 'disabled readonly' : '') +
+    '/></div>';
+  return html;
+}
+
+export function renderFieldControl(f, values, readOnly) {
+  const key = f.key;
+  const fieldReadOnly = readOnly || f.type === 'readonly' || f.readonly;
+  if (f.type === 'city_quick') {
+    return renderCityQuick(key, fieldValue(values, key), fieldReadOnly);
+  }
+  if (f.type === 'checkbox') {
+    const checked = !!fieldValue(values, key);
+    return (
+      '<label class="check"><input type="checkbox" data-field-key="' +
+      escapeHtml(key) +
+      '" ' +
+      (checked ? 'checked ' : '') +
+      (fieldReadOnly ? 'disabled ' : '') +
+      '/><span>' +
+      escapeHtml(f.label || key) +
+      '</span></label>'
+    );
+  }
+  if (f.type === 'repeater') {
+    return renderRepeater(f, values, fieldReadOnly);
+  }
+  if (f.type === 'date') {
+    const val = fieldValue(values, key);
+    const req = f.required ? '<span class="req">*</span>' : '';
+    return (
+      '<label class="field"><span>' +
+      escapeHtml(f.label || key) +
+      req +
+      '</span><input type="date" data-field-key="' +
+      escapeHtml(key) +
+      '" value="' +
+      escapeHtml(val) +
+      '" ' +
+      (fieldReadOnly ? 'disabled readonly ' : '') +
+      '/></label>'
+    );
+  }
+  const val = fieldValue(values, key);
+  const req = f.required ? '<span class="req">*</span>' : '';
+  const ac = inputAutocomplete(f);
+  const inpType = f.type === 'tel' ? 'tel' : f.type === 'email' ? 'email' : 'text';
+  return (
+    '<label class="field"><span>' +
+    escapeHtml(f.label || key) +
+    req +
+    '</span><input type="' +
+    inpType +
+    '" autocomplete="' +
+    escapeHtml(ac) +
+    '" data-field-key="' +
+    escapeHtml(key) +
+    '" data-required="' +
+    (f.required ? '1' : '0') +
+    '" value="' +
+    escapeHtml(val) +
+    '" ' +
+    (fieldReadOnly ? 'disabled readonly data-readonly="1" ' : '') +
+    '/></label>'
+  );
+}
+
+function renderRepeater(f, values, readOnly) {
+  const rows = normalizeRepeaterRows(fieldValue(values, f.key), f.min_rows, f.columns, readOnly);
+  const ro = readOnly || f.readonly;
+  let html =
+    '<div class="repeater-wrap' +
+    (ro ? ' readonly' : '') +
+    '" data-repeater-key="' +
+    escapeHtml(f.key) +
+    '"><div class="repeater-head"><strong>' +
+    escapeHtml(f.label || f.key) +
+    '</strong>';
+  if (!ro) {
+    html +=
+      '<button type="button" class="secondary add-row" data-add-repeater="' +
+      escapeHtml(f.key) +
+      '">新增一列</button>';
+  }
+  html += '</div><div class="repeater-table-wrap"><table class="repeater"><thead><tr>';
+  (f.columns || []).forEach((c) => {
+    html += '<th>' + escapeHtml(c.label || c.key) + '</th>';
+  });
+  if (!ro) html += '<th></th>';
+  html += '</tr></thead><tbody>';
+  rows.forEach((row, idx) => {
+    html += '<tr data-row-index="' + idx + '">';
+    (f.columns || []).forEach((c) => {
+      html += '<td>';
+      const cellVal =
+        c.computed_from && c.key === 'line_subtotal'
+          ? String(Math.round(computeLineSubtotal(row) * 100) / 100 || '')
+          : row[c.key] ?? '';
+      if (c.type === 'readonly' || ro) {
+        html +=
+          '<span class="ro-cell" data-col="' +
+          escapeHtml(c.key) +
+          '">' +
+          escapeHtml(cellVal) +
+          '</span>';
+      } else {
+        html +=
+          '<input type="text" class="cell-inp" data-col="' +
+          escapeHtml(c.key) +
+          '" value="' +
+          escapeHtml(cellVal) +
+          '" ' +
+          (c.required ? 'data-col-required="1" ' : '') +
+          '/>';
+      }
+      html += '</td>';
+    });
+    if (!ro) {
+      html +=
+        '<td><button type="button" class="link remove-row" data-remove-repeater="' +
+        escapeHtml(f.key) +
+        '">刪除</button></td>';
+    }
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  if (f.summary) {
+    const sum = rows.reduce((acc, row) => {
+      const col = f.summary.sum_column || 'line_subtotal';
+      return acc + parseNum(row[col] ?? computeLineSubtotal(row));
+    }, 0);
+    html +=
+      '<div class="repeater-summary"><span>' +
+      escapeHtml(f.summary.label || '合計') +
+      '：</span><strong data-summary-key="' +
+      escapeHtml(f.summary.key) +
+      '">' +
+      escapeHtml(String(Math.round(sum * 100) / 100)) +
+      '</strong></div>';
+  }
+  html += '</div></div>';
+  return html;
+}
+
+export function renderPartyBFixed(pb) {
+  if (!pb) return '';
+  const bank =
+    (pb.bank && pb.bank.display) ||
+    (pb.bank ? '匯款帳號：(' + pb.bank.code + ')' + pb.bank.branch + '-' + pb.bank.account : '');
+  return (
+    '<div class="party-b">' +
+    '<div>' +
+    escapeHtml(pb.name || '') +
+    '</div>' +
+    '<div>負責人：' +
+    escapeHtml(pb.owner || '') +
+    '</div>' +
+    '<div>統一編號：' +
+    escapeHtml(pb.tax_id || '') +
+    '</div>' +
+    '<div>地址：' +
+    escapeHtml(pb.address || '') +
+    '</div>' +
+    '<div>電話：' +
+    escapeHtml(pb.phone || '') +
+    '</div>' +
+    '<div>' +
+    escapeHtml(bank) +
+    '</div>' +
+    '</div>'
+  );
+}
+
+export function renderFormTemplate(tpl, values, readOnly, hooks) {
+  const root = hooks && hooks.root;
+  if (!root || !tpl) return;
+  values = defaultValuesForTemplate(tpl, values);
+  const layout = tpl.form_layout || 'mandate';
+  const parts = [];
+  const pre = fillTemplate(tpl.preamble || '', values, true);
+  parts.push('<pre class="preamble">' + pre + '</pre>');
+
+  if (layout === 'simple') {
+    const sections = ['header', 'lines', 'footer'];
+    const sectionTitles = { header: '基本資料', lines: '明細', footer: '簽署資訊' };
+    sections.forEach((sec) => {
+      const fields = (tpl.fields || []).filter(
+        (f) => f.section === sec && f.type !== 'signature'
+      );
+      if (!fields.length) return;
+      parts.push('<section class="article section-' + sec + ' avoid-break">');
+      parts.push('<h3>' + escapeHtml(sectionTitles[sec] || sec) + '</h3>');
+      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+      parts.push('</section>');
+    });
+  } else {
+    (tpl.articles || []).forEach((art) => {
+      parts.push('<section class="article avoid-break">');
+      parts.push(
+        '<h3>第' +
+          escapeHtml(String(art.no)) +
+          '條　' +
+          escapeHtml(art.title || '') +
+          '</h3>'
+      );
+      parts.push('<div class="body">' + fillTemplate(art.body || '', values, true) + '</div>');
+      const fields = (tpl.fields || []).filter(
+        (f) => f.article === art.no && f.type !== 'signature'
+      );
+      fields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+      parts.push('</section>');
+    });
+
+    const partyFields = (tpl.fields || []).filter(
+      (f) => f.party === 'a' && !f.article && !f.section && f.type !== 'signature'
+    );
+    parts.push('<div class="cols avoid-break"><div>');
+    parts.push(
+      '<h3 style="margin:0.5rem 0">' + escapeHtml(tpl.closing_block_title || '立委任書人') + '</h3>'
+    );
+    partyFields.forEach((f) => parts.push(renderFieldControl(f, values, readOnly)));
+    parts.push('</div><div><h3 style="margin:0.5rem 0">乙方</h3>');
+    parts.push(renderPartyBFixed(tpl.party_b_fixed));
+    parts.push('</div></div>');
+  }
+
+  root.innerHTML = parts.join('\n');
+  hooks.show('formRoot', true);
+
+  if (!readOnly) {
+    bindRepeaterInteractions(root, tpl);
+    bindCityQuick(root);
+    root.querySelectorAll('input').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const lab = inp.closest('label.field');
+        if (lab) lab.classList.remove('invalid');
+        const rep = inp.closest('.repeater-wrap');
+        if (rep) rep.classList.remove('invalid');
+      });
+    });
+  }
+}
+
+function bindCityQuick(root) {
+  root.querySelectorAll('.city-quick').forEach((wrap) => {
+    const key = wrap.getAttribute('data-city-key');
+    const otherInp = wrap.querySelector('.city-other');
+    wrap.querySelectorAll('.city-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-city-val');
+        wrap.querySelectorAll('.city-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (v === '其他') {
+          otherInp.classList.remove('hidden');
+          otherInp.focus();
+        } else {
+          otherInp.classList.add('hidden');
+          otherInp.value = v;
+        }
+        otherInp.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    });
+    if (otherInp) {
+      otherInp.addEventListener('input', () => {
+        if (!otherInp.classList.contains('hidden')) {
+          otherInp.setAttribute('data-field-key', key);
+        }
+      });
+    }
+  });
+}
+
+function bindRepeaterInteractions(root, tpl) {
+  const repeaterFields = (tpl.fields || []).filter((f) => f.type === 'repeater' && !f.readonly);
+  repeaterFields.forEach((f) => {
+    const wrap = root.querySelector('[data-repeater-key="' + f.key + '"]');
+    if (!wrap) return;
+    const tbody = wrap.querySelector('tbody');
+    const rerender = () => {
+      const vals = collectAnswers(root, tpl);
+      const parent = root;
+      const saved = vals;
+      renderFormTemplate(tpl, saved, false, { root: parent, show: () => {} });
+      bindRepeaterInteractions(parent, tpl);
+    };
+    wrap.querySelectorAll('[data-add-repeater]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const vals = collectAnswers(root, tpl);
+        const rows = normalizeRepeaterRows(vals[f.key], 0, f.columns, false);
+        const blank = {};
+        (f.columns || []).forEach((c) => {
+          blank[c.key] = '';
+        });
+        rows.push(blank);
+        vals[f.key] = rows;
+        renderFormTemplate(tpl, vals, false, { root, show: () => {} });
+      });
+    });
+    if (tbody) {
+      tbody.addEventListener('input', (ev) => {
+        const tr = ev.target.closest('tr');
+        if (!tr || !wrap.contains(ev.target)) return;
+        if (f.summary) {
+          const rows = collectRepeaterFromDom(wrap, f);
+          const sum = rows.reduce((acc, row) => {
+            return acc + parseNum(row[f.summary.sum_column] ?? computeLineSubtotal(row));
+          }, 0);
+          const sumEl = wrap.querySelector('[data-summary-key]');
+          if (sumEl) sumEl.textContent = String(Math.round(sum * 100) / 100);
+          tr.querySelectorAll('[data-col="line_subtotal"]').forEach((cell) => {
+            const row = {};
+            tr.querySelectorAll('.cell-inp').forEach((inp) => {
+              row[inp.getAttribute('data-col')] = inp.value;
+            });
+            const sub = computeLineSubtotal(row);
+            const ro = cell.closest('td');
+            if (ro) {
+              const span = ro.querySelector('.ro-cell[data-col="line_subtotal"]');
+              if (span) span.textContent = String(sub || '');
+            }
+          });
+        }
+        const idx = parseInt(tr.getAttribute('data-row-index'), 10);
+        if (f.columns && f.columns.some((c) => c.computed_from)) {
+          const row = {};
+          tr.querySelectorAll('.cell-inp').forEach((inp) => {
+            row[inp.getAttribute('data-col')] = inp.value;
+          });
+          const subTd = tr.querySelector('[data-col="line_subtotal"]');
+          const cellInp = subTd && subTd.parentElement && tr.cells;
+          const subCell = tr.querySelector('td:nth-child(5) .cell-inp, td .ro-cell[data-col="line_subtotal"]');
+          const subVal = computeLineSubtotal(row);
+          tr.querySelectorAll('.cell-inp[data-col="line_subtotal"]').forEach((inp) => {
+            inp.value = String(subVal || '');
+          });
+          tr.querySelectorAll('.ro-cell[data-col="line_subtotal"]').forEach((span) => {
+            span.textContent = String(Math.round(subVal * 100) / 100 || '');
+          });
+        }
+        void idx;
+        void cellInp;
+        void subCell;
+      });
+      tbody.addEventListener('click', (ev) => {
+        const rm = ev.target.closest('[data-remove-repeater]');
+        if (!rm) return;
+        const tr = rm.closest('tr');
+        const all = tbody.querySelectorAll('tr');
+        if (all.length <= (f.min_rows || 1)) return;
+        tr.remove();
+        const vals = collectAnswers(root, tpl);
+        vals[f.key] = collectRepeaterFromDom(wrap, f);
+        renderFormTemplate(tpl, vals, false, { root, show: () => {} });
+      });
+    }
+    void rerender;
+  });
+}
+
+function collectRepeaterFromDom(wrap, fieldDef) {
+  const rows = [];
+  wrap.querySelectorAll('tbody tr').forEach((tr) => {
+    const row = {};
+    tr.querySelectorAll('.cell-inp').forEach((inp) => {
+      row[inp.getAttribute('data-col')] = inp.value;
+    });
+    tr.querySelectorAll('.ro-cell').forEach((span) => {
+      row[span.getAttribute('data-col')] = span.textContent;
+    });
+    if (fieldDef.columns && fieldDef.columns.some((c) => c.computed_from)) {
+      row.line_subtotal = String(Math.round(computeLineSubtotal(row) * 100) / 100 || '');
+    }
+    const hasContent = Object.values(row).some((v) => String(v || '').trim() !== '');
+    if (hasContent) rows.push(row);
+  });
+  return rows;
+}
+
+export function collectAnswers(root, tpl) {
+  const answers = {};
+  if (!root) return answers;
+  root.querySelectorAll('[data-field-key]').forEach((inp) => {
+    const key = inp.getAttribute('data-field-key');
+    if (!key) return;
+    if (inp.type === 'checkbox') answers[key] = inp.checked;
+  });
+  root.querySelectorAll('[data-field-key]').forEach((inp) => {
+    const key = inp.getAttribute('data-field-key');
+    if (!key || inp.type === 'checkbox') return;
+    if (inp.hasAttribute('data-readonly')) return;
+    answers[key] = inp.value;
+  });
+  root.querySelectorAll('.city-other:not(.hidden)').forEach((inp) => {
+    const key = inp.getAttribute('data-field-key');
+    if (key) answers[key] = inp.value;
+  });
+  root.querySelectorAll('.city-quick').forEach((wrap) => {
+    const key = wrap.getAttribute('data-city-key');
+    const active = wrap.querySelector('.city-btn.active');
+    if (!key || !active) return;
+    const v = active.getAttribute('data-city-val');
+    if (v && v !== '其他') answers[key] = v;
+  });
+  (tpl.fields || []).forEach((f) => {
+    if (f.type === 'readonly' || f.readonly) {
+      const inp = root.querySelector('[data-field-key="' + f.key + '"]');
+      if (inp && inp.value != null) answers[f.key] = inp.value;
+    }
+    if (f.type !== 'repeater') return;
+    const wrap = root.querySelector('[data-repeater-key="' + f.key + '"]');
+    if (!wrap) return;
+    let rows = collectRepeaterFromDom(wrap, f);
+    if (f.summary && f.summary.key) {
+      const sum = rows.reduce((acc, row) => {
+        return acc + parseNum(row[f.summary.sum_column] ?? computeLineSubtotal(row));
+      }, 0);
+      answers[f.summary.key] = String(Math.round(sum * 100) / 100);
+    }
+    answers[f.key] = rows;
+  });
+  return answers;
+}
+
+export function focusFirstInvalid(root) {
+  if (!root) return;
+  const target =
+    root.querySelector('label.field.invalid input') ||
+    root.querySelector('.repeater-wrap.invalid') ||
+    root.querySelector('label.field.invalid');
+  if (target && target.scrollIntoView) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (target.focus) target.focus();
+  }
+}
+
+export function validateTemplate(tpl, answers, root) {
+  const fields = tpl.fields || [];
+  let ok = true;
+  fields.forEach((f) => {
+    if (f.type === 'signature') return;
+    if (f.type === 'repeater') {
+      const rows = Array.isArray(answers[f.key]) ? answers[f.key] : [];
+      let repOk = true;
+      if (f.required && !rows.length) repOk = false;
+      rows.forEach((row) => {
+        (f.columns || []).forEach((c) => {
+          if (c.required && !String(row[c.key] || '').trim()) repOk = false;
+        });
+      });
+      const wrap = root && root.querySelector('[data-repeater-key="' + f.key + '"]');
+      if (wrap) wrap.classList.toggle('invalid', !repOk);
+      if (!repOk) ok = false;
+      return;
+    }
+    const inp = root && root.querySelector('[data-field-key="' + f.key + '"]');
+    const wrap = inp && inp.closest('label.field');
+    let valid = true;
+    if (f.required && f.type !== 'checkbox') {
+      valid = String(answers[f.key] || '').trim() !== '';
+    }
+    if (f.required_if && answers[f.required_if]) {
+      valid = String(answers[f.key] || '').trim() !== '';
+    }
+    if (wrap) wrap.classList.toggle('invalid', !valid);
+    if (!valid) ok = false;
+  });
+  const referral = fields.filter((f) => f.required_group === 'referral' && f.type === 'checkbox');
+  if (referral.length) {
+    const any = referral.some((f) => answers[f.key]);
+    if (!any) ok = false;
+  }
+  if (!ok) focusFirstInvalid(root);
+  return ok;
+}
+
+export function mergeQuoteLockedAnswers(tpl, answers, lockedSnapshot) {
+  if (!tpl.lock_quote_amounts || !lockedSnapshot) return answers;
+  const out = Object.assign({}, answers);
+  Object.keys(lockedSnapshot).forEach((k) => {
+    out[k] = lockedSnapshot[k];
+  });
+  return out;
+}
+
+export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
+  const values = Object.assign({}, answers || {});
+  let html = '<h1>' + escapeHtml(tpl.title || '') + '</h1>';
+  const layout = tpl.form_layout || 'mandate';
+  html += '<pre style="white-space:pre-wrap;font-family:inherit">';
+  html += fillTemplate(tpl.preamble || '', values, true);
+  html += '</pre>';
+  if (layout === 'simple') {
+    (tpl.fields || [])
+      .filter((f) => f.type !== 'signature')
+      .forEach((f) => {
+        if (f.type === 'repeater') {
+          html += '<h3 class="avoid-break">' + escapeHtml(f.label || '') + '</h3><table border="1" cellpadding="4" style="border-collapse:collapse;width:100%">';
+          html += '<tr>';
+          (f.columns || []).forEach((c) => {
+            html += '<th>' + escapeHtml(c.label) + '</th>';
+          });
+          html += '</tr>';
+          (values[f.key] || []).forEach((row) => {
+            html += '<tr>';
+            (f.columns || []).forEach((c) => {
+              html += '<td>' + escapeHtml(row[c.key] || '') + '</td>';
+            });
+            html += '</tr>';
+          });
+          html += '</table>';
+          if (f.summary && values[f.summary.key]) {
+            html +=
+              '<p><strong>' +
+              escapeHtml(f.summary.label) +
+              '：</strong>' +
+              escapeHtml(values[f.summary.key]) +
+              '</p>';
+          }
+        } else {
+          html +=
+            '<p><strong>' +
+            escapeHtml(f.label) +
+            '：</strong>' +
+            escapeHtml(values[f.key] || '') +
+            '</p>';
+        }
+      });
+  } else {
+    (tpl.articles || []).forEach((art) => {
+      html +=
+        '<h3 class="avoid-break">第' +
+        escapeHtml(String(art.no)) +
+        '條　' +
+        escapeHtml(art.title || '') +
+        '</h3>';
+      html += '<p>' + fillTemplate(art.body || '', values, true) + '</p>';
+      (tpl.fields || [])
+        .filter((f) => f.article === art.no && f.type === 'checkbox' && values[f.key])
+        .forEach((f) => {
+          let line = '■ ' + escapeHtml(f.label || f.key);
+          const detailKey = f.key.replace(/_web$/, '_web_name').replace(/_friend$/, '_friend_name');
+          if (values[detailKey]) line += '：' + escapeHtml(values[detailKey]);
+          if (f.key === 'referral_other' && values.referral_other_text) {
+            line += '：' + escapeHtml(values.referral_other_text);
+          }
+          html += '<p>' + line + '</p>';
+        });
+    });
+    html += '<div style="display:flex;gap:24px;margin-top:16px" class="avoid-break">';
+    html += '<div><strong>【立委任書人】</strong><br/>姓名：' + escapeHtml(values.party_a_name || '');
+    html += '<br/>地址：' + escapeHtml(values.party_a_address || '');
+    html += '<br/>電話：' + escapeHtml(values.party_a_phone || '');
+    if (sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
+      html += '<br/><img class="sig-img" src="' + sigUrl + '" alt="簽名"/>';
+    }
+    html += '</div><div><strong>乙方</strong><br/>';
+    const pb = tpl.party_b_fixed || {};
+    html +=
+      escapeHtml(pb.name || '') +
+      '<br/>負責人：' +
+      escapeHtml(pb.owner || '') +
+      '<br/>統編：' +
+      escapeHtml(pb.tax_id || '') +
+      '<br/>' +
+      escapeHtml(pb.address || '') +
+      '<br/>' +
+      escapeHtml(pb.phone || '') +
+      '</div></div>';
+    html +=
+      '<p>民國' +
+      escapeHtml(values.roc_year || '') +
+      '年' +
+      escapeHtml(values.roc_month || '') +
+      '月' +
+      escapeHtml(values.roc_day || '') +
+      '日</p>';
+  }
+  const signTitle = tpl.sign_section_title || '簽名';
+  if (layout === 'simple' && sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
+    html +=
+      '<div class="avoid-break sig-print"><strong>' +
+      escapeHtml(signTitle) +
+      '</strong><br/><img class="sig-img" src="' +
+      sigUrl +
+      '" alt="簽名"/></div>';
+  }
+  if (signedAt) html += '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + escapeHtml(signedAt) + '</p>';
+  return html;
+}
+
+export function newIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'idem-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+}

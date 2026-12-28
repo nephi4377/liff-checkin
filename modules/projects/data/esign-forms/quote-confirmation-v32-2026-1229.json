@@ -1,0 +1,89 @@
+{
+  "template_id": "quote-confirmation-v32",
+  "version": "2026-1229",
+  "title": "估價單確認",
+  "company": "添心室內裝修設計有限公司",
+  "form_layout": "simple",
+  "sign_section_title": "訂購人簽名",
+  "lock_quote_amounts": true,
+  "preamble": "下列報價明細由添心同仁開單時帶入，客戶端僅能確認內容並簽名，無法修改金額或項目。",
+  "articles": [],
+  "fields": [
+    {
+      "key": "project_no",
+      "label": "案號",
+      "type": "readonly",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "project_name",
+      "label": "案名",
+      "type": "readonly",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "owner_name",
+      "label": "業主姓名",
+      "type": "text",
+      "autocomplete": "name",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "owner_phone",
+      "label": "電話",
+      "type": "tel",
+      "autocomplete": "tel",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "owner_address",
+      "label": "住址",
+      "type": "text",
+      "autocomplete": "street-address",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "quote_lines",
+      "label": "報價明細",
+      "type": "repeater",
+      "readonly": true,
+      "section": "lines",
+      "min_rows": 0,
+      "columns": [
+        { "key": "seq", "label": "項次", "type": "readonly" },
+        { "key": "item_name", "label": "項目", "type": "readonly" },
+        { "key": "unit", "label": "單位", "type": "readonly" },
+        { "key": "qty", "label": "數量", "type": "readonly" },
+        { "key": "line_total", "label": "總價", "type": "readonly" },
+        { "key": "note", "label": "備註", "type": "readonly" }
+      ]
+    },
+    {
+      "key": "quote_grand_total",
+      "label": "總金額（元）",
+      "type": "readonly",
+      "required": true,
+      "section": "lines"
+    },
+    {
+      "key": "signature_date",
+      "label": "簽署日期",
+      "type": "date",
+      "required": true,
+      "section": "footer",
+      "default_today": true
+    },
+    {
+      "key": "party_a_signature",
+      "label": "訂購人簽名",
+      "type": "signature",
+      "required": true,
+      "party": "a"
+    }
+  ]
+}

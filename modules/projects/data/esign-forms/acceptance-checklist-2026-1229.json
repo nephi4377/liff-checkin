@@ -1,0 +1,79 @@
+{
+  "template_id": "acceptance-checklist",
+  "version": "2026-1229",
+  "title": "驗收／待改善清單",
+  "company": "添心室內裝修設計有限公司",
+  "form_layout": "simple",
+  "sign_section_title": "屋主簽名",
+  "preamble": "下列為現場會驗後待改善或複驗追蹤事項，請屋主確認清單內容後簽名。",
+  "articles": [],
+  "fields": [
+    {
+      "key": "inspect_date",
+      "label": "日期",
+      "type": "date",
+      "required": true,
+      "section": "header",
+      "default_today": true
+    },
+    {
+      "key": "owner_name",
+      "label": "業主姓名",
+      "type": "text",
+      "autocomplete": "name",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "owner_phone",
+      "label": "電話",
+      "type": "tel",
+      "autocomplete": "tel",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "site_address",
+      "label": "地址",
+      "type": "text",
+      "autocomplete": "street-address",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "inspector_name",
+      "label": "檢驗員",
+      "type": "text",
+      "required": true,
+      "section": "header"
+    },
+    {
+      "key": "defect_items",
+      "label": "缺失明細",
+      "type": "repeater",
+      "required": true,
+      "section": "lines",
+      "min_rows": 1,
+      "columns": [
+        { "key": "location", "label": "位置", "type": "text", "required": true },
+        { "key": "defect_desc", "label": "會驗後缺失", "type": "text", "required": true },
+        { "key": "reinspect_note", "label": "複驗狀態備註", "type": "text" }
+      ]
+    },
+    {
+      "key": "signature_date",
+      "label": "簽署日期",
+      "type": "date",
+      "required": true,
+      "section": "footer",
+      "default_today": true
+    },
+    {
+      "key": "party_a_signature",
+      "label": "屋主簽名",
+      "type": "signature",
+      "required": true,
+      "party": "a"
+    }
+  ]
+}
