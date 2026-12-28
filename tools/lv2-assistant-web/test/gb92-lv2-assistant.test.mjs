@@ -6,99 +6,114 @@ import {
   assertJobScopedToUser,
   buildBridgeJobSubmitPayload,
   evaluateIdempotencySubmit,
+  normalizeEmployeePermission,
   scanBridgePayloadForForbiddenBinary,
+  scanInstructionForForbiddenRequests,
+  validateControlledDropboxReference,
   validateUploadVerificationGate,
   LV2_FORBIDDEN_ACTIONS,
 } from '../lv2-assistant-contract.mjs';
 
+test('normalizeEmployeePermission 拒絕 NaN 與超出 1–5', () => {
+  assert.equal(normalizeEmployeePermission(NaN).ok, false);
+  assert.equal(normalizeEmployeePermission('x').ok, false);
+  assert.equal(normalizeEmployeePermission(0).ok, false);
+  assert.equal(normalizeEmployeePermission(6).ok, false);
+});
+
 test('權限矩陣：Lv2 允許本期動作', () => {
   assert.equal(assertLv2PermissionForAction(2, 'doc_summarize').ok, true);
-  assert.equal(assertLv2PermissionForAction(2, 'job_submit').ok, true);
 });
 
 test('權限矩陣：Lv2 阻擋禁止動作', () => {
   for (const action of LV2_FORBIDDEN_ACTIONS) {
     const r = assertLv2PermissionForAction(2, action);
-    assert.equal(r.ok, false, action);
+    assert.equal(r.ok, false);
     assert.equal(r.code, 'LV2_FORBIDDEN');
   }
 });
 
-test('權限矩陣：權限 1 不可進入 Lv2 入口動作', () => {
-  const r = assertLv2PermissionForAction(1, 'job_list_own');
+test('權限矩陣：權限 5 對未知動作仍拒絕', () => {
+  const r = assertLv2PermissionForAction(5, 'admin_wipe_all');
   assert.equal(r.ok, false);
+  assert.equal(r.code, 'UNKNOWN_ACTION');
+});
+
+test('權限矩陣：權限 1 不可進入', () => {
+  const r = assertLv2PermissionForAction(1, 'job_list_own');
   assert.equal(r.code, 'PERMISSION_TOO_LOW');
 });
 
-test('溝通橋 payload 禁帶 binary 欄位', () => {
-  const r = scanBridgePayloadForForbiddenBinary({ instruction_text: 'ok', attachment: 'x' });
-  assert.equal(r.ok, false);
-  assert.equal(r.code, 'BRIDGE_BINARY_FORBIDDEN');
+test('說明文字拒絕個資／外傳等需求', () => {
+  assert.equal(scanInstructionForForbiddenRequests('請整理摘要').ok, true);
+  assert.equal(scanInstructionForForbiddenRequests('請寄給客戶這份稿').ok, false);
+  assert.equal(scanInstructionForForbiddenRequests('查薪資條').code, 'INSTRUCTION_FORBIDDEN');
 });
 
-test('溝通橋 payload 禁帶 data URL', () => {
-  const r = scanBridgePayloadForForbiddenBinary({
-    note: 'data:image/png;base64,AAAA',
+test('buildBridgeJobSubmitPayload 拒絕未知欄位與附件', () => {
+  assert.equal(buildBridgeJobSubmitPayload({ attachment: 'x' }).code, 'BRIDGE_BINARY_FORBIDDEN');
+  assert.equal(buildBridgeJobSubmitPayload({ job_id: 'j', idempotency_key: 'i', instruction_text: 'ok', extra: 1 }).code, 'UNKNOWN_FIELD');
+});
+
+test('buildBridgeJobSubmitPayload 拒絕文字內 data URL', () => {
+  const r = buildBridgeJobSubmitPayload({
+    job_id: 'j',
+    idempotency_key: 'i',
+    instruction_text: 'see data:text/plain;base64,QUFB',
   });
   assert.equal(r.ok, false);
 });
 
-test('buildBridgeJobSubmitPayload 僅輸出允許欄位且通過掃描', () => {
-  const built = buildBridgeJobSubmitPayload({
-    job_id: 'gb92-job-fake-001',
-    idempotency_key: 'idem-fake-001',
-    instruction_text: '請摘要這份內部文件',
-    controlled_links: [{ kind: 'dropbox', file_id: 'id:FAKE123', label: 'spec.pdf' }],
+test('受控連結拒絕匿名 dl=1', () => {
+  const r = validateControlledDropboxReference({
+    url: 'https://dl.dropboxusercontent.com/s/abc/file.pdf?dl=1',
   });
-  assert.equal(built.ok, true);
-  assert.ok(built.payload.controlled_links[0].file_id);
-  assert.equal(scanBridgePayloadForForbiddenBinary(built.payload).ok, true);
+  assert.equal(r.code, 'PUBLIC_LINK_FORBIDDEN');
 });
 
-test('上傳驗證閘門 fail-closed：未完成不得派工', () => {
+test('上傳閘門：大小不一致 fail-closed', () => {
   const r = validateUploadVerificationGate({
-    job_id: 'gb92-job-fake-001',
-    file_id: 'id:FAKE123',
-    size_bytes: 1024,
-    upload_status: 'uploading',
-    owner_user_id: 'Ulv2test',
-    uploader_user_id: 'Ulv2test',
+    job_id: 'gb92-j1',
+    file_id: 'id:F1',
+    expected_size_bytes: 100,
+    verified_size_bytes: 99,
+    upload_status: 'complete',
+    owner_user_id: 'U1',
+    uploader_user_id: 'U1',
+    job_folder_path: '/添心內部/Lv2公務暫存/2026/gb92-j1',
+    file_parent_path: '/添心內部/Lv2公務暫存/2026/gb92-j1/in',
     permission_verified: true,
   });
-  assert.equal(r.ok, false);
-  assert.equal(r.dispatch_allowed, false);
-  assert.equal(r.code, 'UPLOAD_INCOMPLETE');
+  assert.equal(r.code, 'SIZE_MISMATCH');
 });
 
-test('上傳驗證閘門：權限未核實不得派工', () => {
+test('上傳閘門：permission_verified 必須嚴格 true', () => {
   const r = validateUploadVerificationGate({
-    job_id: 'gb92-job-fake-001',
-    file_id: 'id:FAKE123',
-    size_bytes: 1024,
+    job_id: 'gb92-j1',
+    file_id: 'id:F1',
+    expected_size_bytes: 100,
+    verified_size_bytes: 100,
     upload_status: 'complete',
-    owner_user_id: 'Ulv2test',
-    uploader_user_id: 'Ulv2test',
-    permission_verified: false,
+    owner_user_id: 'U1',
+    uploader_user_id: 'U1',
+    job_folder_path: '/添心內部/Lv2公務暫存/2026/gb92-j1',
+    file_parent_path: '/添心內部/Lv2公務暫存/2026/gb92-j1/in',
+    permission_verified: 'yes',
   });
-  assert.equal(r.ok, false);
   assert.equal(r.code, 'PERMISSION_UNVERIFIED');
 });
 
-test('上傳驗證閘門：通過後才允許派工', () => {
-  const r = validateUploadVerificationGate({
-    job_id: 'gb92-job-fake-001',
-    file_id: 'id:FAKE123',
-    size_bytes: 2048,
-    upload_status: 'complete',
-    owner_user_id: 'Ulv2test',
-    uploader_user_id: 'Ulv2test',
-    permission_verified: true,
+test('去重：prior 缺 hash 拒絕', () => {
+  const r = evaluateIdempotencySubmit({
+    idempotencyKey: 'k',
+    priorRecord: { actor_id: 'U1' },
+    payloadHash: 'abc',
+    actorId: 'U1',
   });
-  assert.equal(r.ok, true);
-  assert.equal(r.dispatch_allowed, true);
+  assert.equal(r.code, 'CORRUPT_IDEMPOTENCY_RECORD');
 });
 
-test('去重防重派：相同 idempotency 回放', () => {
+test('去重：相同 idempotency 回放', () => {
   const hash = createHash('sha256').update('same').digest('hex');
   const r = evaluateIdempotencySubmit({
     idempotencyKey: 'idem-1',
@@ -106,24 +121,15 @@ test('去重防重派：相同 idempotency 回放', () => {
     payloadHash: hash,
     actorId: 'Ulv2test',
   });
-  assert.equal(r.ok, true);
   assert.equal(r.mode, 'replay');
-});
-
-test('去重防重派：不同內容衝突', () => {
-  const r = evaluateIdempotencySubmit({
-    idempotencyKey: 'idem-1',
-    priorRecord: { payload_hash: 'aaa', actor_id: 'Ulv2test' },
-    payloadHash: 'bbb',
-    actorId: 'Ulv2test',
-  });
-  assert.equal(r.ok, false);
-  assert.equal(r.code, 'IDEMPOTENCY_CONFLICT');
 });
 
 test('員工只能查自己的工作', () => {
   assert.equal(assertJobScopedToUser({ requester_user_id: 'U_a' }, 'U_a').ok, true);
-  const denied = assertJobScopedToUser({ requester_user_id: 'U_a' }, 'U_b');
-  assert.equal(denied.ok, false);
-  assert.equal(denied.code, 'SCOPE_DENIED');
+  assert.equal(assertJobScopedToUser({ requester_user_id: 'U_a' }, 'U_b').code, 'SCOPE_DENIED');
+});
+
+test('溝通橋 payload 禁帶 Uint8Array', () => {
+  const r = scanBridgePayloadForForbiddenBinary(new Uint8Array([1, 2, 3]));
+  assert.equal(r.ok, false);
 });

@@ -1,0 +1,189 @@
+/**
+ * GB-92 隔離假資料：端到端流程模擬（無真實 GAS／Dropbox／Bridge）
+ */
+import { createHash } from 'node:crypto';
+import {
+  assertDotFileAccess,
+  assertJobScopedToUser,
+  buildBridgeJobSubmitPayload,
+  evaluateIdempotencySubmit,
+  scanInstructionForForbiddenRequests,
+  validateUploadVerificationGate,
+} from './lv2-assistant-contract.mjs';
+
+function sha256(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+export function createInMemoryLv2Flow() {
+  /** @type {Map<string, object>} */
+  const jobs = new Map();
+  /** @type {Map<string, object>} */
+  const idemStore = new Map();
+  /** @type {Map<string, object>} */
+  const files = new Map();
+  let dispatchCount = 0;
+  let lock = Promise.resolve();
+
+  function withLock(fn) {
+    const run = lock.then(fn);
+    lock = run.catch(() => {});
+    return run;
+  }
+
+  function verifyToken(token) {
+    if (!token || typeof token !== 'object' || token.verified !== true) {
+      return { ok: false, code: 'AUTH_TOKEN_INVALID', message: '須以 LIFF token 由後端驗證' };
+    }
+    if (token.user_id !== token.profile_user_id) {
+      return { ok: false, code: 'AUTH_MISMATCH', message: 'token 與員工表不一致' };
+    }
+    return {
+      ok: true,
+      user_id: String(token.user_id),
+      permission: Number(token.permission),
+      display_name: String(token.display_name || ''),
+    };
+  }
+
+  return {
+    getDispatchCount: () => dispatchCount,
+    getJob: (viewerUserId, jobId) => {
+      const job = jobs.get(jobId);
+      const scope = assertJobScopedToUser(job, viewerUserId);
+      if (!scope.ok) return scope;
+      return { ok: true, job };
+    },
+    createJob: ({ token, idempotency_key, instruction_text }) =>
+      withLock(async () => {
+        const auth = verifyToken(token);
+        if (!auth.ok) return auth;
+        if (auth.permission < 2) return { ok: false, code: 'PERMISSION_TOO_LOW' };
+        const textCheck = scanInstructionForForbiddenRequests(instruction_text);
+        if (!textCheck.ok) return textCheck;
+        const jobId = `gb92-${Date.now()}-${jobs.size + 1}`;
+        const folder = `/添心內部/Lv2公務暫存/2026/${jobId}`;
+        const payloadHash = sha256(JSON.stringify({ instruction_text, idempotency_key }));
+        const idem = evaluateIdempotencySubmit({
+          idempotencyKey: idempotency_key,
+          priorRecord: idemStore.get(idempotency_key),
+          payloadHash,
+          actorId: auth.user_id,
+        });
+        if (!idem.ok) return idem;
+        if (idem.mode === 'replay' && idem.item) {
+          return { ok: true, job: idem.item, replay: true };
+        }
+        const job = {
+          job_id: jobId,
+          requester_user_id: auth.user_id,
+          instruction_text,
+          job_folder_path: folder,
+          status: 'awaiting_upload',
+          result_links: [],
+        };
+        jobs.set(jobId, job);
+        idemStore.set(idempotency_key, {
+          payload_hash: payloadHash,
+          actor_id: auth.user_id,
+          item: job,
+          dispatched: false,
+        });
+        return { ok: true, job, replay: false };
+      }),
+    registerDropboxFile: ({ token, job_id, file_id, size_bytes }) => {
+      const auth = verifyToken(token);
+      if (!auth.ok) return auth;
+      const job = jobs.get(job_id);
+      if (!job || job.requester_user_id !== auth.user_id) {
+        return { ok: false, code: 'SCOPE_DENIED' };
+      }
+      files.set(file_id, {
+        file_id,
+        job_id,
+        size_bytes,
+        job_folder_path: job.job_folder_path,
+        file_parent_path: `${job.job_folder_path}/in`,
+        allowed_readers: [auth.user_id],
+      });
+      return { ok: true };
+    },
+    requestDispatch: ({ token, job_id, idempotency_key, file_id, expected_size_bytes }) =>
+      withLock(async () => {
+        const auth = verifyToken(token);
+        if (!auth.ok) return auth;
+        const job = jobs.get(job_id);
+        const scope = assertJobScopedToUser(job, auth.user_id);
+        if (!scope.ok) return scope;
+        const file = files.get(file_id);
+        if (!file) return { ok: false, code: 'FILE_NOT_FOUND' };
+        const dotAccess = assertDotFileAccess({
+          employeeUserId: auth.user_id,
+          fileRecord: file,
+          elevated: false,
+        });
+        if (!dotAccess.ok) return dotAccess;
+        const gate = validateUploadVerificationGate({
+          job_id,
+          file_id,
+          expected_size_bytes,
+          verified_size_bytes: file.size_bytes,
+          upload_status: 'complete',
+          owner_user_id: auth.user_id,
+          uploader_user_id: auth.user_id,
+          job_folder_path: file.job_folder_path,
+          file_parent_path: file.file_parent_path,
+          permission_verified: true,
+        });
+        if (!gate.ok) return { ok: false, gate, dispatched: false };
+        const built = buildBridgeJobSubmitPayload({
+          job_id,
+          idempotency_key,
+          instruction_text: job.instruction_text,
+          controlled_links: [{ kind: 'dropbox', file_id }],
+        });
+        if (!built.ok) return built;
+        const idemKey = `dispatch:${idempotency_key}`;
+        const payloadHash = sha256(JSON.stringify(built.payload));
+        const idem = evaluateIdempotencySubmit({
+          idempotencyKey: idemKey,
+          priorRecord: idemStore.get(idemKey),
+          payloadHash,
+          actorId: auth.user_id,
+        });
+        if (!idem.ok) return idem;
+        if (idem.mode === 'replay') {
+          return { ok: true, replay: true, dispatched: false, bridge_payload: built.payload };
+        }
+        dispatchCount += 1;
+        idemStore.set(idemKey, { payload_hash: payloadHash, actor_id: auth.user_id, item: { job_id } });
+        job.status = 'processing';
+        jobs.set(job_id, job);
+        return { ok: true, replay: false, dispatched: true, bridge_payload: built.payload };
+      }),
+    completeJob: ({ token, job_id, result_file_id, employee_user_id_for_acl }) => {
+      const auth = verifyToken(token);
+      if (!auth.ok) return auth;
+      const job = jobs.get(job_id);
+      const scope = assertJobScopedToUser(job, auth.user_id);
+      if (!scope.ok) return scope;
+      const file = files.get(result_file_id);
+      const dotAccess = assertDotFileAccess({
+        employeeUserId: employee_user_id_for_acl || job.requester_user_id,
+        fileRecord: file,
+        elevated: false,
+      });
+      if (!dotAccess.ok) return dotAccess;
+      job.status = 'done';
+      job.result_links = [{ file_id: result_file_id }];
+      jobs.set(job_id, job);
+      return { ok: true, job };
+    },
+    dotReadFile: ({ employee_user_id, file_id, elevated }) =>
+      assertDotFileAccess({
+        employeeUserId: employee_user_id,
+        fileRecord: files.get(file_id),
+        elevated,
+      }),
+  };
+}

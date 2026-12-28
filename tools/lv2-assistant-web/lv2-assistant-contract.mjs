@@ -1,12 +1,9 @@
 /**
- * GB-92 權限二（Lv2）設計助理內部公務網頁 — 第一期合約（純函式、假資料／隔離測試用）
- * 對齊 SPEC/GB-92_LV2_ASSISTANT_WEB_PHASE1.md
+ * GB-92 權限二（Lv2）設計助理 — 第一期合約（假資料／隔離測試）
  */
 
 export const GB92_TASK_ID = 'gb-lv2-assistant-web-20261228';
 export const GB92_BRIDGE_AGENT_DOT = 'agt_dot';
-
-/** Checkin「權限」欄：2＝一般（本專案稱 Lv2／權限二） */
 export const LV2_PERMISSION = 2;
 
 export const LV2_ALLOWED_ACTIONS = Object.freeze([
@@ -15,7 +12,8 @@ export const LV2_ALLOWED_ACTIONS = Object.freeze([
   'format_cleanup',
   'draft_proposal',
   'confirm_pending_data',
-  'job_submit',
+  'job_create',
+  'job_request_dispatch',
   'job_list_own',
   'job_get_own',
   'dropbox_staging_upload',
@@ -37,55 +35,97 @@ export const LV2_FORBIDDEN_ACTIONS = Object.freeze([
 ]);
 
 const FORBIDDEN_SET = new Set(LV2_FORBIDDEN_ACTIONS);
+const ALLOWED_SET = new Set(LV2_ALLOWED_ACTIONS);
 
 const BINARY_KEY_HINTS = /^(attachment|attachments|file_bytes|binary|blob|content_base64|data_url|image_data)$/i;
-const DATA_URL_RE = /^data:[^;]+;base64,/i;
-const BASE64_BLOB_RE = /^[A-Za-z0-9+/=\s]{200,}$/;
+const DATA_URL_RE = /data:[^;]+;base64,/i;
+const BASE64_BLOB_RE = /[A-Za-z0-9+/]{80,}={0,2}/;
+const SHORT_BASE64_RE = /[A-Za-z0-9+/]{40,}={0,2}/;
+
+const BRIDGE_INPUT_ALLOWED_KEYS = new Set([
+  'job_id',
+  'idempotency_key',
+  'instruction_text',
+  'controlled_links',
+]);
+
+const INSTRUCTION_FORBIDDEN_PATTERNS = [
+  { re: /個資|身分證|健保卡|護照號/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求處理個資' },
+  { re: /薪資|薪水|發薪|匯款帳號|薪資條/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求財務／薪資敏感資料' },
+  { re: /人事考核|離職原因|勞健保調整|解雇/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求人事敏感資料' },
+  { re: /寄給客戶|傳給廠商|發到 LINE|對外email|對外 e-?mail/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求對外傳送' },
+  { re: /刪除正式|清空資料庫|批次覆寫|改權限|部署上線/, code: 'INSTRUCTION_FORBIDDEN', message: '不可要求刪除／覆寫／部署類操作' },
+];
 
 /**
- * @param {number} permission Checkin permission 1–5
- * @param {string} action
- * @returns {{ ok: boolean, code?: string, message?: string }}
+ * @returns {{ ok: boolean, permission?: number, code?: string, message?: string }}
+ */
+export function normalizeEmployeePermission(permission) {
+  const n = Number(permission);
+  if (!Number.isFinite(n) || Math.floor(n) !== n) {
+    return { ok: false, code: 'INVALID_PERMISSION', message: '權限值無效' };
+  }
+  if (n < 1 || n > 5) {
+    return { ok: false, code: 'INVALID_PERMISSION', message: '權限值須為 1–5' };
+  }
+  return { ok: true, permission: n };
+}
+
+/**
+ * 本通道 API：權限 ≥2 才可呼叫；動作必須在允許清單（高權限員工亦同，不另開管理動作）。
  */
 export function assertLv2PermissionForAction(permission, action) {
-  const perm = Number(permission);
+  const norm = normalizeEmployeePermission(permission);
+  if (!norm.ok) return norm;
+  const perm = norm.permission;
   const act = String(action || '').trim();
-  if (!act) {
-    return { ok: false, code: 'INVALID_ACTION', message: '缺少 action' };
-  }
+  if (!act) return { ok: false, code: 'INVALID_ACTION', message: '缺少 action' };
   if (FORBIDDEN_SET.has(act)) {
-    return { ok: false, code: 'LV2_FORBIDDEN', message: '權限二不可執行此操作' };
+    return { ok: false, code: 'LV2_FORBIDDEN', message: '此操作在本通道禁止' };
   }
   if (perm < LV2_PERMISSION) {
     return { ok: false, code: 'PERMISSION_TOO_LOW', message: '權限不足（需權限 ≥ 2）' };
   }
-  if (perm > LV2_PERMISSION && LV2_ALLOWED_ACTIONS.includes(act)) {
-    return { ok: true };
-  }
-  if (perm === LV2_PERMISSION && LV2_ALLOWED_ACTIONS.includes(act)) {
-    return { ok: true };
-  }
-  if (perm === LV2_PERMISSION) {
-    return { ok: false, code: 'LV2_SCOPE', message: '權限二不在本期允許清單' };
+  if (!ALLOWED_SET.has(act)) {
+    return { ok: false, code: 'UNKNOWN_ACTION', message: '不在本期允許清單' };
   }
   return { ok: true };
 }
 
-/**
- * 溝通橋 payload：禁止 binary／base64／data URL（遞迴掃描）
- * @returns {{ ok: boolean, code?: string, path?: string, message?: string }}
- */
+export function scanTextForEmbeddedBinary(text) {
+  const s = String(text || '');
+  if (!s) return { ok: true };
+  if (DATA_URL_RE.test(s)) {
+    return { ok: false, code: 'EMBEDDED_BINARY', message: '文字不可嵌入 data URL' };
+  }
+  if (SHORT_BASE64_RE.test(s) && BASE64_BLOB_RE.test(s)) {
+    return { ok: false, code: 'EMBEDDED_BINARY', message: '文字不可嵌入疑似 base64 內容' };
+  }
+  return { ok: true };
+}
+
+export function scanInstructionForForbiddenRequests(instructionText) {
+  const s = String(instructionText || '').trim();
+  if (!s) return { ok: false, code: 'INVALID_ARGUMENT', message: '缺少說明文字' };
+  for (const rule of INSTRUCTION_FORBIDDEN_PATTERNS) {
+    if (rule.re.test(s)) {
+      return { ok: false, code: rule.code, message: rule.message };
+    }
+  }
+  const embedded = scanTextForEmbeddedBinary(s);
+  if (!embedded.ok) return embedded;
+  return { ok: true };
+}
+
 export function scanBridgePayloadForForbiddenBinary(value, path = '$') {
   if (value == null) return { ok: true };
   if (typeof value === 'string') {
-    const s = value.trim();
-    if (DATA_URL_RE.test(s)) {
-      return { ok: false, code: 'BRIDGE_BINARY_FORBIDDEN', path, message: '溝通橋不可帶 data URL' };
-    }
-    if (s.length >= 200 && BASE64_BLOB_RE.test(s)) {
-      return { ok: false, code: 'BRIDGE_BINARY_FORBIDDEN', path, message: '溝通橋不可帶疑似 base64 內容' };
-    }
-    return { ok: true };
+    return scanTextForEmbeddedBinary(value).ok
+      ? { ok: true }
+      : { ok: false, code: 'BRIDGE_BINARY_FORBIDDEN', path, message: '溝通橋不可帶嵌入二進位內容' };
+  }
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return { ok: false, code: 'BRIDGE_BINARY_FORBIDDEN', path, message: '溝通橋不可帶二進位物件' };
   }
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
@@ -107,17 +147,37 @@ export function scanBridgePayloadForForbiddenBinary(value, path = '$') {
   return { ok: true };
 }
 
-/**
- * 組裝允許的溝通橋工作提交（僅文字、編號、受控連結、中繼資料）
- */
+function rejectUnknownBridgeInputKeys(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { ok: false, code: 'INVALID_ARGUMENT', message: '輸入須為物件' };
+  }
+  for (const key of Object.keys(input)) {
+    if (BINARY_KEY_HINTS.test(key)) {
+      return { ok: false, code: 'BRIDGE_BINARY_FORBIDDEN', message: '不可夾帶附件欄位' };
+    }
+    if (!BRIDGE_INPUT_ALLOWED_KEYS.has(key)) {
+      return { ok: false, code: 'UNKNOWN_FIELD', message: `不允許的欄位：${key}` };
+    }
+  }
+  return { ok: true };
+}
+
 export function buildBridgeJobSubmitPayload(input) {
+  const keyCheck = rejectUnknownBridgeInputKeys(input);
+  if (!keyCheck.ok) return keyCheck;
   const jobId = String(input.job_id || '').trim();
   const idempotencyKey = String(input.idempotency_key || '').trim();
   const instruction = String(input.instruction_text || '').trim();
   const links = Array.isArray(input.controlled_links) ? input.controlled_links : [];
   if (!jobId) return { ok: false, code: 'INVALID_ARGUMENT', message: '缺少 job_id' };
   if (!idempotencyKey) return { ok: false, code: 'INVALID_ARGUMENT', message: '缺少 idempotency_key' };
-  if (!instruction) return { ok: false, code: 'INVALID_ARGUMENT', message: '缺少 instruction_text' };
+  const instrCheck = scanInstructionForForbiddenRequests(instruction);
+  if (!instrCheck.ok) return instrCheck;
+  for (const l of links) {
+    if (!l || typeof l !== 'object') return { ok: false, code: 'INVALID_ARGUMENT', message: '連結格式錯誤' };
+    const urlCheck = l.url ? validateControlledDropboxReference({ url: l.url }) : { ok: true };
+    if (!urlCheck.ok) return urlCheck;
+  }
   const payload = {
     task_ref: GB92_TASK_ID,
     job_id: jobId,
@@ -137,24 +197,68 @@ export function buildBridgeJobSubmitPayload(input) {
 }
 
 /**
- * Dropbox 直傳後驗證閘門（fail-closed）：未完成驗證不得派工
+ * 受控連結：拒絕已知匿名公開下載形式；其餘需搭配後端 file metadata 再查（列待確認）。
  */
+export function validateControlledDropboxReference(ref) {
+  const url = String(ref?.url || '').trim();
+  const fileId = String(ref?.file_id || '').trim();
+  if (fileId && !fileId.startsWith('id:')) {
+    return { ok: false, code: 'INVALID_FILE_ID', message: 'file_id 格式無效' };
+  }
+  if (!url) return { ok: true };
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { ok: false, code: 'INVALID_LINK', message: '連結格式無效' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isDropboxHost =
+    host === 'dropbox.com' || host.endsWith('.dropbox.com') || host.endsWith('.dropboxusercontent.com');
+  if (!isDropboxHost) {
+    return { ok: false, code: 'INVALID_LINK', message: '僅接受 Dropbox 連結' };
+  }
+  if (host.includes('dropboxusercontent.com') && parsed.searchParams.get('dl') === '1') {
+    return { ok: false, code: 'PUBLIC_LINK_FORBIDDEN', message: '不可使用匿名公開下載連結' };
+  }
+  const isScl = parsed.pathname.includes('/scl/fi/');
+  const hasRlkey = parsed.searchParams.has('rlkey');
+  if (!isScl && !hasRlkey && !fileId) {
+    return { ok: false, code: 'UNCONTROLLED_LINK', message: '無法確認為受控連結（需 rlkey 或 file_id）' };
+  }
+  return { ok: true };
+}
+
 export function validateUploadVerificationGate(ctx) {
   const jobId = String(ctx.job_id || '').trim();
   const fileId = String(ctx.file_id || '').trim();
-  const sizeBytes = Number(ctx.size_bytes);
+  const expectedSize = Number(ctx.expected_size_bytes);
+  const verifiedSize = Number(ctx.verified_size_bytes);
   const status = String(ctx.upload_status || '').trim().toLowerCase();
   const ownerUserId = String(ctx.owner_user_id || '').trim();
   const uploaderUserId = String(ctx.uploader_user_id || '').trim();
-  const permissionVerified = !!ctx.permission_verified;
+  const jobFolderPath = String(ctx.job_folder_path || '').trim();
+  const fileParentPath = String(ctx.file_parent_path || '').trim();
+  if (ctx.permission_verified !== true) {
+    return gateFail('PERMISSION_UNVERIFIED', '權限須由伺服器查證為 true');
+  }
 
   if (!jobId) return gateFail('MISSING_JOB_ID', '缺少工作編號');
   if (!fileId || !fileId.startsWith('id:')) return gateFail('INVALID_FILE_ID', '檔案 ID 無效');
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return gateFail('INVALID_SIZE', '檔案大小未驗證');
+  if (!Number.isFinite(expectedSize) || expectedSize <= 0) return gateFail('INVALID_SIZE', '預期大小無效');
+  if (!Number.isFinite(verifiedSize) || verifiedSize <= 0) return gateFail('INVALID_SIZE', '伺服器驗證大小無效');
+  if (verifiedSize !== expectedSize) return gateFail('SIZE_MISMATCH', '上傳大小與伺服器查核不一致');
   if (status !== 'complete') return gateFail('UPLOAD_INCOMPLETE', '上傳未完成');
   if (!ownerUserId || !uploaderUserId) return gateFail('MISSING_USER', '缺少身分');
-  if (ownerUserId !== uploaderUserId) return gateFail('OWNER_MISMATCH', '上傳者與目錄擁有者不符');
-  if (!permissionVerified) return gateFail('PERMISSION_UNVERIFIED', '權限無法核實');
+  if (ownerUserId !== uploaderUserId) return gateFail('OWNER_MISMATCH', '上傳者與工作擁有者不符');
+  if (!jobFolderPath || !fileParentPath) return gateFail('MISSING_PATH', '缺少目錄路徑');
+  const expectedFolder = jobFolderPath.endsWith('/') ? jobFolderPath : `${jobFolderPath}/`;
+  if (!fileParentPath.startsWith(expectedFolder) && fileParentPath !== jobFolderPath) {
+    return gateFail('PATH_NOT_IN_JOB', '檔案不在該工作目錄下');
+  }
+  if (!fileParentPath.includes(jobId)) {
+    return gateFail('PATH_JOB_MISMATCH', '目錄未包含工作編號');
+  }
   return { ok: true, dispatch_allowed: true };
 }
 
@@ -162,33 +266,51 @@ function gateFail(code, message) {
   return { ok: false, code, message, dispatch_allowed: false };
 }
 
-/**
- * 去重／防重派（對齊 bridge idempotency 語意）
- */
 export function evaluateIdempotencySubmit({ idempotencyKey, priorRecord, payloadHash, actorId }) {
   const key = String(idempotencyKey || '').trim();
   if (!key) return { ok: false, code: 'MISSING_IDEMPOTENCY', message: '缺少 idempotency_key' };
+  const hash = String(payloadHash || '').trim();
+  const actor = String(actorId || '').trim();
+  if (!hash) return { ok: false, code: 'MISSING_PAYLOAD_HASH', message: '缺少 payload_hash' };
+  if (!actor) return { ok: false, code: 'MISSING_ACTOR', message: '缺少操作者' };
   if (!priorRecord) return { ok: true, mode: 'create' };
-  const prevHash = String(priorRecord.payload_hash || '');
-  const prevActor = String(priorRecord.actor_id || '');
-  if (prevHash && prevHash !== payloadHash) {
+  const prevHash = String(priorRecord.payload_hash || '').trim();
+  const prevActor = String(priorRecord.actor_id || '').trim();
+  if (!prevHash || !prevActor) {
+    return { ok: false, code: 'CORRUPT_IDEMPOTENCY_RECORD', message: '冪等紀錄不完整' };
+  }
+  if (prevHash !== hash) {
     return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: 'idempotency_key 已用於不同內容' };
   }
-  if (prevActor && prevActor !== actorId) {
+  if (prevActor !== actor) {
     return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: 'idempotency_key 已用於不同操作者' };
   }
   return { ok: true, mode: 'replay', item: priorRecord.item || null };
 }
 
-/** 員工只能讀自己的工作（fail-closed） */
 export function assertJobScopedToUser(job, viewerUserId) {
   if (!job || typeof job !== 'object') {
     return { ok: false, code: 'NOT_FOUND', message: '找不到工作' };
   }
-  const owner = String(job.requester_user_id || job.owner_user_id || '').trim();
+  const owner = String(job.requester_user_id || '').trim();
   const viewer = String(viewerUserId || '').trim();
   if (!owner || !viewer || owner !== viewer) {
     return { ok: false, code: 'SCOPE_DENIED', message: '只能查詢自己的工作' };
+  }
+  return { ok: true };
+}
+
+/** Dot 讀檔：不得高於員工對該檔案的讀取權（假資料模擬） */
+export function assertDotFileAccess({ employeeUserId, fileRecord, elevated }) {
+  if (elevated) {
+    return { ok: false, code: 'DOT_ELEVATION_FORBIDDEN', message: 'Dot 不可提高權限讀檔' };
+  }
+  if (!fileRecord || fileRecord.allowed_readers == null) {
+    return { ok: false, code: 'FILE_UNKNOWN', message: '無法確認檔案授權' };
+  }
+  const allowed = Array.isArray(fileRecord.allowed_readers) ? fileRecord.allowed_readers : [];
+  if (!allowed.includes(employeeUserId)) {
+    return { ok: false, code: 'FILE_ACCESS_DENIED', message: '員工無權讀取該檔案' };
   }
   return { ok: true };
 }
