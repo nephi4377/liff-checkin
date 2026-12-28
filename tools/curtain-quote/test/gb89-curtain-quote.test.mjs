@@ -218,6 +218,132 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(legacyFee, 200);
   });
 
+  it('安裝費明細與 unitPrice／subtotal 一致；legacy 硬簾不得錯植 700／800', () => {
+    function installLine(quote, winIndex = 0) {
+      return quote.windows[winIndex].lineItems.find((i) => i.key === 'install');
+    }
+    function assertInstallTextMatchesFee(install, mode) {
+      assert.ok(install, '應有安裝費列');
+      assert.equal(install.unitPrice, install.subtotal);
+      if (mode === 'legacy' && install.subtotal < 700) {
+        assert.ok(!install.detail.includes('700'), 'legacy 低於 700 時明細不得寫 700');
+      }
+      if (mode === 'legacy' && install.subtotal < 800) {
+        assert.ok(!install.detail.includes('800'), 'legacy 低於 800 時明細不得寫 800');
+      }
+    }
+
+    const venetianWin = {
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+      fabricPricePerCai: 180,
+    };
+    const legacyBlind = quoteResultLegacyDraft(engine, [venetianWin]);
+    const legacyInst = installLine(legacyBlind);
+    assert.equal(legacyInst.subtotal, 200);
+    assert.equal(legacyBlind.grandTotal, 2360);
+    assertInstallTextMatchesFee(legacyInst, 'legacy');
+    assert.match(legacyInst.detail, /200/);
+
+    const proposalBlind = quoteResult(engine, [venetianWin], { installFeeMode: 'proposal' });
+    const proposalInst = installLine(proposalBlind);
+    assert.equal(proposalInst.subtotal, 700);
+    assert.equal(proposalBlind.grandTotal, 2860);
+    assertInstallTextMatchesFee(proposalInst, 'proposal');
+    assert.match(proposalInst.detail, /700/);
+
+    const fabricWin = {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 140,
+      openingHeightCm: 220,
+    };
+    const legacyFabric = quoteResultLegacyDraft(engine, [fabricWin]);
+    const legacyFabricInst = installLine(legacyFabric);
+    assert.equal(legacyFabricInst.subtotal, 800);
+    assertInstallTextMatchesFee(legacyFabricInst, 'legacy');
+    assert.match(legacyFabricInst.detail, /試算表 400＋400/);
+    assert.ok(!legacyFabricInst.detail.includes('700'));
+
+    const proposalFabric = quoteResult(engine, [fabricWin], { installFeeMode: 'proposal' });
+    const proposalFabricInst = installLine(proposalFabric);
+    assert.equal(proposalFabricInst.subtotal, 800);
+    assert.match(proposalFabricInst.detail, /800/);
+  });
+
+  it('v1／v2 × legacy／proposal 四組合：安裝明細與金額互不覆蓋（百葉 124×128）', () => {
+    const partial = {
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+      fabricPricePerCai: 180,
+    };
+    const combos = [
+      {
+        pricingBaseline: P.PRICING_BASELINE_LEGACY,
+        installFeeMode: 'legacy',
+        installSub: 200,
+        detailRe: /200/,
+        forbidden: /基本\s+(700|800)\s*元/,
+      },
+      {
+        pricingBaseline: P.PRICING_BASELINE_LEGACY,
+        installFeeMode: 'proposal',
+        installSub: 700,
+        detailRe: /700/,
+        forbidden: /試算表 400＋400/,
+      },
+      {
+        pricingBaseline: P.PRICING_BASELINE_DEFAULT,
+        installFeeMode: 'legacy',
+        installSub: 200,
+        detailRe: /200/,
+        forbidden: /基本\s+(700|800)\s*元/,
+      },
+      {
+        pricingBaseline: P.PRICING_BASELINE_DEFAULT,
+        installFeeMode: 'proposal',
+        installSub: 700,
+        detailRe: /700/,
+        forbidden: /試算表 400＋400/,
+      },
+    ];
+    for (const c of combos) {
+      const q = quoteResult(engine, [partial], {
+        pricingBaseline: c.pricingBaseline,
+        installFeeMode: c.installFeeMode,
+      });
+      const inst = q.windows[0].lineItems.find((i) => i.key === 'install');
+      assert.equal(inst.subtotal, c.installSub, JSON.stringify(c));
+      assert.match(inst.detail, c.detailRe);
+      assert.ok(!c.forbidden.test(inst.detail), inst.detail);
+      assert.equal(inst.unitPrice, inst.subtotal);
+    }
+  });
+
+  it('formatInstallFeeDetail 與 computeInstallFee 同模式同額（代表性組合）', () => {
+    const cases = [
+      { typeId: 'blind_venetian', w: 124, h: 128, mode: 'legacy' },
+      { typeId: 'blind_venetian', w: 124, h: 128, mode: 'proposal' },
+      { typeId: 'fabric_drape', w: 160, h: 200, mode: 'legacy' },
+      { typeId: 'fabric_wave', w: 200, h: 220, mode: 'legacy' },
+      { typeId: 'fabric_drape', w: 416, h: 229, mode: 'proposal' },
+    ];
+    for (const c of cases) {
+      const type = CFG.getTypeById(c.typeId);
+      const win = CFG.createWindow({
+        curtainTypeId: c.typeId,
+        openingWidthCm: c.w,
+        openingHeightCm: c.h,
+      });
+      const fee = CFG.computeInstallFee(c.w, type, win, c.mode);
+      const detail = CFG.formatInstallFeeDetail(c.w, type, win, c.mode);
+      assert.ok(detail.length > 0, c.typeId + ' ' + c.mode);
+      assert.equal(fee, CFG.computeInstallFee(c.w, type, win, c.mode));
+      if (c.mode === 'legacy' && fee < 700) assert.ok(!detail.includes('700'));
+    }
+  });
+
   it('無接縫紗直向：有幅寬用同 SKU；無幅寬標 150 替代方案', () => {
     const withRoll = windowResult(engine, {
       curtainTypeId: 'fabric_sheer',

@@ -32,6 +32,9 @@
     globalFabric: document.getElementById('cqGlobalFabric'),
     installFeeMode: document.getElementById('cqInstallFeeMode'),
     quoteModeError: document.getElementById('cqQuoteModeError'),
+    pricingBanner: document.getElementById('cqPricingBanner'),
+    pricingBaselineLabel: document.getElementById('cqPricingBaselineLabel'),
+    startNewV2Btn: document.getElementById('cqStartNewV2Btn'),
   };
 
   function applyQuoteToUi(quote) {
@@ -345,7 +348,11 @@
       }
       return;
     }
-    state.installFeeMode = v || 'proposal';
+    if (v === 'legacy' || v === 'proposal') {
+      state.installFeeMode = v;
+    } else if (state.installFeeMode !== 'legacy' && state.installFeeMode !== 'proposal') {
+      state.installFeeMode = 'proposal';
+    }
   }
 
   function effectivePricingBaseline() {
@@ -371,6 +378,47 @@
   function syncWindowCalcContext() {
     syncPricingBaselineToWindows();
     syncInstallFeeModeToWindows();
+  }
+
+  function updatePricingBaselineUi() {
+    var baseline = effectivePricingBaseline();
+    var isV2 = baseline === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+    if (el.pricingBanner) {
+      el.pricingBanner.classList.toggle('cq-pricing-v2', isV2);
+      el.pricingBanner.classList.toggle('cq-pricing-v1', !isV2);
+    }
+    if (el.pricingBaselineLabel) {
+      el.pricingBaselineLabel.innerHTML =
+        isV2
+          ? '<strong>定價：GB-89 八項定案（v2）</strong> · pricing-v2-gb89-decision'
+          : '<strong>定價：定案前／舊紀錄（v1）</strong> · pricing-v1-pre-decision';
+    }
+    if (el.startNewV2Btn) {
+      el.startNewV2Btn.classList.toggle('hidden', isV2);
+    }
+  }
+
+  function startNewQuoteV2() {
+    var P = globalThis.CQ_PRICING_PARAMS;
+    var msg =
+      '將建立「GB-89 八項定案（v2）」新報價。\n\n' +
+      '目前瀏覽器內的草稿會先備份保留（不刪除），新案不會與舊 v1 草稿混用定價。\n\n是否繼續？';
+    if (!window.confirm(msg)) return;
+    PERSIST.archiveCurrentDraft();
+    installFeeModeDraftInvalid = false;
+    state = CFG.createDefaultState();
+    state.pricingBaseline = P.PRICING_BASELINE_DEFAULT;
+    state.installFeeMode = 'proposal';
+    if (el.installFeeMode) el.installFeeMode.value = 'proposal';
+    if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+    el.quoteTitle.value = state.quoteTitle;
+    el.customerName.value = state.customerName;
+    quoteVisible = false;
+    el.quotePanel.classList.add('hidden');
+    el.draftStatus.textContent = '已建立 v2 新報價（舊草稿已備份）';
+    el.draftStatus.classList.remove('hidden');
+    renderWindows();
+    PERSIST.saveDraft(state);
   }
 
   function readWindowFromCard(card) {
@@ -462,6 +510,7 @@
     state.windows.forEach(function (win, i) {
       el.windowList.appendChild(buildWindowCard(win, i));
     });
+    updatePricingBaselineUi();
     updateSummaryBar();
   }
 
@@ -607,6 +656,9 @@
     el.applyGlobalBtn.addEventListener('click', applyGlobalPrices);
     if (el.installFeeMode) {
       el.installFeeMode.addEventListener('change', updateSummaryBar);
+    }
+    if (el.startNewV2Btn) {
+      el.startNewV2Btn.addEventListener('click', startNewQuoteV2);
     }
     el.genBtn.addEventListener('click', showQuote);
     el.printBtn.addEventListener('click', function () {

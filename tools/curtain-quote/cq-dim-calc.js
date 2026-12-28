@@ -168,16 +168,7 @@
     lineItems.push({
       key: 'install',
       label: '安裝費',
-      detail:
-        '基本 ' +
-        (type.installCategory === 'hard_blind'
-          ? P.getParam('installBaseHardBlind')
-          : P.getParam('installBaseFabricTextile')) +
-        ' 元（≤' +
-        P.getParam('installWidthThresholdCm') +
-        'cm）· 窗寬 ' +
-        Math.round(w) +
-        ' cm',
+      detail: CFG.formatInstallFeeDetail(w, type, win, installFeeMode),
       qty: 1,
       unit: '式',
       unitPrice: installFee,

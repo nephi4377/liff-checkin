@@ -438,6 +438,67 @@
     };
   }
 
+  /** 估價單安裝費明細文字（須與 computeInstallFee 同模式同額，僅說明不改金額） */
+  function formatInstallFeeDetail(widthCm, type, win, installFeeMode) {
+    var w = parseFloat(widthCm) || 0;
+    var roundedW = Math.round(w);
+    if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
+      return '手動覆寫 · 窗寬 ' + roundedW + ' cm';
+    }
+    var mode = installFeeMode || (win && win.installFeeMode) || 'legacy';
+    if (mode === 'proposal') {
+      var threshold = P.getParam('installWidthThresholdCm');
+      var base =
+        type.installCategory === 'hard_blind'
+          ? P.getParam('installBaseHardBlind')
+          : P.getParam('installBaseFabricTextile');
+      var extraUnit = P.getParam('installExtraPer30cm');
+      var detail = '基本 ' + base + ' 元（≤' + threshold + 'cm）';
+      if (w > threshold) {
+        detail +=
+          ' · 超寬加收 ' + Math.ceil((w - threshold) / 30) + ' 段 × ' + extraUnit + ' 元';
+      }
+      if (type.installWave) {
+        var waveExtra = P.getParam('installWaveSuffixExtra') || 0;
+        if (waveExtra > 0) detail += ' · 蛇形 +' + waveExtra + ' 元';
+      }
+      return detail + ' · 窗寬 ' + roundedW + ' cm';
+    }
+    if (type.pricingMode === 'fabric_panel_ma') {
+      var spreadThreshold = 150;
+      if (w <= spreadThreshold) {
+        return (
+          '試算表 400＋400 元（窗寬≤' +
+          spreadThreshold +
+          'cm）· 窗寬 ' +
+          roundedW +
+          ' cm'
+        );
+      }
+      var spreadExtra = 50 * Math.ceil((w - spreadThreshold) / 30);
+      return (
+        '試算表 400＋400＋超寬 ' +
+        spreadExtra +
+        ' 元 · 窗寬 ' +
+        roundedW +
+        ' cm'
+      );
+    }
+    var tier = LEGACY_INSTALL_RULES.tiers[legacyInstallTierKey(type)];
+    var shaku = Math.max(1, Math.ceil(w / SHAKU_CM));
+    var extraShaku = Math.max(0, shaku - LEGACY_INSTALL_RULES.baseShakuIncluded);
+    var legacyDetail = tier.label + ' · 基本 ' + tier.baseFee + ' 元';
+    if (extraShaku > 0) {
+      legacyDetail +=
+        ' · 超過 ' +
+        LEGACY_INSTALL_RULES.baseShakuIncluded +
+        ' 尺每尺 +' +
+        LEGACY_INSTALL_RULES.perExtraShaku +
+        ' 元';
+    }
+    return legacyDetail + ' · 寬 ' + shaku + ' 尺（' + roundedW + ' cm）';
+  }
+
   function computePanelCount(openingWidthCm, fullnessRatio, rollWidthCm) {
     var needWidth = openingWidthCm * fullnessRatio;
     var panels = Math.ceil(needWidth / rollWidthCm);
@@ -557,6 +618,7 @@
     computeLegacyInstallFee: computeLegacyInstallFee,
     computeSpreadsheetInstallFee: computeSpreadsheetInstallFee,
     buildInstallCompare: buildInstallCompare,
+    formatInstallFeeDetail: formatInstallFeeDetail,
     resolveQuoteInstallFeeMode: resolveQuoteInstallFeeMode,
     installFeeModeVersionLabel: installFeeModeVersionLabel,
     resolveQuotePricingBaseline: resolveQuotePricingBaseline,

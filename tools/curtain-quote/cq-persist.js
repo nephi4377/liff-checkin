@@ -5,6 +5,21 @@
   'use strict';
 
   var DRAFT_KEY = 'cq_curtain_draft_v1';
+  var ARCHIVE_DRAFT_KEY = 'cq_curtain_draft_v1_archived';
+
+  function archiveCurrentDraft() {
+    try {
+      var raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return false;
+      localStorage.setItem(
+        ARCHIVE_DRAFT_KEY,
+        JSON.stringify({ archivedAt: new Date().toISOString(), draft: JSON.parse(raw) }),
+      );
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 
   function loadDraft() {
     try {
@@ -41,8 +56,10 @@
 
   global.CQ_PERSIST = {
     DRAFT_KEY: DRAFT_KEY,
+    ARCHIVE_DRAFT_KEY: ARCHIVE_DRAFT_KEY,
     loadDraft: loadDraft,
     saveDraft: saveDraft,
-    clearDraft: clearDraft
+    clearDraft: clearDraft,
+    archiveCurrentDraft: archiveCurrentDraft,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
