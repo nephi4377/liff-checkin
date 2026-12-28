@@ -110,9 +110,9 @@ v17 另外有透明度滑桿，以及「更多」裡的底圖上傳與比例校�
 1. 第一次打開、這台電腦沒有未完成進度時，自動載入示範格局。本輪看到 37 件家具門窗。示範牆外框是 1200×920 公分。畫面顯示 110.4 m² · 33.4 坪；地板估價列顯示 19 坪（含損耗）。兩者不是同一個數字。
 2. 左側可改房間寬、深、樓高，或一鍵套矩形客廳、套房、長型空間、L 型空間。
 3. 可畫牆、加門、加窗、加結構柱。包內 `fixtures/lp-local-catalog.json` 含推拉門、落地窗等；**已核（GB-91）** 門窗隔間區會列出 25 項（`LP_designpro.js` `isTanxinOpeningCatalogItem` 第 174–179 行；`renderOpeningCatalogLists` 第 887–894 行）。「電視牆」在清單「木作工程」群組，走左側系統櫃／家具主清單，不在門窗隔間格（清單第 1710 行起）。
-4. 上方可切「2D 平面」「3D 預覽」「雙視窗」。**已核（GB-91）** 對示範 JSON 呼叫 `buildLayout3DDescriptor` 可得 1 道牆、37 件立體家具（`fixtures/lp-3d-studio-demo.json`＋v17 `LP_3D_scene.js`）。畫面美醜、材質貼圖品質仍**待核**（需實機看 3D 或成功截圖）。
-5. 本輪按「擬真渲染」後，狀態列顯示「完成 1920×1080 擬真出圖」。**已核（GB-91）** 程式會多重取樣算圖、寫入預覽 canvas，並提供「下載高畫質 PNG」（`LP_photoreal.js` 第 207–262 行，`accumulateRender` 第 218–220 行為 1920×1080）。縮圖好不好看仍**待核**（需人眼看模態視窗或下載檔）。
-6. **已核（GB-91）** 關掉「家具」分類後，立體 descriptor 家具數由 37 降到 21（`LP_3D_scene.js` `isLayerVisible` 第 362–367、434 行；傳入 `layerVisibility` 經 `LP_3DViewer.js` 第 1101 行）。
+4. 上方可切「2D 平面」「3D 預覽」「雙視窗」。**已核（GB-91 瀏覽器）** 本機 v17（SwiftShader WebGL）開 3D 後示範圖 37 件家具、1 道外牆可見；截圖見 store `media/gb91-v17-3d-orbit.png`。
+5. **已核（GB-91 瀏覽器）** 擬真渲染狀態列「完成 1920×1080」；下載 PNG 約 1.2MB（`gb91-v17-photoreal-download.png`）。模態截圖 `gb91-v17-photoreal-modal.png`。
+6. **已核（GB-91 瀏覽器）** 關閉「家具」圖層後，畫布上可見件數 37→19，3D 截圖 `gb91-v17-3d-layer-furniture-hidden.png`（邏輯見 `LP_3D_scene.js` `isLayerVisible` 第 362–367 行）。
 
 v17 包內說明和畫面不完全一樣。說明寫左側「工作箱」、工程標註、區域繪製；打開後同時看得到「戶型／系統櫃／家具／工作箱」。包內 `README.md` 寫「客廳／臥室／套房」，畫面上的按鈕是矩形客廳、套房、長型空間、L 型空間。以打開後的畫面為準。
 
@@ -188,7 +188,7 @@ v17 另有吸附開關。程式會在拖曳後嘗試靠牆；若靠牆後會重�
 2. 「更多」可匯出 JSON、匯入 JSON、匯出 2D 圖、3D 截圖、下載 ZIP。
 3. 「出圖」會打開立體並存目前畫面。
 4. 存檔同樣寫版本 `2.0`，但會多記報價加列、樓高、材質、燈光、吸附開關、底圖透明度。
-5. **已核（GB-91，非無損）** 共用核心欄位（`placedCabinets`、`drawnAreas`、`layerVisibility` 等）兩邊可互開；正式版 `loadLayoutFromData`（第 4912–4923 行）不讀 v17 多出的 `quoteExtras`、`roomHeightCm`、`wallFinish` 等（v17 `saveLayout` 第 3255–3261 行）。v17 讀正式版檔會補預設樓高與空加列（v17 `loadLayoutFromData` 第 6172–6204 行）。用正式版開 v17 檔不會壞圖，但**加選工程、材質、樓高等會丟**；在 v17 存回才留得住。
+5. **已核（GB-91 交叉載入實測，非無損）** 本機 Playwright：`127.0.0.1:8777` v17 匯出示範 JSON → 正式版 `127.0.0.1:8765` 載入再匯出：`placedCabinets` **37→37**、`drawnAreas` **相同**；正式版再匯出時**缺少** `quoteExtras`、`roomHeightCm`、`wallFinish`、`counterFinish`、`lightingMood`、`snapEnabled`，且 `background.opacity` 會掉。反向：正式版預覽匯出（3 件＋1 牆）→ v17 載入再匯出：**3→3**、牆線點位相同；v17 會**補上**預設 `roomHeightCm` 280、`wallFinish`／`lightingMood` 等工作室欄位。詳表見 §14。
 6. 第一次打開時，v17 不跳「要不要還原」對話框。若 24 小時內有進度，會直接載回；沒有才載示範。
 
 ### 5.3 已可用／未有
@@ -279,7 +279,7 @@ v17 另有吸附開關。程式會在拖曳後嘗試靠牆；若靠牆後會重�
 1. 打開就有一套客餐廳示範，可直接講配置與概算。
 2. 可改房間尺寸、套用房型、加門窗。
 3. 報價單含稅，並可從 523 項清單補不在圖上的工程。
-4. 可切雙視窗；**已核（GB-91）** 雙視窗時 2D 畫布 `pointer-events: auto`（v17 `LP_studio.css` 第 229–245 行），兩側理論上可同時編輯（尚未做完整手動點擊驗收）。擬真渲染程式路徑已核（見 §3.3 第 5 點）；畫面美感仍待核。
+4. 可切雙視窗；**已核（GB-91 瀏覽器）** 雙視窗模式下將第一件家具 X 座標 +15 成功（248→263），截圖 `gb91-v17-split-edit.png`。
 
 ### 7.4 v17：仍然到不了的地方
 
@@ -310,8 +310,7 @@ v17 另有吸附開關。程式會在拖曳後嘗試靠牆；若靠牆後會重�
 - 不在 GitHub，不在正式站。
 - 說明檔與畫面不完全一致。
 - 頁面樣式裡有一段壞掉的隱藏規則：註解還寫「3D 存圖只在預覽網址顯示」，但選擇器名稱被截斷。本輪實際看到 3D「儲存圖片」與「俯視」是顯示的。
-- 3D 立體幾何：程式可從示範檔建出 37 件（§3.3）；畫面截圖／美感仍**待核**。
-- 擬真算圖：程式可完成 1920×1080 並可下載 PNG（§3.3）；主觀好不好看仍**待核**。
+- 3D／擬真：GB-91 本機瀏覽器已截圖與下載 PNG（§3.3、store `media/gb91-v17-*.png`）。
 - 本機打開時，有 4 張家具示意圖讀不到。這不影響報價數字，但那些圖可能空白。
 
 ### 8.3 未有
@@ -429,16 +428,16 @@ v17 多出來、正式目錄沒有的主要檔：`LP_studio_shell.js`、`LP_stud
 | --- | --- | --- | --- |
 | 1 | 主控台未登入時，看不看得到平面規劃卡片 | **已核** | 正式站須 LIFF 登入才進 Hub（`spa/app.js` 1130–1133）；卡片無權限 `v-if`（`spa/Dashboard.js` 713–721） |
 | 2 | 正式版 `04` §6.2 七條舊缺口是否仍在 | **已核，七條仍在** | 還原按取消仍不清備份（`LP_LayoutPlanner.js` 4843–4847）；載入 JSON 不認格式（2613–2621、4912 起）；自動備份失敗僅 `console.error`（4825）；`saveCanvasAsImage` 無 `.catch`（2565–2582）；3D rebuild 失敗僅 `console.warn`（108–118）；浮水印仍強制（2557–2558）；3D `getData` 不帶 `layerVisibility`（82–86） |
-| 3 | v17 3D 示範家具與牆是否都畫出來 | **部分已核** | `buildLayout3DDescriptor`：1 牆＋37 fixtures（示範 JSON＋`LP_3D_scene.js`）；畫面美醜**待核** |
-| 4 | v17 雙視窗兩邊能否繼續編輯 | **部分已核** | `lp-split-mode` 下 2D `pointer-events: auto`（`LP_studio.css` 229–245；`LP_studio_shell.js` 153–158）；完整手動流程**待核** |
-| 5 | v17 擬真出圖內容與下載檔 | **部分已核** | `openPhotorealStudio`／`accumulateRender` 1920×1080＋下載 PNG（`LP_photoreal.js` 207–262）；主觀畫質**待核** |
-| 6 | v17 關分類後立體是否跟著藏 | **已核** | `isLayerVisible`（`LP_3D_scene.js` 362–367、394–434）；實測隱藏「家具」37→21 件 |
-| 7 | v17↔正式 JSON 能否完整互開 | **已核（非無損）** | 核心互開 OK；v17 專用欄位正式版不讀（`saveLayout`／`loadLayoutFromData` 見 §5.2） |
-| 8 | v17 README 與畫面不一致，對外以誰為準 | **已核（決策）** | 以解壓後 `LP_LayoutPlanner.html` 與 `LP_room_layout.js` `ROOM_PRESETS`（7–11 行）為準；`README.md` 寫「客廳／臥室／套房」與按鈕「矩形客廳／套房／長型／L 型」不符 |
+| 3 | v17 3D 示範家具與牆是否都畫出來 | **已核** | 本機 WebGL：37 件＋1 牆；`media/gb91-v17-3d-orbit.png` |
+| 4 | v17 雙視窗兩邊能否繼續編輯 | **已核** | 雙視窗下 2D 編輯 X+15 成功；`media/gb91-v17-split-edit.png` |
+| 5 | v17 擬真出圖內容與下載檔 | **已核** | 1920×1080 完成；PNG ≈1.21MB；`gb91-v17-photoreal-modal.png`、`gb91-v17-photoreal-download.png` |
+| 6 | v17 關分類後立體是否跟著藏 | **已核** | 關「家具」後可見件數 37→19；`gb91-v17-3d-layer-furniture-hidden.png` |
+| 7 | v17↔正式 JSON 能否完整互開 | **已核（非無損）** | 實測 37↔37、3↔3 核心幾何；欄位差異見 §14 |
+| 8 | v17 README 與畫面不一致，對外以誰為準 | **建議** | 建議以 `LP_LayoutPlanner.html`＋`ROOM_PRESETS` 為準；**待豪哥決定**是否更新 README |
 | 9 | 門窗清單是否有推拉門、落地窗、電視牆 | **已核** | 清單含名稱；門窗隔間 25 項含推拉門、落地窗（`lp-local-catalog.json`＋`isTanxinOpeningCatalogItem`）；電視牆在「木作工程」主清單 |
 | 10 | v17 牆長能否直接改數字 | **已核** | `openWallLengthEditor`／`applyWallLengthEdit`（v17 `LP_LayoutPlanner.js` 1274–1311） |
-| 11 | TX34 本機資料庫內是否另有說明 | **待核** | 本輪 VM 未掛 TX34／`tanxin-events`，無法唯讀 |
-| 12 | GitHub 是否有 v17 工作室檔 | **已核（沒有）** | `liff-checkin` 倉庫內無 `LP_studio_shell.js` 等；v17 僅 Dropbox 測試包 |
+| 11 | TX34／知識庫是否另有平面規劃說明 | **部分** | `tanxin-dev-kb` 無 Layout Planner 功能規格（僅 hub LOG 提及 CI）；TX34 本機庫**待核**（VM 未掛） |
+| 12 | 其他 GitHub 庫是否有 v17 工作室檔 | **已核（沒有）** | 唯讀搜尋 `liff-checkin`、`backend_gas`、`tanxin-dev-kb`、`taupdata`：無 `LP_studio_shell.js`／v17 包；平面規劃程式在 `liff-checkin/modules/InteriorDesigned/` |
 
 ---
 
@@ -448,7 +447,7 @@ v17 多出來、正式目錄沒有的主要檔：`LP_studio_shell.js`、`LP_stud
 - 從 Dropbox 下載 v17 zip，核對包內說明、清單筆數、示範檔。
 - 本機打開正式頁：元件清單有出現、總額 `$0`、報價草稿按鈕隱藏、可進 3D、3D 存圖隱藏、手機畫面被擋。
 - 本機打開 v17：示範 37 件、報價徽章 39、打開報價單後看到 523 項與 11 類、稅額數字、3D 層打開且存圖按鈕可見、雙視窗可切、擬真渲染狀態列顯示完成。
-- **GB-91（2026-12-28）**：唯讀對照 `modules/InteriorDesigned/`、主控台 `spa/`、已掛載 store 內 v17 解壓副本；執行 `buildLayout3DDescriptor` 與圖層隱藏計數；未改功能程式、未合併、未部署。
+- **GB-91（2026-12-28）**：程式對照＋store 內 v17 副本；本機 `serve@14` 8765（正式）／8777（v17），Playwright＋SwiftShader WebGL 交叉載入與截圖（store `media/gb91-*.png`、`media/gb91-artifacts/`）。
 
 ---
 
@@ -463,3 +462,18 @@ v17 多出來、正式目錄沒有的主要檔：`LP_studio_shell.js`、`LP_stud
 | 3D 開著時平面重建失敗 | 僅 `console.warn` | `scheduleLp3dRebuild` 108–118 |
 | 說明寫乾淨圖、程式加浮水印 | 仍強制顯示 `#canvas-watermark` | 2557–2558 |
 | 分類關閉後 3D 仍顯示 | `getData` 未傳 `layerVisibility` | 82–86 |
+
+---
+
+## 14. GB-91 交叉載入實測（2026-12-28）
+
+環境：`modules/InteriorDesigned` @8765、`gb91-v17/www` @8777；正式預覽網址須用 `/LP_LayoutPlanner?...`（勿用 `.html`，否則 `serve` 301 會丟查詢字串）。
+
+| 方向 | 步驟 | 結果 |
+| --- | --- | --- |
+| v17 → 正式 → 再匯出 | v17 示範 JSON 下載 → 正式版 `#layout-upload` → `#save-layout-btn` | `placedCabinets` 37=37；`drawnAreas` 三筆（牆／地／天花）一致；再匯出**無** v17 工作室欄位（見下表） |
+| 正式 → v17 → 再匯出 | 正式 `lp-3d-spec-demo` 預覽匯出 → v17 載入 → v17 匯出 | 3 件家具＋1 牆一致；v17 再匯出**多出**預設 `roomHeightCm` 280、`wallFinish`、`lightingMood`、`counterFinish`、`snapEnabled`、`quoteExtras:[]`、`background.opacity` |
+
+**正式版再匯出時會丟的 v17 欄位**：`quoteExtras`、`roomHeightCm`、`wallFinish`、`counterFinish`、`lightingMood`、`snapEnabled`（以及 `background.opacity`）。
+
+原始 JSON／機讀報告：store `media/gb91-artifacts/gb91-measurement-report.json`。
