@@ -190,5 +190,5 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
     response.line_message_preview = formatLineMessagePreview(consultationId, storedPayload);
   }
 
-  return jsonResponse(response, 200, cors);
+  return jsonResponse(response, 201, cors);
 }

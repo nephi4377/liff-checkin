@@ -58,7 +58,7 @@ describe('tanxin-consult-intake', () => {
       headers: HEADERS,
       body: JSON.stringify(validBody()),
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     const json = (await res.json()) as { ok: boolean; consultation_id: string };
     expect(json.ok).toBe(true);
     expect(json.consultation_id).toMatch(/^TXC-\d{8}-\d{3}$/);
@@ -119,7 +119,7 @@ describe('tanxin-consult-intake', () => {
       headers: { ...HEADERS, 'X-Agent-Test': '1' },
       body: JSON.stringify(validBody({ contact_value: '0933444555' })),
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     const json = (await res.json()) as { is_test?: boolean };
     expect(json.is_test).toBeUndefined();
   });

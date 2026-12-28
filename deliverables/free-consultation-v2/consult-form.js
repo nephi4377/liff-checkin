@@ -76,6 +76,7 @@
     if (key === 'style' && catalog.QUIZ_STYLE_LABELS) return catalog.QUIZ_STYLE_LABELS[raw] || raw;
     if (key === 'storage' && catalog.QUIZ_STORAGE_LABELS) return catalog.QUIZ_STORAGE_LABELS[raw] || raw;
     if (key === 'house' && catalog.QUIZ_HOUSE_LABELS) return catalog.QUIZ_HOUSE_LABELS[raw] || raw;
+    if (key === 'spaces' && catalog.QUIZ_SPACE_LABELS) return catalog.QUIZ_SPACE_LABELS[raw] || raw;
     return raw;
   }
 

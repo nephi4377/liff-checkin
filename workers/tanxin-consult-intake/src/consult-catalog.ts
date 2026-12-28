@@ -1,34 +1,32 @@
 /** 官網諮詢表單共用枚舉（後端白名單 + LINE 顯示）；前端 consult-catalog.js 須同步。 */
 
-/** 豪哥 2026-12-29：未稅十階 + 還沒想好 */
+/** 豪哥驗收：未稅十階 + unsure */
 export const BUDGET_TIER_IDS = [
-  'undecided',
-  'nt_u80',
-  'nt_80_120',
-  'nt_120_150',
-  'nt_150_200',
-  'nt_200_300',
-  'nt_300_400',
-  'nt_400_600',
-  'nt_600_1000',
-  'nt_1000_1500',
-  'nt_over_1500',
+  'under_20',
+  '20_40',
+  '40_60',
+  '60_80',
+  '80_100',
+  '100_150',
+  '150_200',
+  '200_250',
+  'over_250',
+  'unsure',
 ] as const;
 
 export type BudgetTierId = (typeof BUDGET_TIER_IDS)[number];
 
 export const BUDGET_TIER_LABELS: Record<BudgetTierId, string> = {
-  undecided: '還沒想好',
-  nt_u80: '未滿 80 萬（未稅）',
-  nt_80_120: '80–120 萬（未稅）',
-  nt_120_150: '120–150 萬（未稅）',
-  nt_150_200: '150–200 萬（未稅）',
-  nt_200_300: '200–300 萬（未稅）',
-  nt_300_400: '300–400 萬（未稅）',
-  nt_400_600: '400–600 萬（未稅）',
-  nt_600_1000: '600–1000 萬（未稅）',
-  nt_1000_1500: '1000–1500 萬（未稅）',
-  nt_over_1500: '1500 萬以上（未稅）',
+  under_20: '未滿 20 萬（未稅）',
+  '20_40': '20–40 萬（未稅）',
+  '40_60': '40–60 萬（未稅）',
+  '60_80': '60–80 萬（未稅）',
+  '80_100': '80–100 萬（未稅）',
+  '100_150': '100–150 萬（未稅）',
+  '150_200': '150–200 萬（未稅）',
+  '200_250': '200–250 萬（未稅）',
+  over_250: '250 萬以上（未稅）',
+  unsure: '還沒想好',
 };
 
 export const HOUSE_TYPE_IDS = [
@@ -108,7 +106,7 @@ export const QUIZ_STYLE_LABELS: Record<string, string> = {
   industrial: '工業 Loft',
   classical: '古典歐式',
   luxury: '輕奢精品',
-  warm: '溫馨木質',
+  warm: '溫潤暖調',
   minimal: '極簡留白',
 };
 
@@ -119,6 +117,26 @@ export const QUIZ_STORAGE_LABELS: Record<string, string> = {
   walk_in: '需要更衣室',
   entryway: '玄關收納優先',
   kids: '兒童房收納',
+  closed: '隱藏門片收納',
+  robot: '掃地機器人歸位',
+};
+
+export const QUIZ_HOUSE_LABELS: Record<string, string> = {
+  new_building: '電梯華廈（新成／新建）',
+  new_build: '電梯華廈（新成／新建）',
+  elevator: '電梯華廈',
+  highrise: '電梯大樓',
+  high_rise: '電梯大樓',
+  apartment: '公寓／華廈',
+  apt: '公寓／華廈',
+  terrace: '透天住宅',
+  townhouse: '透天',
+  old_building: '老屋／透天',
+  old_house: '老屋／透天',
+  commercial: '商業空間',
+  office: '商業空間',
+  looking: '還在找房／預售階段',
+  looking_for: '還在找房／預售階段',
 };
 
 export const QUIZ_SPACE_LABELS: Record<string, string> = {
@@ -144,10 +162,9 @@ export const MAX_LEN = {
 } as const;
 
 export const WELCOME_LEAD =
-  '感謝您聯繫添心設計。請留下稱呼與方便聯絡的方式；其餘需求可在下方選填區補充，顧問會依您勾選的時段與您聯繫。';
+  '歡迎預約裝修諮詢；丈量、設計及估價依案件需求另行確認。服務以台南、高雄、嘉義以南為主，其他地區個案評估。';
 
-export const WELCOME_NOTE =
-  '表單上的工程預算為未稅參考區間，實際費用將依現場、圖面與工程範圍報價；我們主要服務台南、高雄與嘉義以南，其他區域將依案件評估。';
+export const WELCOME_NOTE = WELCOME_LEAD;
 
 /** 客戶可見文案勿出現（Dot L2 掃描） */
 export const FORBIDDEN_CUSTOMER_COPY = [
@@ -181,17 +198,28 @@ export const CLIENT_ERROR_MESSAGES: Record<string, string> = {
   storage_failed: '暫時無法登錄，請稍後再試或使用官方 LINE',
   spam_detected: '送出失敗，請再試一次',
   invalid_optional: '選填欄位內容請再確認',
+  invalid_optional_length: '選填欄位字數超過上限，請精簡後再送出',
+  invalid_form_started_at: '表單時間異常，請重新整理頁面',
+  invalid_body: '送出格式有誤，請重新整理頁面後再試',
 };
 
 export function isBudgetTierId(v: string): v is BudgetTierId {
   return (BUDGET_TIER_IDS as readonly string[]).includes(v);
 }
 
-export function labelForQuizField(key: string, raw: string): string {
+export function quizFieldDisplay(key: string, raw: string): string {
+  if (!raw) return '';
   if (key === 'style') return QUIZ_STYLE_LABELS[raw] || raw;
   if (key === 'storage') return QUIZ_STORAGE_LABELS[raw] || raw;
-  if (key === 'house') return QUIZ_HOUSE_TO_TYPE[raw] ? raw : raw;
+  if (key === 'house') return QUIZ_HOUSE_LABELS[raw] || raw;
+  if (key === 'spaces') return QUIZ_SPACE_LABELS[raw] || raw;
   return raw;
+}
+
+/** 若為已知測驗代碼則轉繁中，否則原樣（表單手填中文） */
+export function displayStyleOrStorage(value: string, kind: 'style' | 'storage'): string {
+  const map = kind === 'style' ? QUIZ_STYLE_LABELS : QUIZ_STORAGE_LABELS;
+  return map[value] || value;
 }
 
 export function sanitizeText(input: string, max: number): string {

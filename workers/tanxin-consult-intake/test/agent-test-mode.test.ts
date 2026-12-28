@@ -80,7 +80,7 @@ describe('tanxin-consult-intake agent test mode', () => {
       },
       body: JSON.stringify(validBody()),
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     const json = (await res.json()) as {
       ok: boolean;
       consultation_id: string;

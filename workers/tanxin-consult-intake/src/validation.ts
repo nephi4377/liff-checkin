@@ -64,19 +64,21 @@ export function parseConsultBody(
   }
   const b = parsed as Record<string, unknown>;
 
-  const name = sanitizeText(trimStr(b.name), MAX_LEN.name);
-  if (!name) {
+  const nameRaw = trimStr(b.name);
+  if (!nameRaw || nameRaw.length > MAX_LEN.name) {
     return { ok: false, error: 'invalid_name' };
   }
+  const name = sanitizeText(nameRaw, MAX_LEN.name);
 
   const contactType = b.contact_type;
   if (contactType !== 'phone' && contactType !== 'line') {
     return { ok: false, error: 'invalid_contact_type' };
   }
-  const contactValue = sanitizeText(trimStr(b.contact_value), MAX_LEN.contact_value);
-  if (!contactValue) {
+  const contactRaw = trimStr(b.contact_value);
+  if (!contactRaw || contactRaw.length > MAX_LEN.contact_value) {
     return { ok: false, error: 'invalid_contact_value' };
   }
+  const contactValue = sanitizeText(contactRaw, MAX_LEN.contact_value);
   if (contactType === 'phone') {
     const digits = contactValue.replace(/\D/g, '');
     if (digits.length < 9 || digits.length > 12) {
@@ -111,11 +113,20 @@ export function parseConsultBody(
     return { ok: false, error: 'spam_detected' };
   }
 
-  const consultMode = enumOrUndef(b.consult_mode, CONSULT_MODE_IDS);
-  const region = enumOrUndef(b.region, REGION_IDS);
-  const houseType = enumOrUndef(b.house_type, HOUSE_TYPE_IDS);
-  const houseAge = enumOrUndef(b.house_age, HOUSE_AGE_IDS);
-  const startWhen = enumOrUndef(b.start_when, START_WHEN_IDS);
+  const consultMode = enumField(b.consult_mode, CONSULT_MODE_IDS);
+  if (consultMode === 'invalid') return { ok: false, error: 'invalid_optional' };
+
+  const region = enumField(b.region, REGION_IDS);
+  if (region === 'invalid') return { ok: false, error: 'invalid_optional' };
+
+  const houseType = enumField(b.house_type, HOUSE_TYPE_IDS);
+  if (houseType === 'invalid') return { ok: false, error: 'invalid_optional' };
+
+  const houseAge = enumField(b.house_age, HOUSE_AGE_IDS);
+  if (houseAge === 'invalid') return { ok: false, error: 'invalid_optional' };
+
+  const startWhen = enumField(b.start_when, START_WHEN_IDS);
+  if (startWhen === 'invalid') return { ok: false, error: 'invalid_optional' };
 
   const budgetRaw = optionalStr(b.budget_tier);
   let budgetTier: string | undefined;
@@ -129,6 +140,28 @@ export function parseConsultBody(
   if (b.preferred_times != null && preferred === null) return { ok: false, error: 'invalid_optional' };
   if (b.spaces != null && spaces === null) return { ok: false, error: 'invalid_optional' };
 
+  const regionNote = optionalTextField(b.region_note, MAX_LEN.region_note);
+  if (regionNote === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const houseTypeOther = optionalTextField(b.house_type_other, MAX_LEN.house_type_other);
+  if (houseTypeOther === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const pingShu = optionalTextField(b.ping_shu, MAX_LEN.ping_shu);
+  if (pingShu === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const budgetNote = optionalTextField(b.budget_note, MAX_LEN.budget_note);
+  if (budgetNote === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const style = optionalTextField(b.style, MAX_LEN.style);
+  if (style === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const storageNeeds = optionalTextField(b.storage_needs, MAX_LEN.storage_needs);
+  if (storageNeeds === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const usageNotes = optionalTextField(b.usage_notes, MAX_LEN.usage_notes);
+  if (usageNotes === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+  const floorPlanNote = optionalTextField(b.floor_plan_note, MAX_LEN.floor_plan_note);
+  if (floorPlanNote === 'invalid') return { ok: false, error: 'invalid_optional_length' };
+
+  const quiz = optionalStrRecord(b.quiz);
+  if (b.quiz != null && quiz === null) return { ok: false, error: 'invalid_optional_length' };
+  const utm = optionalStrRecord(b.utm);
+  if (b.utm != null && utm === null) return { ok: false, error: 'invalid_optional_length' };
+
   const data: ConsultPayload = {
     submission_id: submissionId,
     turnstile_token: turnstileToken,
@@ -140,21 +173,21 @@ export function parseConsultBody(
     consult_mode: consultMode,
     preferred_times: preferred || undefined,
     region,
-    region_note: optionalSanitized(b.region_note, MAX_LEN.region_note),
+    region_note: regionNote,
     house_type: houseType,
-    house_type_other: optionalSanitized(b.house_type_other, MAX_LEN.house_type_other),
+    house_type_other: houseTypeOther,
     house_age: houseAge,
-    ping_shu: optionalSanitized(b.ping_shu, MAX_LEN.ping_shu),
+    ping_shu: pingShu,
     budget_tier: budgetTier,
-    budget_note: optionalSanitized(b.budget_note, MAX_LEN.budget_note),
+    budget_note: budgetNote,
     start_when: startWhen,
     spaces: spaces || undefined,
-    style: optionalSanitized(b.style, MAX_LEN.style),
-    storage_needs: optionalSanitized(b.storage_needs, MAX_LEN.storage_needs),
-    usage_notes: optionalSanitized(b.usage_notes, MAX_LEN.usage_notes),
-    floor_plan_note: optionalSanitized(b.floor_plan_note, MAX_LEN.floor_plan_note),
-    quiz: optionalStrRecord(b.quiz),
-    utm: optionalStrRecord(b.utm),
+    style,
+    storage_needs: storageNeeds,
+    usage_notes: usageNotes,
+    floor_plan_note: floorPlanNote,
+    quiz,
+    utm,
     agent_test: b.agent_test === true ? true : undefined,
   };
 
@@ -172,15 +205,20 @@ function trimStr(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
-function enumOrUndef<T extends readonly string[]>(v: unknown, allowed: T): T[number] | undefined {
+type EnumResult<T extends readonly string[]> = T[number] | undefined | 'invalid';
+
+function enumField<T extends readonly string[]>(v: unknown, allowed: T): EnumResult<T> {
+  if (v === undefined || v === null || v === '') return undefined;
   const s = trimStr(v);
   if (!s) return undefined;
-  return (allowed as readonly string[]).includes(s) ? (s as T[number]) : undefined;
+  return (allowed as readonly string[]).includes(s) ? (s as T[number]) : 'invalid';
 }
 
-function optionalSanitized(v: unknown, max: number): string | undefined {
-  const s = sanitizeText(trimStr(v), max);
-  return s || undefined;
+function optionalTextField(v: unknown, max: number): string | undefined | 'invalid' {
+  const raw = trimStr(v);
+  if (!raw) return undefined;
+  if (raw.length > max) return 'invalid';
+  return sanitizeText(raw, max);
 }
 
 function optionalStr(v: unknown): string | undefined {
@@ -206,13 +244,15 @@ function whitelistArray(
   return items;
 }
 
-function optionalStrRecord(v: unknown): Record<string, string> | undefined {
+function optionalStrRecord(v: unknown): Record<string, string> | undefined | null {
   if (!v || typeof v !== 'object') return undefined;
   const out: Record<string, string> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-    if (typeof val !== 'string' || k.length > 40) continue;
-    if (!/^[a-zA-Z0-9_.-]+$/.test(k)) continue;
-    out[k] = sanitizeText(val, 500);
+    if (typeof val !== 'string' || k.length > 40) return null;
+    if (!/^[a-zA-Z0-9_.-]+$/.test(k)) return null;
+    const raw = val.trim();
+    if (raw.length > 500) return null;
+    out[k] = sanitizeText(raw, 500);
   }
   return Object.keys(out).length ? out : undefined;
 }

@@ -1,9 +1,9 @@
 import {
   BUDGET_TIER_LABELS,
   type BudgetTierId,
-  QUIZ_STORAGE_LABELS,
-  QUIZ_STYLE_LABELS,
+  displayStyleOrStorage,
   isBudgetTierId,
+  quizFieldDisplay,
 } from './consult-catalog';
 
 const SIGNATURE = '（官網自動通知）';
@@ -28,12 +28,28 @@ const HOUSE_TYPE_LABELS: Record<string, string> = {
 function quizLines(quiz: Record<string, unknown> | undefined): string[] {
   if (!quiz) return [];
   const out: string[] = [];
-  const house = String(quiz.house ?? '');
-  if (house) out.push(`測驗屋型：${house}`);
-  const styleKey = String(quiz.style ?? '');
-  if (styleKey) out.push(`風格：${QUIZ_STYLE_LABELS[styleKey] || styleKey}`);
-  const storageKey = String(quiz.storage ?? '');
-  if (storageKey) out.push(`收納：${QUIZ_STORAGE_LABELS[storageKey] || storageKey}`);
+  for (const key of ['house', 'style', 'storage', 'spaces'] as const) {
+    const raw = String(quiz[key] ?? '').trim();
+    if (!raw) continue;
+    if (key === 'spaces') {
+      raw
+        .split(/[,|/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((code) => {
+          out.push(`測驗空間：${quizFieldDisplay('spaces', code)}`);
+        });
+      continue;
+    }
+    const label =
+      key === 'house'
+        ? quizFieldDisplay('house', raw)
+        : key === 'style'
+          ? quizFieldDisplay('style', raw)
+          : quizFieldDisplay('storage', raw);
+    const prefix = key === 'house' ? '測驗屋型' : key === 'style' ? '測驗風格' : '測驗收納';
+    out.push(`${prefix}：${label}`);
+  }
   return out;
 }
 
@@ -68,9 +84,9 @@ export function formatLineMessagePreview(
   if (houseLabel) lines.push(`屋種：${houseLabel}`);
   if (budget) lines.push(`預算區間：${budget}`);
   const styleText = String(payload.style ?? '');
-  if (styleText) lines.push(`風格：${styleText}`);
+  if (styleText) lines.push(`風格：${displayStyleOrStorage(styleText, 'style')}`);
   const storageText = String(payload.storage_needs ?? '');
-  if (storageText) lines.push(`收納：${storageText}`);
+  if (storageText) lines.push(`收納：${displayStyleOrStorage(storageText, 'storage')}`);
 
   const quiz = payload.quiz as Record<string, unknown> | undefined;
   quizLines(quiz).forEach((l) => lines.push(l));
