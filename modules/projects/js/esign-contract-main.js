@@ -181,6 +181,14 @@ function isStaffPreviewParam() {
   return v === '1' || v === 'true' || qs('preview') === '1';
 }
 
+function agentTestToken() {
+  return String(qs('agent_test_token') || '').trim();
+}
+
+function showAgentTestBanner(on) {
+  show('agentTestBanner', on);
+}
+
 /**
  * 兩個內部入口（勿混）：
  * - 只預覽：?staff_preview=1（唯讀，傳 staff_preview，不可簽）
@@ -220,6 +228,45 @@ async function ensureAuth() {
       display_name: '本機測試客戶',
       device_ua: navigator.userAgent || '',
     };
+  }
+
+  const agentTok = agentTestToken();
+  if (agentTok) {
+    const previewOnly = isStaffPreviewParam();
+    const staffSign = qs('staff') === '1' && !previewOnly;
+    const base = {
+      agent_test_token: agentTok,
+      project_no: projectNo,
+      device_ua: navigator.userAgent || '',
+      display_name: 'Agent 線上實測',
+    };
+    if (previewOnly) {
+      return Object.assign(
+        {
+          mode: 'staff_preview',
+          staff_preview: true,
+          userId: 'agent-test-staff',
+        },
+        base
+      );
+    }
+    if (staffSign) {
+      return Object.assign(
+        {
+          mode: 'staff',
+          staff: '1',
+          userId: 'agent-test-staff',
+        },
+        base
+      );
+    }
+    return Object.assign(
+      {
+        mode: 'customer',
+        uid: 'agent-test-customer',
+      },
+      base
+    );
   }
 
   if (!window.liff) throw new Error('請用 LINE 開啟');
@@ -402,6 +449,7 @@ async function boot() {
     setStatus(e.message || '無法驗證身分', 'err');
     return;
   }
+  showAgentTestBanner(!!auth.agent_test_token);
 
   const padA = makePad(el('canvasA'));
   const padB = makePad(el('canvasB'));

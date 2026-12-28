@@ -127,6 +127,20 @@ test('main surfaces open failures without silent swallow', () => {
   assert.match(main, /EsignContractApi\.open/);
 });
 
+test('agent_test_token skips LIFF and shows Agent test banner', () => {
+  const main = readFileSync(mainPath, 'utf8');
+  const html = readFileSync(htmlPath, 'utf8');
+  assert.match(main, /agent_test_token/);
+  assert.match(main, /agentTestToken/);
+  assert.match(main, /showAgentTestBanner/);
+  assert.match(html, /agentTestBanner/);
+  assert.match(html, /Agent 線上實測模式/);
+  const agentIdx = main.indexOf('const agentTok = agentTestToken()');
+  const liffIdx = main.indexOf('await liff.init({ liffId: LIFF_ID })');
+  assert.ok(agentIdx >= 0 && liffIdx > agentIdx, 'agent_test path must precede liff.init');
+  assert.match(main, /agent_test_token: agentTok/);
+});
+
 test('console has 線上合約 tab with payment editor and split preview / sign-B links', () => {
   const designer = readFileSync(designerPath, 'utf8');
   assert.match(designer, /data-tab="esignc"/);

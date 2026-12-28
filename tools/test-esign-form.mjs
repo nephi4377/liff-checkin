@@ -64,6 +64,16 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   assert.match(html, /signSection.*hidden|id="signSection" class="panel hidden"/);
 });
 
+test('customer esign-form link needs no LINE / LIFF', () => {
+  const main = readFileSync(mainPath, 'utf8');
+  const html = readFileSync(htmlPath, 'utf8');
+  assert.doesNotMatch(html, /line-scdn\.net\/liff/);
+  assert.doesNotMatch(main, /liff\.init/);
+  assert.doesNotMatch(main, /liff\.login/);
+  assert.match(main, /EsignFormApi\.get/);
+  assert.match(main, /token.*share_token|share_token.*token/);
+});
+
 test('API module posts esign_form_* actions aligned with backend', () => {
   const api = readFileSync(apiPath, 'utf8');
   const main = readFileSync(mainPath, 'utf8');

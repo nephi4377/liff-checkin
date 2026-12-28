@@ -80,6 +80,12 @@
     canvas.sign { display: block; width: 100%; height: 180px; }
     .sign-tools { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.65rem; }
     .hidden { display: none !important; }
+    .agent-test-banner {
+      margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 0.75rem;
+      background: linear-gradient(90deg, #6b2d5c 0%, #8b3a6f 55%, #a24a3d 100%);
+      color: #fff; font-weight: 700; font-size: 1.05rem; letter-spacing: 0.03em;
+      text-align: center; box-shadow: 0 6px 20px -8px rgba(107, 45, 92, 0.65);
+    }
     #printArea { display: none; }
     @media print {
       body * { visibility: hidden; }
@@ -91,6 +97,9 @@
 </head>
 <body>
   <div class="wrap">
+    <div id="agentTestBanner" class="agent-test-banner hidden" role="status" aria-live="polite">
+      Agent 線上實測模式
+    </div>
     <header class="hero">
       <h1>線上合約</h1>
       <p class="sub">審閱 → 雙方手寫簽名。不同意線上簽可改用紙本。</p>
