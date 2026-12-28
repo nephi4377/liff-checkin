@@ -12,17 +12,45 @@ import assert from 'node:assert/strict';
 const GOTO_OPTS = { waitUntil: 'domcontentloaded', timeout: 45_000 };
 const FORM_VISIBLE_MS = 45_000;
 
+function attachPreviewDebug(page, bucket) {
+  page.on('console', (m) => bucket.push({ type: 'console', text: m.text() }));
+  page.on('pageerror', (e) => bucket.push({ type: 'pageerror', text: e.message }));
+  page.on('requestfailed', (r) =>
+    bucket.push({
+      type: 'requestfailed',
+      url: r.url(),
+      err: r.failure()?.errorText || '',
+    })
+  );
+}
+
 async function gotoPreview(page, base, templateId) {
   const url =
     base +
     '/modules/projects/esign-form.html?preview=1&template=' +
     encodeURIComponent(templateId);
+  const debug = [];
+  attachPreviewDebug(page, debug);
   await page.goto(url, GOTO_OPTS);
-  await page.waitForSelector('#formRoot:not(.hidden)', { timeout: FORM_VISIBLE_MS });
+  try {
+    await page.waitForSelector('#formRoot:not(.hidden)', { timeout: FORM_VISIBLE_MS });
+  } catch (err) {
+    const snap = await page.evaluate(() => ({
+      href: location.href,
+      hostname: location.hostname,
+      search: location.search,
+      status: document.getElementById('statusLine')?.textContent,
+      statusTone: document.getElementById('statusLine')?.dataset?.tone,
+      formHidden: document.getElementById('formRoot')?.classList.contains('hidden'),
+    }));
+    const extra = { snap, debug: debug.slice(0, 40) };
+    err.message += '\n[esign preview debug] ' + JSON.stringify(extra);
+    throw err;
+  }
 }
 
 const require = createRequire(import.meta.url);
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 
 async function getChromium() {
   const fromEnv = process.env.PLAYWRIGHT_MODULE_PATH;
@@ -53,9 +81,11 @@ async function startStaticServer() {
   const server = createServer(async (req, res) => {
     try {
       const u = new URL(req.url || '/', 'http://127.0.0.1');
-      let filePath = path.join(root, decodeURIComponent(u.pathname));
-      if (filePath.endsWith('/')) filePath += 'index.html';
-      if (!filePath.startsWith(root)) {
+      const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+      let filePath = path.resolve(root, rel);
+      if (filePath.endsWith(path.sep)) filePath += 'index.html';
+      const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
+      if (filePath !== root && !filePath.startsWith(rootWithSep)) {
         res.writeHead(403).end();
         return;
       }

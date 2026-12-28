@@ -1,7 +1,6 @@
 /**
  * 通用線上簽署表格（GB-95）— 對齊後端 EsignForm
  */
-import { EsignFormApi } from './esign-form-api.js';
 import {
   buildPrintHtml,
   collectAnswers,
@@ -49,6 +48,15 @@ function isLocalHost() {
 function isPreview() {
   const v = qs('preview');
   return v === '1' || v === 'true';
+}
+
+/** 預覽／Playwright 不需在啟動時載入 config.js（避免靜態測試站 module 404 時整頁卡住）。 */
+let esignFormApiPromise = null;
+function loadEsignFormApi() {
+  if (!esignFormApiPromise) {
+    esignFormApiPromise = import('./esign-form-api.js').then((m) => m.EsignFormApi);
+  }
+  return esignFormApiPromise;
 }
 
 function makePad(canvas) {
@@ -326,6 +334,7 @@ async function handleSubmit(tpl, pad, ctx, form) {
     idempotency_key: idempotencyKey,
   });
   try {
+    const EsignFormApi = await loadEsignFormApi();
     const res = await EsignFormApi.submit(body);
     if (!res.success) {
       setStatus(res.message || '送出失敗', 'err');
@@ -368,7 +377,6 @@ async function boot() {
     }
     if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
     if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
-    activeTemplate = tpl;
     const draftKey = draftStorageKey(tpl, { record_id: 'preview' });
     let prefill = mergePrefill(tpl, {});
     const draft = loadDraftAnswers(draftKey);
@@ -416,6 +424,7 @@ async function boot() {
 
   let data;
   try {
+    const EsignFormApi = await loadEsignFormApi();
     data = await EsignFormApi.get(ctx);
   } catch (e) {
     setStatus(e.message || '載入失敗', 'err');
@@ -463,7 +472,6 @@ async function boot() {
     return;
   }
 
-  activeTemplate = tpl;
   const draftKey = draftStorageKey(tpl, ctx);
   let prefill = mergePrefill(tpl, form.prefilled || {});
   const draft = loadDraftAnswers(draftKey);
@@ -488,4 +496,6 @@ async function boot() {
   };
 }
 
-boot();
+boot().catch((e) => {
+  setStatus((e && e.message) || '啟動失敗', 'err');
+});
