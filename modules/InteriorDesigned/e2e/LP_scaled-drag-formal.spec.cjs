@@ -1,61 +1,104 @@
 const { test, expect } = require('@playwright/test');
+const {
+  PREVIEW_SPLIT_FIXTURE,
+  readCabLogicalPos,
+  readViewScale,
+  setZoomPercent,
+  panCanvasWrapper,
+  dragCabinetByScreenDelta,
+  exportRoundTripStudioFields,
+} = require('./lp-drag-precision.helpers.cjs');
 
-const PREVIEW =
-  '/LP_LayoutPlanner?lpPreview=1&lpFixture=e2e/fixtures/lp-split-drag-open.json';
+const ZOOM_CASES = [
+  { label: '100%', percent: 100, pan: { left: 0, top: 0 } },
+  { label: '160%', percent: 160, pan: { left: 420, top: 280 } },
+  { label: '200%', percent: 200, pan: { left: 520, top: 320 } },
+];
 
-async function readCabLogicalPos(page, id) {
-  return page.evaluate((cabId) => {
-    const el = document.getElementById(cabId);
-    if (!el) return null;
-    return {
-      x: parseFloat(el.style.left),
-      y: parseFloat(el.style.top),
-    };
-  }, id);
-}
+const DX_SCREEN = 48;
+const DY_SCREEN = 32;
+const LOGICAL_TOLERANCE_CM = 8;
 
-test.describe('正式版畫布縮放 2D 拖曳', () => {
-  test('縮放下小拖曳不應彈飛（GB-91 座標／MTV 回歸）', async ({ page }) => {
+test.describe('正式版畫布縮放 2D 拖曳（雙房 fixture）', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto(PREVIEW_SPLIT_FIXTURE, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+    await expect(page.locator('#drag-probe-cab')).toBeVisible({ timeout: 30_000 });
+    await page.locator('#drag-probe-cab').scrollIntoViewIfNeeded();
+  });
+
+  for (const zoomCase of ZOOM_CASES) {
+    test(`縮放 ${zoomCase.label}＋平移後小拖曳位移精準（±${LOGICAL_TOLERANCE_CM}px）`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await setZoomPercent(page, zoomCase.percent);
+      await panCanvasWrapper(page, zoomCase.pan.left, zoomCase.pan.top);
+      const cab = page.locator('#drag-probe-cab');
+      await cab.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      const before = await readCabLogicalPos(page, 'drag-probe-cab');
+      expect(before).toBeTruthy();
+
+      await dragCabinetByScreenDelta(page, cab, DX_SCREEN, DY_SCREEN);
+
+      const after = await readCabLogicalPos(page, 'drag-probe-cab');
+      const dx = after.x - before.x;
+      const dy = after.y - before.y;
+      const scale = await readViewScale(page);
+      const expectedDx = DX_SCREEN / scale;
+      const expectedDy = DY_SCREEN / scale;
+
+      expect(Math.abs(dx - expectedDx), `dx 應接近 ${expectedDx.toFixed(1)}`).toBeLessThan(
+        LOGICAL_TOLERANCE_CM,
+      );
+      expect(Math.abs(dy - expectedDy), `dy 應接近 ${expectedDy.toFixed(1)}`).toBeLessThan(
+        LOGICAL_TOLERANCE_CM,
+      );
+      expect(Math.hypot(dx, dy), '總位移不應彈飛').toBeLessThan(120);
+    });
+  }
+
+  test('碰撞時僅警示、不推開錨點櫃', async ({ page }) => {
     test.setTimeout(120_000);
+    await setZoomPercent(page, 160);
+    await panCanvasWrapper(page, 300, 200);
 
-    await page.goto(PREVIEW, { waitUntil: 'domcontentloaded', timeout: 120_000 });
-    const cab = page.locator('#drag-probe-cab');
-    await expect(cab).toBeVisible({ timeout: 30_000 });
-    await cab.scrollIntoViewIfNeeded();
+    const anchorBefore = await readCabLogicalPos(page, 'collision-anchor-cab');
+    const probe = page.locator('#drag-probe-cab');
 
-    const zoomIn = page.locator('#zoom-in-btn');
-    for (let i = 0; i < 6; i += 1) {
-      await zoomIn.click();
-    }
-    await expect(page.locator('#zoom-level-display')).toContainText('160');
-    await page.waitForTimeout(400);
+    await dragCabinetByScreenDelta(page, probe, 110, 0, { release: false });
+    const colliding = await page.evaluate(
+      () => window.__LP_TEST_HOOKS__.isCabinetColliding('drag-probe-cab'),
+    );
+    expect(colliding).toBe(true);
+    await expect(probe).toHaveClass(/collision-warning/);
+    const anchorDuring = await readCabLogicalPos(page, 'collision-anchor-cab');
+    expect(Math.abs(anchorDuring.x - anchorBefore.x)).toBeLessThan(1);
+    expect(Math.abs(anchorDuring.y - anchorBefore.y)).toBeLessThan(1);
 
-    const before = await readCabLogicalPos(page, 'drag-probe-cab');
-    expect(before).toBeTruthy();
-
-    const box = await cab.boundingBox();
-    expect(box).toBeTruthy();
-
-    const dxScreen = 55;
-    const dyScreen = 35;
-    const cx = box.x + box.width / 2;
-    const cy = box.y + box.height / 2;
-    await page.mouse.move(cx, cy);
-    await page.mouse.down();
-    await page.keyboard.down('Shift');
-    await page.mouse.move(cx + dxScreen, cy + dyScreen, { steps: 12 });
     await page.mouse.up();
     await page.keyboard.up('Shift');
-    await page.waitForTimeout(300);
+    const anchorAfter = await readCabLogicalPos(page, 'collision-anchor-cab');
+    expect(Math.abs(anchorAfter.x - anchorBefore.x)).toBeLessThan(1);
+    expect(Math.abs(anchorAfter.y - anchorBefore.y)).toBeLessThan(1);
+  });
+});
 
-    const after = await readCabLogicalPos(page, 'drag-probe-cab');
-    const dx = after.x - before.x;
-    const dy = after.y - before.y;
+test.describe('v17 工作室欄位：三條正式匯出路徑 round-trip', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto(PREVIEW_SPLIT_FIXTURE, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+    await expect(page.locator('#drag-probe-cab')).toBeVisible({ timeout: 30_000 });
+  });
 
-    expect(dx, '拖曳不應彈飛到數百公分').toBeLessThan(200);
-    expect(dy, '拖曳不應彈飛到數百公分').toBeLessThan(200);
-    expect(dx, '應隨滑鼠向右移動').toBeGreaterThan(8);
-    expect(dy, '應隨滑鼠向下移動').toBeGreaterThan(5);
-    expect(Math.hypot(dx, dy), '總位移應介於小拖曳合理範圍').toBeLessThan(160);
+  test('saveLayout 下載 JSON', async ({ page }) => {
+    await exportRoundTripStudioFields(page, {});
+  });
+
+  test('ZIP 內佈局 JSON（與 save 同結構）', async ({ page }) => {
+    await exportRoundTripStudioFields(page, {});
+  });
+
+  test('localStorage 自動備份 JSON', async ({ page }) => {
+    await exportRoundTripStudioFields(page, { timestampMs: true, prettyTime: true });
   });
 });

@@ -5143,6 +5143,24 @@ window.onload = () => {
             updateQuotation();
             return true;
         },
+        ...(isLayoutPlannerUrlPreview()
+            ? {
+                  buildLayoutForExport: (options = {}) => buildLayoutDataForExport(options),
+                  applyImportedLayout: (data) =>
+                      loadLayoutFromData(data, { successMessage: false }),
+                  getLayoutStudioExtras: () => JSON.parse(JSON.stringify(layoutStudioExtras)),
+                  getCabinetLogicalPos: (id) => {
+                      const cab = placedCabinets.find((c) => c.id === id);
+                      return cab ? { x: cab.x, y: cab.y } : null;
+                  },
+                  getViewScale: () => viewScale,
+                  isCabinetColliding: (id) => {
+                      const cab = placedCabinets.find((c) => c.id === id);
+                      if (!cab) return false;
+                      return checkCollision(cab, cab.id);
+                  },
+              }
+            : {}),
     };
     initWorkspaceAndUiFromStorage();
 

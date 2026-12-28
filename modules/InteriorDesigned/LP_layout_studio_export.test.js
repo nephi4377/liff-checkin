@@ -57,4 +57,49 @@ describe('Layout JSON v17 studio extras round-trip', () => {
         }
         expect(exported.background.opacity).toBeUndefined();
     });
+
+    const formalBase = () => ({
+        version: '2.0',
+        placedCabinets: [{ id: 'a', x: 1, y: 2 }],
+        background: { position: { x: 0, y: 0 }, scale: 1, src: '' },
+    });
+
+    const v17Import = () => ({
+        version: '2.0',
+        placedCabinets: [{ id: 'a', x: 1, y: 2 }],
+        quoteExtras: [{ id: 'q1', label: '路徑探針' }],
+        roomHeightCm: 292,
+        wallFinish: 'eggshell',
+        counterFinish: 'wood_oak',
+        lightingMood: 'cool_day',
+        snapEnabled: true,
+        background: { position: { x: 0, y: 0 }, scale: 1, src: '', opacity: 61 },
+    });
+
+    /** 與 saveLayout / ZIP / autoSave 共用 merge，僅 envelope 欄位不同 */
+    const EXPORT_PATHS = [
+        ['saveLayout 下載', {}],
+        ['ZIP 佈局 JSON', {}],
+        ['localStorage 自動備份', { timestampMs: true, prettyTime: true }],
+    ];
+
+    for (const [pathLabel, envelope] of EXPORT_PATHS) {
+        it(`${pathLabel}：export → 再 import 保留 v17 欄位`, () => {
+            const imported = v17Import();
+            const extras = extractLayoutStudioExtras(imported);
+            const base = formalBase();
+            if (envelope.timestampMs) base.timestamp = Date.now();
+            if (envelope.prettyTime) base.prettyTime = 'fixture-time';
+            const exported = mergeLayoutStudioExtrasIntoExport(base, extras);
+            const roundTripExtras = extractLayoutStudioExtras(exported);
+            for (const key of LP_LAYOUT_STUDIO_EXTRA_KEYS) {
+                if (imported[key] !== undefined) {
+                    expect(exported[key]).toEqual(imported[key]);
+                    expect(roundTripExtras[key]).toEqual(imported[key]);
+                }
+            }
+            expect(exported.background.opacity).toBe(61);
+            expect(roundTripExtras.backgroundOpacity).toBe(61);
+        });
+    }
 });
