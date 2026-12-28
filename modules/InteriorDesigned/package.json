@@ -10,6 +10,7 @@
   "devDependencies": {
     "@playwright/test": "^1.49.1",
     "jsdom": "^26.0.0",
+    "jszip": "^3.10.1",
     "three": "^0.170.0",
     "three-bvh-csg": "^0.0.16",
     "vitest": "^3.0.5"

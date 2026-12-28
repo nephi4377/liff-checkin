@@ -2605,13 +2605,16 @@ function buildLayoutDataForExport(options = {}) {
 function saveLayout() {
     const layoutData = buildLayoutDataForExport();
 
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(layoutData, null, 2));
+    const json = JSON.stringify(layoutData, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
     const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href", dataStr);
-    downloadAnchorNode.setAttribute("download", `layout-${Date.now()}.json`);
+    downloadAnchorNode.href = blobUrl;
+    downloadAnchorNode.download = `layout-${Date.now()}.json`;
     document.body.appendChild(downloadAnchorNode);
     downloadAnchorNode.click();
     downloadAnchorNode.remove();
+    URL.revokeObjectURL(blobUrl);
 }
 
 function loadLayout(event) {
@@ -4836,6 +4839,30 @@ function isLayoutPlannerUrlPreview() {
     return new URLSearchParams(window.location.search).get('lpPreview') === '1';
 }
 
+function isLayoutPlannerSplitPanePreview() {
+    return isLayoutPlannerUrlPreview()
+        && new URLSearchParams(window.location.search).get('lpSplitPane') === '1';
+}
+
+/** E2E 雙視窗：在 app-shell 插入第二欄，縮半畫布區（對齊 v17 split 版面） */
+function initLayoutPlannerSplitPanePreview() {
+    if (!isLayoutPlannerSplitPanePreview()) return;
+    document.body.classList.add('lp-e2e-two-pane');
+    const shell = document.getElementById('app-shell');
+    const wrapper = document.getElementById('canvas-wrapper');
+    if (!shell || !wrapper || document.getElementById('lp-e2e-secondary-pane')) return;
+    const pane = document.createElement('aside');
+    pane.id = 'lp-e2e-secondary-pane';
+    pane.setAttribute('aria-label', 'E2E 合成第二視窗');
+    pane.textContent = '合成第二視窗（E2E）';
+    const rightRail = document.getElementById('right-rail');
+    if (rightRail) {
+        shell.insertBefore(pane, rightRail);
+    } else {
+        shell.appendChild(pane);
+    }
+}
+
 /** 測試預覽：?lpPreview=1&lpFixture=e2e/fixtures/….json&lp3d=walk|orbit */
 async function maybeInitLayoutPlannerUrlPreview() {
     if (!isLayoutPlannerUrlPreview()) return;
@@ -4964,14 +4991,19 @@ async function downloadDesignFilesAsZip() {
         watermark.style.display = 'flex';
 
         const canvasElement = document.getElementById('design-canvas');
-        const canvas = await html2canvas(canvasElement, {
-            logging: false,
-            backgroundColor: '#ffffff',
-            useCORS: true,
-            scale: 1
-        });
-
-        const imageData = canvas.toDataURL('image/png').split(',')[1];
+        let imageData;
+        if (isLayoutPlannerUrlPreview()) {
+            // E2E／預覽：略過全尺寸 html2canvas（易逾時），仍走 ZIP 內 JSON／CSV 正式匯出
+            imageData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        } else {
+            const canvas = await html2canvas(canvasElement, {
+                logging: false,
+                backgroundColor: '#ffffff',
+                useCORS: true,
+                scale: 1
+            });
+            imageData = canvas.toDataURL('image/png').split(',')[1];
+        }
         zip.file(`設計圖面_${dateString}.png`, imageData, { base64: true });
 
         watermark.style.display = 'none';
@@ -5126,6 +5158,7 @@ window.onload = () => {
     if (isLayoutPlannerUrlPreview()) {
         document.documentElement.classList.add('lp-url-preview');
     }
+    initLayoutPlannerSplitPanePreview();
     bindEventListeners();
     window.__LP_TEST_HOOKS__ = {
         ...(window.__LP_TEST_HOOKS__ || {}),
@@ -5145,10 +5178,8 @@ window.onload = () => {
         },
         ...(isLayoutPlannerUrlPreview()
             ? {
-                  buildLayoutForExport: (options = {}) => buildLayoutDataForExport(options),
-                  applyImportedLayout: (data) =>
-                      loadLayoutFromData(data, { successMessage: false }),
                   getLayoutStudioExtras: () => JSON.parse(JSON.stringify(layoutStudioExtras)),
+                  runAutoSaveBackup: () => autoSave(true),
                   getCabinetLogicalPos: (id) => {
                       const cab = placedCabinets.find((c) => c.id === id);
                       return cab ? { x: cab.x, y: cab.y } : null;

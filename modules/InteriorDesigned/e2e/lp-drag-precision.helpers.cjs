@@ -1,7 +1,11 @@
+const fs = require('fs');
 const { expect } = require('@playwright/test');
+const JSZip = require('jszip');
 
-const PREVIEW_SPLIT_FIXTURE =
-  '/LP_LayoutPlanner?lpPreview=1&lpFixture=e2e/fixtures/lp-split-drag-open.json';
+/** 合成雙視窗進入點（repo 內頁面 → lpSplitPane=1） */
+const TWO_PANE_PREVIEW_ENTRY = '/e2e/LP_two_pane_drag_preview.html';
+
+const AUTO_SAVE_LS_KEY = 'layoutPlanner_autosave_v1';
 
 const V17_FIXTURE_KEYS = [
   'quoteExtras',
@@ -11,6 +15,15 @@ const V17_FIXTURE_KEYS = [
   'lightingMood',
   'snapEnabled',
 ];
+
+/** @param {import('@playwright/test').Page} page */
+async function gotoTwoPaneSplitPreview(page) {
+  await page.goto(TWO_PANE_PREVIEW_ENTRY, { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  await page.waitForURL(/lpSplitPane=1/, { timeout: 30_000 });
+  await expect(page.locator('body')).toHaveClass(/lp-e2e-two-pane/);
+  await expect(page.locator('#lp-e2e-secondary-pane')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#drag-probe-cab')).toBeVisible({ timeout: 30_000 });
+}
 
 /** @param {import('@playwright/test').Page} page */
 async function readCabLogicalPos(page, id) {
@@ -53,10 +66,7 @@ async function panCanvasWrapper(page, scrollLeft, scrollTop) {
   await page.waitForTimeout(150);
 }
 
-/**
- * @param {import('@playwright/test').Page} page
- * @param {import('@playwright/test').Locator} cab
- */
+/** @param {import('@playwright/test').Page} page */
 async function readViewScale(page) {
   return page.evaluate(() => {
     const hook = window.__LP_TEST_HOOKS__?.getViewScale;
@@ -73,8 +83,6 @@ async function readViewScale(page) {
  */
 async function dragCabinetByScreenDelta(page, cab, dxScreen, dyScreen, opts = {}) {
   const release = opts.release !== false;
-  const box = await cab.boundingBox();
-  expect(box).toBeTruthy();
   await cab.hover();
   const boxAfterHover = await cab.boundingBox();
   expect(boxAfterHover).toBeTruthy();
@@ -91,55 +99,70 @@ async function dragCabinetByScreenDelta(page, cab, dxScreen, dyScreen, opts = {}
   }
 }
 
+/** @param {object} expected */
+function assertV17FieldsOnLayout(layout, expected) {
+  for (const key of V17_FIXTURE_KEYS) {
+    if (expected[key] === undefined) continue;
+    expect(layout[key]).toEqual(expected[key]);
+  }
+  if (expected.backgroundOpacity !== undefined) {
+    expect(layout.background?.opacity).toBe(expected.backgroundOpacity);
+  }
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function readStudioExtrasFromPage(page) {
+  return page.evaluate(() => window.__LP_TEST_HOOKS__.getLayoutStudioExtras());
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function reimportLayoutViaUpload(page, layoutData) {
+  await page.locator('#layout-upload').setInputFiles({
+    name: 'roundtrip-layout.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(layoutData), 'utf8'),
+  });
+  await expect(page.locator('#drag-probe-cab')).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(300);
+}
+
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ timestampMs?: boolean, prettyTime?: boolean }} exportOptions
+ * @param {object} expectedExtras
  */
-async function exportRoundTripStudioFields(page, exportOptions) {
-  return page.evaluate(
-    ({ exportOptions: opts, keys }) => {
-      const hooks = window.__LP_TEST_HOOKS__;
-      if (!hooks?.buildLayoutForExport || !hooks?.applyImportedLayout) {
-        throw new Error('preview export hooks missing');
-      }
-      const before = hooks.getLayoutStudioExtras();
-      const exported = hooks.buildLayoutForExport(opts);
-      for (const key of keys) {
-        if (before[key] === undefined) continue;
-        if (JSON.stringify(exported[key]) !== JSON.stringify(before[key])) {
-          throw new Error(`export missing or changed studio key: ${key}`);
-        }
-      }
-      if (before.backgroundOpacity !== undefined) {
-        const op = exported.background?.opacity;
-        if (op !== before.backgroundOpacity) {
-          throw new Error(`export background.opacity expected ${before.backgroundOpacity} got ${op}`);
-        }
-      }
-      hooks.applyImportedLayout(structuredClone(exported));
-      const after = hooks.getLayoutStudioExtras();
-      for (const key of keys) {
-        if (before[key] === undefined) continue;
-        if (JSON.stringify(after[key]) !== JSON.stringify(before[key])) {
-          throw new Error(`re-import changed studio key: ${key}`);
-        }
-      }
-      if (before.backgroundOpacity !== undefined && after.backgroundOpacity !== before.backgroundOpacity) {
-        throw new Error('re-import changed backgroundOpacity');
-      }
-      return { ok: true, path: opts };
-    },
-    { exportOptions, keys: V17_FIXTURE_KEYS },
-  );
+async function assertReimportedStudioExtras(page, expectedExtras) {
+  const after = await readStudioExtrasFromPage(page);
+  for (const key of V17_FIXTURE_KEYS) {
+    if (expectedExtras[key] === undefined) continue;
+    expect(after[key]).toEqual(expectedExtras[key]);
+  }
+  if (expectedExtras.backgroundOpacity !== undefined) {
+    expect(after.backgroundOpacity).toBe(expectedExtras.backgroundOpacity);
+  }
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function dismissZipEmailModalIfOpen(page) {
+  const close = page.locator('#email-close-btn');
+  if (await close.isVisible().catch(() => false)) {
+    await close.click();
+    await page.waitForTimeout(200);
+  }
 }
 
 module.exports = {
-  PREVIEW_SPLIT_FIXTURE,
+  TWO_PANE_PREVIEW_ENTRY,
+  AUTO_SAVE_LS_KEY,
   V17_FIXTURE_KEYS,
+  gotoTwoPaneSplitPreview,
   readCabLogicalPos,
   readViewScale,
   setZoomPercent,
   panCanvasWrapper,
   dragCabinetByScreenDelta,
-  exportRoundTripStudioFields,
+  assertV17FieldsOnLayout,
+  readStudioExtrasFromPage,
+  reimportLayoutViaUpload,
+  assertReimportedStudioExtras,
+  dismissZipEmailModalIfOpen,
 };

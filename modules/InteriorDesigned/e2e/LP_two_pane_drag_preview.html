@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LayoutPlanner E2E 合成雙視窗拖曳預覽</title>
+  <script>
+    (function () {
+      const target = new URL('../LP_LayoutPlanner', location.href);
+      target.searchParams.set('lpPreview', '1');
+      target.searchParams.set('lpSplitPane', '1');
+      target.searchParams.set('lpFixture', 'e2e/fixtures/lp-split-drag-open.json');
+      location.replace(target.href);
+    })();
+  </script>
+</head>
+<body>
+  <p>正在開啟合成雙視窗 LayoutPlanner 預覽…</p>
+</body>
+</html>
