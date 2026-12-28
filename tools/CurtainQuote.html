@@ -459,6 +459,11 @@
       cursor: pointer;
     }
     .cq-btn-pricing-new:hover { background: #ccfbf1; }
+    .cq-draft-status.cq-draft-error {
+      color: #991b1b;
+      background: #fef2f2;
+      border-color: #fecaca;
+    }
 
     @media print {
       .no-print { display: none !important; }
@@ -477,13 +482,15 @@
       <p>輸入寬高、品牌型號與開法收法，系統推算才數與安裝費並產出估價單。開法收法不影響金額，但會印在單上供下單。</p>
     </header>
 
-    <p id="cqDraftStatus" class="hidden no-print text-sm text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mb-4" role="status"></p>
+    <p id="cqDraftStatus" class="hidden no-print text-sm text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mb-4 cq-draft-status" role="status"></p>
 
     <div id="cqPricingBanner" class="cq-pricing-banner cq-pricing-v2 no-print" role="status" aria-live="polite">
       <p id="cqPricingBaselineLabel" class="m-0">定價：GB-89 八項定案（v2）</p>
       <p class="text-xs opacity-90 m-0 mt-1">舊草稿未含定價欄時維持 v1，請用下方按鈕另開 v2 新報價（會備份現有草稿，不混算）。</p>
       <div class="cq-pricing-actions">
         <button type="button" id="cqStartNewV2Btn" class="cq-btn-pricing-new hidden">建立新報價（GB-89 八項定案 v2）</button>
+        <button type="button" id="cqRestoreArchiveBtn" class="cq-btn-secondary hidden">還原舊草稿</button>
+        <button type="button" id="cqExportArchiveBtn" class="cq-btn-secondary hidden">下載／匯出舊草稿（JSON）</button>
       </div>
     </div>
 
