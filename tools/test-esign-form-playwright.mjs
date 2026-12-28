@@ -6,8 +6,20 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
+
+const GOTO_OPTS = { waitUntil: 'domcontentloaded', timeout: 45_000 };
+const FORM_VISIBLE_MS = 45_000;
+
+async function gotoPreview(page, base, templateId) {
+  const url =
+    base +
+    '/modules/projects/esign-form.html?preview=1&template=' +
+    encodeURIComponent(templateId);
+  await page.goto(url, GOTO_OPTS);
+  await page.waitForSelector('#formRoot:not(.hidden)', { timeout: FORM_VISIBLE_MS });
+}
 
 const require = createRequire(import.meta.url);
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,6 +111,8 @@ const previewTemplates = [
   { id: 'quote-confirmation-v32', label: '估價確認' },
 ];
 
+// CI runner：避免多個 Chromium 同時啟動導致 30s 逾時
+describe('esign-form playwright', { concurrency: 1 }, () => {
 for (const viewport of [
   { name: 'mobile375', width: 375, height: 740 },
   { name: 'desktop', width: 1024, height: 720 },
@@ -110,12 +124,7 @@ for (const viewport of [
       const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
       try {
         const page = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height } });
-        const url =
-          base +
-          '/modules/projects/esign-form.html?preview=1&template=' +
-          encodeURIComponent(tpl.id);
-        await page.goto(url, { waitUntil: 'networkidle' });
-        await page.waitForSelector('#formRoot:not(.hidden)');
+        await gotoPreview(page, base, tpl.id);
         const overflow = await page.evaluate(() => {
           const w = document.documentElement;
           return w.scrollWidth > w.clientWidth + 2;
@@ -139,8 +148,7 @@ test('change-order 填寫＋預覽送出鎖定（防連點）', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=change-order');
-    await page.waitForSelector('#formRoot:not(.hidden)');
+    await gotoPreview(page, base, 'change-order');
     await assertChangeOrderLinesPrefilledReadonly(page);
     await fillChangeOrderEditableFields(page);
     await drawSignature(page);
@@ -166,7 +174,7 @@ test('quote-confirmation 金額欄位唯讀', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 720 } });
-    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=quote-confirmation-v32');
+    await gotoPreview(page, base, 'quote-confirmation-v32');
     await page.waitForSelector('[data-field-key="quote_total_amount"]');
     const ro = await page.locator('[data-field-key="quote_total_amount"]').getAttribute('readonly');
     assert.equal(ro, '');
@@ -184,9 +192,7 @@ test('acceptance-checklist 驗收說明＋無缺失可預覽送出', async () =>
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 740 } });
-    await page.goto(
-      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist'
-    );
+    await gotoPreview(page, base, 'acceptance-checklist');
     await page.waitForSelector('[data-testid="acceptance-notices"]');
     await page.locator('[data-field-key="project_no"]').fill('7701');
     await page.locator('[data-field-key="party_a_name"]').fill('測試屋主');
@@ -212,9 +218,7 @@ test('acceptance-checklist 草稿 sessionStorage 重整保留', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    const url =
-      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist';
-    await page.goto(url);
+    await gotoPreview(page, base, 'acceptance-checklist');
     await page.locator('[data-field-key="project_no"]').fill('draft-8801');
     await page.waitForTimeout(400);
     await page.reload({ waitUntil: 'networkidle' });
@@ -233,9 +237,7 @@ test('acceptance-checklist 明細輸入游標不彈尾', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    await page.goto(
-      base + '/modules/projects/esign-form.html?preview=1&template=acceptance-checklist'
-    );
+    await gotoPreview(page, base, 'acceptance-checklist');
     const cell = page.locator('[data-repeater-key="defect_lines"] .cell-inp[data-col="location"]').first();
     await cell.click();
     await cell.fill('客廳');
@@ -267,8 +269,7 @@ test('startup-mandate 第六條無重複靜態方框', async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    await page.goto(base + '/modules/projects/esign-form.html?preview=1&template=startup-mandate');
-    await page.waitForSelector('#formRoot:not(.hidden)');
+    await gotoPreview(page, base, 'startup-mandate');
     const bodyText = await page.locator('.article').filter({ hasText: '如何得知' }).locator('.body').textContent();
     assert.doesNotMatch(bodyText || '', /□ Facebook/);
     const checks = await page.locator('input[data-field-key^="referral_"][type="checkbox"]').count();
@@ -278,3 +279,4 @@ test('startup-mandate 第六條無重複靜態方框', async () => {
     server.close();
   }
 });
+}); // describe playwright serial

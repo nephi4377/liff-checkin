@@ -40,4 +40,4 @@ jobs:
       - name: E-sign node tests
         env:
           PLAYWRIGHT_MODULE_PATH: ${{ github.workspace }}/.pw-ci/node_modules/playwright
-        run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs tools/test-esign-form-print.mjs tools/test-esign-form-playwright.mjs
+        run: node --test --test-concurrency=1 tools/test-esign-contract.mjs tools/test-esign-form.mjs tools/test-esign-form-print.mjs tools/test-esign-form-playwright.mjs
