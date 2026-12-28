@@ -18,7 +18,7 @@ on:
 permissions:
   contents: read
 
-# 對齊 Backend_GAS PR #542（merge main + sandbox 匯出）
+# 對齊 Backend_GAS #542 @1070cbac（本機 BACKEND_GAS_ROOT 跑完整 vm；CI 用公開 fixture）
 env:
   BACKEND_GAS_REF: 1070cbac824a28ad53251d03ac995c0d018ff1b1
 
@@ -28,32 +28,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        continue-on-error: true
-        id: backend_checkout
-        with:
-          repository: nephi4377/Backend_GAS
-          ref: ${{ env.BACKEND_GAS_REF }}
-          path: Backend_GAS
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Resolve BACKEND_GAS_ROOT
-        id: backend_root
-        run: |
-          if [ -f Backend_GAS/project-console/lv2_assistant.js ]; then
-            echo "root=${GITHUB_WORKSPACE}/Backend_GAS" >> "$GITHUB_OUTPUT"
-            echo "source=live-checkout" >> "$GITHUB_OUTPUT"
-          else
-            echo "root=${GITHUB_WORKSPACE}/tools/lv2-assistant-web/ci-vendor/Backend_GAS" >> "$GITHUB_OUTPUT"
-            echo "source=ci-vendor-1070cbac" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: GB-92 contract + GAS vm integration
+      - name: GB-92 contract + integration (public CI fixture)
         env:
-          BACKEND_GAS_ROOT: ${{ steps.backend_root.outputs.root }}
+          GB92_CI_PUBLIC_FIXTURE: '1'
         run: |
-          echo "BACKEND_GAS_ROOT=${BACKEND_GAS_ROOT} (${{ steps.backend_root.outputs.source }})"
+          echo "GB92_CI_PUBLIC_FIXTURE=1 (no private Backend_GAS checkout; aligns Backend @ ${BACKEND_GAS_REF})"
           npm run test:gb92-lv2-assistant
 
   hub-browser-isolated:

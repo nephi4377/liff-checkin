@@ -24,20 +24,19 @@ const gasIt = backendGasAvailable()
   : (name, fn) => test.skip(name, fn);
 
 function gasClient(context) {
+  const map = {
+    lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
+    lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
+    lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
+    lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
+    lv2_assistant_job_list: 'handleLv2AssistantJobList_',
+    lv2_assistant_job_get: 'handleLv2AssistantJobGet_',
+    lv2_assistant_job_revoke: 'handleLv2AssistantJobRevoke_',
+    lv2_assistant_job_patch_from_bridge: 'handleLv2AssistantJobPatchFromBridge_',
+  };
   return async (action, body) =>
     parseGasJsonOutput(
-      context[
-        {
-          lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
-          lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
-          lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
-          lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
-          lv2_assistant_job_list: 'handleLv2AssistantJobList_',
-          lv2_assistant_job_get: 'handleLv2AssistantJobGet_',
-          lv2_assistant_job_revoke: 'handleLv2AssistantJobRevoke_',
-          lv2_assistant_job_patch_from_bridge: 'handleLv2AssistantJobPatchFromBridge_',
-        }[action]
-      ]({ ...token, ...body }),
+      await Promise.resolve(context[map[action]]({ ...token, ...body })),
     );
 }
 
@@ -89,13 +88,15 @@ gasIt('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async 
   const outbox = readOutbox(context, ss, jobId);
   assert.equal(outbox?.payload?.job_id, jobId);
   const patched = parseGasJsonOutput(
-    context.handleLv2AssistantJobPatchFromBridge_({
-      lv2_assistant_bridge_key: BRIDGE_KEY,
-      bridge_agent: { agent_id: 'agt_dot' },
-      job_id: jobId,
-      status: 'done',
-      result_file_ids: ['id:OUT-GB92'],
-    }),
+    await Promise.resolve(
+      context.handleLv2AssistantJobPatchFromBridge_({
+        lv2_assistant_bridge_key: BRIDGE_KEY,
+        bridge_agent: { agent_id: 'agt_dot' },
+        job_id: jobId,
+        status: 'done',
+        result_file_ids: ['id:OUT-GB92'],
+      }),
+    ),
   );
   assert.equal(patched.success, true);
   const view = await page.getJobView(jobId);
@@ -165,7 +166,7 @@ gasIt('整合：撤銷後派工 → JOB_REVOKED', async () => {
     project_id: TEST_PROJECT,
   });
   const job = created.job;
-  attachForJob(context, token, job);
+  await attachForJob(context, token, job);
   await call('lv2_assistant_job_revoke', { job_id: job.job_id });
   const disp = await call('lv2_assistant_job_request_dispatch', {
     job_id: job.job_id,
@@ -186,7 +187,7 @@ gasIt('整合：派工冪等', async () => {
     project_id: TEST_PROJECT,
   });
   const job = created.job;
-  attachForJob(context, token, job);
+  await attachForJob(context, token, job);
   const d1 = await call('lv2_assistant_job_request_dispatch', {
     job_id: job.job_id,
     file_id: 'id:GB92F1',
@@ -213,7 +214,7 @@ gasIt('整合：processing 逾時 → timed_out（list 持久化）', async () =
     project_id: TEST_PROJECT,
   });
   const job = created.job;
-  attachForJob(context, token, job);
+  await attachForJob(context, token, job);
   await call('lv2_assistant_job_request_dispatch', {
     job_id: job.job_id,
     file_id: 'id:GB92F1',
@@ -237,7 +238,7 @@ gasIt('整合：processing 再貼連結不改回 awaiting_upload', async () => {
     task_type: 'doc_summarize',
     project_id: TEST_PROJECT,
   })).job;
-  attachForJob(context, token, job);
+  await attachForJob(context, token, job);
   await call('lv2_assistant_job_request_dispatch', {
     job_id: job.job_id,
     file_id: 'id:GB92F1',
@@ -247,7 +248,7 @@ gasIt('整合：processing 再貼連結不改回 awaiting_upload', async () => {
   const mid = (await call('lv2_assistant_job_get', { job_id: job.job_id })).job;
   assert.equal(mid.status, 'processing');
   bindDropboxForJob(context, job, 'id:GB92F1', 100);
-  const again = attachForJob(context, token, job, 'id:GB92F1', 100);
+  const again = await attachForJob(context, token, job, 'id:GB92F1', 100);
   assert.equal(again.success, true);
   const after = (await call('lv2_assistant_job_get', { job_id: job.job_id })).job;
   assert.equal(after.status, 'processing');
@@ -256,12 +257,14 @@ gasIt('整合：processing 再貼連結不改回 awaiting_upload', async () => {
 gasIt('整合：Bridge 未設定 → BRIDGE_NOT_CONFIGURED', async () => {
   const { context } = loadLv2Sandbox({ bridgeKey: '' });
   const res = parseGasJsonOutput(
-    context.handleLv2AssistantJobPatchFromBridge_({
-      lv2_assistant_bridge_key: 'x',
-      bridge_agent: { agent_id: 'agt_dot' },
-      job_id: 'gb92-x',
-      status: 'done',
-    }),
+    await Promise.resolve(
+      context.handleLv2AssistantJobPatchFromBridge_({
+        lv2_assistant_bridge_key: 'x',
+        bridge_agent: { agent_id: 'agt_dot' },
+        job_id: 'gb92-x',
+        status: 'done',
+      }),
+    ),
   );
   assert.equal(res.code, 'BRIDGE_NOT_CONFIGURED');
 });
