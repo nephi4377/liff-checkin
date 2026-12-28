@@ -7,6 +7,7 @@ var fs = require('fs');
 var path = require('path');
 
 var root = __dirname;
+var cacheBust = require('./lib/read-cache-bust');
 var shell = fs.readFileSync(path.join(root, '../../../shared/js/accounting_shell.js'), 'utf8');
 var index = fs.readFileSync(path.join(root, '../index.html'), 'utf8');
 var pay = fs.readFileSync(path.join(root, '../payment_request.html'), 'utf8');
@@ -32,7 +33,10 @@ assert(shell.indexOf("if (frameEl.getAttribute('src') !== src) frameEl.setAttrib
 assert(shell.indexOf('bustQuickReviewListCache_') >= 0, 'busts quick_review list cache on remount');
 assert(shell.indexOf("removeItem('acct_quick_review_list_v2')") >= 0, 'clears acct_quick_review_list_v2');
 
-assert(index.indexOf('accounting_shell.js?v=14') >= 0, 'shell cache bust v=14');
+var shellVer = cacheBust.readCacheBustVersion(index, 'accounting_shell.js');
+assert(shellVer, 'shell cache bust present');
+assert(cacheBust.isPureNumericVersion(shellVer), 'shell cache bust pure digits (got v=' + shellVer + ')');
+assert(cacheBust.parseNumericVersion(shellVer) >= 14, 'shell cache bust >= v14 (got v=' + shellVer + ')');
 
 assert(pay.indexOf("sessionStorage.removeItem('acct_quick_review_list_v2')") >= 0,
   'payment success clears quick_review list cache');
