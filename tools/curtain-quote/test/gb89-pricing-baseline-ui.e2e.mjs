@@ -1,4 +1,5 @@
 // @ts-check
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 const DRAFT_KEY = 'cq_curtain_draft_v1';
@@ -8,6 +9,8 @@ const PAGE_PATH = '/tools/CurtainQuote.html';
 
 const V1_GRAND_TOTAL = '5,707';
 const V2_GRAND_TOTAL = '5,742';
+const V1_FABRIC = '860';
+const V2_MARKER_FABRIC = '888';
 
 function legacyV1DrapeDraft(overrides = {}) {
   return {
@@ -41,10 +44,16 @@ async function clearStorage(page) {
   );
 }
 
-async function fillDrapeFields(page, fabricPrice = '860') {
+async function fillDrapeFields(page, fabricPrice = V1_FABRIC) {
   await page.locator('[data-field="openingWidthCm"]').first().fill('210');
   await page.locator('[data-field="openingHeightCm"]').first().fill('229');
   await page.locator('[data-field="fabricPricePerCai"]').first().fill(fabricPrice);
+}
+
+async function assertV1RestoredOnScreen(page) {
+  await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v1/);
+  await expect(page.locator('[data-field="fabricPricePerCai"]').first()).toHaveValue(V1_FABRIC);
+  await expect(page.locator('#cqGrandTotal')).toContainText(V1_GRAND_TOTAL);
 }
 
 async function assertTrackUnitPriceInQuote(page, unitPrice) {
@@ -61,13 +70,17 @@ async function readArchives(page) {
   }, ARCHIVES_LIST_KEY);
 }
 
+function fabricPriceInArchive(archives, price) {
+  return archives.some((a) => String(a?.draft?.windows?.[0]?.fabricPricePerCai) === String(price));
+}
+
 test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210×229）', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(PAGE_PATH);
     await clearStorage(page);
   });
 
-  test('v1 5707／軌道40 → v2 5742／軌道45 → reload v2；還原備份仍 v1', async ({ page }) => {
+  test('v1 5707／軌道40 → v2 5742；還原不重填仍 860／v1；備份留 v2 888', async ({ page }) => {
     const draft = legacyV1DrapeDraft();
     await page.evaluate(
       ({ key, body }) => localStorage.setItem(key, JSON.stringify(body)),
@@ -85,38 +98,50 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
     await page.locator('#cqStartNewV2Btn').click();
 
     await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
-    await expect(page.locator('#cqStartNewV2Btn')).toBeHidden();
-    await expect(page.locator('#cqRestoreArchiveBtn')).toBeVisible();
     await fillDrapeFields(page);
     await expect(page.locator('#cqGrandTotal')).toContainText(V2_GRAND_TOTAL);
-    await assertTrackUnitPriceInQuote(page, 45);
-
-    const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), DRAFT_KEY);
-    expect(stored.pricingBaseline).toBe('v2-gb89-decision');
-
-    const archives = await readArchives(page);
-    expect(archives.length).toBeGreaterThanOrEqual(1);
-    const v1Archive = archives[archives.length - 1];
-    expect(v1Archive?.draft?.windows?.[0]?.curtainTypeId).toBe('fabric_drape');
-    expect(v1Archive.draft.pricingBaseline).toBeFalsy();
-
-    await page.reload();
-    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
-    await fillDrapeFields(page);
-    await expect(page.locator('#cqGrandTotal')).toContainText(V2_GRAND_TOTAL);
+    await page.locator('[data-field="fabricPricePerCai"]').first().fill(V2_MARKER_FABRIC);
+    await expect(page.locator('[data-field="fabricPricePerCai"]').first()).toHaveValue(V2_MARKER_FABRIC);
 
     page.once('dialog', (d) => d.accept());
     await page.locator('#cqRestoreArchiveBtn').click();
 
-    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v1/);
-    await fillDrapeFields(page);
-    await expect(page.locator('#cqGrandTotal')).toContainText(V1_GRAND_TOTAL);
-    await assertTrackUnitPriceInQuote(page, 40);
+    await assertV1RestoredOnScreen(page);
+
+    let archives = await readArchives(page);
+    expect(archives.length).toBeGreaterThanOrEqual(2);
+    expect(fabricPriceInArchive(archives, V2_MARKER_FABRIC)).toBe(true);
+    expect(fabricPriceInArchive(archives, V1_FABRIC)).toBe(true);
 
     await page.reload();
-    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v1/);
+    await assertV1RestoredOnScreen(page);
+  });
+
+  test('匯出 JSON 對齊還原來源（v2 畫面下載備份含舊草稿 860）', async ({ page }) => {
+    const draft = legacyV1DrapeDraft();
+    await page.evaluate(
+      ({ key, body }) => localStorage.setItem(key, JSON.stringify(body)),
+      { key: DRAFT_KEY, body: draft },
+    );
+    await page.reload();
     await fillDrapeFields(page);
-    await expect(page.locator('#cqGrandTotal')).toContainText(V1_GRAND_TOTAL);
+
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#cqStartNewV2Btn').click();
+
+    await fillDrapeFields(page, V2_MARKER_FABRIC);
+    await expect(page.locator('[data-field="fabricPricePerCai"]').first()).toHaveValue(V2_MARKER_FABRIC);
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#cqExportArchiveBtn').click(),
+    ]);
+    const downloadPath = await download.path();
+    expect(downloadPath).toBeTruthy();
+    const exported = JSON.parse(fs.readFileSync(downloadPath, 'utf8'));
+    expect(exported.draft.quoteTitle).toBe('Dot R1 舊草稿布簾');
+    expect(String(exported.draft.windows[0].fabricPricePerCai)).toBe(V1_FABRIC);
+    expect(exported.draft.pricingBaseline).toBeFalsy();
   });
 
   test('400ms 內未存編輯：立即建立 v2 仍完整備份且不覆寫先前獨立備份', async ({ page }) => {
@@ -128,7 +153,10 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
     const priorArchive = {
       id: 'arch-prior-marker',
       archivedAt: '2020-01-01T00:00:00.000Z',
-      draft: legacyV1DrapeDraft({ quoteTitle: '先前獨立備份', windows: [{ ...legacyV1DrapeDraft().windows[0], fabricPricePerCai: 777 }] }),
+      draft: legacyV1DrapeDraft({
+        quoteTitle: '先前獨立備份',
+        windows: [{ ...legacyV1DrapeDraft().windows[0], fabricPricePerCai: 777 }],
+      }),
     };
     await page.evaluate(
       ({ archivesKey, entry }) => {

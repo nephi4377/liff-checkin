@@ -502,13 +502,19 @@
       showDraftError('沒有可還原的備份草稿。');
       return;
     }
-    var restoreTarget = archives[archives.length - 1];
+    var isV2 = effectivePricingBaseline() === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+    var restoreTarget = PERSIST.getArchiveForRestoreExport(isV2);
+    if (!restoreTarget || !restoreTarget.draft) {
+      showDraftError('找不到可還原的備份草稿。');
+      return;
+    }
     var confirmMsg =
       '將還原備份草稿「' +
       (restoreTarget.draft.quoteTitle || '（無標題）') +
       '」。\n\n' +
       '目前畫面上的內容會先另存一筆備份，不會無聲覆蓋。\n\n是否繼續？';
     if (!window.confirm(confirmMsg)) return;
+    var targetId = restoreTarget.id;
     flushPendingAutosave();
     var safety = PERSIST.appendIndependentArchive(state);
     if (!safety.ok) {
@@ -516,11 +522,11 @@
       return;
     }
     archives = PERSIST.loadArchives();
-    if (archives.length < 2) {
+    restoreTarget = archives.find(function (a) { return a.id === targetId; }) || null;
+    if (!restoreTarget) {
       showDraftError('找不到要還原的備份內容。');
       return;
     }
-    restoreTarget = archives[archives.length - 2];
     if (!applyDraftObjectToUi(restoreTarget.draft)) {
       showDraftError('備份草稿格式無法還原。');
       return;
@@ -536,16 +542,17 @@
   }
 
   function exportArchivedDraftJson() {
-    var latest = PERSIST.getLatestArchive();
-    if (!latest || !latest.draft) {
+    var isV2 = effectivePricingBaseline() === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+    var entry = PERSIST.getArchiveForRestoreExport(isV2);
+    if (!entry || !entry.draft) {
       showDraftError('沒有可匯出的備份草稿。');
       return;
     }
     try {
-      var blob = new Blob([JSON.stringify(latest, null, 2)], { type: 'application/json' });
+      var blob = new Blob([JSON.stringify(entry, null, 2)], { type: 'application/json' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
-      var stamp = (latest.archivedAt || '').replace(/[:.]/g, '-').slice(0, 19);
+      var stamp = (entry.archivedAt || '').replace(/[:.]/g, '-').slice(0, 19);
       a.href = url;
       a.download = 'cq-draft-archive-' + (stamp || 'export') + '.json';
       a.rel = 'noopener';

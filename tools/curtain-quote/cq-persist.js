@@ -184,6 +184,28 @@
     return list.length ? list[list.length - 1] : null;
   }
 
+  /**
+   * 與「還原舊草稿」對齊的備份列：在 v2 畫面為切換前備份的最後一筆；
+   * 在 v1 且已有安全備份時為倒數第二筆（舊 v1 草稿，非剛被換下的內容）。
+   */
+  function getArchiveForRestoreExport(isCurrentPricingV2) {
+    var archives = loadArchives();
+    if (!archives.length) return null;
+    if (isCurrentPricingV2) {
+      return archives[archives.length - 1];
+    }
+    if (archives.length >= 2) {
+      return archives[archives.length - 2];
+    }
+    return archives[archives.length - 1];
+  }
+
+  /** 還原流程：安全備份後要套用的那一筆（與 getArchiveForRestoreExport(true) 相同草稿） */
+  function getArchiveAfterSafetyRestoreTarget(archives) {
+    if (!archives || archives.length < 2) return null;
+    return archives[archives.length - 2];
+  }
+
   global.CQ_PERSIST = {
     DRAFT_KEY: DRAFT_KEY,
     ARCHIVE_DRAFT_KEY: ARCHIVE_DRAFT_KEY,
@@ -196,5 +218,7 @@
     appendIndependentArchive: appendIndependentArchive,
     loadArchives: loadArchives,
     getLatestArchive: getLatestArchive,
+    getArchiveForRestoreExport: getArchiveForRestoreExport,
+    getArchiveAfterSafetyRestoreTarget: getArchiveAfterSafetyRestoreTarget,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
