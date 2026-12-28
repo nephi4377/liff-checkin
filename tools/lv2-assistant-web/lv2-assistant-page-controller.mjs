@@ -10,7 +10,7 @@ import {
 } from './lv2-assistant-contract.mjs';
 
 const SYNTH_PROJECTS_BY_USER = {
-  __default: ['PRJ-SYNTH-001'],
+  __default: ['PRJ-SYNTH-GB92'],
 };
 
 export function resolveSyntheticProjects(userId, extra = []) {

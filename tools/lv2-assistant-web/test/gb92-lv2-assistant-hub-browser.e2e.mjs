@@ -58,8 +58,15 @@ function shellUrl(base, persona) {
     name: persona.display_name,
     permission: String(persona.permission),
     projects: persona.authorized_project_ids.join(','),
+    gb92_reset: '1',
   });
   return `${base}${HARNESS}/hub-shell.html?${q}`;
+}
+
+function attachDialogAcceptor(page) {
+  const accept = (d) => d.accept();
+  page.on('dialog', accept);
+  return () => page.off('dialog', accept);
 }
 
 async function stubTailwind(context) {
@@ -92,43 +99,52 @@ async function runPersonaFlow(page, persona) {
 
   await page.locator('#btn-create').click();
   await page.waitForSelector('#attach-panel:not(.hidden)');
+  await page.waitForTimeout(COOLDOWN_MS + 80);
   await page.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
   await page.locator('#btn-attach').click();
   await page.waitForFunction(() => {
     const s = document.getElementById('status')?.textContent || '';
     return s.includes('登錄') || s.includes('連結');
   });
+  const jobId = await page.evaluate(() => window.__gb92Harness.activeJobId);
+  assert.ok(jobId, '應有 activeJobId');
+  await page.waitForFunction(
+    (jid) => {
+      const v = window.__gb92Harness?.controller?.getJobView(jid);
+      if (v?.ok && v.job?.input_file_ids?.length) return true;
+      const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+      return row && row.getAttribute('data-ui-bucket') === 'link_logged';
+    },
+    jobId,
+    { timeout: 12000 },
+  );
 
   await page.waitForTimeout(COOLDOWN_MS + 120);
   await page.locator('#btn-dispatch').click();
-  await page.waitForTimeout(COOLDOWN_MS + 120);
-
-  const jobId = await page.evaluate(() => window.__gb92Harness.activeJobId);
-  assert.ok(jobId, '應有 activeJobId');
-
-  const outcome = await page.evaluate(
-    async ({ jid, outId, size }) => {
-      const bridge = window.__gb92Harness.completeBridgeWriteback(jid, outId, size);
-      await window.__gb92Harness.controller.refreshJobViews();
-      const view = window.__gb92Harness.controller.getJobView(jid);
-      return { bridge, status: view.ok ? view.job.status : view.code };
-    },
-    { jid: jobId, outId: persona.output_file_id, size: 64 },
-  );
-  assert.equal(outcome.bridge.ok, true, 'Bridge 合成回寫應成功');
-  assert.equal(outcome.status, 'done', '回讀狀態應為 done');
-
-  await page.waitForTimeout(COOLDOWN_MS + 120);
-  await page.locator('#btn-refresh').click();
-  const listHasDone = await page.waitForFunction(
+  await page.waitForFunction(
     (jid) => {
       const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
-      return row && row.textContent.includes('done');
+      return row && (row.textContent.includes('處理中') || row.textContent.includes('完成'));
     },
     jobId,
-    { timeout: 10000 },
+    { timeout: 8000 },
   );
-  assert.ok(listHasDone);
+
+  await page.waitForFunction(
+    (jid) => {
+      const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+      return row && row.textContent.includes('完成');
+    },
+    jobId,
+    { timeout: 12000 },
+  );
+
+  await page.locator(`#job-list [data-job-id="${jobId}"]`).click();
+  const detailHasResult = await page.waitForFunction(() => {
+    const d = document.getElementById('job-detail');
+    return d && d.textContent.includes('成果連結') && d.querySelector('a[href*="synth-dropbox-preview"]');
+  });
+  assert.ok(detailHasResult);
   return jobId;
 }
 
@@ -142,6 +158,7 @@ test('瀏覽器：員工甲完整流程（HUB 登入→連結→派工→Bridge�
     const context = await browser.newContext({ viewport: VIEWPORT });
     await stubTailwind(context);
     const page = await context.newPage();
+    attachDialogAcceptor(page);
     page.on('pageerror', (err) => {
       page.__gb92Errors = page.__gb92Errors || [];
       page.__gb92Errors.push(String(err));
@@ -175,6 +192,7 @@ test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
     const ctxA = await browser.newContext({ viewport: VIEWPORT });
     await stubTailwind(ctxA);
     const pageA = await ctxA.newPage();
+    attachDialogAcceptor(pageA);
     await pageA.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
     const childA = pageA.frame({ url: /lv2-assistant-sim-ui/ });
     await childA.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
@@ -183,6 +201,7 @@ test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
     const ctxB = await browser.newContext({ viewport: VIEWPORT });
     await stubTailwind(ctxB);
     const pageB = await ctxB.newPage();
+    attachDialogAcceptor(pageB);
     await pageB.goto(shellUrl(base, PERSONA_B), { waitUntil: 'networkidle' });
     const childB = pageB.frame({ url: /lv2-assistant-sim-ui/ });
     await childB.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
@@ -218,6 +237,7 @@ test('瀏覽器：派工連點只計入一次', async () => {
     const context = await browser.newContext({ viewport: VIEWPORT });
     await stubTailwind(context);
     const page = await context.newPage();
+    attachDialogAcceptor(page);
     await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
     const child = page.frame({ url: /lv2-assistant-sim-ui/ });
     await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
@@ -241,6 +261,48 @@ test('瀏覽器：派工連點只計入一次', async () => {
     assert.equal(after, 1, '連點派工只應計入一次');
     const btnLabel = await child.locator('#btn-dispatch').innerText();
     assert.match(btnLabel, /處理中|送出處理/, '派工期間按鈕應顯示處理中或已恢復');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：撤銷確認後禁用登錄／送出／再次撤銷', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    attachDialogAcceptor(page);
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    await child.waitForTimeout(COOLDOWN_MS + 80);
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await child.locator('#btn-revoke').click();
+    await child.waitForFunction(
+      (jid) => {
+        const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+        return row && row.textContent.includes('失敗／撤銷');
+      },
+      jobId,
+      { timeout: 8000 },
+    );
+    assert.equal(await child.locator('#btn-attach').isDisabled(), true);
+    assert.equal(await child.locator('#btn-dispatch').isDisabled(), true);
+    assert.equal(await child.locator('#btn-revoke').isDisabled(), true);
+    await child.waitForTimeout(COOLDOWN_MS + 120);
+    await child.locator('#btn-create').click();
+    await child.waitForFunction(
+      () => document.querySelectorAll('#job-list li[data-job-id]').length >= 2,
+      { timeout: 8000 },
+    );
   } finally {
     await browser.close();
     server.close();

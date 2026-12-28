@@ -31,7 +31,37 @@ function sha256(text) {
   return (hex + hex + hex + hex).slice(0, 64);
 }
 
-export function createInMemoryLv2Flow() {
+function serializeFlowState(jobs, files, idemStore, caseAuthByEmployee, dispatchCount) {
+  return {
+    jobs: [...jobs.values()],
+    files: [...files.values()],
+    idem: [...idemStore.entries()],
+    caseAuth: [...caseAuthByEmployee.entries()].map(([uid, set]) => [uid, [...set]]),
+    dispatchCount,
+  };
+}
+
+function hydrateFlowState(state, jobs, files, idemStore, caseAuthByEmployee) {
+  jobs.clear();
+  files.clear();
+  idemStore.clear();
+  caseAuthByEmployee.clear();
+  for (const j of state?.jobs || []) {
+    if (j?.job_id) jobs.set(j.job_id, j);
+  }
+  for (const f of state?.files || []) {
+    if (f?.file_id) files.set(f.file_id, f);
+  }
+  for (const [k, v] of state?.idem || []) {
+    idemStore.set(k, v);
+  }
+  for (const [uid, list] of state?.caseAuth || []) {
+    caseAuthByEmployee.set(uid, new Set(list));
+  }
+  return Number(state?.dispatchCount) || 0;
+}
+
+export function createInMemoryLv2Flow(options = {}) {
   /** @type {Map<string, object>} */
   const jobs = new Map();
   /** @type {Map<string, object>} */
@@ -40,8 +70,26 @@ export function createInMemoryLv2Flow() {
   const files = new Map();
   /** @type {Map<string, Set<string>>} employee_user_id -> project_id set */
   const caseAuthByEmployee = new Map();
-  let dispatchCount = 0;
+  let dispatchCount = hydrateFlowState(options.initialState, jobs, files, idemStore, caseAuthByEmployee);
   let lock = Promise.resolve();
+  const harness = {
+    autoCompleteOnDispatch: !!options.autoCompleteOnDispatch,
+    completeDelayMs: Number(options.completeDelayMs) || 120,
+    buildSyntheticResultFileId:
+      typeof options.buildSyntheticResultFileId === 'function'
+        ? options.buildSyntheticResultFileId
+        : (jobId) => `id:GB92-SYNTH-OUT-${jobId}`,
+    onStateChange: typeof options.onStateChange === 'function' ? options.onStateChange : null,
+  };
+
+  function notifyStateChange() {
+    if (harness.onStateChange) {
+      harness.onStateChange(exportState());
+    }
+  }
+  function exportState() {
+    return serializeFlowState(jobs, files, idemStore, caseAuthByEmployee, dispatchCount);
+  }
 
   function withLock(fn) {
     const run = lock.then(fn);
@@ -136,6 +184,7 @@ export function createInMemoryLv2Flow() {
           }),
         };
         jobs.set(jobId, job);
+        notifyStateChange();
         idemStore.set(idempotency_key, {
           payload_hash: payloadHash,
           actor_id: auth.user_id,
@@ -173,12 +222,15 @@ export function createInMemoryLv2Flow() {
       });
       job.input_file_ids = [...(job.input_file_ids || []), fid];
       job.status = 'awaiting_upload';
+      job.last_input_url = url;
+      job.updated_at_ms = Date.now();
       job.audit = recordAuditEvent(job.audit, {
         actor: auth.user_id,
         action: 'input_link_attached',
         detail: fid,
       });
       jobs.set(job_id, job);
+      notifyStateChange();
       return { ok: true, file_id: fid };
     },
     registerDropboxFile: ({ token, job_id, file_id, size_bytes, allowed_readers, sim_server_side }) => {
@@ -273,6 +325,33 @@ export function createInMemoryLv2Flow() {
           detail: idempotency_key,
         });
         jobs.set(job_id, job);
+        notifyStateChange();
+        if (harness.autoCompleteOnDispatch) {
+          const resultFileId = harness.buildSyntheticResultFileId(job_id);
+          const completeDelay = harness.completeDelayMs;
+          setTimeout(() => {
+            files.set(resultFileId, {
+              file_id: resultFileId,
+              job_id,
+              project_id: job.project_id,
+              size_bytes: 64,
+              job_folder_path: job.job_folder_path,
+              file_parent_path: `${job.job_folder_path}/out`,
+              allowed_readers: [auth.user_id],
+            });
+            job.status = 'done';
+            job.updated_at_ms = Date.now();
+            job.worker_summary_text = job.worker_summary_text || '（合成成果摘要）已完成 Dot 模擬處理。';
+            job.result_links = [
+              {
+                file_id: resultFileId,
+                preview_url: `/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=${encodeURIComponent(job_id)}&kind=result`,
+              },
+            ];
+            jobs.set(job_id, job);
+            notifyStateChange();
+          }, completeDelay);
+        }
         return { ok: true, replay: false, dispatched: true, bridge_payload: built.payload };
       }),
     revokeJob: ({ token, job_id }) => {
@@ -284,8 +363,26 @@ export function createInMemoryLv2Flow() {
         actor_user_id: auth.user_id,
       });
       if (!rev.ok) return rev;
-      if (rev.mode === 'revoked') jobs.set(job_id, rev.job);
+      if (rev.mode === 'revoked') {
+        jobs.set(job_id, rev.job);
+        notifyStateChange();
+      }
       return rev;
+    },
+    listJobs(viewerUserId, now_ms) {
+      const next = [];
+      for (const job of jobs.values()) {
+        const viewRes = this.getJobView(viewerUserId, job.job_id, now_ms);
+        if (viewRes.ok) next.push(viewRes.job);
+      }
+      next.sort((a, b) => Number(b.created_at_ms || 0) - Number(a.created_at_ms || 0));
+      return { ok: true, jobs: next };
+    },
+    exportState,
+    hydrateState: (state) => {
+      dispatchCount = hydrateFlowState(state, jobs, files, idemStore, caseAuthByEmployee);
+      notifyStateChange();
+      return { ok: true };
     },
     applyProcessingTimeout: ({ job_id, now_ms }) => {
       const job = jobs.get(job_id);
@@ -338,8 +435,10 @@ export function createInMemoryLv2Flow() {
       });
       if (!dotAccess.ok) return dotAccess;
       job.status = 'done';
+      job.updated_at_ms = Date.now();
       job.result_links = [{ file_id: result_file_id }];
       jobs.set(job_id, job);
+      notifyStateChange();
       return { ok: true, job };
     },
     dotReadFile: ({ employee_user_id, file_id, elevated }) =>

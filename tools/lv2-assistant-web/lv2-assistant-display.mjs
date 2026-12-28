@@ -1,0 +1,125 @@
+/**
+ * GB-92 Lv2 助理 — UI 顯示（繁中）；API／data-* 仍用英文枚舉。
+ */
+
+export const LV2_TASK_TYPE_LABELS_ZH = Object.freeze({
+  doc_search_internal: '內部文件搜尋',
+  doc_summarize: '文件摘要',
+  format_cleanup: '格式整理',
+  draft_proposal: '草擬提案',
+  confirm_pending_data: '待確認資料核對',
+});
+
+/** @typedef {'awaiting_link'|'link_logged'|'processing'|'done'|'failed_or_revoked'} Lv2UiBucket */
+
+/**
+ * @param {object} job
+ * @returns {{ bucket: Lv2UiBucket, labelZh: string, dataStatus: string }}
+ */
+export function resolveLv2JobUiStatus(job) {
+  const status = String(job?.status || '').toLowerCase();
+  const hasInput = Array.isArray(job?.input_file_ids) && job.input_file_ids.length > 0;
+
+  if (status === 'revoked' || status === 'failed' || status === 'timed_out') {
+    return { bucket: 'failed_or_revoked', labelZh: '失敗／撤銷', dataStatus: status };
+  }
+  if (status === 'done') {
+    return { bucket: 'done', labelZh: '完成', dataStatus: 'done' };
+  }
+  if (status === 'processing') {
+    return { bucket: 'processing', labelZh: '處理中', dataStatus: 'processing' };
+  }
+  if (status === 'awaiting_upload' && hasInput) {
+    return { bucket: 'link_logged', labelZh: '已登錄待送出', dataStatus: 'awaiting_upload' };
+  }
+  return { bucket: 'awaiting_link', labelZh: '待補連結', dataStatus: 'awaiting_upload' };
+}
+
+export function taskTypeLabelZh(taskType) {
+  const key = String(taskType || '').trim();
+  return LV2_TASK_TYPE_LABELS_ZH[key] || key || '—';
+}
+
+const TAIPEI_TZ = 'Asia/Taipei';
+
+export function formatTaipeiDateTime(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  return new Intl.DateTimeFormat('zh-TW', {
+    timeZone: TAIPEI_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(n));
+}
+
+/** 移除常見 token 查詢參數，避免 href 外洩 */
+export function sanitizeDropboxHref(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    for (const key of [...u.searchParams.keys()]) {
+      if (/^(token|access_token|auth|key|rlkey)$/i.test(key)) {
+        u.searchParams.delete(key);
+      }
+    }
+    return u.toString();
+  } catch (e) {
+    return raw.split('?')[0] || raw;
+  }
+}
+
+export function jobIsRevoked(job) {
+  const s = String(job?.status || '').toLowerCase();
+  return s === 'revoked' || job?.revoked_at_ms != null;
+}
+
+export function jobBlocksAttachActions(job) {
+  return jobIsRevoked(job);
+}
+
+export function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[c]));
+}
+
+/**
+ * @param {object} job
+ * @param {{ buildResultPreviewUrl?: (job: object, link: object) => string }} [opts]
+ */
+export function resolveJobLinkHrefs(job, opts = {}) {
+  const inputUrl = sanitizeDropboxHref(job?.last_input_url || job?.input_dropbox_url || '');
+  const results = Array.isArray(job?.result_links) ? job.result_links : [];
+  const out = results.map((link, i) => {
+    if (link?.preview_url) {
+      return { label: `成果連結 ${i + 1}`, href: link.preview_url };
+    }
+    if (link?.url) {
+      return { label: `成果連結 ${i + 1}`, href: sanitizeDropboxHref(link.url) };
+    }
+    if (typeof opts.buildResultPreviewUrl === 'function') {
+      const href = opts.buildResultPreviewUrl(job, link);
+      if (href) return { label: `成果連結 ${i + 1}`, href };
+    }
+    return null;
+  }).filter(Boolean);
+  return { inputUrl, resultHrefs: out };
+}
+
+export function buildJobStatusMessage(job) {
+  const status = String(job?.status || '').toLowerCase();
+  if (status === 'revoked') return job?.revoke_reason || job?.error_message || '工作已撤銷';
+  if (status === 'failed') return job?.error_message || '處理失敗';
+  if (status === 'timed_out') return job?.error_message || '處理逾時';
+  return '';
+}

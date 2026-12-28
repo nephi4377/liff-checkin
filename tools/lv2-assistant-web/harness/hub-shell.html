@@ -62,7 +62,8 @@ window.addEventListener('message', (ev) => {
   }
 });
 
-document.getElementById('lv2').src = 'lv2-assistant-sim-ui.html';
+const iframeQs = params.get('gb92_reset') === '1' ? '?gb92_reset=1' : '';
+document.getElementById('lv2').src = `lv2-assistant-sim-ui.html${iframeQs}`;
 </script>
 </body>
 </html>

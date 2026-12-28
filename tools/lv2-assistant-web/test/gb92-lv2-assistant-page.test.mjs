@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
 import { STAGING_RETENTION_DAYS } from '../lv2-assistant-contract.mjs';
+import { resolveLv2JobUiStatus } from '../lv2-assistant-display.mjs';
 
 test('頁面控制器：權限 1 無法進入', () => {
   const c = new Lv2AssistantPageController();
@@ -49,6 +50,16 @@ test('頁面控制器：暫存保留提示', () => {
   const hint = c.retentionHint();
   assert.equal(hint.days, STAGING_RETENTION_DAYS);
   assert.equal(hint.deletes_formal_folder, false);
+});
+
+test('顯示：五種 UI 狀態（含已登錄待送出）', () => {
+  assert.deepEqual(resolveLv2JobUiStatus({ status: 'awaiting_upload', input_file_ids: [] }), {
+    bucket: 'awaiting_link',
+    labelZh: '待補連結',
+    dataStatus: 'awaiting_upload',
+  });
+  assert.deepEqual(resolveLv2JobUiStatus({ status: 'awaiting_upload', input_file_ids: ['id:X'] }).labelZh, '已登錄待送出');
+  assert.equal(resolveLv2JobUiStatus({ status: 'revoked' }).labelZh, '失敗／撤銷');
 });
 
 test('頁面控制器：listJobs 失敗不偽裝成尚無工作', async () => {
