@@ -52,14 +52,14 @@ function startServer() {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-function shellUrl(base, persona) {
+function shellUrl(base, persona, options = {}) {
   const q = new URLSearchParams({
     uid: persona.user_id,
     name: persona.display_name,
     permission: String(persona.permission),
     projects: persona.authorized_project_ids.join(','),
-    gb92_reset: '1',
   });
+  if (options.reset) q.set('gb92_reset', '1');
   return `${base}${HARNESS}/hub-shell.html?${q}`;
 }
 
@@ -148,6 +148,51 @@ async function runPersonaFlow(page, persona) {
   return jobId;
 }
 
+/** 甲分頁：建單＋登錄連結（狀態「已登錄待送出」），不派工 */
+async function createJobLinkLoggedOnly(page, persona) {
+  await page.evaluate((p) => {
+    window.__gb92Harness.pendingFileId = p.input_file_id;
+    window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+  }, persona);
+  await page.locator('#btn-create').click();
+  await page.waitForSelector('#attach-panel:not(.hidden)');
+  await page.waitForTimeout(COOLDOWN_MS + 80);
+  await page.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+  await page.locator('#btn-attach').click();
+  await page.waitForFunction(() => {
+    const s = document.getElementById('status')?.textContent || '';
+    return s.includes('登錄') || s.includes('連結');
+  });
+  const jobId = await page.evaluate(() => window.__gb92Harness.activeJobId);
+  assert.ok(jobId, '應有 activeJobId');
+  await page.waitForFunction(
+    (jid) => {
+      const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+      if (!row) return false;
+      const text = row.textContent || '';
+      return text.includes('已登錄待送出') && !text.includes('awaiting_upload');
+    },
+    jobId,
+    { timeout: 12000 },
+  );
+  const rowAttrs = await page.evaluate((jid) => {
+    const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+    return row
+      ? { dataStatus: row.getAttribute('data-status'), uiBucket: row.getAttribute('data-ui-bucket') }
+      : null;
+  }, jobId);
+  assert.equal(rowAttrs?.dataStatus, 'awaiting_upload', 'data-status 仍為英文枚舉');
+  assert.equal(rowAttrs?.uiBucket, 'link_logged');
+  return jobId;
+}
+
+async function simFrame(page) {
+  const frame = page.frame({ url: /lv2-assistant-sim-ui/ });
+  assert.ok(frame, 'iframe 應載入合成 UI');
+  await frame.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+  return frame;
+}
+
 test('瀏覽器：員工甲完整流程（HUB 登入→連結→派工→Bridge→done）', async (t) => {
   const server = await startServer();
   const port = server.address().port;
@@ -163,7 +208,7 @@ test('瀏覽器：員工甲完整流程（HUB 登入→連結→派工→Bridge�
       page.__gb92Errors = page.__gb92Errors || [];
       page.__gb92Errors.push(String(err));
     });
-    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
     const childPage = page.frame({ url: /lv2-assistant-sim-ui/ });
     assert.ok(childPage, 'iframe 應載入合成 UI');
 
@@ -193,7 +238,7 @@ test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
     await stubTailwind(ctxA);
     const pageA = await ctxA.newPage();
     attachDialogAcceptor(pageA);
-    await pageA.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    await pageA.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
     const childA = pageA.frame({ url: /lv2-assistant-sim-ui/ });
     await childA.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
     const jobA = await runPersonaFlow(childA, PERSONA_A);
@@ -202,7 +247,7 @@ test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
     await stubTailwind(ctxB);
     const pageB = await ctxB.newPage();
     attachDialogAcceptor(pageB);
-    await pageB.goto(shellUrl(base, PERSONA_B), { waitUntil: 'networkidle' });
+    await pageB.goto(shellUrl(base, PERSONA_B, { reset: true }), { waitUntil: 'networkidle' });
     const childB = pageB.frame({ url: /lv2-assistant-sim-ui/ });
     await childB.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
 
@@ -227,6 +272,68 @@ test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
   }
 });
 
+test('瀏覽器：同源雙分頁共享 localStorage — 乙 SCOPE_DENIED（非空 store）', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+
+    const pageA = await context.newPage();
+    attachDialogAcceptor(pageA);
+    await pageA.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const childA = await simFrame(pageA);
+    await assertNoHorizontalOverflow(childA);
+
+    const jobA = await createJobLinkLoggedOnly(childA, PERSONA_A);
+
+    const storeAfterA = await childA.evaluate(() => {
+      const raw = localStorage.getItem('gb92-lv2-assistant-isolated-v1');
+      if (!raw) return { ok: false, jobCount: 0 };
+      const data = JSON.parse(raw);
+      return { ok: true, jobCount: Array.isArray(data.jobs) ? data.jobs.length : 0 };
+    });
+    assert.ok(storeAfterA.ok && storeAfterA.jobCount >= 1, '甲分頁應寫入共享 store');
+
+    const pageB = await context.newPage();
+    attachDialogAcceptor(pageB);
+    await pageB.goto(shellUrl(base, PERSONA_B), { waitUntil: 'networkidle' });
+    const childB = await simFrame(pageB);
+    await assertNoHorizontalOverflow(childB);
+
+    const sharedProof = await childB.evaluate((jid) => {
+      const raw = localStorage.getItem('gb92-lv2-assistant-isolated-v1');
+      const data = raw ? JSON.parse(raw) : null;
+      const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+      const hasJobInStore = jobs.some((j) => j.job_id === jid);
+      const denied = window.__gb92Harness.controller.getJobView(jid);
+      return {
+        jobCount: jobs.length,
+        hasJobInStore,
+        deniedCode: denied.ok ? null : denied.code,
+      };
+    }, jobA);
+
+    assert.ok(sharedProof.jobCount >= 1, '乙分頁應讀到非空共享 store');
+    assert.equal(sharedProof.hasJobInStore, true, 'store 內應含甲建立的 job');
+    assert.equal(
+      sharedProof.deniedCode,
+      'SCOPE_DENIED',
+      '乙直查甲 job 應 SCOPE_DENIED（非僅 NOT_FOUND／空 store）',
+    );
+
+    const listText = await childB.locator('#job-list').innerText();
+    assert.ok(!listText.includes(jobA), '乙清單不應出現甲 job_id');
+    assert.ok(!listText.includes('awaiting_upload'), '乙清單 UI 不應露出英文 awaiting_upload');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('瀏覽器：派工連點只計入一次', async () => {
   const server = await startServer();
   const port = server.address().port;
@@ -238,7 +345,7 @@ test('瀏覽器：派工連點只計入一次', async () => {
     await stubTailwind(context);
     const page = await context.newPage();
     attachDialogAcceptor(page);
-    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
     const child = page.frame({ url: /lv2-assistant-sim-ui/ });
     await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
     await child.evaluate((p) => {
@@ -278,7 +385,7 @@ test('瀏覽器：撤銷確認後禁用登錄／送出／再次撤銷', async ()
     await stubTailwind(context);
     const page = await context.newPage();
     attachDialogAcceptor(page);
-    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
     const child = page.frame({ url: /lv2-assistant-sim-ui/ });
     await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
     await child.locator('#btn-create').click();
@@ -319,7 +426,7 @@ test('瀏覽器：建立工作連點只送出一筆', async () => {
     const context = await browser.newContext({ viewport: VIEWPORT });
     await stubTailwind(context);
     const page = await context.newPage();
-    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
     const child = page.frame({ url: /lv2-assistant-sim-ui/ });
     await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
 
