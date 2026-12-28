@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+import { STAGING_RETENTION_DAYS } from '../lv2-assistant-contract.mjs';
+
+test('頁面控制器：權限 1 無法進入', () => {
+  const c = new Lv2AssistantPageController();
+  const r = c.bootstrapFromHubProfile({ user_id: 'U1', permission: 1 });
+  assert.equal(r.code, 'PERMISSION_TOO_LOW');
+});
+
+test('頁面控制器：建立工作＋貼連結＋派工', async () => {
+  const c = new Lv2AssistantPageController();
+  assert.equal(c.bootstrapFromHubProfile({ user_id: 'U_PAGE', permission: 2 }).ok, true);
+  const created = await c.createJob({
+    idempotency_key: 'page-1',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+  });
+  assert.equal(created.ok, true);
+  const jobId = created.job.job_id;
+  const fileId = 'id:PAGE-LINK';
+  const attach = await c.attachCompanyLink({
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/x/a.pdf',
+    file_id: fileId,
+    metadata: {
+      id: fileId,
+      resolved: true,
+      link_permissions: { requested_visibility: { '.tag': 'team_only' } },
+    },
+    size_bytes: 128,
+  });
+  assert.equal(attach.ok, true);
+  const disp = await c.requestDispatch({
+    job_id: jobId,
+    idempotency_key: 'page-dispatch-1',
+    file_id: fileId,
+    expected_size_bytes: 128,
+  });
+  assert.equal(disp.dispatched, true);
+  const view = c.getJobView(jobId);
+  assert.equal(view.ok, true);
+  assert.equal(view.job.status, 'processing');
+});
+
+test('頁面控制器：暫存保留提示', () => {
+  const c = new Lv2AssistantPageController();
+  const hint = c.retentionHint();
+  assert.equal(hint.days, STAGING_RETENTION_DAYS);
+  assert.equal(hint.deletes_formal_folder, false);
+});

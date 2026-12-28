@@ -6,6 +6,10 @@ on:
     paths:
       - 'SPEC/GB-92_LV2_ASSISTANT_WEB_PHASE1.md'
       - 'tools/lv2-assistant-web/**'
+      - 'modules/lv2-assistant/**'
+      - 'spa/app.js'
+      - 'spa/Dashboard.js'
+      - 'package.json'
       - '.github/workflows/gb92-lv2-assistant-tests.yml'
   workflow_dispatch:
 

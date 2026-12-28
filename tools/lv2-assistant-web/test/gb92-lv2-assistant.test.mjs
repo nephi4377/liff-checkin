@@ -18,6 +18,12 @@ import {
   validateControlledDropboxReference,
   validateUploadVerificationGate,
   LV2_FORBIDDEN_ACTIONS,
+  assertPhase1AttachmentPolicy,
+  evaluateJobProcessingTimeout,
+  evaluateJobRevocation,
+  recordAuditEvent,
+  scanBrowserStorageForForbiddenCredentials,
+  JOB_PROCESSING_TIMEOUT_MS_DEFAULT,
 } from '../lv2-assistant-contract.mjs';
 
 function gateCtx(overrides = {}) {
@@ -216,4 +222,41 @@ test('upload_session offset 錯誤可續傳', () => {
 test('溝通橋 payload 禁帶 Uint8Array', () => {
   const r = scanBridgePayloadForForbiddenBinary(new Uint8Array([1, 2, 3]));
   assert.equal(r.ok, false);
+});
+
+test('第一期候選：拒絕瀏覽器直傳', () => {
+  assert.equal(assertPhase1AttachmentPolicy({ upload_kind: 'authorized_link' }).ok, true);
+  assert.equal(assertPhase1AttachmentPolicy({ upload_kind: 'upload_session' }).code, 'PHASE1_DIRECT_UPLOAD_DISABLED');
+});
+
+test('瀏覽器不可保存 Dropbox 服務憑證', () => {
+  const r = scanBrowserStorageForForbiddenCredentials({ dropbox_access_token: 'sl.FAKE' });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'BROWSER_SERVICE_CREDENTIAL_FORBIDDEN');
+});
+
+test('撤銷：僅本人可撤銷進行中工作', () => {
+  const job = { requester_user_id: 'U1', status: 'awaiting_upload' };
+  assert.equal(evaluateJobRevocation({ job, actor_user_id: 'U1' }).mode, 'revoked');
+  assert.equal(evaluateJobRevocation({ job: { requester_user_id: 'U1', status: 'done' }, actor_user_id: 'U1' }).code, 'JOB_ALREADY_DONE');
+  assert.equal(evaluateJobRevocation({ job, actor_user_id: 'U2' }).code, 'SCOPE_DENIED');
+});
+
+test('處理逾時 → timed_out', () => {
+  const now = Date.now();
+  const r = evaluateJobProcessingTimeout({
+    status: 'processing',
+    processing_started_at_ms: now - JOB_PROCESSING_TIMEOUT_MS_DEFAULT - 1,
+    now_ms: now,
+  });
+  assert.equal(r.timed_out, true);
+  assert.equal(r.status, 'timed_out');
+});
+
+test('稽核事件累積 seq', () => {
+  const a = recordAuditEvent(null, { actor: 'U1', action: 'job_created' });
+  assert.equal(a.seq, 1);
+  const b = recordAuditEvent(a, { actor: 'system', action: 'dispatch_started' });
+  assert.equal(b.seq, 2);
+  assert.equal(b.events.length, 2);
 });

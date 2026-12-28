@@ -11,7 +11,7 @@
 
 - **GB-92 本期**：白話 SPEC（**架構圖＋循序圖**）＋隔離合約／端到端假資料測試（`npm run test:gb92-lv2-assistant`）。
 - **GB-89**：已結案。
-- **下一步**：豪哥 **2026-12-28 23:57（seq 313）** 拍板後修訂；核准後才實作（GAS、公司 Dropbox 暫存、逐案授權、Bridge）。**完全移除員工個人 Dropbox 綁定。**
+- **下一步**：豪哥 **seq 313** 拍板後修訂；**seq 314／315** 補齊憑證邊界與第一期候選（本 PR：規格＋合成實作＋測試）。GAS／正式 Dropbox **核准後另 PR**。**完全移除員工個人 Dropbox 綁定。**
 
 ### （2）Lv2 與入口
 
@@ -28,7 +28,7 @@
 
 ### （3）最小功能、驗收與清理政策
 
-**能做**：查找／摘要／整理／擬稿／待確認；檔案存 **公司 Dropbox 受控案件／工作暫存區**（瀏覽器拿公司後端簽的一次性上傳網址直傳，不經溝通橋、不經 TX03／TX34）；可貼 **既有公司 Dropbox 連結**（須後端查 metadata 換 file_id）；Bridge **只送文字、工作 ID、檔案參照、狀態**。  
+**能做**：查找／摘要／整理／擬稿／待確認；檔案以 **公司 Dropbox 受控案件／工作暫存** 為準；**第一期候選**僅開 **貼已授權公司 Dropbox 連結**（後端查 sharing metadata → `file_id`）；Bridge **只送文字、工作 ID、檔案參照、狀態**。後續實作 PR 才評估小檔一次性上傳 URL（仍 **不可** 把服務憑證下放瀏覽器）。  
 **不能做**：對外送、改正式檔、刪除、批次覆寫、敏感資料、部署、改權限；員工 **不綁個人 Dropbox**、不觸及服務憑證。  
 **授權（硬性）**：後端依 **已核實 HUB／LIFF 員工身分＋逐案授權清單**；明確拒絕匿名連結、公開分享、公司外／無法證明授權的連結；**不擴張 Dot 權限**。  
 **清理政策（硬性）**：工作暫存 **保留 30 天**；到期 **僅標記待清**，**絕不動正式案件資料夾、不自動刪正式文件**（實際清理由另規則）。
@@ -164,15 +164,27 @@ sequenceDiagram
 
 | 方案 | 說明 |
 |------|------|
-| **A. 公司 upload_session** | **GAS** 用公司權杖：`upload_session/start` → 瀏覽器 `append_v2` → `finish` 到 **工作暫存** 路徑 |
-| **offset 錯誤** | 官方回 **`correct_offset`**；客戶端改從該 offset **重送 append**（合約 `resolveUploadSessionAppendOffset`） |
+| **第一期候選（seq 314）** | **僅 B：貼已授權公司 Dropbox 連結**；後端查 metadata → `file_id`；**不開**瀏覽器直傳／`upload_session`（合約 `assertPhase1AttachmentPolicy`） |
 | **B. 貼既有公司 Dropbox 連結** | 不上傳；後端 `sharing/get_shared_link_metadata` → `file_id`；須在逐案授權範圍內 |
+| **A. 公司 upload_session（後續 PR）** | **GAS** 用公司權杖：`upload_session/start` → 瀏覽器 `append_v2` → `finish`；**瀏覽器仍不可持有服務權杖** |
+| **offset 錯誤** | 官方回 **`correct_offset`**（合約 `resolveUploadSessionAppendOffset`） |
 | **禁止** | 員工個人 Dropbox OAuth／綁定；檔案經 GAS／TX03／TX34 **串流中轉**；寫入正式案號資料夾 |
+
+### 4.2a 瀏覽器憑證邊界（seq 314，硬性）
+
+| 項目 | 規定 |
+|------|------|
+| **絕對禁止** | 瀏覽器保存公司 Dropbox **服務憑證**（`access_token`／`refresh_token`／app secret／team token 等）；合約 `scanBrowserStorageForForbiddenCredentials` |
+| **允許** | 僅後端簽發的 **一次性上傳 URL** 或 **upload_session 參數**（後續 PR；**不含**長期權杖本體） |
+| **溝通橋** | 僅文字、工作 ID、檔案參照、狀態；**無檔體、無服務憑證** |
+| **第一期候選頁** | `modules/lv2-assistant/index.html` 只走連結登錄；不寫入 `localStorage` 權杖 |
 
 ### 4.3 登入與逐案授權（拍板）
 
 - **登入**：員工 **只走現有公司 HUB（LIFF）**；不信網址參數冒充身分。  
-- **授權**：後端維護 **員工 × 案號** 授權清單（來源對齊既有專案／待辦權限，**本期 PR 不新增試算表分頁**）；無授權 → **不建工作、不簽上傳、不派工、不提供檔案參照**。  
+- **正式案權來源（seq 314）**：`hub_liff_strict_employee_table_plus_per_project_grant_list` — 先驗員工表權限 ≥2，再對 **逐案授權清單**（對齊既有專案／待辦；合約 `assertEmployeeCaseAuthorization`／常數 `FORMAL_CASE_AUTHORITY_SOURCE`）。  
+- **上傳／連結權限**：僅 **獲該案授權** 之本人可建工作、登錄連結、派工、讀暫存參照；跨員工、匿名、公開分享一律拒。  
+- **授權**：後端維護 **員工 × 案號** 授權清單（**本期 PR 不新增試算表分頁**）；無授權 → **不建工作、不簽上傳、不派工、不提供檔案參照**。  
 - **暫存路徑**：`…/Lv2公務暫存/…/{案號}/{job_id}/`（公司受控）；派工前 `validateCompanyStagingPath`（合約）。  
 - **Dot**：僅能在員工已授權案件範圍內讀寫暫存；**不得升權**、不得觸及服務憑證。
 
@@ -240,11 +252,13 @@ sequenceDiagram
 | `timed_out` | 處理逾時（逾時秒數**待確認**）；可安全重試（新 dispatch idempotency 或規則**待確認**） |
 | `needs_human` | 需主管／人工確認才繼續 |
 
-### 6.3 授權、稽核、去重（沿用現行做法）
+### 6.3 授權、稽核、去重、撤銷、逾時（seq 314）
 
-- **授權**：LIFF strict ＋員工表（同 `employee_todo.js` 207–223）。  
-- **稽核**：`meta` 鍵 `lv2_audit:{seq}`（對齊 `dispatch_audit:` 1086 行模式）。  
-- **去重**：`idempotency_key` 寫 `lv2_idem:`（對齊 `dispatch_idem:`）；衝突 `IDEMPOTENCY_CONFLICT`；`WRITE_UNCLEAR` 禁止盲重送。
+- **授權**：LIFF strict ＋員工表（同 `employee_todo.js` 207–223）＋逐案清單。  
+- **稽核事件**（任務列 `audit.events`／`meta` `lv2_audit:{seq}`）：至少包含 `job_created`、`input_link_attached`、`dispatch_started`、`job_revoked`、`processing_timed_out`（合約 `recordAuditEvent`）。  
+- **去重**：`idempotency_key` → `lv2_idem:`／`dispatch:` 前綴；衝突 `IDEMPOTENCY_CONFLICT`；相同 key 回放不重複派工（`evaluateIdempotencySubmit`）。  
+- **撤銷**：本人可撤銷未完成工作 → `status=revoked`；已撤銷 **不可再派工**（`evaluateJobRevocation`／`JOB_REVOKED`）。  
+- **處理逾時**：`processing` 超過合約預設（`JOB_PROCESSING_TIMEOUT_MS_DEFAULT`，正式秒數待確認）→ `timed_out`；**不刪暫存、不動正式案夾**（`evaluateJobProcessingTimeout`）。
 
 ### 6.4 Dot 回寫
 
@@ -254,7 +268,19 @@ sequenceDiagram
 
 ---
 
-## 七、API 草案（本期不實作）
+## 七、第一期候選實作（本 PR）
+
+| 元件 | 路徑 |
+|------|------|
+| 合約／閘門 | `tools/lv2-assistant-web/lv2-assistant-contract.mjs` |
+| 合成流程 | `tools/lv2-assistant-web/lv2-assistant-flow-sim.mjs` |
+| 頁面控制器 | `tools/lv2-assistant-web/lv2-assistant-page-controller.mjs` |
+| HUB 頁 | `modules/lv2-assistant/index.html`（`#/lv2-assistant`，權限 ≥2） |
+| 測試 | `npm run test:gb92-lv2-assistant` |
+
+本機合成驗收：主控台進入或 `modules/lv2-assistant/index.html?gb92_sim=1&uid=U_A&permission=2`。
+
+## 八、API 草案（GAS 實作 PR）
 
 | action | 說明 |
 |--------|------|
@@ -265,11 +291,11 @@ sequenceDiagram
 | `lv2_assistant_job_list` / `job_get` | 僅本人 |
 | `lv2_assistant_job_patch_from_bridge` | Dot 狀態／結果回寫 |
 
-**錯誤碼（補）**：`CASE_AUTH_DENIED`、`PERSONAL_DROPBOX_BINDING_REMOVED`、`FORMAL_FOLDER_WRITE_FORBIDDEN`、`STAGING_PATH_INVALID`、`STAGING_NOT_ISOLATED`、`PUBLIC_LINK_FORBIDDEN`、`FILE_ID_REQUIRED`、`LINK_METADATA_REQUIRED`、`UPLOAD_SESSION_NO_OFFSET`
+**錯誤碼（補）**：`CASE_AUTH_DENIED`、`PERSONAL_DROPBOX_BINDING_REMOVED`、`FORMAL_FOLDER_WRITE_FORBIDDEN`、`STAGING_PATH_INVALID`、`STAGING_NOT_ISOLATED`、`PUBLIC_LINK_FORBIDDEN`、`FILE_ID_REQUIRED`、`LINK_METADATA_REQUIRED`、`UPLOAD_SESSION_NO_OFFSET`、`PHASE1_DIRECT_UPLOAD_DISABLED`、`BROWSER_SERVICE_CREDENTIAL_FORBIDDEN`、`JOB_REVOKED`、`JOB_ALREADY_DONE`
 
 ---
 
-## 八、例外處理
+## 九、例外處理
 
 | 狀況 | 行為 |
 |------|------|
@@ -281,19 +307,19 @@ sequenceDiagram
 
 ---
 
-## 九、儲存建議
+## 十、儲存建議
 
 比照 **`employee_todo`** 試算表＋**meta 冪等／稽核**（`project-console/employee_todo.js` 1082–1087 行）；新 Bridge 金鑰 `LV2_ASSISTANT_BRIDGE_KEY`。**本期 PR 不新增試算表分頁。**
 
 ---
 
-## 十、測試
+## 十一、測試
 
 `npm run test:gb92-lv2-assistant` — 合約＋`lv2-assistant-flow-sim.mjs` 端到端假資料。
 
 ---
 
-## 十一、待確認
+## 十二、待確認
 
 1. ~~暫存保留天數~~ → **已拍板 30 天、僅標記待清**。  
 2. 小檔 150MB 邊界實測。  
@@ -303,9 +329,10 @@ sequenceDiagram
 
 ---
 
-## 十二、變更紀錄
+## 十三、變更紀錄
 
 | 日期 | 內容 |
 |------|------|
 | 2026-12-28 | 多輪：架構圖、Dropbox 直傳-only、file_id／sharing 查核、任務與狀態機、員工驗收流程 |
 | 2026-12-28 23:57 | 豪哥 seq 313：移除員工個人 Dropbox；公司暫存＋HUB 登入＋逐案授權；暫存 30 天僅標記；橋不傳檔體；合成假資料驗收測試 |
+| 2026-12-29 | 豪哥 seq 314／315：憑證邊界、案權來源、稽核／撤銷／逾時／去重；第一期候選頁＋控制器＋擴充測試 |

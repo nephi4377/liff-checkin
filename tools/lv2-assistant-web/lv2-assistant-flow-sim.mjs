@@ -5,11 +5,18 @@ import { createHash } from 'node:crypto';
 import {
   assertDotFileAccess,
   assertJobScopedToUser,
+  assertPhase1AttachmentPolicy,
   assertStagingFileReferenceAccess,
   buildBridgeJobSubmitPayload,
+  enrichJobWithRetentionView,
   evaluateIdempotencySubmit,
+  evaluateJobProcessingTimeout,
+  evaluateJobRevocation,
+  evaluateSharedLinkMetadata,
   evaluateStagingRetentionMarkOnly,
+  recordAuditEvent,
   scanInstructionForForbiddenRequests,
+  validateControlledDropboxReference,
   validateUploadVerificationGate,
 } from './lv2-assistant-contract.mjs';
 
@@ -102,6 +109,7 @@ export function createInMemoryLv2Flow() {
         if (idem.mode === 'replay' && idem.item) {
           return { ok: true, job: idem.item, replay: true };
         }
+        const createdAt = Date.now();
         const job = {
           job_id: jobId,
           project_id: projectId,
@@ -109,9 +117,16 @@ export function createInMemoryLv2Flow() {
           instruction_text,
           task_type,
           job_folder_path: folder,
-          created_at_ms: Date.now(),
+          created_at_ms: createdAt,
           status: 'awaiting_upload',
           result_links: [],
+          input_file_ids: [],
+          audit: recordAuditEvent(null, {
+            at_ms: createdAt,
+            actor: auth.user_id,
+            action: 'job_created',
+            detail: projectId,
+          }),
         };
         jobs.set(jobId, job);
         idemStore.set(idempotency_key, {
@@ -122,7 +137,48 @@ export function createInMemoryLv2Flow() {
         });
         return { ok: true, job, replay: false };
       }),
-    registerDropboxFile: ({ token, job_id, file_id, size_bytes, allowed_readers }) => {
+    attachAuthorizedCompanyLink: async ({ token, job_id, url, metadata, file_id, size_bytes = 1 }) => {
+      const policy = assertPhase1AttachmentPolicy({ upload_kind: 'authorized_link' });
+      if (!policy.ok) return policy;
+      const auth = verifyToken(token);
+      if (!auth.ok) return auth;
+      const job = jobs.get(job_id);
+      const scope = assertJobScopedToUser(job, auth.user_id);
+      if (!scope.ok) return scope;
+      if (job.revoked_at_ms != null || job.status === 'revoked') {
+        return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
+      }
+      const metaCheck = evaluateSharedLinkMetadata(metadata);
+      if (!metaCheck.ok) return metaCheck;
+      const fid = String(file_id || metadata?.id || '').trim();
+      const urlCheck = validateControlledDropboxReference({ file_id: fid, url });
+      if (!urlCheck.ok) return urlCheck;
+      const readers = [auth.user_id];
+      files.set(fid, {
+        file_id: fid,
+        job_id,
+        project_id: job.project_id,
+        size_bytes: Number(size_bytes) || 1,
+        job_folder_path: job.job_folder_path,
+        file_parent_path: `${job.job_folder_path}/in`,
+        allowed_readers: readers,
+        source: 'authorized_link',
+      });
+      job.input_file_ids = [...(job.input_file_ids || []), fid];
+      job.status = 'awaiting_upload';
+      job.audit = recordAuditEvent(job.audit, {
+        actor: auth.user_id,
+        action: 'input_link_attached',
+        detail: fid,
+      });
+      jobs.set(job_id, job);
+      return { ok: true, file_id: fid };
+    },
+    registerDropboxFile: ({ token, job_id, file_id, size_bytes, allowed_readers, sim_server_side }) => {
+      if (!sim_server_side) {
+        const policy = assertPhase1AttachmentPolicy({ upload_kind: 'direct_bytes' });
+        if (!policy.ok) return policy;
+      }
       const auth = verifyToken(token);
       if (!auth.ok) return auth;
       const job = jobs.get(job_id);
@@ -150,6 +206,9 @@ export function createInMemoryLv2Flow() {
         const job = jobs.get(job_id);
         const scope = assertJobScopedToUser(job, auth.user_id);
         if (!scope.ok) return scope;
+        if (job.revoked_at_ms != null || job.status === 'revoked') {
+          return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
+        }
         const file = files.get(file_id);
         if (!file) return { ok: false, code: 'FILE_NOT_FOUND' };
         const dotAccess = assertDotFileAccess({
@@ -197,10 +256,67 @@ export function createInMemoryLv2Flow() {
         }
         dispatchCount += 1;
         idemStore.set(idemKey, { payload_hash: payloadHash, actor_id: auth.user_id, item: { job_id } });
+        const startedAt = Date.now();
         job.status = 'processing';
+        job.processing_started_at_ms = startedAt;
+        job.audit = recordAuditEvent(job.audit, {
+          at_ms: startedAt,
+          actor: auth.user_id,
+          action: 'dispatch_started',
+          detail: idempotency_key,
+        });
         jobs.set(job_id, job);
         return { ok: true, replay: false, dispatched: true, bridge_payload: built.payload };
       }),
+    revokeJob: ({ token, job_id }) => {
+      const auth = verifyToken(token);
+      if (!auth.ok) return auth;
+      const job = jobs.get(job_id);
+      const rev = evaluateJobRevocation({
+        job,
+        actor_user_id: auth.user_id,
+      });
+      if (!rev.ok) return rev;
+      if (rev.mode === 'revoked') jobs.set(job_id, rev.job);
+      return rev;
+    },
+    applyProcessingTimeout: ({ job_id, now_ms }) => {
+      const job = jobs.get(job_id);
+      if (!job) return { ok: false, code: 'NOT_FOUND' };
+      const to = evaluateJobProcessingTimeout({
+        status: job.status,
+        processing_started_at_ms: job.processing_started_at_ms,
+        now_ms,
+      });
+      if (!to.ok) return to;
+      if (to.timed_out) {
+        job.status = 'timed_out';
+        job.audit = recordAuditEvent(job.audit, {
+          at_ms: Number(now_ms ?? Date.now()),
+          actor: 'system',
+          action: 'processing_timed_out',
+        });
+        jobs.set(job_id, job);
+      }
+      return { ok: true, job: enrichJobWithRetentionView(job, now_ms) };
+    },
+    getJobView: (viewerUserId, jobId, now_ms) => {
+      const job = jobs.get(jobId);
+      const scope = assertJobScopedToUser(job, viewerUserId);
+      if (!scope.ok) return scope;
+      let view = enrichJobWithRetentionView(job, now_ms);
+      if (view.status === 'processing') {
+        const to = evaluateJobProcessingTimeout({
+          status: view.status,
+          processing_started_at_ms: view.processing_started_at_ms,
+          now_ms,
+        });
+        if (to.timed_out) {
+          view = { ...view, status: 'timed_out' };
+        }
+      }
+      return { ok: true, job: view };
+    },
     completeJob: ({ token, job_id, result_file_id, employee_user_id_for_acl }) => {
       const auth = verifyToken(token);
       if (!auth.ok) return auth;

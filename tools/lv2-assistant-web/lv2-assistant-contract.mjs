@@ -7,7 +7,25 @@ export const GB92_BRIDGE_AGENT_DOT = 'agt_dot';
 export const LV2_PERMISSION = 2;
 /** 工作暫存區保留天數；到期僅標記待清，不自動刪正式案件資料夾 */
 export const STAGING_RETENTION_DAYS = 30;
+/** 第一期候選：檔案只接受後端查核過的公司 Dropbox 連結（不開瀏覽器直傳／upload_session） */
+export const PHASE1_ATTACHMENT_POLICY = 'authorized_company_link_only';
+/** 派工後處理逾時（合約預設；正式秒數見 SPEC 待確認） */
+export const JOB_PROCESSING_TIMEOUT_MS_DEFAULT = 30 * 60 * 1000;
+/** 正式案／工作授權來源（實作對齊既有專案／待辦，本期不新增試算表分頁） */
+export const FORMAL_CASE_AUTHORITY_SOURCE =
+  'hub_liff_strict_employee_table_plus_per_project_grant_list';
 const MS_PER_DAY = 86_400_000;
+
+const BROWSER_FORBIDDEN_CREDENTIAL_KEYS = [
+  'dropbox_access_token',
+  'dropbox_refresh_token',
+  'dropbox_app_secret',
+  'dropbox_app_key',
+  'company_dropbox_service_token',
+  'dropbox_team_token',
+  'oauth_token',
+  'refresh_token',
+];
 
 export const LV2_ALLOWED_ACTIONS = Object.freeze([
   'doc_search_internal',
@@ -490,6 +508,139 @@ export function assertDotFileAccess({ employeeUserId, fileRecord, elevated }) {
 /**
  * 員工讀暫存檔參照：須同時通過逐案授權與檔案讀取清單（零真實客戶資料合約）
  */
+/**
+ * 瀏覽器端不可持有公司 Dropbox 廣義服務憑證（僅可見後端簽發的一次性上傳 URL；第一期候選連結-only）。
+ * @param {Record<string, unknown>} bag localStorage／sessionStorage／全域物件快照
+ */
+export function scanBrowserStorageForForbiddenCredentials(bag) {
+  if (!bag || typeof bag !== 'object') return { ok: true };
+  for (const key of Object.keys(bag)) {
+    const lower = key.toLowerCase();
+    if (BROWSER_FORBIDDEN_CREDENTIAL_KEYS.some((k) => lower === k || lower.includes(k))) {
+      return {
+        ok: false,
+        code: 'BROWSER_SERVICE_CREDENTIAL_FORBIDDEN',
+        message: '瀏覽器不可保存 Dropbox 服務憑證',
+        key,
+      };
+    }
+    const val = bag[key];
+    if (typeof val === 'string' && /sl\.[A-Za-z0-9_-]{10,}/.test(val) && lower.includes('dropbox')) {
+      return {
+        ok: false,
+        code: 'BROWSER_SERVICE_CREDENTIAL_FORBIDDEN',
+        message: '瀏覽器不可保存 Dropbox 長期存取權杖',
+        key,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/** 第一期候選：拒絕直傳位元組／upload_session／後端以外簽的上傳網址 */
+export function assertPhase1AttachmentPolicy(ctx) {
+  const kind = String(ctx?.upload_kind || ctx?.attachment_mode || '').trim().toLowerCase();
+  if (!kind) {
+    return { ok: false, code: 'MISSING_UPLOAD_KIND', message: '缺少附件方式' };
+  }
+  if (kind === 'authorized_link' || kind === 'authorized_company_link') {
+    return { ok: true, mode: PHASE1_ATTACHMENT_POLICY };
+  }
+  return {
+    ok: false,
+    code: 'PHASE1_DIRECT_UPLOAD_DISABLED',
+    message: '第一期僅接受已授權公司 Dropbox 連結，不開直傳',
+  };
+}
+
+export function recordAuditEvent(audit, event) {
+  const base = audit && typeof audit === 'object' && !Array.isArray(audit) ? { ...audit } : {};
+  const seq = Number(base.seq || 0) + 1;
+  const entry = {
+    seq,
+    at_ms: Number(event?.at_ms ?? Date.now()),
+    actor: String(event?.actor || 'system'),
+    action: String(event?.action || 'unknown'),
+    detail: event?.detail != null ? String(event.detail) : undefined,
+    code: event?.code ? String(event.code) : undefined,
+  };
+  const events = Array.isArray(base.events) ? [...base.events, entry] : [entry];
+  return { ...base, seq, events, last_actor: entry.actor };
+}
+
+/**
+ * 使用者或系統撤銷工作：進行中派工須停止接受新 dispatch。
+ */
+export function evaluateJobRevocation({ job, actor_user_id, now_ms }) {
+  if (!job || typeof job !== 'object') {
+    return { ok: false, code: 'NOT_FOUND', message: '找不到工作' };
+  }
+  if (job.revoked_at_ms != null) {
+    return { ok: true, mode: 'already_revoked', job };
+  }
+  const actor = String(actor_user_id || '').trim();
+  const owner = String(job.requester_user_id || '').trim();
+  if (!actor || actor !== owner) {
+    return { ok: false, code: 'SCOPE_DENIED', message: '只能撤銷自己的工作' };
+  }
+  const status = String(job.status || '').toLowerCase();
+  if (status === 'done') {
+    return { ok: false, code: 'JOB_ALREADY_DONE', message: '已完成的工作不可撤銷' };
+  }
+  const revokedAt = Number(now_ms ?? Date.now());
+  const next = {
+    ...job,
+    status: 'revoked',
+    revoked_at_ms: revokedAt,
+    audit: recordAuditEvent(job.audit, {
+      at_ms: revokedAt,
+      actor,
+      action: 'job_revoked',
+      detail: '使用者撤銷',
+    }),
+  };
+  return { ok: true, mode: 'revoked', job: next };
+}
+
+/**
+ * 處理逾時：processing 超過門檻 → timed_out（不刪暫存、不動正式案夾）。
+ */
+export function evaluateJobProcessingTimeout(ctx) {
+  const started = Number(ctx?.processing_started_at_ms);
+  const now = Number(ctx?.now_ms ?? Date.now());
+  const limit = Number(ctx?.timeout_ms ?? JOB_PROCESSING_TIMEOUT_MS_DEFAULT);
+  const status = String(ctx?.status || '').toLowerCase();
+  if (status !== 'processing') {
+    return { ok: true, timed_out: false, status };
+  }
+  if (!Number.isFinite(started) || started <= 0) {
+    return { ok: false, code: 'MISSING_PROCESSING_START', message: '缺少處理開始時間' };
+  }
+  if (now - started > limit) {
+    return {
+      ok: true,
+      timed_out: true,
+      status: 'timed_out',
+      message: '處理逾時',
+    };
+  }
+  return { ok: true, timed_out: false, status: 'processing' };
+}
+
+export function enrichJobWithRetentionView(job, now_ms) {
+  if (!job || typeof job !== 'object') return job;
+  const retention = evaluateStagingRetentionMarkOnly({
+    created_at_ms: job.created_at_ms,
+    now_ms,
+    zone: 'staging',
+  });
+  return {
+    ...job,
+    staging_cleanup_mark: retention.cleanup_mark,
+    staging_retention_days: STAGING_RETENTION_DAYS,
+  };
+}
+
 export function assertStagingFileReferenceAccess({
   viewer_user_id,
   project_id,
