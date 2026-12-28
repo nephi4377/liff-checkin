@@ -6,6 +6,7 @@ var fs = require('fs');
 var path = require('path');
 var assert = require('assert');
 
+var cacheBust = require('./lib/read-cache-bust');
 var root = path.join(__dirname, '..');
 var html = fs.readFileSync(path.join(root, 'submit_records.html'), 'utf8');
 var index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -30,8 +31,14 @@ assert(html.indexOf('vendorPaymentUpdate') >= 0, 'edit via vendorPaymentUpdate')
 assert(html.indexOf('已匯款') >= 0 && html.indexOf('鎖定') >= 0, 'paid lock copy');
 assert(html.indexOf('submitted_by') >= 0, 'shows submitted_by');
 assert(html.indexOf('include_allocations') >= 0, 'loads allocations');
-assert(html.indexOf('accounting_api.js?v=112') >= 0, 'api cache bust v=111');
-assert(html.indexOf('ledger_entry_map.js?v=6') >= 0, 'ledger map script');
+var apiVer = cacheBust.readCacheBustVersion(html, 'accounting_api.js');
+assert(apiVer, 'api cache bust present');
+assert(cacheBust.isPureNumericVersion(apiVer), 'api cache bust pure digits (got v=' + apiVer + ')');
+assert(cacheBust.parseNumericVersion(apiVer) >= 112, 'api cache bust >= v112 (got v=' + apiVer + ')');
+var mapVer = cacheBust.readCacheBustVersion(html, 'ledger_entry_map.js');
+assert(mapVer, 'ledger map cache bust present');
+assert(cacheBust.isPureNumericVersion(mapVer), 'ledger map pure digits (got v=' + mapVer + ')');
+assert(cacheBust.parseNumericVersion(mapVer) >= 6, 'ledger map >= v6 (got v=' + mapVer + ')');
 assert(html.indexOf('canViewAllSubmitRecords') >= 0, 'view-all gated at boss perm');
 assert(html.indexOf('readSubmitMineOnlyFlag') >= 0, 'mine_only respects permission');
 assert(html.indexOf('data.mine_only !== undefined') >= 0, 'status label follows api mine_only');

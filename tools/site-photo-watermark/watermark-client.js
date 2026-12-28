@@ -8,6 +8,9 @@ export const STORAGE_KEYS = Object.freeze({
   apiToken: 'tx-site-wm-api-token',
 });
 
+/** 正式 TX03 具名 Tunnel 預設網址（可被本機儲存覆寫） */
+export const DEFAULT_API_BASE = 'https://watermark.tanxin.space';
+
 /** 前端先擋的上限（位元組）；與服務端預設 WATERMARK_MAX_UPLOAD_BYTES 對齊 */
 export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
@@ -289,11 +292,11 @@ export function mapErrorToPlainMessage(errLike = {}) {
 export function loadStoredSettings(storage = globalThis.localStorage) {
   try {
     return {
-      apiBase: storage?.getItem?.(STORAGE_KEYS.apiBase) || '',
+      apiBase: storage?.getItem?.(STORAGE_KEYS.apiBase) || DEFAULT_API_BASE,
       apiToken: storage?.getItem?.(STORAGE_KEYS.apiToken) || '',
     };
   } catch {
-    return { apiBase: '', apiToken: '' };
+    return { apiBase: DEFAULT_API_BASE, apiToken: '' };
   }
 }
 

@@ -1,0 +1,43 @@
+# 會計模組 tools 煙測 + 合併衝突標記掃描（GB-93）
+name: Accounting tools smoke tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accounting-tools-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  accounting-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Reject merge conflict markers in tracked files
+        run: |
+          set -euo pipefail
+          if git grep -n -E '^<<<<<<< |^>>>>>>> ' -- .; then
+            echo "::error::Tracked files still contain git merge conflict markers"
+            exit 1
+          fi
+          echo "No conflict markers in tracked files."
+
+      - name: Run modules/accounting/tools/test-*.js
+        run: |
+          set -euo pipefail
+          count=0
+          for f in modules/accounting/tools/test-*.js; do
+            echo ""
+            echo "========== node $f =========="
+            node "$f"
+            count=$((count + 1))
+          done
+          echo ""
+          echo "All $count accounting tool smoke tests passed."

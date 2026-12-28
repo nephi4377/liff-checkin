@@ -61,6 +61,6 @@ test('app.js permission gate redirects < 2 away from dispatch entry', () => {
 
 test('cache-bust versions bumped for Hub entry', () => {
   // GB-40 接續 bump；派工入口仍須有 cache-bust
-  assert.match(appJs, /Dashboard\.js\?v=26\.12\.08\.\d+/);
-  assert.match(indexHtml, /spa\/app\.js\?v=26\.12\.08\.\d+/);
+  assert.match(appJs, /Dashboard\.js\?v=26\.12\.23\.\d+/);
+  assert.match(indexHtml, /spa\/app\.js\?v=26\.12\.23\.\d+/);
 });

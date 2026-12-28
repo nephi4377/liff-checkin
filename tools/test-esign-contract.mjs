@@ -16,10 +16,21 @@ const mainPath = join(root, 'modules/projects/js/esign-contract-main.js');
 const designerPath = join(root, 'modules/accounting/designer-customer-finance.html');
 const accountingApiPath = join(root, 'shared/js/accounting_api.js');
 
+const backendRelativePaths = [
+  'project-console/data/esign-contract-2025-0922.json',
+];
+const backendRepoDirs = [
+  process.env.ESIGN_BACKEND_REPO_DIR,
+  '../backend_gas',
+  '../Backend_GAS',
+  '../backend_gas-contract2',
+  '../Backend_GAS-contract2',
+].filter(Boolean);
 const backendCandidates = [
   process.env.ESIGN_BACKEND_CONTRACT_JSON,
-  join(root, '../backend_gas/project-console/data/esign-contract-2025-0922.json'),
-  join(root, '../Backend_GAS/project-console/data/esign-contract-2025-0922.json'),
+  ...backendRepoDirs.flatMap((dir) =>
+    backendRelativePaths.map((rel) => join(root, dir, rel))
+  ),
 ].filter(Boolean);
 
 test('contract template JSON exists with version and 29 articles', () => {
@@ -33,10 +44,20 @@ test('contract template JSON exists with version and 29 articles', () => {
   assert.ok(json.paper_option_note);
 });
 
+const missingBackendMsg =
+  '找不到後端 esign-contract-2025-0922.json。本機可將 backend_gas 放在 repo 同層，或設定 ESIGN_BACKEND_CONTRACT_JSON（完整路徑）／ESIGN_BACKEND_REPO_DIR（repo 目錄）。';
+
 test('frontend template matches backend copy when present', function () {
   const front = JSON.parse(readFileSync(dataPath, 'utf8'));
   let backPath = backendCandidates.find((p) => existsSync(p));
   if (!backPath) {
+    if (process.env.CI) {
+      assert.fail(
+        missingBackendMsg +
+          ' CI 不可靜默略過：請 checkout 後端 repo 或於 workflow 設定 ESIGN_BACKEND_CONTRACT_JSON。'
+      );
+    }
+    console.warn('[test-esign-contract] skip backend parity — ' + missingBackendMsg);
     this.skip();
     return;
   }

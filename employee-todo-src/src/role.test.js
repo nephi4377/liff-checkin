@@ -19,6 +19,21 @@ describe('resolveRoleFromLocation', () => {
     expect(resolveRoleFromLocation({ pathname: '/ende', search: '' })).toBe('ops-ende');
   });
 
+  it('maps Chinese 恩德／阿勇 to stable worker ids', () => {
+    expect(
+      resolveRoleFromLocation({
+        pathname: '/modules/projects/employee-todo/',
+        search: '?role=恩德',
+      }),
+    ).toBe('ops-ende');
+    expect(
+      resolveRoleFromLocation({
+        pathname: '/modules/projects/employee-todo/',
+        search: '?role=阿勇',
+      }),
+    ).toBe('ops-ayong');
+  });
+
   it('maps /paigong pathname without role query to assistant', () => {
     expect(
       resolveRoleFromLocation({

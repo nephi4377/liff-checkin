@@ -1,7 +1,7 @@
 /**
  * 官網商店訂單 API 契約（Slice 1 骨架）
  * 規則：訂單編號必有；LINE 下單／需付款／LINE 付款；
- * 付完不自動改狀態；員工 Hub「標記已付款」；未付 7 天刪單。
+ * 付完不自動改狀態；員工 Hub「標記已付款」；未付超過 7 天只提醒，仍可處理。
  */
 (function (global) {
   'use strict';
@@ -141,12 +141,12 @@
     {
       order_number: '37475',
       woo_id: 37475,
-      status: 'paid',
-      status_label: '已成立（已付款）',
+      status: 'awaiting_transfer',
+      status_label: '待匯款（未成立）',
       woo_status: 'processing',
-      stage: 'established',
-      established: true,
-      expired: false,
+      stage: 'awaiting_transfer',
+      established: false,
+      expired: true,
       quoted: true,
       product_total: 1800,
       shipping_fee: 300,
@@ -155,20 +155,20 @@
       currency: 'TWD',
       created_at: new Date(Date.now() - 10 * 86400 * 1000).toISOString(),
       line_user_id: '',
-      items_summary: '官網已完結示範 ×1',
+      items_summary: '官網處理中未收款示範 ×1',
       items: [{
-        name: '官網已完結示範',
+        name: '官網處理中未收款示範',
         quantity: 1,
         price: 1800,
         total: 1800,
-        sku: 'DONE-01',
+        sku: 'WAIT-01',
         image_url: ''
       }],
-      customer_name: '已完結客人',
+      customer_name: '未成立客人',
       customer_phone: '',
       customer_email: '',
       billing_address: '',
-      shipping_name: '已完結客人',
+      shipping_name: '未成立客人',
       shipping_phone: '',
       shipping_company: '',
       shipping_address: '',
@@ -185,10 +185,10 @@
     {
       order_number: 'TXS-10009',
       woo_id: 10009,
-      status: 'expired',
-      status_label: '已到期（未成立）',
+      status: 'awaiting_transfer',
+      status_label: '待匯款（未成立）',
       woo_status: 'on-hold',
-      stage: 'expired',
+      stage: 'awaiting_transfer',
       established: false,
       expired: true,
       quoted: true,
@@ -238,7 +238,8 @@
 
   function isFinishedWoo(order) {
     var st = wooStatusOf(order);
-    return st === 'processing' || st === 'completed';
+    // 本店結帳後常直接是 processing，但還沒收款。只有已完成才算官網已完結。
+    return st === 'completed';
   }
 
   function isClosedWoo(order) {
@@ -257,8 +258,8 @@
 
   function useMock() {
     var q = (typeof location !== 'undefined' && location.search) || '';
-    // 預覽兩段狀態：?shop_mock=1 強制示意
-    if (/(?:\?|&)shop_mock=1(?:&|$)/.test(q)) return true;
+    // 預覽兩段狀態：?shop_mock=1 強制示意；?shop_mock=done 示意「沒有待報價」
+    if (/(?:\?|&)shop_mock=(?:1|done)(?:&|$)/.test(q)) return true;
     if (!webAppUrl()) return true;
     return false;
   }
@@ -268,50 +269,92 @@
       !order ||
       order.status === 'paid' ||
       order.status === 'cancelled' ||
-      order.status === 'expired' ||
       order.established ||
       order.stage === 'established' ||
       order.stage === 'cancelled' ||
-      order.stage === 'expired' ||
-      order.expired ||
       isFinishedWoo(order) ||
       isClosedWoo(order)
     ) {
-      return { expires: false, expired: !!(order && (order.expired || order.stage === 'expired' || order.status === 'expired')), message: '', ms_left: null };
+      return { expires: false, expired: false, message: '', ms_left: null };
     }
     var created = Date.parse(order.created_at || '') || Date.now();
     var deadline = created + UNPAID_EXPIRE_DAYS * 86400 * 1000;
     var left = deadline - Date.now();
+    var overdue = left <= 0 || !!(order.expired || order.stage === 'expired' || order.status === 'expired');
     return {
       expires: true,
       deadline_iso: new Date(deadline).toISOString(),
       ms_left: left,
-      message:
-        left > 0
-          ? '超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款（且後台未標記已付款），訂單將到期並刪除。'
-          : '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，此單已到期，不能再確認收款。',
-      expired: left <= 0
+      message: overdue
+        ? '已超過 ' + UNPAID_EXPIRE_DAYS + ' 天未付款，仍可報價或確認收款。'
+        : '超過 ' + UNPAID_EXPIRE_DAYS + ' 天仍未付款時，會先提醒，單還能繼續處理。',
+      expired: overdue
     };
   }
 
   function isExpiredUnpaid(order) {
     if (!order) return false;
-    if (order.expired || order.stage === 'expired' || order.status === 'expired') return true;
     var ex = expireInfo(order);
     return !!(ex && ex.expired);
   }
 
   function canMarkPaid(order) {
     if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
-    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
     return order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer' || order.quoted;
   }
 
   function canQuote(order) {
     if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
-    if (isFinishedWoo(order) || isClosedWoo(order) || isExpiredUnpaid(order)) return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
     if (order.quoted || order.stage === 'awaiting_transfer' || order.status === 'awaiting_transfer') return false;
     return true;
+  }
+
+  /** 還沒成立、也還沒取消的單，員工可以取消。已成立、已取消不能取消。 */
+  function canCancel(order) {
+    if (!order || order.established || order.status === 'paid' || order.stage === 'established') return false;
+    if (isFinishedWoo(order) || isClosedWoo(order)) return false;
+    var stage = order.stage || '';
+    if (stage === 'awaiting_quote' || stage === 'awaiting_transfer') return true;
+    if (order.status === 'awaiting_quote' || order.status === 'awaiting_transfer') return true;
+    return false;
+  }
+
+  /** 新單還沒報價：員工還沒處理。待匯款不算，因為已經報過。 */
+  function isNewUnprocessed(order) {
+    return canQuote(order);
+  }
+
+  function countNewUnprocessed(orders) {
+    var list = Array.isArray(orders) ? orders : [];
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (isNewUnprocessed(list[i])) n += 1;
+    }
+    return n;
+  }
+
+  function mockOrdersForList() {
+    var q = (typeof location !== 'undefined' && location.search) || '';
+    var rows = MOCK_ORDERS.slice();
+    if (/(?:\?|&)shop_mock=done(?:&|$)/.test(q)) {
+      return rows.filter(function (o) { return !isNewUnprocessed(o); });
+    }
+    return rows;
+  }
+
+  function guestLineOpenUrl(lineId) {
+    var s = String(lineId || '').trim();
+    if (!s) return '';
+    if (s.charAt(0) === '@' || s.charAt(0) === '~') {
+      return 'https://line.me/R/ti/p/' + encodeURIComponent(s);
+    }
+    if (/^U[0-9a-fA-F]{32}$/.test(s) || s.indexOf('U_') === 0) return '';
+    if (/^[A-Za-z0-9._-]{4,20}$/.test(s)) {
+      return 'https://line.me/R/ti/p/~' + encodeURIComponent(s);
+    }
+    return '';
   }
 
   /** 標記已付款＝確認收款後訂單成立 */
@@ -325,10 +368,7 @@
     if (order && (isClosedWoo(order) || order.stage === 'cancelled')) {
       return { action: null, label: '已取消', enabled: false };
     }
-    if (order && isExpiredUnpaid(order)) {
-      return { action: null, label: '已到期', enabled: false };
-    }
-    return { action: 'quote', label: '待報價', enabled: false };
+    return { action: 'quote', label: '待報價', enabled: canQuote(order) };
   }
 
   function mockOk(data) {
@@ -354,7 +394,7 @@
       liff_id_token: (auth && auth.liff_id_token) || '',
       user_id: (auth && auth.user_id) || ''
     };
-    if (!body.liff_id_token && auth && auth.line_access_token) {
+    if (auth && auth.line_access_token) {
       body.line_access_token = auth.line_access_token;
     }
     return body;
@@ -365,10 +405,14 @@
     expireInfo: expireInfo,
     canMarkPaid: canMarkPaid,
     canQuote: canQuote,
+    canCancel: canCancel,
+    isNewUnprocessed: isNewUnprocessed,
+    countNewUnprocessed: countNewUnprocessed,
+    guestLineOpenUrl: guestLineOpenUrl,
     staffPrimaryAction: staffPrimaryAction,
 
     listOrdersStaff: function (auth) {
-      if (useMock()) return mockOk({ orders: MOCK_ORDERS.slice() });
+      if (useMock()) return mockOk({ orders: mockOrdersForList() });
       return postAction(Object.assign({ action: 'shop_orders_list' }, staffIdentity_(auth)));
     },
 
@@ -500,22 +544,64 @@
           return o.order_number === orderNumber;
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
-        if (hit.status === 'paid' && role === 'customer') {
+        if (role === 'customer') {
+          if (hit.status === 'paid' || hit.established || hit.stage === 'established') {
+            return Promise.resolve({
+              success: false,
+              message: '已付款訂單請透過 LINE 告知客服處理取消／退款'
+            });
+          }
+        } else if (!canCancel(hit)) {
           return Promise.resolve({
             success: false,
-            message: '已付款訂單請透過 LINE 告知客服處理取消／退款'
+            message: hit.stage === 'cancelled' || hit.status === 'cancelled'
+              ? '這筆已取消，不用再取消'
+              : '這筆已成立，不能取消'
           });
         }
         hit.status = 'cancelled';
         hit.status_label = '已取消';
-        return mockOk({ order: hit });
+        hit.stage = 'cancelled';
+        hit.woo_status = 'cancelled';
+        hit.established = false;
+        hit.quoted = !!hit.quoted;
+        return mockOk({ order: hit, message: '訂單 ' + orderNumber + ' 已取消' });
       }
-      return postAction({
+      return postAction(Object.assign({
         action: 'shop_orders_cancel',
         order_number: orderNumber,
-        role: role || 'customer',
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+        role: role || 'staff'
+      }, staffIdentity_(auth)));
+    },
+
+    bindGuestLine: function (auth, orderNumber, lineUserId) {
+      var lineId = String(lineUserId || '').trim();
+      if (!lineId) return Promise.resolve({ success: false, message: '請填客人的 LINE' });
+      if (useMock()) {
+        var hit = MOCK_ORDERS.filter(function (o) {
+          return o.order_number === orderNumber;
+        })[0];
+        if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
+        var openUrl = guestLineOpenUrl(lineId);
+        if (openUrl) {
+          hit.line_contact = lineId;
+          hit.line_open_url = openUrl;
+        } else {
+          hit.line_user_id = lineId;
+        }
+        return mockOk({
+          order: hit,
+          line_user_id: hit.line_user_id || '',
+          line_contact: hit.line_contact || '',
+          line_open_url: hit.line_open_url || '',
+          message: '已記下這位客人的 LINE'
+        });
+      }
+      return postAction(Object.assign({
+        action: 'shop_orders_bind_line',
+        order_number: orderNumber,
+        line_user_id: lineId
+      }, staffIdentity_(auth)));
     },
 
     resendPayNotify: function (auth, orderNumber) {
