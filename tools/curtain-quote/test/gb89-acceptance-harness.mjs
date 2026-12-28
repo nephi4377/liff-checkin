@@ -58,8 +58,12 @@ export function assertNoCostLeakInRuntimePayload(label, payload) {
   }
 }
 
-export function windowResult(engine, partial) {
+export function windowResult(engine, partial, opts) {
   const win = engine.CFG.createWindow(partial);
+  const baseline =
+    opts?.pricingBaseline ??
+    engine.P.PRICING_BASELINE_DEFAULT;
+  win.pricingBaseline = baseline;
   return engine.CALC.computeWindow(win);
 }
 
@@ -75,6 +79,27 @@ export function quoteResultLegacyDraft(engine, windowsPartial) {
     windows: windowsPartial.map((p) => engine.CFG.createWindow(p)),
   };
   return engine.CALC.computeQuote(state);
+}
+
+/** 與 curtain_quote API 相同之 pricing baseline 解析 */
+export function resolveApiPricingBaseline(engine, extra = {}) {
+  const raw = extra.pricing_baseline ?? extra.pricingBaseline;
+  const hasExplicit =
+    raw !== undefined && raw !== null && String(raw).trim() !== '';
+  const isNewQuote =
+    extra.new_customer_quote === true ||
+    extra.new_quote === true ||
+    extra.quote_context === 'new';
+  return engine.CFG.resolveQuotePricingBaseline(hasExplicit ? raw : undefined, {
+    isNewQuote,
+  });
+}
+
+export function windowResultForApi(engine, partial, apiExtra = {}) {
+  const win = engine.CFG.createWindow(partial);
+  const baseRes = resolveApiPricingBaseline(engine, apiExtra);
+  win.pricingBaseline = baseRes.baseline;
+  return engine.CALC.computeWindow(win);
 }
 
 export {

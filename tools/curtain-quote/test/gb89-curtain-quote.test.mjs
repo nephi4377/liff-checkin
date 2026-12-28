@@ -65,18 +65,19 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     }
   });
 
-  it('正式售價係數：紗 0.55、蛇形 0.65、蛇形安裝不加 200', () => {
+  it('定案售價係數（v2）：紗 0.55、蛇形 0.60、一般軌 45／尺、蛇形安裝不加收', () => {
     assert.equal(P.getParam('fabricMaFactorSheer'), 0.55);
-    assert.equal(P.getParam('fabricMaFactorWave'), 0.65);
+    assert.equal(P.getParam('fabricMaFactorWave'), 0.6);
+    assert.equal(P.getParam('trackPricePerShakuStandard'), 45);
     assert.equal(P.getParam('installWaveSuffixExtra'), 0);
+    assert.equal(P.listPendingConfirmation().length, 0);
     const wave = windowResult(engine, { curtainTypeId: 'fabric_wave', openingWidthCm: 240, openingHeightCm: 260 });
     const drape = windowResult(engine, { curtainTypeId: 'fabric_drape', openingWidthCm: 240, openingHeightCm: 260 });
     const waveInstall = wave.lineItems.find((i) => i.key === 'install').subtotal;
     const drapeInstall = drape.lineItems.find((i) => i.key === 'install').subtotal;
     assert.equal(waveInstall, drapeInstall, '蛇形安裝不得再加待確認 +200');
-    const pending = P.listPendingConfirmation().find((x) => x.key === 'fabricMaFactorSheer');
-    assert.equal(pending.proposal, 0.5);
-    assert.equal(pending.official, 0.55);
+    const track = drape.lineItems.find((i) => i.key === 'track');
+    assert.equal(track.unitPrice, 45);
   });
 
   it('無接縫橫向依使用者幅寬：高 240＋縫份 285，270／276 不可、285 可', () => {
@@ -158,9 +159,11 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.ok(rejected.warnings.some((w) => w.includes('橫向無接縫放不下')));
   });
 
-  it('新建狀態預設 proposal；resolve 缺欄仍 legacy（舊草稿相容）', () => {
+  it('新建狀態預設 proposal＋v2 定案；缺欄仍 legacy／v1（舊草稿相容）', () => {
     assert.equal(CFG.createDefaultState().installFeeMode, 'proposal');
+    assert.equal(CFG.createDefaultState().pricingBaseline, P.PRICING_BASELINE_DEFAULT);
     assert.equal(CFG.resolveQuoteInstallFeeMode(undefined).mode, 'legacy');
+    assert.equal(CFG.resolveQuotePricingBaseline(undefined).baseline, P.PRICING_BASELINE_LEGACY);
     const newQ = quoteResult(engine, [
       { curtainTypeId: 'blind_venetian', openingWidthCm: 124, openingHeightCm: 128, fabricPricePerCai: 180 },
     ]);
@@ -252,10 +255,39 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.match(fabric.detail, /900/);
   });
 
-  it('羅馬簾基本才預設 20', () => {
+  it('羅馬簾基本才定案 15（v2）；v1 對照仍為 20', () => {
     const r = windowResult(engine, { curtainTypeId: 'fabric_roman', openingWidthCm: 80, openingHeightCm: 90 });
-    assert.equal(CALC.computeCaiOnlyQuantity(80, 90, CFG.getTypeById('fabric_roman')), 20);
-    assert.equal(r.lineItems[0].qty, 20);
+    assert.equal(CALC.computeCaiOnlyQuantity(80, 90, CFG.getTypeById('fabric_roman')), 15);
+    assert.equal(r.lineItems[0].qty, 15);
+    const legacy = windowResult(
+      engine,
+      { curtainTypeId: 'fabric_roman', openingWidthCm: 80, openingHeightCm: 90 },
+      { pricingBaseline: P.PRICING_BASELINE_LEGACY },
+    );
+    assert.equal(legacy.lineItems[0].qty, 20);
+  });
+
+  it('鉛條 20／尺僅參考列、不計入合計（v2）', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 210,
+      openingHeightCm: 229,
+    });
+    const lead = r.lineItems.find((i) => i.key === 'lead_weight');
+    assert.ok(lead);
+    assert.equal(lead.unitPrice, 20);
+    assert.equal(lead.subtotal, 0);
+    assert.ok(lead.detail.includes('不計入合計'));
+    const trackSub = r.lineItems.find((i) => i.key === 'track').subtotal;
+    const installSub = r.lineItems.find((i) => i.key === 'install').subtotal;
+    assert.equal(r.lineTotal, r.lineItems.filter((i) => !i.excludedFromTotal).reduce((s, i) => s + i.subtotal, 0));
+    assert.equal(
+      r.lineTotal,
+      r.lineItems.find((i) => i.key === 'fabric').subtotal +
+        trackSub +
+        r.lineItems.find((i) => i.key === 'sewing').subtotal +
+        installSub,
+    );
   });
 
   it('長窗安裝 416cm = 1250（legacy／proposal 布簾同額）', () => {
@@ -376,11 +408,12 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(quote.windows[0].lineTotal, 2860 - 500);
   });
 
-  it('#790 顯式 proposal 合計（試算錨點，非客戶定價）', () => {
+  it('#790 顯式 proposal＋v1 定價合計（試算錨點 21812，非客戶定價）', () => {
     let sum = 0;
     for (const row of CASE_790_CURTAIN_QUOTE_ROWS) {
       const win = CFG.createWindow(row.partial);
       win.installFeeMode = 'proposal';
+      win.pricingBaseline = P.PRICING_BASELINE_LEGACY;
       const r = CALC.computeWindow(win);
       assert.equal(r.valid, true, row.id);
       assert.equal(r.lineTotal, row.expectedLineTotal, `${row.id} lineTotal`);
@@ -391,10 +424,26 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     const quote = quoteResult(
       engine,
       CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
-      { installFeeMode: 'proposal' },
+      { installFeeMode: 'proposal', pricingBaseline: P.PRICING_BASELINE_LEGACY },
     );
     assert.equal(quote.installFeeMode, 'proposal');
     assert.equal(quote.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL);
     assertNoCostLeakInRuntimePayload('#790 quote', quote);
+  });
+
+  it('#790 v2 定案與 v1 軌道差額（legacy 合計不變）', () => {
+    const v1 = quoteResultLegacyDraft(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+    );
+    const v2 = quoteResult(
+      engine,
+      CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
+      { installFeeMode: 'proposal', pricingBaseline: P.PRICING_BASELINE_DEFAULT },
+    );
+    assert.equal(v1.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_LEGACY);
+    assert.ok(v2.grandTotal > CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL, '軌道 45／尺等應使 v2 proposal 高於原 21812 錨點');
+    assert.equal(v1.pricingBaseline, P.PRICING_BASELINE_LEGACY);
+    assert.equal(v2.pricingBaseline, P.PRICING_BASELINE_DEFAULT);
   });
 });

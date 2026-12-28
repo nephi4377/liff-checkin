@@ -23,6 +23,7 @@
         quoteTitle: state.quoteTitle,
         customerName: state.customerName,
         installFeeMode: state.installFeeMode,
+        pricingBaseline: state.pricingBaseline,
         windows: state.windows,
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));

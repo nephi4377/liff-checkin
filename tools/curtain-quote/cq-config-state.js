@@ -26,6 +26,11 @@
     { id: 'legacy', label: '舊安裝基線（對照）' },
   ];
 
+  var PRICING_BASELINE_MODES = [
+    { id: P.PRICING_BASELINE_DEFAULT, label: 'GB-89 八項定案（2026-12-28）' },
+    { id: P.PRICING_BASELINE_LEGACY, label: '定案前試算／舊紀錄（對照）' },
+  ];
+
   var DEFAULT_DIM_RULES = {
     trackExtendEachSideCm: 15,
     topAllowanceCm: 15,
@@ -349,6 +354,57 @@
     return mode === 'proposal' ? 'install-v2-proposal-pending' : 'install-v1-legacy-baseline';
   }
 
+  function resolveQuotePricingBaseline(raw, opts) {
+    opts = opts || {};
+    if (raw === undefined || raw === null || raw === '') {
+      if (opts.isNewQuote) {
+        return {
+          ok: true,
+          baseline: P.PRICING_BASELINE_DEFAULT,
+          label: 'v2（新報價預設）',
+        };
+      }
+      return {
+        ok: true,
+        baseline: P.PRICING_BASELINE_LEGACY,
+        label: 'v1（缺欄預設／舊草稿）',
+      };
+    }
+    var s = String(raw).trim();
+    if (s === '') {
+      return resolveQuotePricingBaseline(undefined, opts);
+    }
+    if (
+      s === P.PRICING_BASELINE_LEGACY ||
+      s === 'v1' ||
+      s === 'legacy' ||
+      s === 'pre-decision' ||
+      s === '舊基線'
+    ) {
+      return { ok: true, baseline: P.PRICING_BASELINE_LEGACY, label: 'v1（顯式指定）' };
+    }
+    if (
+      s === P.PRICING_BASELINE_DEFAULT ||
+      s === 'v2' ||
+      s === 'current' ||
+      s === 'gb89-decision' ||
+      s === '定案'
+    ) {
+      return { ok: true, baseline: P.PRICING_BASELINE_DEFAULT, label: 'v2（顯式指定）' };
+    }
+    return {
+      ok: false,
+      field: 'pricing_baseline',
+      message: 'pricing_baseline 須為 v1-pre-decision 或 v2-gb89-decision（或別名 v1／v2）',
+    };
+  }
+
+  function pricingBaselineVersionLabel(baseline) {
+    return baseline === P.PRICING_BASELINE_LEGACY
+      ? 'pricing-v1-pre-decision'
+      : 'pricing-v2-gb89-decision';
+  }
+
   function computeInstallFee(widthCm, type, win, installFeeMode) {
     if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
       return Math.round(parseFloat(win.installFeeOverride) || 0);
@@ -454,6 +510,7 @@
       priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
       installFeeMode: 'proposal',
+      pricingBaseline: P.PRICING_BASELINE_DEFAULT,
       windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
@@ -466,6 +523,7 @@
     FABRIC_PANEL_RULES: FABRIC_PANEL_RULES,
     FABRIC_LAYOUT_MODES: FABRIC_LAYOUT_MODES,
     INSTALL_FEE_MODES: INSTALL_FEE_MODES,
+    PRICING_BASELINE_MODES: PRICING_BASELINE_MODES,
     LEGACY_INSTALL_RULES: LEGACY_INSTALL_RULES,
     SHEER_VARIANTS: SHEER_VARIANTS,
     WINDOW_SHAPES: WINDOW_SHAPES,
@@ -487,6 +545,8 @@
     buildInstallCompare: buildInstallCompare,
     resolveQuoteInstallFeeMode: resolveQuoteInstallFeeMode,
     installFeeModeVersionLabel: installFeeModeVersionLabel,
+    resolveQuotePricingBaseline: resolveQuotePricingBaseline,
+    pricingBaselineVersionLabel: pricingBaselineVersionLabel,
     computePanelCount: computePanelCount,
     createWindow: createWindow,
     createDefaultState: createDefaultState,

@@ -557,6 +557,12 @@
       state.installFeeMode = modeRes.mode;
       if (el.installFeeMode) el.installFeeMode.value = modeRes.mode;
     }
+    if (draft.pricingBaseline) {
+      var baseRes = CFG.resolveQuotePricingBaseline(draft.pricingBaseline);
+      if (baseRes.ok) state.pricingBaseline = baseRes.baseline;
+    } else {
+      state.pricingBaseline = undefined;
+    }
     state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
     el.quoteTitle.value = state.quoteTitle;
     el.customerName.value = state.customerName;

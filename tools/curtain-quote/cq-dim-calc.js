@@ -142,6 +142,23 @@
         subtotal: fp.sewingSub,
       });
     }
+    var leadPerShaku = P.getParam('leadWeightPerShaku');
+    if (leadPerShaku > 0 && win.includeTrack !== false && !opts.skipTrack) {
+      lineItems.push({
+        key: 'lead_weight',
+        label: '鉛條（參考）',
+        detail:
+          fp.trackShaku +
+          ' 尺 × ' +
+          leadPerShaku +
+          ' 元／尺 · 不計入合計',
+        qty: fp.trackShaku,
+        unit: '尺',
+        unitPrice: leadPerShaku,
+        subtotal: 0,
+        excludedFromTotal: true,
+      });
+    }
   }
 
   function appendInstallLines(lineItems, win, type, w, installSubRef, installFeeMode) {
@@ -275,6 +292,17 @@
   }
 
   function computeWindow(win) {
+    var pricingBaseline = win.pricingBaseline || P.PRICING_BASELINE_DEFAULT;
+    var prevBaseline = P.getActivePricingBaseline();
+    P.setActivePricingBaseline(pricingBaseline);
+    try {
+      return computeWindowWithBaseline(win);
+    } finally {
+      P.setActivePricingBaseline(prevBaseline);
+    }
+  }
+
+  function computeWindowWithBaseline(win) {
     var type = CFG.getTypeById(win.curtainTypeId);
     var w = num(win.openingWidthCm);
     var h = num(win.openingHeightCm);
@@ -419,13 +447,31 @@
         quoteWarnings: [],
       };
     }
+    var baselineRes = CFG.resolveQuotePricingBaseline(state.pricingBaseline, {
+      isNewQuote: state.isNewQuoteRequest === true,
+    });
+    if (!baselineRes.ok) {
+      return {
+        ok: false,
+        field: baselineRes.field,
+        message: baselineRes.message,
+        windows: [],
+        grandTotal: 0,
+        hasValid: false,
+        quoteWarnings: [],
+      };
+    }
     var quoteWarnings = [];
     var installFeeMode = modeRes.mode;
     var installFeeModeLabel = modeRes.label;
     var installFeeVersion = CFG.installFeeModeVersionLabel(installFeeMode);
+    var pricingBaseline = baselineRes.baseline;
+    var pricingBaselineLabel = baselineRes.label;
+    var pricingBaselineVersion = CFG.pricingBaselineVersionLabel(pricingBaseline);
 
     (state.windows || []).forEach(function (win) {
       win.installFeeMode = installFeeMode;
+      win.pricingBaseline = pricingBaseline;
       var r = computeWindow(win);
       r.windowId = win.id;
       r.roomLabel = win.roomLabel || '（未命名空間）';
@@ -444,6 +490,9 @@
       grandTotal: grandTotal,
       hasValid: hasValid,
       engineVersion: P.ENGINE_VERSION,
+      pricingBaseline: pricingBaseline,
+      pricingBaselineLabel: pricingBaselineLabel,
+      pricingBaselineVersion: pricingBaselineVersion,
       installFeeMode: installFeeMode,
       installFeeModeLabel: installFeeModeLabel,
       installFeeVersion: installFeeVersion,
