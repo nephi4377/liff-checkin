@@ -961,13 +961,23 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
   try {
     const sigDataUrl = await makeSyntheticSigDataUrl(browser);
     let inner = buildPrintHtml(tpl, answers, sigDataUrl, '2026-12-29T10:00:00+08:00');
+    assert.match(inner, /業主確認簽署/, 'print HTML includes Chinese closing title before PDF');
     inner = inner.replace(
       '<div class="avoid-break sig-print">',
-      '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
+      '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_BLOCK_PAGE_BEGIN</span>' +
+        '<span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
+    );
+    inner = inner.replace(
+      '<img class="sig-img"',
+      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_IMG_ANCHOR</span><img class="sig-img"'
     );
     inner = inner.replace(
       '簽署時間（台北）',
       '<span style="font-family:Helvetica,Arial,sans-serif;font-size:10pt">SIGNED_TIME_TPE</span>簽署時間（台北）'
+    );
+    inner = inner.replace(
+      /<\/div>\s*$/,
+      '<span style="font-family:Helvetica,Arial,sans-serif;font-size:8pt">SIG_BLOCK_PAGE_END</span></div>'
     );
     const fullHtmlWithSig = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
     @page { size: A4; margin: 12mm; }
@@ -995,30 +1005,39 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
       );
     }
 
-    const closingTitle = tpl.closing_block_title || '業主確認簽署';
-    const closingHits = pages
-      .map((text, idx) => ({ text, idx }))
-      .filter((p) => p.text.includes(closingTitle));
-    assert.equal(closingHits.length, 1, 'closing title must not split across PDF pages');
-    const timeHits = pages
-      .map((text, idx) => ({ text, idx }))
-      .filter((p) => p.text.includes('簽署時間（台北）'));
-    assert.equal(timeHits.length, 1, 'signed time label must not split across PDF pages');
-    assert.equal(
-      closingHits[0].idx,
-      timeHits[0].idx,
-      'closing title and signed time must share the same PDF page'
-    );
-    const sigPageIdx = closingHits[0].idx;
-    assert.ok(
-      imageCounts[sigPageIdx] >= 1,
-      `signature image must render on closing page (page ${sigPageIdx + 1}, images=${imageCounts[sigPageIdx]})`
-    );
+    function pagesWithSubstring(marker) {
+      return pages
+        .map((text, idx) => ({ text, idx }))
+        .filter((p) => p.text.includes(marker));
+    }
+    function assertSinglePageMarker(marker, label) {
+      const hits = pagesWithSubstring(marker);
+      assert.equal(hits.length, 1, `${label} (${marker}) must appear on exactly one PDF page`);
+      return hits[0].idx;
+    }
 
-    const helveticaHits = pages.filter((p) => /OWNER_SIGN_CLOSING/.test(p));
-    assert.equal(helveticaHits.length, 1, 'Helvetica probe must stay on one page');
-    assert.match(helveticaHits[0], /SIGNED_TIME_TPE/);
-    assert.equal(helveticaHits[0], pages[sigPageIdx], 'probes on same page as Chinese closing block');
+    const beginIdx = assertSinglePageMarker('SIG_BLOCK_PAGE_BEGIN', 'sig-print block start');
+    const endIdx = assertSinglePageMarker('SIG_BLOCK_PAGE_END', 'sig-print block end');
+    const imgAnchorIdx = assertSinglePageMarker('SIG_IMG_ANCHOR', 'signature img anchor');
+    const probeIdx = assertSinglePageMarker('OWNER_SIGN_CLOSING', 'closing probe');
+    const timeIdx = assertSinglePageMarker('SIGNED_TIME_TPE', 'signed-time probe');
+
+    const blockPageIdx = beginIdx;
+    assert.equal(endIdx, blockPageIdx, 'sig-print end on same page as begin');
+    assert.equal(imgAnchorIdx, blockPageIdx, 'signature img anchor on same page as block');
+    assert.equal(probeIdx, blockPageIdx, 'closing probes on same page as block');
+    assert.equal(timeIdx, blockPageIdx, 'time probe on same page as block');
+    assert.ok(
+      imageCounts[blockPageIdx] >= 1,
+      `signature image painted on closing page (page ${blockPageIdx + 1}, images=${imageCounts[blockPageIdx]})`
+    );
+    const imgPages = imageCounts
+      .map((n, idx) => ({ n, idx }))
+      .filter((x) => x.n > 0);
+    assert.ok(
+      imgPages.some((x) => x.idx === blockPageIdx),
+      'paintImage ops must include the sig-print page'
+    );
   } finally {
     await browser.close();
   }
