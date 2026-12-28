@@ -1,6 +1,7 @@
 {
   "template_id": "change-order",
   "version": "2026-1229",
+  "form_layout": "simple",
   "title": "工程異動單（追加／減項）",
   "company": "添心室內裝修設計有限公司",
   "preamble": "案號：{{project_no}}\n業主：{{party_a_name}}\n填表日期：{{form_date}}\n工程地址：{{project_address}}",
@@ -38,9 +39,16 @@
       "label": "異動明細",
       "type": "line_items",
       "required": true,
+      "prefill_locked": true,
       "line_item_ref": "change_lines"
     },
-    { "key": "change_total_amount", "label": "追加減總計（元）", "type": "text", "required": true },
+    {
+      "key": "change_total_amount",
+      "label": "追加減總計（元）",
+      "type": "text",
+      "required": true,
+      "prefill_locked": true
+    },
     { "key": "roc_year", "label": "簽署民國年", "type": "text", "required": true, "party": "a" },
     { "key": "roc_month", "label": "簽署月", "type": "text", "required": true, "party": "a" },
     { "key": "roc_day", "label": "簽署日", "type": "text", "required": true, "party": "a" },

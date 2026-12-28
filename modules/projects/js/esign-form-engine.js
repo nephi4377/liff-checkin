@@ -813,11 +813,19 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
   html += fillTemplate(tpl.preamble || '', values, true);
   html += '</pre>';
   if (layout === 'simple') {
+    const closingTitle = tpl.closing_block_title || '簽署確認';
+  const sigField = (tpl.fields || []).find((x) => x.type === 'signature');
+  const sigLabel = tpl.sign_section_title || (sigField && sigField.label) || '簽名';
+
     (tpl.fields || [])
       .filter((f) => f.type !== 'signature')
-      .forEach((f) => {
+      .forEach((raw) => {
+        const f = raw.type === 'line_items' ? expandFieldDef(raw, tpl) : raw;
         if (f.type === 'repeater') {
-          html += '<h3 class="avoid-break">' + escapeHtml(f.label || '') + '</h3><table border="1" cellpadding="4" style="border-collapse:collapse;width:100%">';
+          html +=
+            '<h3 class="avoid-break">' +
+            escapeHtml(f.label || '') +
+            '</h3><table border="1" cellpadding="4" style="border-collapse:collapse;width:100%">';
           html += '<tr>';
           (f.columns || []).forEach((c) => {
             html += '<th>' + escapeHtml(c.label) + '</th>';
@@ -831,7 +839,7 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
             html += '</tr>';
           });
           html += '</table>';
-          if (f.summary && values[f.summary.key]) {
+          if (f.summary && values[f.summary.key] != null && String(values[f.summary.key]) !== '') {
             html +=
               '<p><strong>' +
               escapeHtml(f.summary.label) +
@@ -848,6 +856,24 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
             '</p>';
         }
       });
+    html +=
+      '<p>民國' +
+      escapeHtml(values.roc_year || '') +
+      '年' +
+      escapeHtml(values.roc_month || '') +
+      '月' +
+      escapeHtml(values.roc_day || '') +
+      '日</p>';
+    html += '<div class="avoid-break sig-print"><strong>' + escapeHtml(closingTitle) + '</strong>';
+    if (sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
+      html +=
+        '<br/><span style="font-size:10pt;color:#555">' +
+        escapeHtml(sigLabel) +
+        '</span><br/><img class="sig-img" src="' +
+        sigUrl +
+        '" alt="簽名"/>';
+    }
+    html += '</div>';
   } else {
     (tpl.articles || []).forEach((art) => {
       html +=
@@ -898,16 +924,10 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
       escapeHtml(values.roc_day || '') +
       '日</p>';
   }
-  const signTitle = tpl.sign_section_title || '簽名';
-  if (layout === 'simple' && sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
+  if (signedAt) {
     html +=
-      '<div class="avoid-break sig-print"><strong>' +
-      escapeHtml(signTitle) +
-      '</strong><br/><img class="sig-img" src="' +
-      sigUrl +
-      '" alt="簽名"/></div>';
+      '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + escapeHtml(signedAt) + '</p>';
   }
-  if (signedAt) html += '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + escapeHtml(signedAt) + '</p>';
   return html;
 }
 

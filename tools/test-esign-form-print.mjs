@@ -1,0 +1,88 @@
+/**
+ * GB-95 Top3：列印 HTML（form_layout simple）
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const engineUrl = pathToFileURL(join(root, 'modules/projects/js/esign-form-engine.js')).href;
+const { buildPrintHtml } = await import(engineUrl);
+
+const tinySig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function loadTpl(name) {
+  return JSON.parse(
+    readFileSync(join(root, 'modules/projects/data/esign-forms', name), 'utf8')
+  );
+}
+
+test('next3 templates use form_layout simple', () => {
+  for (const f of [
+    'change-order-2026-1229.json',
+    'acceptance-checklist-2026-1229.json',
+    'quote-confirmation-v32-2026-1229.json',
+  ]) {
+    const t = loadTpl(f);
+    assert.equal(t.form_layout, 'simple', f);
+  }
+});
+
+test('buildPrintHtml simple: change-order shows title, lines, total, signature, signed time', () => {
+  const tpl = loadTpl('change-order-2026-1229.json');
+  const answers = {
+    party_a_name: '王測試',
+    form_date: '115/12/29',
+    project_no: '752',
+    project_address: '台南市東區測試路1號',
+    change_lines: [
+      {
+        item_name: '追加泥作',
+        unit: '式',
+        qty: '1',
+        unit_price: '3000',
+        subtotal: '3000',
+        note: '',
+      },
+    ],
+    change_total_amount: '3000',
+    roc_year: '115',
+    roc_month: '12',
+    roc_day: '29',
+  };
+  const html = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
+  assert.match(html, /工程異動單/);
+  assert.match(html, /752/);
+  assert.match(html, /追加泥作/);
+  assert.match(html, /3000/);
+  assert.match(html, /業主確認簽署/);
+  assert.match(html, /簽署時間（台北）/);
+  assert.doesNotMatch(html, /立委任書人/);
+  assert.doesNotMatch(html, /負責人/);
+});
+
+test('buildPrintHtml simple: quote-confirmation-v32 tax fields and closing title', () => {
+  const tpl = loadTpl('quote-confirmation-v32-2026-1229.json');
+  const answers = {
+    project_no: '7777',
+    project_name: '測試案',
+    party_a_name: '林訂購',
+    party_a_phone: '0912345678',
+    party_a_address: '台南市',
+    quote_lines: [{ item_name: '木作', amount: '76000' }],
+    subtotal_ex_tax: '76000',
+    tax_amount: '3800',
+    quote_total_amount: '79800',
+    roc_year: '115',
+    roc_month: '12',
+    roc_day: '29',
+  };
+  const html = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T11:00:00+08:00');
+  assert.match(html, /報價確認書/);
+  assert.match(html, /79800/);
+  assert.match(html, /訂購人確認/);
+  assert.doesNotMatch(html, /立委任書人/);
+  assert.doesNotMatch(html, /乙方/);
+});

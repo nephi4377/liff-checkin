@@ -1,6 +1,7 @@
 {
   "template_id": "acceptance-checklist",
   "version": "2026-1229",
+  "form_layout": "simple",
   "title": "完工驗收缺失紀錄表",
   "company": "添心室內裝修設計有限公司",
   "preamble": "驗收日期：{{checklist_date}}\n業主：{{party_a_name}}　電話：{{party_a_phone}}\n地址：{{party_a_address}}\n檢驗員：{{inspector_name}}",

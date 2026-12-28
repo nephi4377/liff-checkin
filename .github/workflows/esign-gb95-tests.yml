@@ -16,6 +16,7 @@ on:
       - 'tools/test-esign-contract.mjs'
       - 'tools/test-esign-form.mjs'
       - 'tools/test-esign-form-playwright.mjs'
+      - 'tools/test-esign-form-print.mjs'
       - '.github/workflows/esign-gb95-tests.yml'
   workflow_dispatch:
 
@@ -39,4 +40,4 @@ jobs:
       - name: E-sign node tests
         env:
           PLAYWRIGHT_MODULE_PATH: ${{ github.workspace }}/.pw-ci/node_modules/playwright
-        run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs tools/test-esign-form-playwright.mjs
+        run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs tools/test-esign-form-print.mjs tools/test-esign-form-playwright.mjs

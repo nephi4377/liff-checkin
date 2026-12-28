@@ -1,6 +1,7 @@
 {
   "template_id": "quote-confirmation-v32",
   "version": "2026-1229",
+  "form_layout": "simple",
   "title": "報價確認書（v3.2）",
   "company": "添心室內裝修設計有限公司",
   "preamble": "案號：{{project_no}}\n案名：{{project_name}}\n業主：{{party_a_name}}　電話：{{party_a_phone}}\n住址：{{party_a_address}}",
@@ -44,6 +45,20 @@
       "required": true,
       "prefill_locked": true,
       "line_item_ref": "quote_lines"
+    },
+    {
+      "key": "subtotal_ex_tax",
+      "label": "未稅小計（元）",
+      "type": "text",
+      "required": false,
+      "prefill_locked": true
+    },
+    {
+      "key": "tax_amount",
+      "label": "營業稅 5%（元）",
+      "type": "text",
+      "required": false,
+      "prefill_locked": true
     },
     {
       "key": "quote_total_amount",
