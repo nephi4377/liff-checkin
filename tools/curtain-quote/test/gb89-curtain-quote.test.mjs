@@ -7,10 +7,12 @@ import {
   CASE_790_EXPECTED_GRAND_TOTAL,
   CASE_790_EXPECTED_GRAND_TOTAL_LEGACY,
   CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL,
+  CASE_790_EXPECTED_GRAND_TOTAL_V2_PROPOSAL,
   assertCase790LineItemsMatch,
   CQ_DIR,
   FORBIDDEN_RUNTIME_LEAK,
   assertNoCostLeakInRuntimePayload,
+  assertNoCostLeakInClientBundle,
   assertPublicPricingParamsClean,
   loadPublicEngine,
   quoteResult,
@@ -22,8 +24,9 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
   const engine = loadPublicEngine();
   const { CFG, CALC, LAYOUT, P } = engine;
 
-  it('公開參數檔無成本／毛利欄位', () => {
+  it('公開參數檔與客戶端 bundle 無成本／進價語境', () => {
     assertPublicPricingParamsClean(P);
+    assertNoCostLeakInClientBundle(CQ_DIR);
     const src = fs.readFileSync(path.join(CQ_DIR, 'cq-pricing-params.js'), 'utf8');
     for (const token of [
       'dimmingCost',
@@ -255,10 +258,12 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.match(fabric.detail, /900/);
   });
 
-  it('羅馬簾基本才定案 15（v2）；v1 對照仍為 20', () => {
+  it('羅馬簾基本才定案 15（v2）；v1 對照仍為 20；明細才數一致', () => {
+    P.setActivePricingBaseline(P.PRICING_BASELINE_DEFAULT);
     const r = windowResult(engine, { curtainTypeId: 'fabric_roman', openingWidthCm: 80, openingHeightCm: 90 });
     assert.equal(CALC.computeCaiOnlyQuantity(80, 90, CFG.getTypeById('fabric_roman')), 15);
     assert.equal(r.lineItems[0].qty, 15);
+    assert.equal(r.lineItems[0].subtotal, r.lineItems[0].qty * r.lineItems[0].unitPrice);
     const legacy = windowResult(
       engine,
       { curtainTypeId: 'fabric_roman', openingWidthCm: 80, openingHeightCm: 90 },
@@ -431,7 +436,7 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assertNoCostLeakInRuntimePayload('#790 quote', quote);
   });
 
-  it('#790 v2 定案與 v1 軌道差額（legacy 合計不變）', () => {
+  it('#790 v2 proposal 合計鎖定 21997；v1 legacy 21312 不變', () => {
     const v1 = quoteResultLegacyDraft(
       engine,
       CASE_790_CURTAIN_QUOTE_ROWS.map((row) => row.partial),
@@ -442,8 +447,69 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
       { installFeeMode: 'proposal', pricingBaseline: P.PRICING_BASELINE_DEFAULT },
     );
     assert.equal(v1.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_LEGACY);
-    assert.ok(v2.grandTotal > CASE_790_EXPECTED_GRAND_TOTAL_PROPOSAL, '軌道 45／尺等應使 v2 proposal 高於原 21812 錨點');
     assert.equal(v1.pricingBaseline, P.PRICING_BASELINE_LEGACY);
+    assert.equal(v2.grandTotal, CASE_790_EXPECTED_GRAND_TOTAL_V2_PROPOSAL);
+    assert.equal(v2.grandTotal, 21997);
     assert.equal(v2.pricingBaseline, P.PRICING_BASELINE_DEFAULT);
+  });
+
+  it('百葉 124×128 @180：proposal 2860、legacy 2360', () => {
+    const partial = {
+      curtainTypeId: 'blind_venetian',
+      openingWidthCm: 124,
+      openingHeightCm: 128,
+      fabricPricePerCai: 180,
+    };
+    const proposal = quoteResult(engine, [partial], { installFeeMode: 'proposal' });
+    const legacy = quoteResult(engine, [partial], { installFeeMode: 'legacy', pricingBaseline: P.PRICING_BASELINE_LEGACY });
+    const legacyDraft = quoteResultLegacyDraft(engine, [partial]);
+    assert.equal(proposal.grandTotal, 2860);
+    assert.equal(legacy.grandTotal, 2360);
+    assert.equal(legacyDraft.grandTotal, 2360);
+  });
+
+  it('軌道明細 unitPrice：v2 為 45、v1 為 40；明細與計算一致', () => {
+    const partial = { curtainTypeId: 'fabric_drape', openingWidthCm: 210, openingHeightCm: 229 };
+    const v2 = windowResult(engine, partial);
+    const v1 = windowResult(engine, partial, { pricingBaseline: P.PRICING_BASELINE_LEGACY });
+    const t2 = v2.lineItems.find((i) => i.key === 'track');
+    const t1 = v1.lineItems.find((i) => i.key === 'track');
+    assert.equal(t2.unitPrice, 45);
+    assert.equal(t2.subtotal, t2.qty * 45);
+    assert.ok(t2.detail.includes('45'));
+    assert.equal(t1.unitPrice, 40);
+    assert.equal(t1.subtotal, t1.qty * 40);
+    assert.ok(t1.detail.includes('40'));
+  });
+
+  it('舊草稿語意：state 無 pricingBaseline 時單窗與合計皆 v1', () => {
+    const partial = { curtainTypeId: 'fabric_drape', openingWidthCm: 210, openingHeightCm: 229 };
+    const state = { windows: [CFG.createWindow(partial)] };
+    const quote = CALC.computeQuote(state);
+    const winOnly = CFG.createWindow(partial);
+    winOnly.pricingBaseline = quote.pricingBaseline;
+    const single = CALC.computeWindow(winOnly);
+    assert.equal(quote.pricingBaseline, P.PRICING_BASELINE_LEGACY);
+    assert.equal(single.lineTotal, quote.windows[0].lineTotal);
+    assert.equal(single.lineItems.find((i) => i.key === 'track').unitPrice, 40);
+  });
+
+  it('鉛條參考列僅 v2；不計入 lineTotal', () => {
+    const r = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 210,
+      openingHeightCm: 229,
+    });
+    const lead = r.lineItems.find((i) => i.key === 'lead_weight');
+    assert.ok(lead);
+    assert.equal(lead.subtotal, 0);
+    const priced = r.lineItems.filter((i) => !i.excludedFromTotal).reduce((s, i) => s + i.subtotal, 0);
+    assert.equal(r.lineTotal, priced);
+    const legacy = windowResult(engine, {
+      curtainTypeId: 'fabric_drape',
+      openingWidthCm: 210,
+      openingHeightCm: 229,
+    }, { pricingBaseline: P.PRICING_BASELINE_LEGACY });
+    assert.ok(!legacy.lineItems.some((i) => i.key === 'lead_weight'));
   });
 });

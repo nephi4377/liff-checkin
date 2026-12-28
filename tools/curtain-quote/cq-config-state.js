@@ -236,9 +236,15 @@
     return type.pricingMode === 'fabric_panel_ma' ? '碼' : '才';
   }
 
-  function getTrackPricePerShaku(type) {
-    if (type && type.waveTrack) return P.getParam('trackPricePerShakuWave');
-    return P.getParam('trackPricePerShakuStandard');
+  function getTrackPricePerShaku(type, pricingBaseline) {
+    var prev = P.getActivePricingBaseline();
+    if (pricingBaseline) P.setActivePricingBaseline(pricingBaseline);
+    try {
+      if (type && type.waveTrack) return P.getParam('trackPricePerShakuWave');
+      return P.getParam('trackPricePerShakuStandard');
+    } finally {
+      if (pricingBaseline) P.setActivePricingBaseline(prev);
+    }
   }
 
   function labelFromOptions(options, id) {
@@ -500,6 +506,14 @@
           : type.pricingMode === 'fabric_panel_ma',
       includeInstall: partial && partial.includeInstall != null ? partial.includeInstall : true,
       clientNote: (partial && partial.clientNote) || '',
+      installFeeMode:
+        partial && partial.installFeeMode != null && partial.installFeeMode !== ''
+          ? partial.installFeeMode
+          : undefined,
+      pricingBaseline:
+        partial && partial.pricingBaseline != null && partial.pricingBaseline !== ''
+          ? partial.pricingBaseline
+          : undefined,
     };
   }
 

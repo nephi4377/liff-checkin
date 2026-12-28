@@ -188,9 +188,11 @@
   }
 
   function buildAdvancedHtml(win, type) {
-    var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win);
+    var baseline = effectivePricingBaseline();
+    var installMode = installFeeModeDraftInvalid ? 'legacy' : state.installFeeMode || 'legacy';
+    var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win, installMode);
     var isPanel = type.pricingMode === 'fabric_panel_ma';
-    var trackPerShaku = CFG.getTrackPricePerShaku(type);
+    var trackPerShaku = CFG.getTrackPricePerShaku(type, baseline);
     return (
       '<details class="cq-advanced">' +
       '<summary>其他選項（安裝覆寫、備註）</summary>' +
@@ -288,6 +290,7 @@
   }
 
   function buildWindowCard(win, index) {
+    syncWindowCalcContext();
     var type = CFG.getTypeById(win.curtainTypeId);
     var result = CALC.computeWindow(win);
     var priceUnit = CFG.fabricPriceUnit(type);
@@ -345,12 +348,29 @@
     state.installFeeMode = v || 'proposal';
   }
 
+  function effectivePricingBaseline() {
+    var res = CFG.resolveQuotePricingBaseline(state.pricingBaseline);
+    return res.ok ? res.baseline : globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+  }
+
+  function syncPricingBaselineToWindows() {
+    var baseline = effectivePricingBaseline();
+    state.windows.forEach(function (w) {
+      w.pricingBaseline = baseline;
+    });
+  }
+
   function syncInstallFeeModeToWindows() {
     if (installFeeModeDraftInvalid) return;
     var mode = state.installFeeMode || 'legacy';
     state.windows.forEach(function (w) {
       w.installFeeMode = mode;
     });
+  }
+
+  function syncWindowCalcContext() {
+    syncPricingBaselineToWindows();
+    syncInstallFeeModeToWindows();
   }
 
   function readWindowFromCard(card) {
@@ -447,7 +467,7 @@
 
   function updateSummaryBar() {
     readAllFromDom();
-    syncInstallFeeModeToWindows();
+    syncWindowCalcContext();
     var quote = CALC.computeQuote(state);
     el.windowCount.textContent = String(state.windows.length);
     applyQuoteToUi(quote);
@@ -475,6 +495,7 @@
       card.querySelector('.cq-card-title').textContent = win.roomLabel || '新窗戶';
     }
 
+    syncWindowCalcContext();
     var result = CALC.computeWindow(win);
     updateCardPricing(card, win, result);
     updateSummaryBar();
@@ -516,6 +537,7 @@
 
   function showQuote() {
     readAllFromDom();
+    syncWindowCalcContext();
     var quote = CALC.computeQuote(state);
     if (quote.ok === false) {
       quoteVisible = true;
