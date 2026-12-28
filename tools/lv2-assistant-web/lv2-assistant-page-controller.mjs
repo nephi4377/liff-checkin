@@ -128,14 +128,26 @@ export class Lv2AssistantPageController {
     return this.flow.getJobView(this.viewer?.user_id, job_id, now_ms);
   }
 
+  /**
+   * @returns {Promise<{ ok: boolean, jobs: object[], error?: { code: string, message: string } }>}
+   */
   async refreshJobViews(now_ms = Date.now()) {
-    if (!this.viewer) return [];
+    if (!this.viewer) {
+      return { ok: false, jobs: [], error: { code: 'NO_VIEWER', message: '尚未登入' } };
+    }
     if (typeof this.flow.listJobs === 'function') {
       const listed = await this.flow.listJobs(this.viewer.user_id, now_ms);
       if (listed.ok && Array.isArray(listed.jobs)) {
         this.jobs = listed.jobs;
-        return this.jobs;
+        this.lastJobListError = null;
+        return { ok: true, jobs: this.jobs };
       }
+      const error = {
+        code: listed.code || 'LIST_FAILED',
+        message: listed.message || '無法載入工作清單',
+      };
+      this.lastJobListError = error;
+      return { ok: false, jobs: this.jobs, error };
     }
     const next = [];
     for (const j of this.jobs) {
@@ -146,7 +158,8 @@ export class Lv2AssistantPageController {
       next.push(v.ok ? v.job : j);
     }
     this.jobs = next;
-    return this.jobs;
+    this.lastJobListError = null;
+    return { ok: true, jobs: this.jobs };
   }
 
   _rememberJob(job) {

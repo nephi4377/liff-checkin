@@ -50,3 +50,17 @@ test('頁面控制器：暫存保留提示', () => {
   assert.equal(hint.days, STAGING_RETENTION_DAYS);
   assert.equal(hint.deletes_formal_folder, false);
 });
+
+test('頁面控制器：listJobs 失敗不偽裝成尚無工作', async () => {
+  const c = new Lv2AssistantPageController({
+    flow: {
+      listJobs: async () => ({ ok: false, code: 'NETWORK', message: '主控台暫時無法連線' }),
+    },
+    backendMode: 'gas',
+  });
+  assert.equal(c.bootstrapFromHubProfile({ user_id: 'U_PAGE', permission: 2 }).ok, true);
+  const r = await c.refreshJobViews();
+  assert.equal(r.ok, false);
+  assert.equal(r.error.code, 'NETWORK');
+  assert.equal(r.jobs.length, 0);
+});
