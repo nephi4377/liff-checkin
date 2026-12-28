@@ -89,6 +89,14 @@ const controller = new Lv2AssistantPageController({ flow, backendMode: 'sim' });
 let selectedJobId = null;
 let pollTimer = null;
 
+const gb92HarnessDetailOpts = {
+    buildInputPreviewUrl(job) {
+        const ids = job?.input_file_ids;
+        if (!Array.isArray(ids) || !ids.length) return '';
+        return `/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=${encodeURIComponent(job.job_id)}&kind=input`;
+    },
+};
+
 function hubTarget() {
     try {
         if (window.parent && window.parent !== window) return window.parent;
@@ -203,7 +211,7 @@ async function renderJobs() {
             detailJob = v.ok ? v.job : null;
         }
     }
-    renderJobDetail($('job-detail'), detailJob);
+    renderJobDetail($('job-detail'), detailJob, gb92HarnessDetailOpts);
     const panelJob = activeJobId ? pickJobFromList(list, activeJobId) || detailJob : detailJob;
     syncAttachPanelState({
         job: panelJob,

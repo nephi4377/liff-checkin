@@ -78,18 +78,24 @@ export function renderJobDetail(detailEl, job, opts = {}) {
   const ui = resolveLv2JobUiStatus(job);
   const links = resolveJobLinkHrefs(job, opts);
   const statusMsg = buildJobStatusMessage(job);
-  const inputLink = links.inputUrl
-    ? `<a class="text-sky-700 underline break-all" href="${escHtml(links.inputUrl)}" target="_blank" rel="noopener noreferrer">開啟輸入連結</a>`
+  const inputFileIdsHtml = links.inputFileIds.length
+    ? `<span class="font-mono break-all">${links.inputFileIds.map((id) => escHtml(id)).join(', ')}</span>`
     : '<span class="text-gray-400">—</span>';
-  const resultLinks =
-    links.resultHrefs.length > 0
-      ? links.resultHrefs
-          .map(
-            (l) =>
-              `<a class="text-emerald-700 underline break-all block" href="${escHtml(l.href)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)}</a>`,
-          )
-          .join('')
-      : '<span class="text-gray-400">—</span>';
+  const inputPreviewHtml = links.inputPreviewHref
+    ? `<a class="text-sky-700 underline break-all block mt-1" href="${escHtml(links.inputPreviewHref)}" target="_blank" rel="noopener noreferrer">隔離預覽（合成 harness）</a>`
+    : '';
+  const inputLink = `${inputFileIdsHtml}${inputPreviewHtml}<p class="text-gray-500 mt-1 leading-snug">${escHtml(links.inputAccessNoteZh)}</p>`;
+  const resultParts = [
+    ...links.resultHrefs.map(
+      (l) =>
+        `<a class="text-emerald-700 underline break-all block" href="${escHtml(l.href)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)}</a>`,
+    ),
+    ...links.resultFileRefs.map(
+      (r) =>
+        `<div><span class="text-gray-600">${escHtml(r.label)}：</span><span class="font-mono break-all">${escHtml(r.file_id)}</span></div>`,
+    ),
+  ];
+  const resultLinks = resultParts.length ? resultParts.join('') : '<span class="text-gray-400">—</span>';
 
   detailEl.innerHTML = `
     <h3 class="text-sm font-semibold mb-2">工作詳情</h3>

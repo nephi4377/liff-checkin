@@ -120,27 +120,60 @@ export function escHtml(s) {
   }[c]));
 }
 
+/** 僅允許 harness 隔離預覽頁，不可當成真實 Dropbox 分享連結 */
+export function isIsolatedSynthDropboxPreviewHref(href) {
+  const raw = String(href || '').trim();
+  if (!raw) return false;
+  return /synth-dropbox-preview\.html/i.test(raw);
+}
+
+export function resolveJobInputFileIds(job) {
+  const ids = Array.isArray(job?.input_file_ids)
+    ? job.input_file_ids.map((x) => String(x).trim()).filter(Boolean)
+    : [];
+  return ids;
+}
+
+const INPUT_DROPBOX_ACCESS_NOTE_ZH =
+  '正式開檔靠公司已授權路徑，頁面不保存也不回傳 rlkey。';
+
 /**
  * @param {object} job
- * @param {{ buildResultPreviewUrl?: (job: object, link: object) => string }} [opts]
+ * @param {{ buildInputPreviewUrl?: (job: object) => string, buildResultPreviewUrl?: (job: object, link: object) => string }} [opts]
  */
 export function resolveJobLinkHrefs(job, opts = {}) {
-  const inputUrl = sanitizeDropboxHref(job?.last_input_url || job?.input_dropbox_url || '');
+  const inputFileIds = resolveJobInputFileIds(job);
+  let inputPreviewHref = '';
+  if (typeof opts.buildInputPreviewUrl === 'function') {
+    const candidate = String(opts.buildInputPreviewUrl(job) || '').trim();
+    if (isIsolatedSynthDropboxPreviewHref(candidate)) inputPreviewHref = candidate;
+  }
   const results = Array.isArray(job?.result_links) ? job.result_links : [];
-  const out = results.map((link, i) => {
-    if (link?.preview_url) {
-      return { label: `成果連結 ${i + 1}`, href: link.preview_url };
-    }
-    if (link?.url) {
-      return { label: `成果連結 ${i + 1}`, href: sanitizeDropboxHref(link.url) };
+  const resultHrefs = [];
+  const resultFileRefs = [];
+  results.forEach((link, i) => {
+    const label = `成果連結 ${i + 1}`;
+    if (link?.preview_url && isIsolatedSynthDropboxPreviewHref(link.preview_url)) {
+      resultHrefs.push({ label, href: link.preview_url });
+      return;
     }
     if (typeof opts.buildResultPreviewUrl === 'function') {
-      const href = opts.buildResultPreviewUrl(job, link);
-      if (href) return { label: `成果連結 ${i + 1}`, href };
+      const built = String(opts.buildResultPreviewUrl(job, link) || '').trim();
+      if (isIsolatedSynthDropboxPreviewHref(built)) {
+        resultHrefs.push({ label, href: built });
+        return;
+      }
     }
-    return null;
-  }).filter(Boolean);
-  return { inputUrl, resultHrefs: out };
+    const fid = String(link?.file_id || '').trim();
+    if (fid) resultFileRefs.push({ label, file_id: fid });
+  });
+  return {
+    inputFileIds,
+    inputPreviewHref,
+    inputAccessNoteZh: INPUT_DROPBOX_ACCESS_NOTE_ZH,
+    resultHrefs,
+    resultFileRefs,
+  };
 }
 
 export function buildJobStatusMessage(job) {

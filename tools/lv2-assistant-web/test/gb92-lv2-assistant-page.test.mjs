@@ -7,6 +7,8 @@ import {
   sanitizeDropboxHref,
   jobBlocksAttachActions,
   jobBlocksRevokeAction,
+  resolveJobLinkHrefs,
+  isIsolatedSynthDropboxPreviewHref,
 } from '../lv2-assistant-display.mjs';
 
 test('頁面控制器：權限 1 無法進入', () => {
@@ -68,6 +70,32 @@ test('顯示：五種 UI 狀態（含已登錄待送出）', () => {
   assert.equal(resolveLv2JobUiStatus({ status: 'failed' }).labelZh, '執行失敗');
   assert.equal(resolveLv2JobUiStatus({ status: 'revoked' }).bucket, 'revoked');
   assert.equal(resolveLv2JobUiStatus({ status: 'failed' }).bucket, 'failed');
+});
+
+test('顯示：詳情不以去掉 rlkey 的 Dropbox URL 當可點連結', () => {
+  const job = {
+    job_id: 'j1',
+    input_file_ids: ['id:IN-1'],
+    last_input_url: 'https://www.dropbox.com/scl/fi/x/a.pdf?rlkey=secret&dl=0',
+    result_links: [{ file_id: 'id:OUT-1', url: 'https://www.dropbox.com/scl/fi/y/b.pdf?rlkey=z' }],
+  };
+  const links = resolveJobLinkHrefs(job);
+  assert.deepEqual(links.inputFileIds, ['id:IN-1']);
+  assert.equal(links.inputPreviewHref, '');
+  assert.equal(links.resultHrefs.length, 0);
+  assert.equal(links.resultFileRefs[0].file_id, 'id:OUT-1');
+  const preview = resolveJobLinkHrefs(
+    {
+      ...job,
+      result_links: [{ preview_url: '/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=j1' }],
+    },
+    {
+      buildInputPreviewUrl: (j) =>
+        `/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=${j.job_id}&kind=input`,
+    },
+  );
+  assert.ok(isIsolatedSynthDropboxPreviewHref(preview.inputPreviewHref));
+  assert.equal(preview.resultHrefs.length, 1);
 });
 
 test('顯示：sanitizeDropboxHref 保留 dl=0、移除 rlkey', () => {

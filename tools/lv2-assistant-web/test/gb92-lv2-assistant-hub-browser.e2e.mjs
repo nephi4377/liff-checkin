@@ -452,6 +452,45 @@ test('瀏覽器：done 終態禁用登錄／送出／撤銷', async () => {
   }
 });
 
+test('瀏覽器：詳情顯示 file_id、不以 dropbox.com 當輸入可點連結', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await child.evaluate((p) => {
+      window.__gb92Harness.pendingFileId = p.input_file_id;
+      window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+    }, PERSONA_A);
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    await child.waitForTimeout(COOLDOWN_MS + 120);
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-attach').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('登錄') || s.includes('連結');
+    });
+    await child.waitForTimeout(COOLDOWN_MS + 120);
+    const detail = await child.evaluate(() => document.getElementById('job-detail')?.innerHTML || '');
+    assert.ok(detail.includes(PERSONA_A.input_file_id), '詳情應顯示輸入 file_id');
+    assert.ok(detail.includes('不保存也不回傳 rlkey'), '應顯示白話說明');
+    assert.ok(!detail.includes('開啟輸入連結'), '不可再以「開啟輸入連結」呈現');
+    assert.ok(!/href="[^"]*dropbox\.com/i.test(detail), '詳情不可含 dropbox.com 可點 href');
+    assert.ok(detail.includes('synth-dropbox-preview'), 'harness 可連隔離預覽');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('瀏覽器：failed 終態禁用按鈕且標籤區分執行失敗', async () => {
   const server = await startServer();
   const port = server.address().port;
