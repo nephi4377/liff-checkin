@@ -7,6 +7,7 @@ import {
   formatBytes,
   loadStoredSettings,
   saveStoredSettings,
+  DEFAULT_API_BASE,
   testHealth,
   requestWatermark,
   mapErrorToPlainMessage,
@@ -212,12 +213,16 @@ function init() {
   if (date && !date.value) date.value = todayTaipeiDateString();
 
   const stored = loadStoredSettings();
-  if ($('fieldApiBase')) $('fieldApiBase').value = stored.apiBase || '';
+  const defaultBase = DEFAULT_API_BASE || '';
+  if ($('fieldApiBase')) $('fieldApiBase').value = stored.apiBase || defaultBase;
   if ($('fieldApiToken')) $('fieldApiToken').value = stored.apiToken || '';
-  // 首次尚未設定網址時，自動展開進階區，避免找不到「測試連線」
+  // 首次尚未儲存過網址時，自動展開進階區（欄位仍會帶正式預設網址）
   const advanced = $('advancedSettings');
-  if (advanced && !String(stored.apiBase || '').trim()) {
-    advanced.open = true;
+  try {
+    const rawBase = globalThis.localStorage?.getItem?.('tx-site-wm-api-base');
+    if (advanced && rawBase == null) advanced.open = true;
+  } catch {
+    if (advanced) advanced.open = true;
   }
 
   const fileInput = $('fileInput');
