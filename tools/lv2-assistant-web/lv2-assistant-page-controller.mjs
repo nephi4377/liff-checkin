@@ -99,12 +99,17 @@ export class Lv2AssistantPageController {
         size_bytes: size_bytes === 128 ? undefined : size_bytes,
       });
     }
-    return this.flow.attachAuthorizedCompanyLink({
+    const attached = await this.flow.attachAuthorizedCompanyLink({
       ...base,
       metadata,
       file_id,
       size_bytes,
     });
+    if (attached.ok) {
+      const jobRef = attached.job || this.flow.getJobView(this.viewer?.user_id, job_id)?.job;
+      if (jobRef) this._rememberJob(jobRef);
+    }
+    return attached;
   }
 
   async requestDispatch({ job_id, idempotency_key, file_id, expected_size_bytes }) {

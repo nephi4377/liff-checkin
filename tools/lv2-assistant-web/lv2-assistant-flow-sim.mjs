@@ -18,6 +18,7 @@ import {
   validateControlledDropboxReference,
   validateUploadVerificationGate,
 } from './lv2-assistant-contract.mjs';
+import { resolveApprovedInputFileId } from './lv2-assistant-attach-state.mjs';
 
 /** 瀏覽器 harness 可載入；Node 整合測試用相同確定性雜湊 */
 function sha256(text) {
@@ -115,6 +116,34 @@ export function createInMemoryLv2Flow(options = {}) {
   function authorizedProjectIds(userId) {
     const set = caseAuthByEmployee.get(userId);
     return set ? [...set] : [];
+  }
+
+  function enrichJobClientRefs(job, now_ms) {
+    if (!job) return job;
+    const view = enrichJobWithRetentionView(job, now_ms ?? Date.now());
+    const approved = resolveApprovedInputFileId(view);
+    if (approved) view.approved_input_file_id = approved;
+    const inFile = approved ? files.get(approved) : null;
+    const inPath = inFile?.dropbox_path_display || inFile?.file_parent_path;
+    if (inPath && String(inPath).includes('/Lv2公務暫存/')) {
+      view.input_dropbox_path = inPath.startsWith('/') ? inPath : `/${inPath}`;
+    }
+    const folder = String(view.job_folder_path || '').trim();
+    if (folder) view.output_dropbox_path = `${folder}/out`;
+    const resultIds = Array.isArray(view.result_file_ids) ? view.result_file_ids : [];
+    const resultFromLinks = Array.isArray(view.result_links) ? view.result_links : [];
+    if (!resultFromLinks.length && resultIds.length) {
+      view.result_links = resultIds.map((fid) => ({
+        file_id: fid,
+        dropbox_path: view.output_dropbox_path,
+      }));
+    } else if (resultFromLinks.length && view.output_dropbox_path) {
+      view.result_links = resultFromLinks.map((link) => ({
+        ...link,
+        dropbox_path: link.dropbox_path || view.output_dropbox_path,
+      }));
+    }
+    return view;
   }
 
   return {
@@ -217,6 +246,7 @@ export function createInMemoryLv2Flow(options = {}) {
         size_bytes: Number(size_bytes) || 1,
         job_folder_path: job.job_folder_path,
         file_parent_path: `${job.job_folder_path}/in`,
+        dropbox_path_display: `${job.job_folder_path}/in/${String(fid).replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`,
         allowed_readers: readers,
         source: 'authorized_link',
       });
@@ -231,7 +261,7 @@ export function createInMemoryLv2Flow(options = {}) {
       });
       jobs.set(job_id, job);
       notifyStateChange();
-      return { ok: true, file_id: fid };
+      return { ok: true, file_id: fid, job: enrichJobClientRefs(job) };
     },
     registerDropboxFile: ({ token, job_id, file_id, size_bytes, allowed_readers, sim_server_side }) => {
       if (!sim_server_side) {
@@ -342,9 +372,13 @@ export function createInMemoryLv2Flow(options = {}) {
             job.status = 'done';
             job.updated_at_ms = Date.now();
             job.worker_summary_text = job.worker_summary_text || '（合成成果摘要）已完成 Dot 模擬處理。';
+            const outFolder = `${job.job_folder_path}/out`;
+            job.result_file_ids = [resultFileId];
+            job.output_dropbox_path = outFolder;
             job.result_links = [
               {
                 file_id: resultFileId,
+                dropbox_path: outFolder,
                 preview_url: `/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=${encodeURIComponent(job_id)}&kind=result`,
               },
             ];
@@ -420,7 +454,7 @@ export function createInMemoryLv2Flow(options = {}) {
       const job = jobs.get(jobId);
       const scope = assertJobScopedToUser(job, viewerUserId);
       if (!scope.ok) return scope;
-      let view = enrichJobWithRetentionView(job, now_ms);
+      let view = enrichJobClientRefs(job, now_ms);
       if (view.status === 'processing') {
         const to = evaluateJobProcessingTimeout({
           status: view.status,

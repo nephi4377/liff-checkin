@@ -142,7 +142,12 @@ async function runPersonaFlow(page, persona) {
   await page.locator(`#job-list [data-job-id="${jobId}"]`).click();
   const detailHasResult = await page.waitForFunction(() => {
     const d = document.getElementById('job-detail');
-    return d && d.textContent.includes('成果連結') && d.querySelector('a[href*="synth-dropbox-preview"]');
+    return (
+      d &&
+      d.textContent.includes('成果連結') &&
+      (d.querySelector('a[href*="synth-dropbox-preview"]') ||
+        d.querySelector('a[href*="dropbox.com/home"]'))
+    );
   });
   assert.ok(detailHasResult);
   return jobId;
@@ -531,6 +536,94 @@ test('瀏覽器：failed 終態禁用按鈕且標籤區分執行失敗', async (
     assert.equal(await child.locator('#btn-attach').isDisabled(), true);
     assert.equal(await child.locator('#btn-dispatch').isDisabled(), true);
     assert.equal(await child.locator('#btn-revoke').isDisabled(), true);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：切換工作不共用 file_id；刷新還原；無連結要求重登錄', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  const FILE_A = 'id:GB92-SWITCH-A';
+  const FILE_B = 'id:GB92-SWITCH-B';
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+
+    async function createAndAttach(fileId) {
+      await child.evaluate((fid) => {
+        window.__gb92Harness.pendingFileId = fid;
+        window.__gb92Harness.pendingFileSize = 100;
+      }, fileId);
+      await child.locator('#btn-create').click();
+      await child.waitForSelector('#attach-panel:not(.hidden)');
+      await child.waitForTimeout(COOLDOWN_MS + 80);
+      await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+      await child.locator('#btn-attach').click();
+      await child.waitForFunction(() => {
+        const s = document.getElementById('status')?.textContent || '';
+        return s.includes('登錄') || s.includes('連結');
+      });
+      const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+      await child.waitForFunction(
+        ({ jid, fid }) => {
+          const v = window.__gb92Harness.controller.getJobView(jid);
+          const ids = v?.ok && Array.isArray(v.job?.input_file_ids) ? v.job.input_file_ids : [];
+          return ids.includes(fid);
+        },
+        { jid: jobId, fid: fileId },
+        { timeout: 12000 },
+      );
+      await child.waitForTimeout(COOLDOWN_MS + 120);
+      return jobId;
+    }
+
+    const jobA = await createAndAttach(FILE_A);
+    const jobsBeforeB = await child.locator('#job-list li[data-job-id]').count();
+    const jobB = await createAndAttach(FILE_B);
+    assert.notEqual(jobA, jobB, '兩筆工作應有不同 job_id');
+    assert.equal(
+      await child.locator('#job-list li[data-job-id]').count(),
+      jobsBeforeB + 1,
+      '應成功建立第二筆工作',
+    );
+
+    await child.locator(`#job-list [data-job-id="${jobB}"]`).click();
+    await child.waitForFunction((jid) => window.__gb92Harness.activeJobId === jid, jobB);
+    let dispatchId = await child.evaluate(() => window.__gb92Harness.getDispatchFileId());
+    assert.equal(dispatchId, FILE_B, '選 B 時 dispatch 應為 B 的 file_id');
+
+    await child.locator(`#job-list [data-job-id="${jobA}"]`).click();
+    await child.waitForFunction((jid) => window.__gb92Harness.activeJobId === jid, jobA);
+    dispatchId = await child.evaluate(() => window.__gb92Harness.getDispatchFileId());
+    assert.equal(dispatchId, FILE_A, '切回 A 應還原 A 的 file_id');
+
+    await child.locator('#btn-refresh').click();
+    await child.waitForTimeout(COOLDOWN_MS + 200);
+    await child.waitForFunction((jid) => window.__gb92Harness.activeJobId === jid, jobA);
+    dispatchId = await child.evaluate(() => window.__gb92Harness.getDispatchFileId());
+    assert.equal(dispatchId, FILE_A, '刷新後仍應還原 A 的 file_id');
+
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    const jobEmpty = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await child.locator(`#job-list [data-job-id="${jobEmpty}"]`).click();
+    await child.waitForTimeout(120);
+    dispatchId = await child.evaluate(() => window.__gb92Harness.getDispatchFileId());
+    assert.equal(dispatchId, '', '未登錄連結的工作應無 file_id');
+    await child.locator('#btn-dispatch').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('尚未登錄連結');
+    });
   } finally {
     await browser.close();
     server.close();

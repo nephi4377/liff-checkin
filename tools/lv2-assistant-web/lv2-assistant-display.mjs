@@ -1,6 +1,12 @@
 /**
  * GB-92 Lv2 助理 — UI 顯示（繁中）；API／data-* 仍用英文枚舉。
  */
+import {
+  buildDropboxHomeHref,
+  DROPBOX_HOME_ACCESS_NOTE_ZH,
+  normalizeCompanyDropboxPath,
+} from './lv2-assistant-dropbox-home.mjs';
+import { resolveApprovedInputFileId } from './lv2-assistant-attach-state.mjs';
 
 export const LV2_TASK_TYPE_LABELS_ZH = Object.freeze({
   doc_search_internal: '內部文件搜尋',
@@ -134,6 +140,8 @@ export function resolveJobInputFileIds(job) {
   return ids;
 }
 
+export { resolveApprovedInputFileId };
+
 const INPUT_DROPBOX_ACCESS_NOTE_ZH =
   '正式開檔靠公司已授權路徑，頁面不保存也不回傳 rlkey。';
 
@@ -151,7 +159,16 @@ export function resolveJobLinkHrefs(job, opts = {}) {
   const results = Array.isArray(job?.result_links) ? job.result_links : [];
   const resultHrefs = [];
   const resultFileRefs = [];
+  const defaultOutPath = normalizeCompanyDropboxPath(job?.output_dropbox_path);
   results.forEach((link, i) => {
+    const homePath =
+      normalizeCompanyDropboxPath(link?.dropbox_path) ||
+      defaultOutPath;
+    const homeHref = buildDropboxHomeHref(homePath);
+    if (homeHref) {
+      resultHrefs.push({ label: i === 0 ? '開啟成果' : `開啟成果 ${i + 1}`, href: homeHref });
+      return;
+    }
     const label = `成果連結 ${i + 1}`;
     if (link?.preview_url && isIsolatedSynthDropboxPreviewHref(link.preview_url)) {
       resultHrefs.push({ label, href: link.preview_url });
@@ -167,12 +184,20 @@ export function resolveJobLinkHrefs(job, opts = {}) {
     const fid = String(link?.file_id || '').trim();
     if (fid) resultFileRefs.push({ label, file_id: fid });
   });
+  if (!resultHrefs.length && defaultOutPath && String(job?.status || '').toLowerCase() === 'done') {
+    const href = buildDropboxHomeHref(defaultOutPath);
+    if (href) resultHrefs.push({ label: '開啟成果', href });
+  }
+  const resultAccessNoteZh = resultHrefs.some((h) => h.href.includes('dropbox.com/home'))
+    ? DROPBOX_HOME_ACCESS_NOTE_ZH
+    : '';
   return {
     inputFileIds,
     inputPreviewHref,
     inputAccessNoteZh: INPUT_DROPBOX_ACCESS_NOTE_ZH,
     resultHrefs,
     resultFileRefs,
+    resultAccessNoteZh,
   };
 }
 

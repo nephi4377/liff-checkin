@@ -95,6 +95,9 @@ export function renderJobDetail(detailEl, job, opts = {}) {
         `<div><span class="text-gray-600">${escHtml(r.label)}：</span><span class="font-mono break-all">${escHtml(r.file_id)}</span></div>`,
     ),
   ];
+  if (links.resultAccessNoteZh) {
+    resultParts.push(`<p class="text-gray-500 mt-1 leading-snug">${escHtml(links.resultAccessNoteZh)}</p>`);
+  }
   const resultLinks = resultParts.length ? resultParts.join('') : '<span class="text-gray-400">—</span>';
 
   detailEl.innerHTML = `

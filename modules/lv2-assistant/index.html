@@ -78,12 +78,17 @@ import {
   jobBlocksAttachActions,
   jobBlocksRevokeAction,
 } from '../../tools/lv2-assistant-web/lv2-assistant-ui.mjs';
+import {
+  createPerJobAttachFileStore,
+  MSG_REATTACH_INPUT_ZH,
+  resolveApprovedInputFileId,
+} from '../../tools/lv2-assistant-web/lv2-assistant-attach-state.mjs';
 
 const $ = (id) => document.getElementById(id);
 let liffToken = '';
 let activeJobId = null;
 let selectedJobId = null;
-let lastFileId = null;
+const attachFiles = createPerJobAttachFileStore();
 let dispatchKeyCounter = 0;
 let uiBusy = false;
 let actionCooldownUntil = 0;
@@ -335,7 +340,10 @@ async function init() {
         selectedJobId = jobId;
         activeJobId = jobId;
         $('attach-panel').classList.remove('hidden');
+        const picked = controller.getJobView(jobId);
+        if (picked.ok) attachFiles.syncFromJob(picked.job);
         await renderJobs();
+        remindAttachIfMissing(true);
     });
     bindActions();
     await renderJobs();
@@ -361,7 +369,7 @@ function bindActions() {
             }
             activeJobId = r.job.job_id;
             selectedJobId = r.job.job_id;
-            lastFileId = null;
+            attachFiles.forget(r.job.job_id);
             $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
             $('attach-panel').classList.remove('hidden');
             setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
@@ -380,23 +388,25 @@ function bindActions() {
                 size_bytes: undefined,
             });
             setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-            if (r.ok && r.file_id) lastFileId = r.file_id;
+            if (r.ok && r.file_id) attachFiles.remember(activeJobId, r.file_id);
             await renderJobs();
         });
     });
     $('btn-dispatch').addEventListener('click', () => {
-        if (!activeJobId || !lastFileId) {
-            setStatus('請先登錄連結。', 'warn');
+        const vPre = activeJobId ? controller.getJobView(activeJobId) : { ok: false };
+        const dispatchFileId =
+            activeJobId && vPre.ok ? resolveApprovedInputFileId(vPre.job) : '';
+        if (!activeJobId || !dispatchFileId) {
+            setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
             return;
         }
-        const vPre = controller.getJobView(activeJobId);
         if (vPre.ok && jobBlocksAttachActions(vPre.job)) return;
         runWithUiLock('btn-dispatch', async () => {
             const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
             const r = await controller.requestDispatch({
                 job_id: activeJobId,
                 idempotency_key: key,
-                file_id: lastFileId,
+                file_id: dispatchFileId,
                 expected_size_bytes: undefined,
             });
             if (!r.replay) dispatchKeyCounter += 1;
@@ -424,6 +434,23 @@ function pickJob(list, jobId) {
     return list.find((j) => j.job_id === jobId) || null;
 }
 
+function resolvePanelJob(list) {
+    let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
+    if (selectedJobId && !detailJob) {
+        const v = controller.getJobView(selectedJobId);
+        detailJob = v.ok ? v.job : null;
+    }
+    return activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
+}
+
+function remindAttachIfMissing(quiet) {
+    if (!activeJobId) return;
+    const v = controller.getJobView(activeJobId);
+    if (!v.ok || jobBlocksAttachActions(v.job)) return;
+    const fid = attachFiles.getForJob(activeJobId, v.job);
+    if (!fid && !quiet) setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
+}
+
 async function renderJobs() {
     const result = await controller.refreshJobViews();
     const hint = controller.retentionHint();
@@ -435,6 +462,7 @@ async function renderJobs() {
         setStatus(`${esc(result.error.message)}（顯示上次載入的列表）`, 'warn');
     }
     const list = result.jobs;
+    attachFiles.syncAllFromJobs(list);
     if (selectedJobId && !pickJob(list, selectedJobId) && list.length) {
         selectedJobId = list[0].job_id;
     }
@@ -445,7 +473,8 @@ async function renderJobs() {
         detailJob = v.ok ? v.job : null;
     }
     renderJobDetail($('job-detail'), detailJob);
-    const panelJob = activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
+    const panelJob = resolvePanelJob(list);
+    if (activeJobId) attachFiles.syncFromJob(panelJob);
     syncAttachPanelState({
         job: panelJob,
         attachPanelEl: $('attach-panel'),
