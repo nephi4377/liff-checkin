@@ -37,6 +37,8 @@
     startNewV2Btn: document.getElementById('cqStartNewV2Btn'),
     restoreArchiveBtn: document.getElementById('cqRestoreArchiveBtn'),
     exportArchiveBtn: document.getElementById('cqExportArchiveBtn'),
+    archiveSelect: document.getElementById('cqArchiveSelect'),
+    archiveSelectWrap: document.getElementById('cqArchiveSelectWrap'),
   };
 
   function applyQuoteToUi(quote) {
@@ -421,13 +423,48 @@
     updateArchiveActionsUi();
   }
 
+  function getSelectedArchiveEntry() {
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok || !strict.archives.length) return null;
+    var id = el.archiveSelect && el.archiveSelect.value;
+    if (id) {
+      var picked = strict.archives.find(function (a) { return a.id === id; });
+      if (picked) return picked;
+    }
+    return strict.archives[strict.archives.length - 1];
+  }
+
   function updateArchiveActionsUi() {
-    var hasArchives = PERSIST.loadArchives().length > 0;
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取。');
+      if (el.archiveSelectWrap) el.archiveSelectWrap.classList.add('hidden');
+      if (el.restoreArchiveBtn) el.restoreArchiveBtn.classList.add('hidden');
+      if (el.exportArchiveBtn) el.exportArchiveBtn.classList.add('hidden');
+      return;
+    }
+    var archives = strict.archives;
+    var hasArchives = archives.length > 0;
+    if (el.archiveSelectWrap) {
+      el.archiveSelectWrap.classList.toggle('hidden', !hasArchives);
+    }
     if (el.restoreArchiveBtn) {
       el.restoreArchiveBtn.classList.toggle('hidden', !hasArchives);
     }
     if (el.exportArchiveBtn) {
       el.exportArchiveBtn.classList.toggle('hidden', !hasArchives);
+    }
+    if (el.archiveSelect && hasArchives) {
+      var prev = el.archiveSelect.value;
+      el.archiveSelect.innerHTML = '';
+      archives.forEach(function (entry) {
+        var opt = document.createElement('option');
+        opt.value = entry.id;
+        opt.textContent = PERSIST.formatArchiveSelectLabel(entry);
+        el.archiveSelect.appendChild(opt);
+      });
+      var stillValid = prev && archives.some(function (a) { return a.id === prev; });
+      el.archiveSelect.value = stillValid ? prev : archives[archives.length - 1].id;
     }
   }
 
@@ -489,21 +526,31 @@
     el.customerName.value = state.customerName;
     quoteVisible = false;
     el.quotePanel.classList.add('hidden');
-    el.draftStatus.textContent = '已建立 v2 新報價（舊草稿已備份）';
-    el.draftStatus.classList.remove('hidden', 'cq-draft-error');
     renderWindows();
-    PERSIST.saveDraft(state);
     updateArchiveActionsUi();
+    if (!PERSIST.saveDraft(state)) {
+      showDraftError(
+        'v2 新報價已顯示於畫面，但無法寫入瀏覽器草稿（active draft）。請立即匯出備份或調整儲存空間後再試。',
+      );
+      return;
+    }
+    clearDraftError();
+    el.draftStatus.textContent = '已建立 v2 新報價（舊草稿已備份並已儲存）';
+    el.draftStatus.classList.remove('hidden', 'cq-draft-error');
   }
 
   function restoreArchivedDraft() {
-    var archives = PERSIST.loadArchives();
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取，還原已中止。');
+      return;
+    }
+    var archives = strict.archives;
     if (!archives.length) {
       showDraftError('沒有可還原的備份草稿。');
       return;
     }
-    var isV2 = effectivePricingBaseline() === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
-    var restoreTarget = PERSIST.getArchiveForRestoreExport(isV2);
+    var restoreTarget = getSelectedArchiveEntry();
     if (!restoreTarget || !restoreTarget.draft) {
       showDraftError('找不到可還原的備份草稿。');
       return;
@@ -521,7 +568,12 @@
       showDraftError(safety.message || '無法為目前內容建立安全備份，還原已中止。');
       return;
     }
-    archives = PERSIST.loadArchives();
+    var strictAfter = PERSIST.readArchivesListStrict();
+    if (!strictAfter.ok) {
+      showDraftError(strictAfter.message || '備份清單無法讀取，還原已中止。');
+      return;
+    }
+    archives = strictAfter.archives;
     restoreTarget = archives.find(function (a) { return a.id === targetId; }) || null;
     if (!restoreTarget) {
       showDraftError('找不到要還原的備份內容。');
@@ -537,13 +589,21 @@
     el.draftStatus.textContent = '已還原備份草稿';
     el.draftStatus.classList.remove('hidden');
     renderWindows();
-    PERSIST.saveDraft(state);
+    if (!PERSIST.saveDraft(state)) {
+      showDraftError('已還原備份至畫面，但無法寫入瀏覽器草稿。請匯出 JSON 或調整儲存空間。');
+      updateArchiveActionsUi();
+      return;
+    }
     updateArchiveActionsUi();
   }
 
   function exportArchivedDraftJson() {
-    var isV2 = effectivePricingBaseline() === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
-    var entry = PERSIST.getArchiveForRestoreExport(isV2);
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取，無法匯出。');
+      return;
+    }
+    var entry = getSelectedArchiveEntry();
     if (!entry || !entry.draft) {
       showDraftError('沒有可匯出的備份草稿。');
       return;

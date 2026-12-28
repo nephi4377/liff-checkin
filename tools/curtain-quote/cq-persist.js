@@ -20,11 +20,59 @@
     };
   }
 
-  function parseArchivesRaw(raw) {
+  function parseArchivesRawLoose(raw) {
     if (!raw) return [];
-    var data = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
-    return data;
+    try {
+      var data = JSON.parse(raw);
+      if (!Array.isArray(data)) return [];
+      return data;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /**
+   * 嚴格讀取備份清單；若 key 已有 raw 但無法解析或非陣列，不回傳空陣列（避免誤覆寫）。
+   * @returns {{ ok: true, archives: object[] } | { ok: false, code: string, message: string }}
+   */
+  function readArchivesListStrict() {
+    var raw;
+    try {
+      raw = localStorage.getItem(ARCHIVES_LIST_KEY);
+    } catch (e) {
+      return {
+        ok: false,
+        code: 'STORAGE',
+        message: '無法讀取備份清單：' + (e && e.message ? e.message : String(e)),
+      };
+    }
+    if (raw === null || raw === '') {
+      return { ok: true, archives: [] };
+    }
+    var data;
+    try {
+      data = JSON.parse(raw);
+    } catch (e) {
+      return {
+        ok: false,
+        code: 'ARCHIVES_CORRUPT',
+        message:
+          '備份清單資料損壞（無法解析 JSON），已中止操作且未改動原始備份。請匯出瀏覽器資料後再試。',
+      };
+    }
+    if (!Array.isArray(data)) {
+      return {
+        ok: false,
+        code: 'ARCHIVES_INVALID',
+        message:
+          '備份清單格式異常（非陣列），已中止操作且未改動原始備份。請勿手動編輯 localStorage。',
+      };
+    }
+    var list = migrateLegacyArchiveIfNeeded(data.slice());
+    list.sort(function (a, b) {
+      return String(a.archivedAt).localeCompare(String(b.archivedAt));
+    });
+    return { ok: true, archives: list };
   }
 
   function migrateLegacyArchiveIfNeeded(archives) {
@@ -49,9 +97,11 @@
   }
 
   function loadArchives() {
+    var res = readArchivesListStrict();
+    if (res.ok) return res.archives;
     try {
       var raw = localStorage.getItem(ARCHIVES_LIST_KEY);
-      var list = migrateLegacyArchiveIfNeeded(parseArchivesRaw(raw));
+      var list = migrateLegacyArchiveIfNeeded(parseArchivesRawLoose(raw));
       list.sort(function (a, b) {
         return String(a.archivedAt).localeCompare(String(b.archivedAt));
       });
@@ -101,9 +151,18 @@
       draft: expectedDraft,
     };
 
+    var strictRead = readArchivesListStrict();
+    if (!strictRead.ok) {
+      return {
+        ok: false,
+        code: strictRead.code,
+        message: strictRead.message,
+      };
+    }
+
     var archives;
     try {
-      archives = loadArchives().slice();
+      archives = strictRead.archives.slice();
       archives.push(entry);
       writeArchivesList(archives);
     } catch (e) {
@@ -121,7 +180,15 @@
     }
 
     try {
-      var readBack = loadArchives();
+      var readBackRes = readArchivesListStrict();
+      if (!readBackRes.ok) {
+        return {
+          ok: false,
+          code: 'VERIFY',
+          message: readBackRes.message || '備份讀回驗證失敗，已中止切換以保留目前草稿。',
+        };
+      }
+      var readBack = readBackRes.archives;
       if (!verifyArchiveEntry(readBack, id, expectedDraft)) {
         return {
           ok: false,
@@ -184,26 +251,27 @@
     return list.length ? list[list.length - 1] : null;
   }
 
-  /**
-   * 與「還原舊草稿」對齊的備份列：在 v2 畫面為切換前備份的最後一筆；
-   * 在 v1 且已有安全備份時為倒數第二筆（舊 v1 草稿，非剛被換下的內容）。
-   */
-  function getArchiveForRestoreExport(isCurrentPricingV2) {
-    var archives = loadArchives();
-    if (!archives.length) return null;
-    if (isCurrentPricingV2) {
-      return archives[archives.length - 1];
-    }
-    if (archives.length >= 2) {
-      return archives[archives.length - 2];
-    }
-    return archives[archives.length - 1];
+  function getArchiveById(id) {
+    if (!id) return null;
+    var list = loadArchives();
+    return list.find(function (a) { return a.id === id; }) || null;
   }
 
-  /** 還原流程：安全備份後要套用的那一筆（與 getArchiveForRestoreExport(true) 相同草稿） */
-  function getArchiveAfterSafetyRestoreTarget(archives) {
-    if (!archives || archives.length < 2) return null;
-    return archives[archives.length - 2];
+  /** 備份下拉選單顯示用（時間 · 版別 · 摘要） */
+  function formatArchiveSelectLabel(entry) {
+    if (!entry) return '';
+    var draft = entry.draft || {};
+    var baseline = draft.pricingBaseline;
+    var P = typeof globalThis !== 'undefined' && globalThis.CQ_PRICING_PARAMS;
+    var v2Token = P && P.PRICING_BASELINE_DEFAULT;
+    var ver =
+      baseline === v2Token || baseline === 'pricing-v2-gb89-decision'
+        ? 'v2'
+        : 'v1';
+    var title = draft.quoteTitle || '（無標題）';
+    var at = entry.archivedAt || '';
+    var stamp = at ? at.slice(0, 16).replace('T', ' ') : '（無時間）';
+    return stamp + ' · ' + ver + ' · ' + title;
   }
 
   global.CQ_PERSIST = {
@@ -217,8 +285,9 @@
     archiveCurrentDraft: archiveCurrentDraft,
     appendIndependentArchive: appendIndependentArchive,
     loadArchives: loadArchives,
+    readArchivesListStrict: readArchivesListStrict,
     getLatestArchive: getLatestArchive,
-    getArchiveForRestoreExport: getArchiveForRestoreExport,
-    getArchiveAfterSafetyRestoreTarget: getArchiveAfterSafetyRestoreTarget,
+    getArchiveById: getArchiveById,
+    formatArchiveSelectLabel: formatArchiveSelectLabel,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

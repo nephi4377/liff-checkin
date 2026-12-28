@@ -487,10 +487,14 @@
     <div id="cqPricingBanner" class="cq-pricing-banner cq-pricing-v2 no-print" role="status" aria-live="polite">
       <p id="cqPricingBaselineLabel" class="m-0">定價：GB-89 八項定案（v2）</p>
       <p class="text-xs opacity-90 m-0 mt-1">舊草稿未含定價欄時維持 v1，請用下方按鈕另開 v2 新報價（會備份現有草稿，不混算）。</p>
-      <div class="cq-pricing-actions">
+      <div class="cq-pricing-actions flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
         <button type="button" id="cqStartNewV2Btn" class="cq-btn-pricing-new hidden">建立新報價（GB-89 八項定案 v2）</button>
-        <button type="button" id="cqRestoreArchiveBtn" class="cq-btn-secondary hidden">還原舊草稿</button>
-        <button type="button" id="cqExportArchiveBtn" class="cq-btn-secondary hidden">下載／匯出舊草稿（JSON）</button>
+        <label id="cqArchiveSelectWrap" class="cq-field hidden min-w-[14rem] flex-1 m-0">
+          <span class="cq-label text-xs">選擇備份草稿</span>
+          <select id="cqArchiveSelect" class="cq-input text-sm" aria-label="選擇要還原或匯出的備份草稿"></select>
+        </label>
+        <button type="button" id="cqRestoreArchiveBtn" class="cq-btn-secondary hidden">還原選取的備份</button>
+        <button type="button" id="cqExportArchiveBtn" class="cq-btn-secondary hidden">匯出選取的備份（JSON）</button>
       </div>
     </div>
 

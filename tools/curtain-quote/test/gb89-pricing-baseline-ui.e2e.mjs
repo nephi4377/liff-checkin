@@ -74,9 +74,27 @@ function fabricPriceInArchive(archives, price) {
   return archives.some((a) => String(a?.draft?.windows?.[0]?.fabricPricePerCai) === String(price));
 }
 
+async function selectArchiveWithFabric(page, price) {
+  const id = await page.evaluate(
+    ({ archivesKey, price }) => {
+      const raw = localStorage.getItem(archivesKey);
+      const archives = raw ? JSON.parse(raw) : [];
+      const hit = archives.find(
+        (a) => String(a?.draft?.windows?.[0]?.fabricPricePerCai) === String(price),
+      );
+      return hit ? hit.id : null;
+    },
+    { archivesKey: ARCHIVES_LIST_KEY, price },
+  );
+  expect(id).toBeTruthy();
+  await page.locator('#cqArchiveSelect').selectOption(id);
+}
+
 test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210×229）', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(PAGE_PATH);
+    await clearStorage(page);
+    await page.waitForTimeout(450);
     await clearStorage(page);
   });
 
@@ -113,8 +131,25 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
     expect(fabricPriceInArchive(archives, V2_MARKER_FABRIC)).toBe(true);
     expect(fabricPriceInArchive(archives, V1_FABRIC)).toBe(true);
 
+    await selectArchiveWithFabric(page, V2_MARKER_FABRIC);
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#cqRestoreArchiveBtn').click();
+
+    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
+    await expect(page.locator('[data-field="fabricPricePerCai"]').first()).toHaveValue(V2_MARKER_FABRIC);
+
+    await selectArchiveWithFabric(page, V2_MARKER_FABRIC);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#cqExportArchiveBtn').click(),
+    ]);
+    const exportPath = await download.path();
+    const exportedV2 = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
+    expect(String(exportedV2.draft.windows[0].fabricPricePerCai)).toBe(V2_MARKER_FABRIC);
+
     await page.reload();
-    await assertV1RestoredOnScreen(page);
+    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
+    await expect(page.locator('[data-field="fabricPricePerCai"]').first()).toHaveValue(V2_MARKER_FABRIC);
   });
 
   test('匯出 JSON 對齊還原來源（v2 畫面下載備份含舊草稿 860）', async ({ page }) => {
@@ -217,5 +252,58 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
 
     const archives = await readArchives(page);
     expect(archives.length).toBe(0);
+  });
+
+  test('備份清單損壞時建立 v2 中止且 raw 不變', async ({ page }) => {
+    const corrupt = '{bad-json';
+    await page.evaluate(
+      ({ key, raw }) => localStorage.setItem(key, raw),
+      { key: ARCHIVES_LIST_KEY, raw: corrupt },
+    );
+    const draft = legacyV1DrapeDraft();
+    await page.evaluate(
+      ({ key, body }) => localStorage.setItem(key, JSON.stringify(body)),
+      { key: DRAFT_KEY, body: draft },
+    );
+    await page.reload();
+    await fillDrapeFields(page);
+
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#cqStartNewV2Btn').click();
+
+    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v1/);
+    await expect(page.locator('#cqDraftStatus')).toHaveClass(/cq-draft-error/);
+    await expect(page.locator('#cqDraftStatus')).toContainText(/損壞|非陣列|備份清單/);
+    const rawAfter = await page.evaluate((key) => localStorage.getItem(key), ARCHIVES_LIST_KEY);
+    expect(rawAfter).toBe(corrupt);
+  });
+
+  test('v2 備份成功但 active draft 寫入失敗時顯示錯誤', async ({ page }) => {
+    const draft = legacyV1DrapeDraft();
+    await page.addInitScript(
+      ({ draftKey, body }) => {
+        const orig = Storage.prototype.setItem;
+        orig.call(localStorage, draftKey, JSON.stringify(body));
+        Storage.prototype.setItem = function (key, value) {
+          if (key === draftKey) {
+            throw new DOMException('quota', 'QuotaExceededError');
+          }
+          return orig.call(this, key, value);
+        };
+      },
+      { draftKey: DRAFT_KEY, body: draft },
+    );
+
+    await page.goto(PAGE_PATH);
+    await fillDrapeFields(page);
+
+    page.once('dialog', (d) => d.accept());
+    await page.locator('#cqStartNewV2Btn').click();
+
+    await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
+    await expect(page.locator('#cqDraftStatus')).toHaveClass(/cq-draft-error/);
+    await expect(page.locator('#cqDraftStatus')).toContainText(/無法寫入|active draft|草稿/);
+    const archives = await readArchives(page);
+    expect(archives.length).toBe(1);
   });
 });
