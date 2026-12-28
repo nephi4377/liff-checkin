@@ -7,7 +7,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mkdirSync, copyFileSync } from 'node:fs';
+import { mkdirSync, copyFileSync, accessSync, constants } from 'node:fs';
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -143,6 +143,55 @@ async function drawSignature(page) {
   await page.mouse.move(box.x + 120, box.y + 90, { steps: 8 });
   await page.mouse.move(box.x + 80, box.y + 30, { steps: 6 });
   await page.mouse.up();
+  await page.waitForTimeout(80);
+}
+
+/** 觸控手勢簽名（給 hasTouch 視窗；不依賴 mouse）。 */
+async function drawSignatureTouch(page) {
+  const canvas = page.locator('#signCanvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('sign canvas missing');
+  const pathPts = [
+    [24, 40],
+    [72, 70],
+    [120, 90],
+    [90, 50],
+    [50, 30],
+  ];
+  await canvas.evaluate((canvasEl, points) => {
+    const rect = canvasEl.getBoundingClientRect();
+    const fire = (type, clientX, clientY) => {
+      const touch = new Touch({
+        identifier: 1,
+        target: canvasEl,
+        clientX,
+        clientY,
+        pageX: clientX,
+        pageY: clientY,
+        radiusX: 2,
+        radiusY: 2,
+        rotationAngle: 0,
+        force: 1,
+      });
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        touches: type === 'touchend' ? [] : [touch],
+        targetTouches: type === 'touchend' ? [] : [touch],
+        changedTouches: [touch],
+      };
+      canvasEl.dispatchEvent(new TouchEvent(type, init));
+    };
+    points.forEach((p, idx) => {
+      const clientX = rect.left + p[0];
+      const clientY = rect.top + p[1];
+      if (idx === 0) fire('touchstart', clientX, clientY);
+      else fire('touchmove', clientX, clientY);
+    });
+    const last = points[points.length - 1];
+    fire('touchend', rect.left + last[0], rect.top + last[1]);
+  }, pathPts);
   await page.waitForTimeout(80);
 }
 
@@ -411,15 +460,44 @@ test('acceptance-checklist 明細輸入游標不彈尾', async () => {
   }
 });
 
+function screenshotOutputDir() {
+  const candidates = [
+    process.env.ESIGN_SCREENSHOT_DIR,
+    path.join(root, '.ci-screenshots'),
+    path.join('/tmp', 'esign-screenshots'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try {
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    } catch {
+      /* try next */
+    }
+  }
+  const fallback = path.join('/tmp', 'esign-screenshots');
+  mkdirSync(fallback, { recursive: true });
+  return fallback;
+}
+
 async function saveShot(page, filename) {
-  const artifacts = '/opt/cursor/artifacts';
+  const artifactPath = path.join(screenshotOutputDir(), filename);
+  await page.screenshot({ path: artifactPath, fullPage: true });
   const storeMedia =
     '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media';
-  mkdirSync(artifacts, { recursive: true });
-  mkdirSync(storeMedia, { recursive: true });
-  const artifactPath = path.join(artifacts, filename);
-  await page.screenshot({ path: artifactPath, fullPage: true });
-  copyFileSync(artifactPath, path.join(storeMedia, filename));
+  try {
+    accessSync(path.dirname(storeMedia), constants.W_OK);
+    mkdirSync(storeMedia, { recursive: true });
+    copyFileSync(artifactPath, path.join(storeMedia, filename));
+  } catch {
+    /* GitHub Actions：不可寫 store，僅保留 workspace／tmp */
+  }
+  try {
+    const artifacts = '/opt/cursor/artifacts';
+    mkdirSync(artifacts, { recursive: true });
+    copyFileSync(artifactPath, path.join(artifacts, filename));
+  } catch {
+    /* optional cloud agent artifacts */
+  }
 }
 
 async function assertSignatureVisible(page) {
@@ -439,10 +517,34 @@ async function assertSignatureVisible(page) {
   assert.ok(stats.ok, 'signature strokes visible on canvas');
 }
 
+function resolvePdfJsModule() {
+  const candidates = [
+    process.env.PLAYWRIGHT_MODULE_PATH
+      ? path.join(
+          path.dirname(process.env.PLAYWRIGHT_MODULE_PATH),
+          '..',
+          'pdfjs-dist',
+          'legacy',
+          'build',
+          'pdf.mjs'
+        )
+      : '',
+    path.join(root, '.pw-ci', 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs'),
+    path.join(root, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs'),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      accessSync(p, constants.R_OK);
+      return pathToFileURL(p).href;
+    } catch {
+      /* next */
+    }
+  }
+  throw new Error('pdfjs-dist not found for PDF text probe');
+}
+
 async function extractPdfPageTexts(pdfBuf) {
-  const pwRoot = path.join(root, '.pw-ci', 'node_modules');
-  const pdfjsPath = path.join(pwRoot, 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs');
-  const pdfjs = await import(pathToFileURL(pdfjsPath).href);
+  const pdfjs = await import(resolvePdfJsModule());
   const doc = await pdfjs.getDocument({ data: new Uint8Array(pdfBuf) }).promise;
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
@@ -450,7 +552,42 @@ async function extractPdfPageTexts(pdfBuf) {
     const tc = await page.getTextContent();
     pages.push(tc.items.map((x) => x.str).join(''));
   }
-  return pages;
+  return { pages, numPages: doc.numPages };
+}
+
+/** A4 高度（px，96dpi）下檢查區塊是否被分頁切開。 */
+async function assertPrintLayoutNoSplits(page) {
+  const result = await page.evaluate(() => {
+    const pageHeightPx = (297 / 25.4) * 96;
+    function spanEl(el, label) {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const top = r.top + window.scrollY;
+      const bottom = r.bottom + window.scrollY;
+      const topPage = Math.floor(top / pageHeightPx);
+      const bottomPage = Math.floor(Math.max(bottom - 1, top) / pageHeightPx);
+      return { sel: label, topPage, bottomPage, height: r.height, top, bottom };
+    }
+    const spans = [
+      spanEl(document.querySelector('.sig-print'), '.sig-print'),
+      spanEl(document.querySelector('.sig-print img.sig-img'), '.sig-print img'),
+      spanEl(document.querySelector('.sig-print p'), '.sig-print p'),
+    ].filter(Boolean);
+    return {
+      pageHeightPx,
+      scrollHeight: document.documentElement.scrollHeight,
+      spans,
+    };
+  });
+  assert.ok(result.scrollHeight > result.pageHeightPx * 1.4, 'multi-page print height');
+  for (const s of result.spans) {
+    assert.equal(
+      s.topPage,
+      s.bottomPage,
+      `${s.sel} must not be cut across a page break (pages ${s.topPage}–${s.bottomPage})`
+    );
+  }
+  return result;
 }
 
 const SYN_RECORD = '00000000-0000-4000-8000-000000000101';
@@ -591,18 +728,25 @@ test('real submit: failure then retry succeeds once', async () => {
 });
 
 for (const width of [375, 390]) {
-  test(`touch signing screenshot @ ${width}px — no overflow, signature visible`, async () => {
+  test(`touch signing screenshot @ ${width}px — synthetic open, submit enabled`, async () => {
     const chromium = await getChromium();
-    const { server, base } = await startStaticServer();
+    const { server, base } = await startStaticServer({
+      mockGas: async (payload) => {
+        if (payload.action === 'esign_form_get') return syntheticChangeOrderFormView();
+        return { success: false, message: 'noop' };
+      },
+    });
     const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
     try {
       const page = await browser.newPage({
         viewport: { width, height: 820 },
         hasTouch: true,
       });
-      await gotoPreview(page, base, 'change-order');
-      await drawSignature(page);
+      await gotoSyntheticSignPage(page, base);
+      await fillChangeOrderEditableFields(page);
+      await drawSignatureTouch(page);
       await assertSignatureVisible(page);
+      assert.equal(await page.locator('#btnSubmit').isDisabled(), false, 'submit enabled before capture');
       const overflow = await page.evaluate(() => {
         const w = document.documentElement;
         return w.scrollWidth > w.clientWidth + 2;
@@ -653,13 +797,22 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
   };
   const tinySig =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-  const inner = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
+  let inner = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
+  inner = inner.replace(
+    '<div class="avoid-break sig-print">',
+    '<div class="avoid-break sig-print"><span style="font-family:Helvetica,Arial,sans-serif;font-size:11pt">OWNER_SIGN_CLOSING</span>'
+  );
+  inner = inner.replace(
+    '簽署時間（台北）',
+    '<span style="font-family:Helvetica,Arial,sans-serif;font-size:10pt">SIGNED_TIME_TPE</span>簽署時間（台北）'
+  );
   const formHtml = readFileSync(
     path.join(root, 'modules/projects/esign-form.html'),
     'utf8'
   );
   const printCss = formHtml.match(/@media print\s*\{[\s\S]*?\n    \}/)?.[0] || '';
   const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
+    @page { size: A4; margin: 12mm; }
     body{font-family:"Microsoft JhengHei",sans-serif;margin:0;padding:12px}
     ${printCss.replace('@media print', '@media all')}
     #printArea{display:block !important}
@@ -670,18 +823,25 @@ test('print PDF: signature block stays on one page (avoid-break)', async () => {
     const page = await browser.newPage();
     await page.setContent(fullHtml, { waitUntil: 'load' });
     await page.emulateMedia({ media: 'print' });
+    await assertPrintLayoutNoSplits(page);
     const pdfBuf = await page.pdf({ format: 'A4', printBackground: true });
-    const pages = await extractPdfPageTexts(pdfBuf);
-    assert.ok(pages.length >= 2, 'expected multi-page PDF');
-    const sigPages = pages
+    const { pages, numPages } = await extractPdfPageTexts(pdfBuf);
+    assert.ok(numPages >= 2, 'expected multi-page PDF');
+    const fullText = pages.join('\n');
+    assert.match(fullText, /OWNER_SIGN_CLOSING/);
+    assert.match(fullText, /SIGNED_TIME_TPE/);
+    const closingPages = pages
       .map((text, i) => ({ text, i }))
-      .filter((p) => p.text.includes('業主確認簽署') || p.text.includes('簽署時間'));
-    assert.ok(sigPages.length >= 1, 'signature block should appear in PDF text');
-    const blockPage = sigPages[sigPages.length - 1].text;
-    assert.match(blockPage, /業主確認簽署/);
-    assert.match(blockPage, /簽署時間/);
-    const timePages = pages.filter((p) => p.includes('簽署時間'));
-    assert.equal(timePages.length, 1, 'signed time should not split across pages');
+      .filter((p) => /OWNER_SIGN_CLOSING|SIGNED_TIME_TPE/.test(p.text));
+    assert.ok(closingPages.length >= 1, 'signature block markers in PDF text');
+    const blockPage = closingPages[closingPages.length - 1].text;
+    assert.match(blockPage, /OWNER_SIGN_CLOSING/);
+    assert.match(blockPage, /SIGNED_TIME_TPE/);
+    assert.equal(
+      pages.filter((p) => p.includes('SIGNED_TIME_TPE')).length,
+      1,
+      'signed-time marker must not split across pages'
+    );
   } finally {
     await browser.close();
   }

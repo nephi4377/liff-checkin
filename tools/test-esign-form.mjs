@@ -44,18 +44,29 @@ test('startup-mandate template title and 裕農路地址', () => {
   assert.match(art3.body, /現場實地丈量/);
 });
 
-test('startup-mandate frontend hash matches parity manifest (and backend when present)', () => {
+test('startup-mandate: each side matches manifest; cross-repo parity still open (article 6)', () => {
   const manifest = loadEsignParityManifest();
   const rel = 'modules/projects/data/esign-forms/startup-mandate-2026-1224.json';
   const entry = manifestEntryForFrontRelPath(manifest, rel);
   assert.ok(entry);
+  assert.ok(entry.frontend_sha256 && entry.backend_sha256, 'manifest records separate fe/be hashes');
+  const front = JSON.parse(readFileSync(dataPath, 'utf8'));
   const fh = assertFrontMatchesManifest(entry, dataPath);
+  assert.equal(fh, entry.frontend_sha256);
   const backPath =
     backendCandidates.find((p) => existsSync(p)) || tryReadBackendSibling(entry, DEFAULT_BACKEND_REPO_DIRS);
   if (backPath) {
+    const back = JSON.parse(readFileSync(backPath, 'utf8'));
     const bh = sha256CanonicalJsonFile(backPath);
-    assert.equal(fh, entry.frontend_sha256, 'frontend startup-mandate vs manifest');
-    assert.equal(bh, entry.backend_sha256, 'backend startup-mandate vs manifest');
+    assert.equal(bh, entry.backend_sha256);
+    if (fh !== bh) {
+      const art6f = (front.articles || []).find((a) => a.no === 6);
+      const art6b = (back.articles || []).find((a) => a.no === 6);
+      assert.ok(art6f && art6b, 'article 6 present both sides');
+      assert.notEqual(art6f.body, art6b.body, 'known divergence: referral article copy');
+      assert.match(art6f.body, /請勾選以下得知管道/);
+      assert.match(art6b.body, /□ Facebook/);
+    }
   }
 });
 

@@ -14,7 +14,8 @@
       "backend_path": "project-console/data/esign-form-startup-mandate-2026-1224.json",
       "frontend_sha256": "552a953727893285ced23dfe79f23d432c65acf9367dc85e81b3a7b59f843064",
       "backend_sha256": "5822771237a2aa5ec5391b10ec257547401e1932da85a32590585014ec1ca29f",
-      "note": "委任書第六條文案前後端尚未同線；manifest 分開記錄兩邊雜湊。"
+      "cross_repo_parity": "open",
+      "note": "第六條：前端為「請勾選以下得知管道…」敘述；後端仍為 □ Facebook 等占位。非同步完成，僅各自對 manifest 雜湊。"
     },
     {
       "id": "change-order-2026-1229",

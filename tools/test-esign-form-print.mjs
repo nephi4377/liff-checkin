@@ -147,7 +147,7 @@ test('buildPrintHtml simple: avoid-break on notices, repeater rows, signature bl
     roc_day: '29',
   };
   const html = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
-  assert.match(html, /<div class="avoid-break sig-print">/);
+  assert.match(html, /<div class="avoid-break sig-print">[\s\S]*簽署時間（台北）[\s\S]*<\/div>/);
   assert.match(html, /<tr class="avoid-break">/);
   assert.ok((html.match(/class="avoid-break"/g) || []).length >= 2, '列印區塊應標 avoid-break');
 });

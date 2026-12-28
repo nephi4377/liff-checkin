@@ -1009,6 +1009,12 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
         sigUrl +
         '" alt="簽名"/>';
     }
+    if (signedAt) {
+      html +=
+        '<p style="font-size:10pt;color:#555;margin:8px 0 0">簽署時間（台北）：' +
+        escapeHtml(signedAt) +
+        '</p>';
+    }
     html += '</div>';
   } else {
     (tpl.articles || []).forEach((art) => {
@@ -1060,7 +1066,7 @@ export function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
       escapeHtml(values.roc_day || '') +
       '日</p>';
   }
-  if (signedAt) {
+  if (signedAt && layout !== 'simple') {
     html +=
       '<p style="font-size:10pt;color:#555">簽署時間（台北）：' + escapeHtml(signedAt) + '</p>';
   }
