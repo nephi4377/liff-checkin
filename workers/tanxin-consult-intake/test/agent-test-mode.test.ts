@@ -40,6 +40,12 @@ describe('tanxin-consult-intake agent test mode', () => {
         hit_count INTEGER NOT NULL DEFAULT 0
       )`,
     ).run();
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS consultation_id_seq (
+        day_key TEXT PRIMARY KEY NOT NULL,
+        last_seq INTEGER NOT NULL DEFAULT 0
+      )`,
+    ).run();
   });
 
   it('GET /health exposes agent_test_mode', async () => {
@@ -56,6 +62,7 @@ describe('tanxin-consult-intake agent test mode', () => {
     const text = await html.text();
     expect(text).toContain('tx-consult-form');
     expect(text).toContain('/preview/consult-form.js');
+    expect(text).toContain('agentTestAuto: true');
 
     const css = await SELF.fetch(`${API}/preview/consult-form.css`);
     expect(css.status).toBe(200);
@@ -78,10 +85,12 @@ describe('tanxin-consult-intake agent test mode', () => {
       ok: boolean;
       consultation_id: string;
       is_test: boolean;
+      external_send_intercepted: boolean;
       line_message_preview: string;
     };
     expect(json.ok).toBe(true);
     expect(json.is_test).toBe(true);
+    expect(json.external_send_intercepted).toBe(true);
     expect(json.line_message_preview).toContain('【官網新諮詢】');
     expect(json.line_message_preview).toContain(json.consultation_id);
 

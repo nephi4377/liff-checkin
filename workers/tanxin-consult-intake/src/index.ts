@@ -1,4 +1,4 @@
-import { isAgentTestModeEnabled } from './agent-test';
+import { agentTestChannelExpired, isAgentTestChannelActive, isAgentTestModeEnabled } from './agent-test';
 import { handleConsultPost } from './consult';
 import { corsHeaders, jsonResponse } from './cors';
 import { handleInternalAck, handleInternalPending, handleInternalTestSubmission } from './internal';
@@ -13,6 +13,7 @@ export default {
       const body: Record<string, unknown> = { ok: true, service: 'tanxin-consult-intake' };
       if (isAgentTestModeEnabled(env)) {
         body.agent_test_mode = true;
+        body.agent_test_channel_active = isAgentTestChannelActive(env);
       }
       return jsonResponse(body, 200);
     }
@@ -21,17 +22,20 @@ export default {
     if (previewResponse !== null) {
       return previewResponse;
     }
-    if (
-      path.startsWith('/preview') &&
-      !isAgentTestModeEnabled(env)
-    ) {
-      return jsonResponse({ ok: false, error: 'not_found' }, 404);
+    if (path.startsWith('/preview')) {
+      if (agentTestChannelExpired(env)) {
+        return jsonResponse({ ok: false, message: '預覽已關閉' }, 403);
+      }
+      if (!isAgentTestModeEnabled(env)) {
+        return jsonResponse({ ok: false, error: 'not_found' }, 404);
+      }
     }
 
     const testSubmissionMatch = path.match(/^\/internal\/test-submissions\/([^/]+)$/);
     if (testSubmissionMatch) {
-      if (!isAgentTestModeEnabled(env)) {
-        return jsonResponse({ ok: false, error: 'not_found' }, 404);
+      if (!isAgentTestChannelActive(env)) {
+        const status = agentTestChannelExpired(env) ? 403 : 404;
+        return jsonResponse({ ok: false, error: 'not_found' }, status);
       }
       return handleInternalTestSubmission(request, env, decodeURIComponent(testSubmissionMatch[1]));
     }

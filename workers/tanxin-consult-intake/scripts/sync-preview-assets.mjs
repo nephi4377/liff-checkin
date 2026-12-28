@@ -8,12 +8,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, '..', '..', 'deliverables', 'free-consultation-v2');
 const outTs = join(root, 'src', 'preview-bundled.ts');
 
-const names = ['index.html', 'consult-form.css', 'consult-form.js'];
-const vars = ['formHtml', 'formCss', 'formJs'];
-const parts = names.map((name, i) => {
-  const content = readFileSync(join(srcDir, name), 'utf8');
-  return `export const ${vars[i]} = ${JSON.stringify(content)};`;
-});
+const html = readFileSync(join(srcDir, 'index.html'), 'utf8');
+const css = readFileSync(join(srcDir, 'consult-form.css'), 'utf8');
+const catalogJs = readFileSync(join(srcDir, 'consult-catalog.js'), 'utf8');
+const formJsOnly = readFileSync(join(srcDir, 'consult-form.js'), 'utf8');
+const js = `${catalogJs}\n${formJsOnly}`;
+
+const parts = [
+  `export const formHtml = ${JSON.stringify(html)};`,
+  `export const formCss = ${JSON.stringify(css)};`,
+  `export const formJs = ${JSON.stringify(js)};`,
+];
 
 writeFileSync(
   outTs,

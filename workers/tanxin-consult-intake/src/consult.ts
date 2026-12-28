@@ -1,11 +1,68 @@
-import { isAgentTestRequest, resolveAgentTestConsult } from './agent-test';
+import { isAgentTestChannelActive, isAgentTestRequest, resolveAgentTestConsult } from './agent-test';
 import { corsHeaders, jsonResponse } from './cors';
-import { nextConsultationId, randomUuid, sha256Hex } from './id';
+import { clientErrorResponse } from './errors';
+import { nextConsultationId, randomRowId, sha256Hex } from './id';
 import { formatLineMessagePreview } from './line-preview';
 import { checkIpRateLimit, isDuplicateContact } from './rate-limit';
 import { syncConsultationToSheets } from './sheets';
 import { verifyTurnstile } from './turnstile';
-import { normalizeContact, parseConsultBody, validateFormTiming } from './validation';
+import {
+  type ConsultPayload,
+  normalizeContact,
+  parseConsultBody,
+  validateFormTiming,
+} from './validation';
+
+async function insertConsultation(
+  env: Env,
+  rowId: string,
+  firstConsultationId: string,
+  body: ConsultPayload,
+  storedPayload: Record<string, unknown>,
+  contactHash: string,
+  ip: string,
+  ua: string,
+  createdAt: string,
+  isTest: number,
+): Promise<{ ok: true; consultationId: string } | { ok: false; reason: 'duplicate_submission' | 'storage_failed' }> {
+  let consultationId = firstConsultationId;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) {
+      consultationId = await nextConsultationId(env.DB);
+    }
+    try {
+      await env.DB.prepare(
+        `INSERT INTO consultations
+          (id, consultation_id, submission_id, payload_json, contact_hash, client_ip, user_agent, created_at, is_test)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          rowId,
+          consultationId,
+          body.submission_id,
+          JSON.stringify(storedPayload),
+          contactHash,
+          ip,
+          ua.slice(0, 500),
+          createdAt,
+          isTest,
+        )
+        .run();
+      return { ok: true, consultationId };
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes('submission_id') && msg.includes('UNIQUE')) {
+        return { ok: false, reason: 'duplicate_submission' };
+      }
+      if (msg.includes('consultation_id') && msg.includes('UNIQUE')) {
+        continue;
+      }
+      console.error('d1_insert_failed', e);
+      return { ok: false, reason: 'storage_failed' };
+    }
+  }
+  return { ok: false, reason: 'storage_failed' };
+}
 
 export async function handleConsultPost(request: Request, env: Env): Promise<Response> {
   const origin = request.headers.get('Origin');
@@ -23,12 +80,12 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
 
   const raw = await request.text();
   let allowMissingTurnstile = false;
-  if (env.AGENT_TEST_MODE === '1' && isAgentTestRequest(request, null)) {
+  if (isAgentTestChannelActive(env) && isAgentTestRequest(request, null)) {
     allowMissingTurnstile = true;
   }
   try {
     const peek = JSON.parse(raw) as { agent_test?: boolean };
-    if (env.AGENT_TEST_MODE === '1' && peek.agent_test === true) {
+    if (isAgentTestChannelActive(env) && peek.agent_test === true) {
       allowMissingTurnstile = true;
     }
   } catch {
@@ -36,7 +93,7 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
   }
   const parsed = parseConsultBody(raw, { allowMissingTurnstile });
   if (!parsed.ok) {
-    return jsonResponse({ ok: false, error: parsed.error }, 400, cors);
+    return clientErrorResponse(parsed.error, 400, cors);
   }
   const body = parsed.data;
 
@@ -45,7 +102,7 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
 
   const timingErr = validateFormTiming(body.form_started_at);
   if (timingErr) {
-    return jsonResponse({ ok: false, error: timingErr }, 400, cors);
+    return clientErrorResponse(timingErr, 400, cors);
   }
 
   const skipTurnstile = agentCtx.isTest;
@@ -57,20 +114,20 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
       env.TURNSTILE_BYPASS,
     );
     if (!turnstileOk) {
-      return jsonResponse({ ok: false, error: 'turnstile_failed' }, 403, cors);
+      return clientErrorResponse('captcha_failed', 403, cors);
     }
   }
 
   const ipAllowed = await checkIpRateLimit(env.DB, ip);
   if (!ipAllowed) {
-    return jsonResponse({ ok: false, error: 'rate_limited' }, 429, cors);
+    return clientErrorResponse('rate_limited', 429, cors);
   }
 
   const contactNorm = normalizeContact(body.contact_type, body.contact_value);
   const contactHash = await sha256Hex(`${body.contact_type}:${contactNorm}`);
 
   if (!isTest && (await isDuplicateContact(env.DB, contactHash))) {
-    return jsonResponse({ ok: false, error: 'duplicate_contact' }, 409, cors);
+    return clientErrorResponse('duplicate_contact', 409, cors);
   }
 
   const existingSubmission = await env.DB.prepare(
@@ -79,42 +136,36 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
     .bind(body.submission_id)
     .first();
   if (existingSubmission) {
-    return jsonResponse({ ok: false, error: 'duplicate_submission' }, 409, cors);
+    return clientErrorResponse('duplicate_submission', 409, cors);
   }
 
-  const consultationId = await nextConsultationId(env.DB);
-  const rowId = randomUuid();
+  let consultationId = await nextConsultationId(env.DB);
+  const rowId = randomRowId();
   const createdAt = new Date().toISOString();
 
-  const storedPayload = {
+  const storedPayload: Record<string, unknown> = {
     ...body,
     agent_test: isTest ? true : undefined,
     turnstile_token: '[redacted]',
     client_meta: { ip, ua: ua.slice(0, 300) },
   };
 
-  try {
-    await env.DB.prepare(
-      `INSERT INTO consultations
-        (id, consultation_id, submission_id, payload_json, contact_hash, client_ip, user_agent, created_at, is_test)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        rowId,
-        consultationId,
-        body.submission_id,
-        JSON.stringify(storedPayload),
-        contactHash,
-        ip,
-        ua.slice(0, 500),
-        createdAt,
-        isTest,
-      )
-      .run();
-  } catch (e) {
-    console.error('d1_insert_failed', e);
-    return jsonResponse({ ok: false, error: 'storage_failed' }, 500, cors);
+  const insertResult = await insertConsultation(
+    env,
+    rowId,
+    consultationId,
+    body,
+    storedPayload,
+    contactHash,
+    ip,
+    ua,
+    createdAt,
+    isTest,
+  );
+  if (!insertResult.ok) {
+    return clientErrorResponse(insertResult.reason, insertResult.reason === 'duplicate_submission' ? 409 : 500, cors);
   }
+  consultationId = insertResult.consultationId;
 
   if (!isTest) {
     void syncConsultationToSheets(env, consultationId, {
@@ -135,10 +186,8 @@ export async function handleConsultPost(request: Request, env: Env): Promise<Res
   };
   if (isTest) {
     response.is_test = true;
-    response.line_message_preview = formatLineMessagePreview(
-      consultationId,
-      storedPayload as Record<string, unknown>,
-    );
+    response.external_send_intercepted = true;
+    response.line_message_preview = formatLineMessagePreview(consultationId, storedPayload);
   }
 
   return jsonResponse(response, 200, cors);

@@ -44,6 +44,12 @@ describe('tanxin-consult-intake', () => {
         hit_count INTEGER NOT NULL DEFAULT 0
       )`,
     ).run();
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS consultation_id_seq (
+        day_key TEXT PRIMARY KEY NOT NULL,
+        last_seq INTEGER NOT NULL DEFAULT 0
+      )`,
+    ).run();
   });
 
   it('POST /consult creates TXC id', async () => {
@@ -124,7 +130,7 @@ describe('tanxin-consult-intake', () => {
     expect(bad.ok).toBe(false);
     const good = parseConsultBody(
       JSON.stringify({
-        submission_id: 's1',
+        submission_id: 'valid-sub-01',
         turnstile_token: 't',
         form_started_at: Date.now(),
         name: '李小姐',

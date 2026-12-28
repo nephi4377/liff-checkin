@@ -9,8 +9,10 @@
   var STORAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
   var cfg = window.TANXIN_CONSULT_CONFIG || {};
+  var catalog = window.TANXIN_CONSULT_CATALOG || {};
   var apiUrl = (cfg.apiBaseUrl || '').replace(/\/$/, '') + '/consult';
   var turnstileSiteKey = cfg.turnstileSiteKey || '';
+  var agentTestAuto = !!cfg.agentTestAuto;
   var lineUrl = cfg.lineUrl || 'https://lin.ee/2HMnY5u';
 
   var formStartedAt = Date.now();
@@ -18,6 +20,7 @@
   var contactType = 'phone';
   var quizData = {};
   var utmData = {};
+  var submitting = false;
 
   function $(sel, root) {
     return (root || document).querySelector(sel);
@@ -68,6 +71,14 @@
     return Object.keys(quiz || {}).length > 0;
   }
 
+  function quizLabel(key, raw) {
+    if (!raw) return '';
+    if (key === 'style' && catalog.QUIZ_STYLE_LABELS) return catalog.QUIZ_STYLE_LABELS[raw] || raw;
+    if (key === 'storage' && catalog.QUIZ_STORAGE_LABELS) return catalog.QUIZ_STORAGE_LABELS[raw] || raw;
+    if (key === 'house' && catalog.QUIZ_HOUSE_LABELS) return catalog.QUIZ_HOUSE_LABELS[raw] || raw;
+    return raw;
+  }
+
   function formatQuizSummary(quiz) {
     var lines = [];
     var labels = {
@@ -85,26 +96,57 @@
     };
     Object.keys(quiz).forEach(function (k) {
       var label = labels[k] || k;
-      lines.push(label + '：' + quiz[k]);
+      lines.push(label + '：' + quizLabel(k, quiz[k]));
     });
     return lines.join('\n');
   }
 
+  function setSelectValue(sel, value) {
+    if (!sel || !value) return;
+    sel.value = value;
+    if (sel.value !== value) {
+      for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].value === value) {
+          sel.selectedIndex = i;
+          break;
+        }
+      }
+    }
+  }
+
   function applyQuizToOptionalFields(quiz, touched) {
     if (!quiz || touched) return;
-    var map = {
-      house: '#field-house-type',
-      style: '#field-style',
-      age: '#field-house-age',
-      storage: '#field-storage',
-      spaces: '#field-spaces',
-      issues: '#field-usage-notes',
-    };
-    Object.keys(map).forEach(function (k) {
-      if (!quiz[k]) return;
-      var el = $(map[k]);
-      if (el && !el.value) el.value = quiz[k];
-    });
+    var houseKey = (quiz.house || '').toLowerCase();
+    if (houseKey && catalog.QUIZ_HOUSE_TO_TYPE) {
+      var typeVal = catalog.QUIZ_HOUSE_TO_TYPE[houseKey];
+      if (typeVal) setSelectValue($('#field-house-type'), typeVal);
+    }
+    if (houseKey && catalog.QUIZ_HOUSE_TO_AGE) {
+      var ageFromHouse = catalog.QUIZ_HOUSE_TO_AGE[houseKey];
+      if (ageFromHouse) setSelectValue($('#field-house-age'), ageFromHouse);
+    }
+    if (quiz.age) setSelectValue($('#field-house-age'), quiz.age);
+    if (quiz.style) {
+      var styleEl = $('#field-style');
+      if (styleEl && !styleEl.value) styleEl.value = quizLabel('style', quiz.style);
+    }
+    if (quiz.storage) {
+      var storageEl = $('#field-storage');
+      if (storageEl && !storageEl.value) storageEl.value = quizLabel('storage', quiz.storage);
+    }
+    if (quiz.issues) {
+      var notes = $('#field-usage-notes');
+      if (notes && !notes.value) notes.value = quiz.issues;
+    }
+    if (quiz.spaces) {
+      var codes = String(quiz.spaces).split(/[,|/]+/);
+      codes.forEach(function (code) {
+        var c = code.trim();
+        if (!c) return;
+        var input = document.querySelector('input[name="spaces"][value="' + c + '"]');
+        if (input) input.checked = true;
+      });
+    }
   }
 
   function trackEvent(name, params) {
@@ -171,8 +213,13 @@
     if (!payload.name || payload.name.length > 20) return '請填寫稱呼（1–20 字）';
     if (!payload.contact_value) return '請填寫聯絡方式';
     if (!payload.privacy_agreed) return '請勾選個資同意';
-    if (!payload.turnstile_token && turnstileSiteKey && turnstileSiteKey !== 'REPLACE_WITH_TURNSTILE_SITE_KEY') {
-      return '請完成真人驗證';
+    if (
+      !agentTestAuto &&
+      !payload.turnstile_token &&
+      turnstileSiteKey &&
+      turnstileSiteKey !== 'REPLACE_WITH_TURNSTILE_SITE_KEY'
+    ) {
+      return '請完成驗證後再送出';
     }
     return '';
   }
@@ -240,13 +287,12 @@
   }
 
   function renderTurnstile() {
-    if (!turnstileSiteKey || turnstileSiteKey === 'REPLACE_WITH_TURNSTILE_SITE_KEY') {
-      var box = $('#turnstile-container');
-      if (box) {
-        setText(box, '（上線前請在 TANXIN_CONSULT_CONFIG.turnstileSiteKey 設定 Turnstile site key）');
-      }
+    var box = $('#turnstile-container');
+    if (agentTestAuto || !turnstileSiteKey || turnstileSiteKey === 'REPLACE_WITH_TURNSTILE_SITE_KEY') {
+      if (box) box.hidden = true;
       return;
     }
+    if (box) box.hidden = false;
     var tryRender = function () {
       if (window.turnstile && $('#turnstile-widget')) {
         window.turnstile.render('#turnstile-widget', { sitekey: turnstileSiteKey });
@@ -264,6 +310,7 @@
 
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
+      if (submitting) return;
       showMessage(msg, '', '');
       var payload = collectPayload();
       var err = validateClient(payload);
@@ -272,14 +319,18 @@
         return;
       }
       if (!apiUrl || apiUrl.indexOf('REPLACE') !== -1) {
-        showMessage(msg, 'err', 'API 網址尚未設定，請在 WP 嵌入設定 TANXIN_CONSULT_CONFIG.apiBaseUrl');
+        showMessage(msg, 'err', '送出未成功，請稍後再試或使用官方 LINE 聯繫我們');
         return;
       }
 
+      submitting = true;
       submitBtn.disabled = true;
+      var headers = { 'Content-Type': 'application/json' };
+      if (agentTestAuto) headers['X-Agent-Test'] = '1';
+
       fetch(apiUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headers,
         body: JSON.stringify(payload),
       })
         .then(function (res) {
@@ -301,14 +352,17 @@
             submissionId = crypto.randomUUID();
             formStartedAt = Date.now();
           } else {
-            var code = (result.body && result.body.error) || 'submit_failed';
-            showMessage(msg, 'err', '送出未成功（' + code + '），請稍後再試或改由 LINE 聯絡我們。');
+            var friendly =
+              (result.body && result.body.message) ||
+              '送出未成功，請稍後再試或使用官方 LINE 聯繫我們';
+            showMessage(msg, 'err', friendly);
+            submitting = false;
+            submitBtn.disabled = false;
           }
         })
         .catch(function () {
           showMessage(msg, 'err', '網路連線異常，請稍後再試。');
-        })
-        .finally(function () {
+          submitting = false;
           submitBtn.disabled = false;
         });
     });

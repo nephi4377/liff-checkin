@@ -31,18 +31,14 @@
   margin: 0 0 1rem;
 }
 
-.tx-redlines {
+.tx-welcome-note {
   background: #f4efe7;
   border: 1px solid var(--tx-border);
   border-radius: 12px;
   padding: 0.75rem 1rem;
   font-size: 0.88rem;
-  margin-bottom: 1.25rem;
-}
-
-.tx-redlines ul {
-  margin: 0.35rem 0 0;
-  padding-left: 1.1rem;
+  margin: 0 0 1.25rem;
+  color: #4a4338;
 }
 
 .tx-form {
@@ -98,11 +94,13 @@
 
 .tx-contact-toggle button {
   flex: 1;
-  border: 1px solid var(--tx-border);
+  border: 1px solid #9a8f7d;
   background: #fbfaf7;
   border-radius: 999px;
   padding: 0.55rem 0.5rem;
   font-size: 0.9rem;
+  font-weight: 600;
+  color: #2a261f;
   cursor: pointer;
 }
 

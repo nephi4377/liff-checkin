@@ -6,7 +6,6 @@
   <title>裝修諮詢｜添心設計</title>
   <meta name="description" content="留下聯絡方式，添心設計顧問將依您方便的時段與您聯繫。">
   <link rel="stylesheet" href="consult-form.css">
-  <!-- 上線時改為實際託管路徑或 WP 外掛 CDN -->
   <script>
     window.TANXIN_CONSULT_CONFIG = {
       apiBaseUrl: 'https://REPLACE_WITH_WORKER_HOST',
@@ -19,16 +18,8 @@
 <body>
   <div class="tx-consult-wrap" id="tx-consult-root">
     <h1>預約裝修諮詢</h1>
-    <p class="tx-lead">只需留下稱呼與聯絡方式；其餘需求可在下方選填區補充。我們會依您勾選的方便時段聯絡（無需先選固定預約日期）。</p>
-
-    <div class="tx-redlines" role="note">
-      <strong>溝通前請先了解</strong>
-      <ul>
-        <li>官網提供的是<strong>免費諮詢</strong>，不含免費丈量、免費設計圖或到府估價。</li>
-        <li>服務範圍以<strong>台南、高雄與嘉義以南</strong>為主；其他縣市會依案件評估，並非全省皆可施工。</li>
-        <li>表單預算欄位為<strong>未稅</strong>參考區間；實際費用依現場、圖面與工程範圍報價。</li>
-      </ul>
-    </div>
+    <p class="tx-lead">感謝您聯繫添心設計。請留下稱呼與方便聯絡的方式；其餘需求可在下方選填區補充，顧問會依您勾選的時段與您聯繫。</p>
+    <p class="tx-welcome-note" role="note">表單上的工程預算為未稅參考區間，實際費用將依現場、圖面與工程範圍報價；我們主要服務台南、高雄與嘉義以南，其他區域將依案件評估。</p>
 
     <form id="tx-consult-form" class="tx-form" novalidate>
       <div class="tx-field">
@@ -138,12 +129,18 @@
           <div class="tx-field">
             <label for="field-budget">工程預算（未稅，參考）</label>
             <select id="field-budget" name="budget_tier">
-              <option value="">尚未確定／先聊聊</option>
-              <option value="lt80">80 萬以下</option>
-              <option value="80-150">80–150 萬</option>
-              <option value="150-250">150–250 萬</option>
-              <option value="250-400">250–400 萬</option>
-              <option value="gt400">400 萬以上</option>
+              <option value="">請選擇</option>
+              <option value="undecided">還沒想好</option>
+              <option value="nt_u80">未滿 80 萬（未稅）</option>
+              <option value="nt_80_120">80–120 萬（未稅）</option>
+              <option value="nt_120_150">120–150 萬（未稅）</option>
+              <option value="nt_150_200">150–200 萬（未稅）</option>
+              <option value="nt_200_300">200–300 萬（未稅）</option>
+              <option value="nt_300_400">300–400 萬（未稅）</option>
+              <option value="nt_400_600">400–600 萬（未稅）</option>
+              <option value="nt_600_1000">600–1000 萬（未稅）</option>
+              <option value="nt_1000_1500">1000–1500 萬（未稅）</option>
+              <option value="nt_over_1500">1500 萬以上（未稅）</option>
             </select>
             <span class="tx-hint">金額為未稅工程參考，不含家具家電與設備自購。</span>
           </div>
@@ -213,6 +210,7 @@
       <div id="tx-form-message" class="tx-msg" hidden></div>
     </form>
   </div>
+  <script src="consult-catalog.js"></script>
   <script src="consult-form.js"></script>
 </body>
 </html>

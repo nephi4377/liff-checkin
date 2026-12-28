@@ -1,7 +1,15 @@
+import { agentTestChannelExpired, isAgentTestChannelActive } from './agent-test';
 import { formCss, formHtml, formJs } from './preview-bundled';
 
 export function handlePreviewRequest(request: Request, env: Env): Response | null {
-  if (!env.AGENT_TEST_MODE || env.AGENT_TEST_MODE !== '1') {
+  if (!isAgentTestChannelActive(env)) {
+    if (agentTestChannelExpired(env)) {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, '') || '/';
+      if (path === '/preview' || path.startsWith('/preview/')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+    }
     return null;
   }
 
@@ -23,8 +31,17 @@ export function handlePreviewRequest(request: Request, env: Env): Response | nul
   if (path === '/preview') {
     const html = formHtml
       .replace(/apiBaseUrl:\s*'[^']*'/, `apiBaseUrl: '${apiBase}'`)
-      .replace(/turnstileSiteKey:\s*'[^']*'/, `turnstileSiteKey: 'REPLACE_WITH_TURNSTILE_SITE_KEY'`)
+      .replace(
+        /window\.TANXIN_CONSULT_CONFIG\s*=\s*\{[^}]+\}/,
+        `window.TANXIN_CONSULT_CONFIG = {
+      apiBaseUrl: '${apiBase}',
+      turnstileSiteKey: '',
+      lineUrl: 'https://lin.ee/2HMnY5u',
+      agentTestAuto: true
+    }`,
+      )
       .replace('href="consult-form.css"', 'href="/preview/consult-form.css"')
+      .replace(/\s*<script src="consult-catalog\.js"><\/script>\s*/, '')
       .replace('src="consult-form.js"', 'src="/preview/consult-form.js"');
     return new Response(html, {
       headers: {

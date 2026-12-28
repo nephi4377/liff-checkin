@@ -1,3 +1,17 @@
+import {
+  BUDGET_TIER_IDS,
+  CONSULT_MODE_IDS,
+  HOUSE_AGE_IDS,
+  HOUSE_TYPE_IDS,
+  MAX_LEN,
+  PREFERRED_TIME_IDS,
+  REGION_IDS,
+  SPACE_IDS,
+  START_WHEN_IDS,
+  isBudgetTierId,
+  sanitizeText,
+} from './consult-catalog';
+
 const MAX_BODY_BYTES = 16 * 1024;
 const MIN_FORM_MS = 3000;
 const MAX_FORM_MS = 2 * 60 * 60 * 1000;
@@ -50,8 +64,8 @@ export function parseConsultBody(
   }
   const b = parsed as Record<string, unknown>;
 
-  const name = trimStr(b.name);
-  if (!name || name.length < 1 || name.length > 20) {
+  const name = sanitizeText(trimStr(b.name), MAX_LEN.name);
+  if (!name) {
     return { ok: false, error: 'invalid_name' };
   }
 
@@ -59,8 +73,8 @@ export function parseConsultBody(
   if (contactType !== 'phone' && contactType !== 'line') {
     return { ok: false, error: 'invalid_contact_type' };
   }
-  const contactValue = trimStr(b.contact_value);
-  if (!contactValue || contactValue.length > 80) {
+  const contactValue = sanitizeText(trimStr(b.contact_value), MAX_LEN.contact_value);
+  if (!contactValue) {
     return { ok: false, error: 'invalid_contact_value' };
   }
   if (contactType === 'phone') {
@@ -78,13 +92,13 @@ export function parseConsultBody(
   }
 
   const submissionId = trimStr(b.submission_id);
-  if (!submissionId || submissionId.length > 64) {
+  if (!submissionId || submissionId.length > 64 || !/^[a-zA-Z0-9-]{8,64}$/.test(submissionId)) {
     return { ok: false, error: 'invalid_submission_id' };
   }
 
   const turnstileToken = trimStr(b.turnstile_token);
   if (!turnstileToken && !opts?.allowMissingTurnstile) {
-    return { ok: false, error: 'turnstile_required' };
+    return { ok: false, error: 'captcha_required' };
   }
 
   const formStarted = Number(b.form_started_at);
@@ -97,6 +111,24 @@ export function parseConsultBody(
     return { ok: false, error: 'spam_detected' };
   }
 
+  const consultMode = enumOrUndef(b.consult_mode, CONSULT_MODE_IDS);
+  const region = enumOrUndef(b.region, REGION_IDS);
+  const houseType = enumOrUndef(b.house_type, HOUSE_TYPE_IDS);
+  const houseAge = enumOrUndef(b.house_age, HOUSE_AGE_IDS);
+  const startWhen = enumOrUndef(b.start_when, START_WHEN_IDS);
+
+  const budgetRaw = optionalStr(b.budget_tier);
+  let budgetTier: string | undefined;
+  if (budgetRaw) {
+    if (!isBudgetTierId(budgetRaw)) return { ok: false, error: 'invalid_optional' };
+    budgetTier = budgetRaw;
+  }
+
+  const preferred = whitelistArray(b.preferred_times, PREFERRED_TIME_IDS, 5);
+  const spaces = whitelistArray(b.spaces, SPACE_IDS, 8);
+  if (b.preferred_times != null && preferred === null) return { ok: false, error: 'invalid_optional' };
+  if (b.spaces != null && spaces === null) return { ok: false, error: 'invalid_optional' };
+
   const data: ConsultPayload = {
     submission_id: submissionId,
     turnstile_token: turnstileToken,
@@ -105,22 +137,22 @@ export function parseConsultBody(
     contact_type: contactType,
     contact_value: contactValue,
     privacy_agreed: true,
-    consult_mode: optionalStr(b.consult_mode),
-    preferred_times: optionalStrArray(b.preferred_times),
-    region: optionalStr(b.region),
-    region_note: optionalStr(b.region_note),
-    house_type: optionalStr(b.house_type),
-    house_type_other: optionalStr(b.house_type_other),
-    house_age: optionalStr(b.house_age),
-    ping_shu: optionalStr(b.ping_shu),
-    budget_tier: optionalStr(b.budget_tier),
-    budget_note: optionalStr(b.budget_note),
-    start_when: optionalStr(b.start_when),
-    spaces: optionalStrArray(b.spaces),
-    style: optionalStr(b.style),
-    storage_needs: optionalStr(b.storage_needs),
-    usage_notes: optionalStr(b.usage_notes),
-    floor_plan_note: optionalStr(b.floor_plan_note),
+    consult_mode: consultMode,
+    preferred_times: preferred || undefined,
+    region,
+    region_note: optionalSanitized(b.region_note, MAX_LEN.region_note),
+    house_type: houseType,
+    house_type_other: optionalSanitized(b.house_type_other, MAX_LEN.house_type_other),
+    house_age: houseAge,
+    ping_shu: optionalSanitized(b.ping_shu, MAX_LEN.ping_shu),
+    budget_tier: budgetTier,
+    budget_note: optionalSanitized(b.budget_note, MAX_LEN.budget_note),
+    start_when: startWhen,
+    spaces: spaces || undefined,
+    style: optionalSanitized(b.style, MAX_LEN.style),
+    storage_needs: optionalSanitized(b.storage_needs, MAX_LEN.storage_needs),
+    usage_notes: optionalSanitized(b.usage_notes, MAX_LEN.usage_notes),
+    floor_plan_note: optionalSanitized(b.floor_plan_note, MAX_LEN.floor_plan_note),
     quiz: optionalStrRecord(b.quiz),
     utm: optionalStrRecord(b.utm),
     agent_test: b.agent_test === true ? true : undefined,
@@ -140,28 +172,47 @@ function trimStr(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+function enumOrUndef<T extends readonly string[]>(v: unknown, allowed: T): T[number] | undefined {
+  const s = trimStr(v);
+  if (!s) return undefined;
+  return (allowed as readonly string[]).includes(s) ? (s as T[number]) : undefined;
+}
+
+function optionalSanitized(v: unknown, max: number): string | undefined {
+  const s = sanitizeText(trimStr(v), max);
+  return s || undefined;
+}
+
 function optionalStr(v: unknown): string | undefined {
   const s = trimStr(v);
   return s || undefined;
 }
 
-function optionalStrArray(v: unknown): string[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const items = v
-    .filter((x) => typeof x === 'string')
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .slice(0, 20);
-  return items.length ? items : undefined;
+function whitelistArray(
+  v: unknown,
+  allowed: readonly string[],
+  maxItems: number,
+): string[] | null | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v)) return null;
+  const items: string[] = [];
+  for (const x of v) {
+    if (typeof x !== 'string') return null;
+    const t = x.trim();
+    if (!allowed.includes(t)) return null;
+    if (!items.includes(t)) items.push(t);
+    if (items.length > maxItems) return null;
+  }
+  return items;
 }
 
 function optionalStrRecord(v: unknown): Record<string, string> | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const out: Record<string, string> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-    if (typeof val === 'string' && k.length <= 40) {
-      out[k] = val.slice(0, 500);
-    }
+    if (typeof val !== 'string' || k.length > 40) continue;
+    if (!/^[a-zA-Z0-9_.-]+$/.test(k)) continue;
+    out[k] = sanitizeText(val, 500);
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -172,3 +223,5 @@ export function normalizeContact(type: 'phone' | 'line', value: string): string 
   }
   return value.trim().toLowerCase();
 }
+
+export { BUDGET_TIER_IDS };
