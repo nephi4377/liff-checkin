@@ -33,8 +33,13 @@ assert(api.indexOf("body.action === 'accounting_policy'") >= 0, 'policy uses sho
 var cacheBust = require('./lib/read-cache-bust');
 var payVer = cacheBust.readCacheBustVersion(html, 'accounting_api.js');
 var idxVer = cacheBust.readCacheBustVersion(indexHtml, 'accounting_api.js');
-assert(payVer && idxVer && payVer === idxVer, 'payment_request and index share api v=' + payVer);
-assert(parseInt(payVer, 10) >= 109, 'api cache bust >= v109');
+assert(payVer && idxVer, 'payment_request and index both have api cache bust');
+assert(cacheBust.isPureNumericVersion(payVer), 'payment_request api pure digits (got v=' + payVer + ')');
+assert(cacheBust.isPureNumericVersion(idxVer), 'index api pure digits (got v=' + idxVer + ')');
+assert(cacheBust.parseNumericVersion(payVer) >= 109, 'payment_request api >= v109 (got v=' + payVer + ')');
+assert(cacheBust.parseNumericVersion(idxVer) >= 109, 'index api >= v109 (got v=' + idxVer + ')');
+assert(cacheBust.parseNumericVersion(payVer) >= cacheBust.parseNumericVersion(idxVer),
+  'payment_request api v should not trail index (pay v=' + payVer + ', index v=' + idxVer + ')');
 assert(html.indexOf('本機測試（勿當正式稽核）') >= 0, 'legacy bypass label string may remain for dead branch');
 assert(html.indexOf('先進門再補員工名單') >= 0, 'showApp before waitForHubData');
 

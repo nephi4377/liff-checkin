@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "id": "item-1",
+      "zone": "客廳",
+      "name": "示意工項",
+      "spec": "測試用",
+      "category_tag": "泥作",
+      "unit": "式",
+      "completion_percent": 50,
+      "verification": {
+        "is_ok": true,
+        "verified_by": "測試",
+        "verified_at": "2026-01-01"
+      }
+    },
+    {
+      "id": "item-2",
+      "zone": "未分類區域",
+      "name": "待核對工項",
+      "spec": "",
+      "category_tag": "",
+      "unit": "組",
+      "completion_percent": 0
+    }
+  ]
+}
