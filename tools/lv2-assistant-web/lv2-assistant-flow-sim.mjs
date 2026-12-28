@@ -5,8 +5,10 @@ import { createHash } from 'node:crypto';
 import {
   assertDotFileAccess,
   assertJobScopedToUser,
+  assertStagingFileReferenceAccess,
   buildBridgeJobSubmitPayload,
   evaluateIdempotencySubmit,
+  evaluateStagingRetentionMarkOnly,
   scanInstructionForForbiddenRequests,
   validateUploadVerificationGate,
 } from './lv2-assistant-contract.mjs';
@@ -22,6 +24,8 @@ export function createInMemoryLv2Flow() {
   const idemStore = new Map();
   /** @type {Map<string, object>} */
   const files = new Map();
+  /** @type {Map<string, Set<string>>} employee_user_id -> project_id set */
+  const caseAuthByEmployee = new Map();
   let dispatchCount = 0;
   let lock = Promise.resolve();
 
@@ -46,23 +50,47 @@ export function createInMemoryLv2Flow() {
     };
   }
 
+  function authorizedProjectIds(userId) {
+    const set = caseAuthByEmployee.get(userId);
+    return set ? [...set] : [];
+  }
+
   return {
+    seedCaseAuth: (userId, projectIds) => {
+      caseAuthByEmployee.set(userId, new Set(projectIds));
+      return { ok: true };
+    },
     getDispatchCount: () => dispatchCount,
+    readStagingFileRef: ({ viewer_user_id, project_id, file_id }) => {
+      const file = files.get(file_id);
+      return assertStagingFileReferenceAccess({
+        viewer_user_id,
+        project_id,
+        authorized_project_ids: authorizedProjectIds(viewer_user_id),
+        fileRecord: file,
+      });
+    },
+    evaluateRetention: (ctx) => evaluateStagingRetentionMarkOnly(ctx),
     getJob: (viewerUserId, jobId) => {
       const job = jobs.get(jobId);
       const scope = assertJobScopedToUser(job, viewerUserId);
       if (!scope.ok) return scope;
       return { ok: true, job };
     },
-    createJob: ({ token, idempotency_key, instruction_text, task_type = 'doc_summarize' }) =>
+    createJob: ({ token, idempotency_key, instruction_text, task_type = 'doc_summarize', project_id }) =>
       withLock(async () => {
         const auth = verifyToken(token);
         if (!auth.ok) return auth;
         if (auth.permission < 2) return { ok: false, code: 'PERMISSION_TOO_LOW' };
         const textCheck = scanInstructionForForbiddenRequests(instruction_text);
         if (!textCheck.ok) return textCheck;
+        const projectId = String(project_id || 'PRJ-SYNTH-001').trim();
+        const authProjects = authorizedProjectIds(auth.user_id);
+        if (!authProjects.includes(projectId)) {
+          return { ok: false, code: 'CASE_AUTH_DENIED', message: '未獲此案件授權' };
+        }
         const jobId = `gb92-${Date.now()}-${jobs.size + 1}`;
-        const folder = `/添心內部/Lv2公務暫存/2026/${jobId}`;
+        const folder = `/添心內部/Lv2公務暫存/2026/${projectId}/${jobId}`;
         const payloadHash = sha256(JSON.stringify({ instruction_text, idempotency_key }));
         const idem = evaluateIdempotencySubmit({
           idempotencyKey: idempotency_key,
@@ -76,11 +104,12 @@ export function createInMemoryLv2Flow() {
         }
         const job = {
           job_id: jobId,
+          project_id: projectId,
           requester_user_id: auth.user_id,
           instruction_text,
           task_type,
-          dropbox_account_id: `dbx:${auth.user_id}`,
           job_folder_path: folder,
+          created_at_ms: Date.now(),
           status: 'awaiting_upload',
           result_links: [],
         };
@@ -93,20 +122,24 @@ export function createInMemoryLv2Flow() {
         });
         return { ok: true, job, replay: false };
       }),
-    registerDropboxFile: ({ token, job_id, file_id, size_bytes }) => {
+    registerDropboxFile: ({ token, job_id, file_id, size_bytes, allowed_readers }) => {
       const auth = verifyToken(token);
       if (!auth.ok) return auth;
       const job = jobs.get(job_id);
       if (!job || job.requester_user_id !== auth.user_id) {
         return { ok: false, code: 'SCOPE_DENIED' };
       }
+      const readers = Array.isArray(allowed_readers) && allowed_readers.length
+        ? allowed_readers
+        : [auth.user_id];
       files.set(file_id, {
         file_id,
         job_id,
+        project_id: job.project_id,
         size_bytes,
         job_folder_path: job.job_folder_path,
         file_parent_path: `${job.job_folder_path}/in`,
-        allowed_readers: [auth.user_id],
+        allowed_readers: readers,
       });
       return { ok: true };
     },
@@ -128,6 +161,8 @@ export function createInMemoryLv2Flow() {
         const gate = validateUploadVerificationGate({
           job_id,
           file_id,
+          project_id: job.project_id,
+          authorized_project_ids: authorizedProjectIds(auth.user_id),
           expected_size_bytes,
           verified_size_bytes: file.size_bytes,
           upload_status: 'complete',
@@ -136,10 +171,8 @@ export function createInMemoryLv2Flow() {
           job_folder_path: file.job_folder_path,
           file_parent_path: file.file_parent_path,
           permission_verified: true,
-          dropbox_account_id: job.dropbox_account_id,
-          dropbox_binding_verified: true,
           staging_acl_isolated: true,
-          folder_members: [job.dropbox_account_id],
+          folder_members: ['company_service'],
         });
         if (!gate.ok) return { ok: false, gate, dispatched: false };
         const built = buildBridgeJobSubmitPayload({

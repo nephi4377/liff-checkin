@@ -5,6 +5,9 @@
 export const GB92_TASK_ID = 'gb-lv2-assistant-web-20261228';
 export const GB92_BRIDGE_AGENT_DOT = 'agt_dot';
 export const LV2_PERMISSION = 2;
+/** 工作暫存區保留天數；到期僅標記待清，不自動刪正式案件資料夾 */
+export const STAGING_RETENTION_DAYS = 30;
+const MS_PER_DAY = 86_400_000;
 
 export const LV2_ALLOWED_ACTIONS = Object.freeze([
   'doc_search_internal',
@@ -283,19 +286,34 @@ export function evaluateSharedLinkMetadata(metadata) {
 }
 
 /**
- * LINE 員工與 Dropbox 帳號對照（實作期寫入；現行程式庫尚無此欄）
+ * 逐案授權：後端依已核實員工身分＋授權清單核對（不依員工個人 Dropbox 綁定）。
+ * @param {{ employee_user_id?: string, project_id?: string, authorized_project_ids?: string[] }} ctx
  */
-export function assertEmployeeDropboxBinding(binding) {
-  const lineUserId = String(binding?.line_user_id || '').trim();
-  const dropboxAccountId = String(binding?.dropbox_account_id || '').trim();
-  const verified = binding?.binding_verified === true;
-  if (!lineUserId || !dropboxAccountId) {
-    return { ok: false, code: 'DROPBOX_BINDING_MISSING', message: '尚無 Dropbox 帳號對照' };
+export function assertEmployeeCaseAuthorization(ctx) {
+  const employeeUserId = String(ctx?.employee_user_id || '').trim();
+  const projectId = String(ctx?.project_id || '').trim();
+  const list = Array.isArray(ctx?.authorized_project_ids) ? ctx.authorized_project_ids : [];
+  if (!employeeUserId) {
+    return { ok: false, code: 'MISSING_USER', message: '缺少員工身分' };
   }
-  if (!verified) {
-    return { ok: false, code: 'DROPBOX_BINDING_UNVERIFIED', message: 'Dropbox 對照未通過查證' };
+  if (!projectId) {
+    return { ok: false, code: 'MISSING_PROJECT', message: '缺少案件編號' };
   }
-  return { ok: true, dropbox_account_id: dropboxAccountId };
+  if (!list.includes(projectId)) {
+    return { ok: false, code: 'CASE_AUTH_DENIED', message: '未獲此案件授權' };
+  }
+  return { ok: true, project_id: projectId };
+}
+
+/**
+ * @deprecated 豪哥 2026-12-28 拍板：完全移除員工個人 Dropbox 綁定；請用 assertEmployeeCaseAuthorization
+ */
+export function assertEmployeeDropboxBinding() {
+  return {
+    ok: false,
+    code: 'PERSONAL_DROPBOX_BINDING_REMOVED',
+    message: '不再支援員工個人 Dropbox 綁定',
+  };
 }
 
 /**
@@ -309,17 +327,65 @@ export function resolveUploadSessionAppendOffset(apiError) {
   return { ok: true, resume_offset: Number(offset) };
 }
 
-export function validateStagingFolderIsolation(ctx) {
+/** 暫存須在公司受控工作暫存區；不可寫入正式案號資料夾根目錄 */
+export function validateCompanyStagingPath(ctx) {
+  const path = String(ctx?.staging_path || ctx?.job_folder_path || '').trim();
+  if (!path) {
+    return { ok: false, code: 'MISSING_PATH', message: '缺少暫存路徑' };
+  }
+  if (ctx?.is_formal_case_folder === true) {
+    return { ok: false, code: 'FORMAL_FOLDER_WRITE_FORBIDDEN', message: '不可寫入正式案件資料夾' };
+  }
+  const inStaging =
+    path.includes('/Lv2公務暫存/') || path.includes('/_work_staging/') || path.includes('/工作暫存/');
+  if (!inStaging) {
+    return { ok: false, code: 'STAGING_PATH_INVALID', message: '檔案須在公司受控工作暫存區' };
+  }
   if (ctx?.staging_acl_isolated !== true) {
-    return { ok: false, code: 'STAGING_NOT_ISOLATED', message: '暫存目錄未確認僅該員工可讀寫' };
+    return { ok: false, code: 'STAGING_NOT_ISOLATED', message: '暫存目錄未確認公司受控隔離' };
   }
   const members = Array.isArray(ctx?.folder_members) ? ctx.folder_members : [];
-  const ownerDbx = String(ctx?.dropbox_account_id || '').trim();
-  const extras = members.filter((m) => m !== ownerDbx);
-  if (extras.some((m) => m === 'team_everyone' || m === 'public')) {
-    return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存目錄不可對全公司或公開' };
+  if (members.some((m) => m === 'public' || m === 'anonymous' || m === 'link_only')) {
+    return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存不可匿名或公開分享' };
   }
   return { ok: true };
+}
+
+/** @deprecated 請用 validateCompanyStagingPath */
+export function validateStagingFolderIsolation(ctx) {
+  return validateCompanyStagingPath(ctx);
+}
+
+/**
+ * 暫存滿 30 天：僅標記待清；絕不刪正式案夾、不刪正式文件。
+ */
+export function evaluateStagingRetentionMarkOnly(ctx) {
+  const created = Number(ctx?.created_at_ms);
+  const now = Number(ctx?.now_ms ?? Date.now());
+  const zone = String(ctx?.zone || 'staging').toLowerCase();
+  if (!Number.isFinite(created) || created <= 0) {
+    return { ok: false, code: 'INVALID_TIMESTAMP', message: '缺少建立時間' };
+  }
+  if (zone === 'formal') {
+    return {
+      ok: true,
+      cleanup_mark: null,
+      deleted: false,
+      touched_formal: false,
+      message: '正式案件資料夾不納入自動清理',
+    };
+  }
+  const ageDays = (now - created) / MS_PER_DAY;
+  if (ageDays > STAGING_RETENTION_DAYS) {
+    return {
+      ok: true,
+      cleanup_mark: 'pending_cleanup',
+      deleted: false,
+      touched_formal: false,
+      message: '暫存已滿保留期，僅標記待清',
+    };
+  }
+  return { ok: true, cleanup_mark: null, deleted: false, touched_formal: false };
 }
 
 export function validateUploadVerificationGate(ctx) {
@@ -332,19 +398,20 @@ export function validateUploadVerificationGate(ctx) {
   const uploaderUserId = String(ctx.uploader_user_id || '').trim();
   const jobFolderPath = String(ctx.job_folder_path || '').trim();
   const fileParentPath = String(ctx.file_parent_path || '').trim();
+  const projectId = String(ctx.project_id || '').trim();
   if (ctx.permission_verified !== true) {
     return gateFail('PERMISSION_UNVERIFIED', '權限須由伺服器查證為 true');
   }
-  const binding = assertEmployeeDropboxBinding({
-    line_user_id: ownerUserId,
-    dropbox_account_id: ctx.dropbox_account_id,
-    binding_verified: ctx.dropbox_binding_verified,
+  const caseAuth = assertEmployeeCaseAuthorization({
+    employee_user_id: ownerUserId,
+    project_id: projectId,
+    authorized_project_ids: ctx.authorized_project_ids,
   });
-  if (!binding.ok) return gateFail(binding.code, binding.message);
-  const isolation = validateStagingFolderIsolation({
+  if (!caseAuth.ok) return gateFail(caseAuth.code, caseAuth.message);
+  const isolation = validateCompanyStagingPath({
+    job_folder_path: jobFolderPath,
     staging_acl_isolated: ctx.staging_acl_isolated,
     folder_members: ctx.folder_members,
-    dropbox_account_id: ctx.dropbox_account_id,
   });
   if (!isolation.ok) return gateFail(isolation.code, isolation.message);
 
@@ -417,5 +484,29 @@ export function assertDotFileAccess({ employeeUserId, fileRecord, elevated }) {
   if (!allowed.includes(employeeUserId)) {
     return { ok: false, code: 'FILE_ACCESS_DENIED', message: '員工無權讀取該檔案' };
   }
+  return { ok: true };
+}
+
+/**
+ * 員工讀暫存檔參照：須同時通過逐案授權與檔案讀取清單（零真實客戶資料合約）
+ */
+export function assertStagingFileReferenceAccess({
+  viewer_user_id,
+  project_id,
+  authorized_project_ids,
+  fileRecord,
+}) {
+  const caseAuth = assertEmployeeCaseAuthorization({
+    employee_user_id: viewer_user_id,
+    project_id,
+    authorized_project_ids,
+  });
+  if (!caseAuth.ok) return caseAuth;
+  const dot = assertDotFileAccess({
+    employeeUserId: viewer_user_id,
+    fileRecord,
+    elevated: false,
+  });
+  if (!dot.ok) return dot;
   return { ok: true };
 }

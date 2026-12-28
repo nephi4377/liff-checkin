@@ -2,15 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
+  assertEmployeeCaseAuthorization,
   assertLv2PermissionForAction,
   assertJobScopedToUser,
+  assertStagingFileReferenceAccess,
   buildBridgeJobSubmitPayload,
   evaluateIdempotencySubmit,
   evaluateSharedLinkMetadata,
+  evaluateStagingRetentionMarkOnly,
   resolveUploadSessionAppendOffset,
   normalizeEmployeePermission,
   scanBridgePayloadForForbiddenBinary,
   scanInstructionForForbiddenRequests,
+  STAGING_RETENTION_DAYS,
   validateControlledDropboxReference,
   validateUploadVerificationGate,
   LV2_FORBIDDEN_ACTIONS,
@@ -19,19 +23,19 @@ import {
 function gateCtx(overrides = {}) {
   return {
     job_id: 'gb92-j1',
+    project_id: 'PRJ-SYNTH-A',
+    authorized_project_ids: ['PRJ-SYNTH-A'],
     file_id: 'id:F1',
     expected_size_bytes: 100,
     verified_size_bytes: 100,
     upload_status: 'complete',
     owner_user_id: 'U1',
     uploader_user_id: 'U1',
-    job_folder_path: '/添心內部/Lv2公務暫存/2026/gb92-j1',
-    file_parent_path: '/添心內部/Lv2公務暫存/2026/gb92-j1/in',
+    job_folder_path: '/添心內部/Lv2公務暫存/2026/PRJ-SYNTH-A/gb92-j1',
+    file_parent_path: '/添心內部/Lv2公務暫存/2026/PRJ-SYNTH-A/gb92-j1/in',
     permission_verified: true,
-    dropbox_account_id: 'dbx:U1',
-    dropbox_binding_verified: true,
     staging_acl_isolated: true,
-    folder_members: ['dbx:U1'],
+    folder_members: ['company_service'],
     ...overrides,
   };
 }
@@ -123,9 +127,54 @@ test('上傳閘門：大小不一致 fail-closed', () => {
   assert.equal(r.code, 'SIZE_MISMATCH');
 });
 
-test('上傳閘門：無 Dropbox 對照不派工', () => {
-  const r = validateUploadVerificationGate(gateCtx({ dropbox_binding_verified: false }));
-  assert.equal(r.code, 'DROPBOX_BINDING_UNVERIFIED');
+test('上傳閘門：無逐案授權不派工', () => {
+  const r = validateUploadVerificationGate(gateCtx({ authorized_project_ids: ['PRJ-OTHER'] }));
+  assert.equal(r.code, 'CASE_AUTH_DENIED');
+});
+
+test('逐案授權：員工 A 可讀獲授權案件暫存參照', () => {
+  const r = assertStagingFileReferenceAccess({
+    viewer_user_id: 'U_A',
+    project_id: 'PRJ-SYNTH-A',
+    authorized_project_ids: ['PRJ-SYNTH-A'],
+    fileRecord: { allowed_readers: ['U_A'] },
+  });
+  assert.equal(r.ok, true);
+});
+
+test('逐案授權：員工 A 無法讀無授權案件或他人檔案', () => {
+  const noCase = assertStagingFileReferenceAccess({
+    viewer_user_id: 'U_A',
+    project_id: 'PRJ-SYNTH-B',
+    authorized_project_ids: ['PRJ-SYNTH-A'],
+    fileRecord: { allowed_readers: ['U_A'] },
+  });
+  assert.equal(noCase.code, 'CASE_AUTH_DENIED');
+  const otherFile = assertStagingFileReferenceAccess({
+    viewer_user_id: 'U_A',
+    project_id: 'PRJ-SYNTH-A',
+    authorized_project_ids: ['PRJ-SYNTH-A'],
+    fileRecord: { allowed_readers: ['U_B'] },
+  });
+  assert.equal(otherFile.code, 'FILE_ACCESS_DENIED');
+});
+
+test('暫存滿 30 天僅標記待清、不刪正式案夾', () => {
+  const oldMs = Date.now() - (STAGING_RETENTION_DAYS + 1) * 86_400_000;
+  const staging = evaluateStagingRetentionMarkOnly({ created_at_ms: oldMs, zone: 'staging' });
+  assert.equal(staging.cleanup_mark, 'pending_cleanup');
+  assert.equal(staging.deleted, false);
+  assert.equal(staging.touched_formal, false);
+  const formal = evaluateStagingRetentionMarkOnly({
+    created_at_ms: oldMs,
+    zone: 'formal',
+  });
+  assert.equal(formal.cleanup_mark, null);
+  assert.equal(formal.deleted, false);
+});
+
+test('assertEmployeeCaseAuthorization 拒絕空授權', () => {
+  assert.equal(assertEmployeeCaseAuthorization({ employee_user_id: 'U1', project_id: 'P1' }).code, 'CASE_AUTH_DENIED');
 });
 
 test('上傳閘門：permission_verified 必須嚴格 true', () => {
