@@ -8,6 +8,7 @@ import {
   escHtml,
   formatTaipeiDateTime,
   jobBlocksAttachActions,
+  jobBlocksRevokeAction,
   jobIsRevoked,
   resolveJobLinkHrefs,
   resolveLv2JobUiStatus,
@@ -39,6 +40,14 @@ export function renderJobList(listEl, jobs, selectedJobId, retentionHint, opts =
         j.staging_cleanup_mark === 'pending_cleanup'
           ? `<span class="text-amber-700 text-xs">暫存逾 ${retentionHint.days} 天 · ${retentionHint.mark}</span>`
           : '';
+      const statusTone =
+        ui.bucket === 'failed' || ui.bucket === 'timed_out'
+          ? 'text-red-800'
+          : ui.bucket === 'revoked'
+            ? 'text-gray-600'
+            : ui.bucket === 'done'
+              ? 'text-emerald-800'
+              : '';
       return `<li class="py-2 cursor-pointer rounded-lg px-2 -mx-2 ${selected ? 'bg-violet-50 ring-1 ring-violet-200' : 'hover:bg-gray-50'}"
           role="button" tabindex="0"
           data-job-id="${escHtml(j.job_id)}"
@@ -46,7 +55,7 @@ export function renderJobList(listEl, jobs, selectedJobId, retentionHint, opts =
           data-ui-bucket="${escHtml(ui.bucket)}"
           data-task-type="${escHtml(j.task_type || '')}">
           <div class="font-mono text-xs text-gray-500 break-all">${escHtml(j.job_id)}</div>
-          <div><span class="font-medium">${escHtml(ui.labelZh)}</span> · ${escHtml(j.project_id)}</div>
+          <div><span class="font-medium ${statusTone}">${escHtml(ui.labelZh)}</span> · ${escHtml(j.project_id)}</div>
           <div class="text-xs text-gray-600 line-clamp-2">${escHtml(j.instruction_text)}</div>
           ${mark}
         </li>`;
@@ -97,10 +106,20 @@ export function renderJobDetail(detailEl, job, opts = {}) {
       <div><dt class="text-gray-500 inline">更新（台北）：</dt><dd class="inline">${escHtml(formatTaipeiDateTime(job.updated_at_ms || job.created_at_ms))}</dd></div>
       ${
         statusMsg
-          ? `<div class="text-amber-800 bg-amber-50 border border-amber-100 rounded px-2 py-1 mt-2">${escHtml(statusMsg)}</div>`
+          ? `<div class="${escHtml(resolveStatusBannerClass(ui.bucket))} rounded px-2 py-1 mt-2">${escHtml(statusMsg)}</div>`
           : ''
       }
     </dl>`;
+}
+
+function resolveStatusBannerClass(bucket) {
+  if (bucket === 'revoked') {
+    return 'text-gray-800 bg-gray-100 border border-gray-200';
+  }
+  if (bucket === 'failed' || bucket === 'timed_out') {
+    return 'text-red-800 bg-red-50 border border-red-100';
+  }
+  return 'text-amber-800 bg-amber-50 border border-amber-100';
 }
 
 export function syncAttachPanelState({
@@ -110,16 +129,15 @@ export function syncAttachPanelState({
   btnDispatch,
   btnRevoke,
 }) {
-  const blocked = job ? jobBlocksAttachActions(job) : false;
-  if (attachPanelEl) {
-    attachPanelEl.classList.toggle('opacity-60', blocked);
-  }
   if (!job) return;
-  if (blocked) {
-    if (btnAttach) btnAttach.disabled = true;
-    if (btnDispatch) btnDispatch.disabled = true;
-    if (btnRevoke) btnRevoke.disabled = true;
+  const blockAttachDispatch = jobBlocksAttachActions(job);
+  const blockRevoke = jobBlocksRevokeAction(job);
+  if (attachPanelEl) {
+    attachPanelEl.classList.toggle('opacity-60', blockAttachDispatch && blockRevoke);
   }
+  if (btnAttach) btnAttach.disabled = blockAttachDispatch;
+  if (btnDispatch) btnDispatch.disabled = blockAttachDispatch;
+  if (btnRevoke) btnRevoke.disabled = blockRevoke;
 }
 
 export function bindJobListSelection(listEl, onSelect) {
@@ -137,4 +155,10 @@ export function bindJobListSelection(listEl, onSelect) {
   });
 }
 
-export { jobIsRevoked, jobBlocksAttachActions, resolveLv2JobUiStatus, taskTypeLabelZh };
+export {
+  jobIsRevoked,
+  jobBlocksAttachActions,
+  jobBlocksRevokeAction,
+  resolveLv2JobUiStatus,
+  taskTypeLabelZh,
+};

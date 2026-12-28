@@ -404,6 +404,18 @@ export function createInMemoryLv2Flow(options = {}) {
       }
       return { ok: true, job: enrichJobWithRetentionView(job, now_ms) };
     },
+    /** harness／測試：直接改狀態（非正式 API） */
+    simPatchJobStatus: ({ job_id, status, error_message, last_input_url }) => {
+      const job = jobs.get(job_id);
+      if (!job) return { ok: false, code: 'NOT_FOUND' };
+      if (status) job.status = String(status);
+      if (error_message != null) job.error_message = String(error_message);
+      if (last_input_url != null) job.last_input_url = String(last_input_url);
+      job.updated_at_ms = Date.now();
+      jobs.set(job_id, job);
+      notifyStateChange();
+      return { ok: true, job };
+    },
     getJobView: (viewerUserId, jobId, now_ms) => {
       const job = jobs.get(jobId);
       const scope = assertJobScopedToUser(job, viewerUserId);

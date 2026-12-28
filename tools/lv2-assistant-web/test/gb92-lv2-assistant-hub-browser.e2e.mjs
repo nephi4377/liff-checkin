@@ -362,12 +362,11 @@ test('瀏覽器：派工連點只計入一次', async () => {
       return s.includes('登錄') || s.includes('連結');
     });
     await child.waitForTimeout(COOLDOWN_MS + 120);
-    await child.locator('#btn-dispatch').click();
-    await child.locator('#btn-dispatch').click();
+    await child.locator('#btn-dispatch').dblclick({ delay: 20 });
+    await child.waitForTimeout(400);
     const after = await child.evaluate(() => window.__gb92Harness.getDispatchCount());
     assert.equal(after, 1, '連點派工只應計入一次');
-    const btnLabel = await child.locator('#btn-dispatch').innerText();
-    assert.match(btnLabel, /處理中|送出處理/, '派工期間按鈕應顯示處理中或已恢復');
+    assert.equal(await child.locator('#btn-dispatch').isDisabled(), true, '派工後 processing 應禁用再次送出');
   } finally {
     await browser.close();
     server.close();
@@ -396,7 +395,7 @@ test('瀏覽器：撤銷確認後禁用登錄／送出／再次撤銷', async ()
     await child.waitForFunction(
       (jid) => {
         const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
-        return row && row.textContent.includes('失敗／撤銷');
+        return row && row.textContent.includes('已撤銷');
       },
       jobId,
       { timeout: 8000 },
@@ -410,6 +409,89 @@ test('瀏覽器：撤銷確認後禁用登錄／送出／再次撤銷', async ()
       () => document.querySelectorAll('#job-list li[data-job-id]').length >= 2,
       { timeout: 8000 },
     );
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：done 終態禁用登錄／送出／撤銷', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await child.evaluate(async (jid) => {
+      window.__gb92Harness.simPatchJobStatus(jid, { status: 'done' });
+      await window.__gb92Harness.renderJobs();
+    }, jobId);
+    await child.waitForFunction(
+      (jid) => {
+        const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+        return row && row.textContent.includes('完成');
+      },
+      jobId,
+      { timeout: 5000 },
+    );
+    assert.equal(await child.locator('#btn-attach').isDisabled(), true);
+    assert.equal(await child.locator('#btn-dispatch').isDisabled(), true);
+    assert.equal(await child.locator('#btn-revoke').isDisabled(), true);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：failed 終態禁用按鈕且標籤區分執行失敗', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await child.evaluate(async (jid) => {
+      window.__gb92Harness.simPatchJobStatus(jid, {
+        status: 'failed',
+        error_message: '合成 Dot 失敗',
+      });
+      await window.__gb92Harness.renderJobs();
+    }, jobId);
+    await child.waitForFunction(
+      (jid) => {
+        const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+        const detail = document.getElementById('job-detail');
+        return (
+          row &&
+          row.textContent.includes('執行失敗') &&
+          detail &&
+          detail.textContent.includes('合成 Dot 失敗')
+        );
+      },
+      jobId,
+      { timeout: 5000 },
+    );
+    assert.equal(await child.locator('#btn-attach').isDisabled(), true);
+    assert.equal(await child.locator('#btn-dispatch').isDisabled(), true);
+    assert.equal(await child.locator('#btn-revoke').isDisabled(), true);
   } finally {
     await browser.close();
     server.close();

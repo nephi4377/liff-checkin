@@ -61,6 +61,7 @@ import {
   syncAttachPanelState,
   taskTypeSelectHtml,
   jobBlocksAttachActions,
+  jobBlocksRevokeAction,
 } from '../lv2-assistant-ui.mjs';
 import {
   GB92_SYNTH_CONTROLLED_LINK,
@@ -132,14 +133,17 @@ function esc(s) {
 
 const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
 
-function guardRevokedAttachButtons() {
+function guardAttachPanelButtons() {
     if (!activeJobId) return;
     const v = controller.getJobView(activeJobId);
-    if (!v.ok || !jobBlocksAttachActions(v.job)) return;
-    for (const id of ['btn-attach', 'btn-dispatch', 'btn-revoke']) {
-        const el = $(id);
-        if (el) el.disabled = true;
-    }
+    if (!v.ok) return;
+    syncAttachPanelState({
+        job: v.job,
+        attachPanelEl: $('attach-panel'),
+        btnAttach: $('btn-attach'),
+        btnDispatch: $('btn-dispatch'),
+        btnRevoke: $('btn-revoke'),
+    });
 }
 
 function setButtonsBusy(busy, activeId) {
@@ -155,7 +159,7 @@ function setButtonsBusy(busy, activeId) {
             delete el.dataset.prevText;
         }
     }
-    if (!busy) guardRevokedAttachButtons();
+    if (!busy) guardAttachPanelButtons();
 }
 
 function runWithUiLock(activeId, fn) {
@@ -298,7 +302,7 @@ function bindActions() {
     $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
         const view = controller.getJobView(activeJobId);
-        if (view.ok && jobBlocksAttachActions(view.job)) return;
+        if (view.ok && jobBlocksRevokeAction(view.job)) return;
         if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
         runWithUiLock('btn-revoke', async () => {
             const r = await controller.revokeJob(activeJobId);
@@ -342,6 +346,8 @@ window.__gb92Harness = {
     get pendingFileSize() { return this._pendingFileSize; },
     completeBridgeWriteback,
     getDispatchCount: () => flow.getDispatchCount(),
+    simPatchJobStatus: (jobId, patch) => flow.simPatchJobStatus({ job_id: jobId, ...patch }),
+    renderJobs,
 };
 
 async function init() {

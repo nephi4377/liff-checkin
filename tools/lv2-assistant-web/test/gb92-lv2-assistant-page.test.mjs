@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
 import { STAGING_RETENTION_DAYS } from '../lv2-assistant-contract.mjs';
-import { resolveLv2JobUiStatus } from '../lv2-assistant-display.mjs';
+import {
+  resolveLv2JobUiStatus,
+  sanitizeDropboxHref,
+  jobBlocksAttachActions,
+  jobBlocksRevokeAction,
+} from '../lv2-assistant-display.mjs';
 
 test('頁面控制器：權限 1 無法進入', () => {
   const c = new Lv2AssistantPageController();
@@ -59,7 +64,28 @@ test('顯示：五種 UI 狀態（含已登錄待送出）', () => {
     dataStatus: 'awaiting_upload',
   });
   assert.deepEqual(resolveLv2JobUiStatus({ status: 'awaiting_upload', input_file_ids: ['id:X'] }).labelZh, '已登錄待送出');
-  assert.equal(resolveLv2JobUiStatus({ status: 'revoked' }).labelZh, '失敗／撤銷');
+  assert.equal(resolveLv2JobUiStatus({ status: 'revoked' }).labelZh, '已撤銷');
+  assert.equal(resolveLv2JobUiStatus({ status: 'failed' }).labelZh, '執行失敗');
+  assert.equal(resolveLv2JobUiStatus({ status: 'revoked' }).bucket, 'revoked');
+  assert.equal(resolveLv2JobUiStatus({ status: 'failed' }).bucket, 'failed');
+});
+
+test('顯示：sanitizeDropboxHref 保留 dl=0、移除 rlkey', () => {
+  const inUrl =
+    'https://www.dropbox.com/scl/fi/abc/doc.pdf?rlkey=secret-key&dl=0';
+  const out = sanitizeDropboxHref(inUrl);
+  assert.ok(!out.includes('rlkey'), 'href 不可含 rlkey');
+  assert.ok(out.includes('dl=0'), '應保留 dl=0');
+});
+
+test('終態按鈕：done／failed 禁用登錄與撤銷', () => {
+  assert.equal(jobBlocksAttachActions({ status: 'done' }), true);
+  assert.equal(jobBlocksRevokeAction({ status: 'done' }), true);
+  assert.equal(jobBlocksAttachActions({ status: 'failed' }), true);
+  assert.equal(jobBlocksRevokeAction({ status: 'failed' }), true);
+  assert.equal(jobBlocksAttachActions({ status: 'processing' }), true);
+  assert.equal(jobBlocksRevokeAction({ status: 'processing' }), false);
+  assert.equal(jobBlocksAttachActions({ status: 'awaiting_upload', input_file_ids: ['id:X'] }), false);
 });
 
 test('頁面控制器：listJobs 失敗不偽裝成尚無工作', async () => {

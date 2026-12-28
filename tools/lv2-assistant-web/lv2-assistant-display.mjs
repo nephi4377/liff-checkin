@@ -10,7 +10,7 @@ export const LV2_TASK_TYPE_LABELS_ZH = Object.freeze({
   confirm_pending_data: '待確認資料核對',
 });
 
-/** @typedef {'awaiting_link'|'link_logged'|'processing'|'done'|'failed_or_revoked'} Lv2UiBucket */
+/** @typedef {'awaiting_link'|'link_logged'|'processing'|'done'|'failed'|'revoked'|'timed_out'} Lv2UiBucket */
 
 /**
  * @param {object} job
@@ -20,8 +20,14 @@ export function resolveLv2JobUiStatus(job) {
   const status = String(job?.status || '').toLowerCase();
   const hasInput = Array.isArray(job?.input_file_ids) && job.input_file_ids.length > 0;
 
-  if (status === 'revoked' || status === 'failed' || status === 'timed_out') {
-    return { bucket: 'failed_or_revoked', labelZh: '失敗／撤銷', dataStatus: status };
+  if (status === 'revoked') {
+    return { bucket: 'revoked', labelZh: '已撤銷', dataStatus: 'revoked' };
+  }
+  if (status === 'failed') {
+    return { bucket: 'failed', labelZh: '執行失敗', dataStatus: 'failed' };
+  }
+  if (status === 'timed_out') {
+    return { bucket: 'timed_out', labelZh: '處理逾時', dataStatus: 'timed_out' };
   }
   if (status === 'done') {
     return { bucket: 'done', labelZh: '完成', dataStatus: 'done' };
@@ -57,7 +63,10 @@ export function formatTaipeiDateTime(ms) {
   }).format(new Date(n));
 }
 
-/** 移除常見 token 查詢參數，避免 href 外洩 */
+/**
+ * 僅用於 UI 顯示 href：移除權限類 query（含 rlkey），不寫回後端。
+ * 正式開檔靠後端已解析的 file_id／受控預覽，不依賴頁面上帶 rlkey 的分享連結。
+ */
 export function sanitizeDropboxHref(url) {
   const raw = String(url || '').trim();
   if (!raw) return '';
@@ -79,8 +88,26 @@ export function jobIsRevoked(job) {
   return s === 'revoked' || job?.revoked_at_ms != null;
 }
 
+const LV2_TERMINAL_STATUSES = Object.freeze(['done', 'failed', 'revoked', 'timed_out']);
+
+export function jobIsTerminalStatus(job) {
+  const s = String(job?.status || '').toLowerCase();
+  return LV2_TERMINAL_STATUSES.includes(s) || jobIsRevoked(job);
+}
+
+/** 終態或處理中：不可再登錄連結／送出派工 */
 export function jobBlocksAttachActions(job) {
-  return jobIsRevoked(job);
+  if (!job) return false;
+  const s = String(job.status || '').toLowerCase();
+  if (jobIsRevoked(job)) return true;
+  if (s === 'processing' || jobIsTerminalStatus(job)) return true;
+  return false;
+}
+
+/** 終態：撤銷亦不可再點 */
+export function jobBlocksRevokeAction(job) {
+  if (!job) return false;
+  return jobIsTerminalStatus(job);
 }
 
 export function escHtml(s) {

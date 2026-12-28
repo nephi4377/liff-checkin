@@ -46,7 +46,7 @@
 
         <section id="attach-panel" class="hidden bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
             <h2 class="text-sm font-semibold mb-2">貼公司 Dropbox 連結</h2>
-            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；瀏覽器不會保存 Dropbox 服務憑證，也不開放直傳大檔。</p>
+            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；後端查核後只存檔案參照（file_id），不會把分享連結的 rlkey 等權限參數寫進資料庫。詳情區「開啟連結」若有的話僅供輔助，正式開檔靠公司已授權路徑。</p>
             <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="https://www.dropbox.com/scl/fi/…" />
             <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2 min-h-[44px]">登錄連結</button>
             <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
@@ -76,6 +76,7 @@ import {
   syncAttachPanelState,
   taskTypeSelectHtml,
   jobBlocksAttachActions,
+  jobBlocksRevokeAction,
 } from '../../tools/lv2-assistant-web/lv2-assistant-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -90,14 +91,17 @@ const BUSY_LABEL = '處理中…';
 const COOLDOWN_MS = 800;
 const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
 
-function guardRevokedAttachButtons() {
+function guardAttachPanelButtons() {
     if (!activeJobId) return;
     const v = controller.getJobView(activeJobId);
-    if (!v.ok || !jobBlocksAttachActions(v.job)) return;
-    for (const id of ['btn-attach', 'btn-dispatch', 'btn-revoke']) {
-        const el = $(id);
-        if (el) el.disabled = true;
-    }
+    if (!v.ok) return;
+    syncAttachPanelState({
+        job: v.job,
+        attachPanelEl: $('attach-panel'),
+        btnAttach: $('btn-attach'),
+        btnDispatch: $('btn-dispatch'),
+        btnRevoke: $('btn-revoke'),
+    });
 }
 
 function setButtonsBusy(busy, activeId) {
@@ -113,7 +117,7 @@ function setButtonsBusy(busy, activeId) {
             delete el.dataset.prevText;
         }
     }
-    if (!busy) guardRevokedAttachButtons();
+    if (!busy) guardAttachPanelButtons();
 }
 
 function runWithUiLock(activeId, fn) {
@@ -403,7 +407,7 @@ function bindActions() {
     $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
         const vRev = controller.getJobView(activeJobId);
-        if (vRev.ok && jobBlocksAttachActions(vRev.job)) return;
+        if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
         if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
         runWithUiLock('btn-revoke', async () => {
             const r = await controller.revokeJob(activeJobId);
