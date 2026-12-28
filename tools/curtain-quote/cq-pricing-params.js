@@ -5,7 +5,20 @@
 (function (global) {
   'use strict';
 
-  var ENGINE_VERSION = 'curtain-quote-2026-12-27-gb89';
+  var ENGINE_VERSION = 'curtain-quote-2026-12-28-gb89-decision';
+
+  /** 2026-12-28 定案前試算／舊草稿沿用（勿改歷史合計） */
+  var PRICING_BASELINE_V1_OVERRIDES = {
+    trackPricePerShakuStandard: 40,
+    fabricMaFactorWave: 0.65,
+    romanMinFabricCai: 20,
+    leadWeightPerShaku: 0,
+  };
+
+  var PRICING_BASELINE_DEFAULT = 'v2-gb89-decision';
+  var PRICING_BASELINE_LEGACY = 'v1-pre-decision';
+
+  var _activePricingBaseline = PRICING_BASELINE_DEFAULT;
 
   var PRICING_PARAMS = {
     engineVersion: { official: ENGINE_VERSION, status: 'confirmed' },
@@ -16,14 +29,12 @@
     fabricRollWidthCmVertical: { official: 150, status: 'confirmed', note: '直向接幅幅寬' },
     fabricRollWidthCmHorizontalMin: {
       official: 270,
-      proposal: 270,
-      status: 'pending_confirmation',
+      status: 'confirmed',
       note: '橫向無接縫幅寬下限（試算用）',
     },
     fabricRollWidthCmHorizontalMax: {
       official: 300,
-      proposal: 300,
-      status: 'pending_confirmation',
+      status: 'confirmed',
       note: '橫向無接縫幅寬上限（試算用）',
     },
     fabricMaFactorTripleFold: {
@@ -33,70 +44,55 @@
     },
     fabricMaFactorSheer: {
       official: 0.55,
-      proposal: 0.5,
-      status: 'pending_confirmation',
-      note: '紗簾售價係數（提案 0.50）',
+      status: 'confirmed',
+      note: '紗簾售價係數（定案 0.55）',
     },
     fabricMaFactorWave: {
-      official: 0.65,
-      proposal: 0.6,
-      status: 'pending_confirmation',
-      note: '蛇形售價係數（提案 0.60）',
+      official: 0.6,
+      status: 'confirmed',
+      note: '蛇形售價係數（定案 0.60）',
     },
     fabricCaiFactorBlindSell: { official: 0.6, status: 'confirmed' },
     fabricCaiFactorVenetianCellular: { official: 0.6, status: 'confirmed' },
-    trackPricePerShakuStandard: { official: 40, status: 'confirmed' },
+    trackPricePerShakuStandard: { official: 45, status: 'confirmed', note: '一般軌道（定案 45／尺）' },
     trackPricePerShakuWave: { official: 80, status: 'confirmed', note: '蛇形軌道' },
-    trackPricePerShakuProposal: {
-      official: 40,
-      proposal: 45,
-      status: 'pending_confirmation',
-      note: '一般軌道提案 45／尺，計價仍 40',
-    },
     sewingPerPanelStandard: { official: 200, status: 'confirmed' },
     sewingPerPanelWave: { official: 350, status: 'confirmed' },
     leadWeightPerShaku: {
-      official: 0,
-      proposal: 20,
-      status: 'pending_confirmation',
-      note: '鉛條元／尺（未計入合計）',
+      official: 20,
+      status: 'confirmed',
+      note: '鉛條元／尺（僅顯示參考，不計入合計）',
     },
     curvedTrackInstallLump: { official: 450, status: 'confirmed' },
     romanMinFabricCai: {
-      official: 20,
-      proposal: 15,
-      status: 'pending_confirmation',
-      note: '羅馬簾基本才',
+      official: 15,
+      status: 'confirmed',
+      note: '羅馬簾基本才（定案 15）',
     },
     installBaseFabricTextile: {
       official: 800,
-      proposal: '400+400 舊線上拆分',
-      status: 'pending_confirmation',
-      note: 'GB-89 布紗安裝起價；計算暫用 official 800，待拍板',
+      status: 'confirmed',
+      note: 'GB-89 布紗安裝起價（≤150cm）',
     },
     installBaseHardBlind: {
       official: 700,
-      proposal: '舊捲簾 tier 200 起',
-      status: 'pending_confirmation',
-      note: '硬窗簾安裝起價；計算暫用 official 700',
+      status: 'confirmed',
+      note: '硬窗簾安裝起價（≤150cm）',
     },
     installExtraPer30cm: {
       official: 50,
-      proposal: '舊表超寬級距可能不同',
-      status: 'pending_confirmation',
+      status: 'confirmed',
       note: '超過 installWidthThresholdCm 每 30cm 加收',
     },
     installWidthThresholdCm: {
       official: 150,
-      proposal: null,
-      status: 'pending_confirmation',
+      status: 'confirmed',
       note: '超寬起算門檻（cm）',
     },
     installWaveSuffixExtra: {
       official: 0,
-      proposal: 200,
-      status: 'pending_confirmation',
-      note: '蛇形安裝加收（正式不加）',
+      status: 'confirmed',
+      note: '蛇形安裝加收（定案不加）',
     },
     caiAreaDivisor: { official: 900, status: 'confirmed' },
     caiMinHeightCm: { official: 120, status: 'confirmed' },
@@ -106,7 +102,22 @@
     panelBottomAllowanceCm: { official: 15, status: 'confirmed' },
   };
 
+  function setActivePricingBaseline(baseline) {
+    _activePricingBaseline = baseline || PRICING_BASELINE_DEFAULT;
+  }
+
+  function getActivePricingBaseline() {
+    return _activePricingBaseline;
+  }
+
   function getParam(key) {
+    var baseline = _activePricingBaseline;
+    if (
+      baseline === PRICING_BASELINE_LEGACY &&
+      Object.prototype.hasOwnProperty.call(PRICING_BASELINE_V1_OVERRIDES, key)
+    ) {
+      return PRICING_BASELINE_V1_OVERRIDES[key];
+    }
     var p = PRICING_PARAMS[key];
     if (!p) return undefined;
     if (p.official !== undefined && p.official !== null) return p.official;
@@ -131,7 +142,11 @@
 
   global.CQ_PRICING_PARAMS = {
     ENGINE_VERSION: ENGINE_VERSION,
+    PRICING_BASELINE_DEFAULT: PRICING_BASELINE_DEFAULT,
+    PRICING_BASELINE_LEGACY: PRICING_BASELINE_LEGACY,
     PRICING_PARAMS: PRICING_PARAMS,
+    setActivePricingBaseline: setActivePricingBaseline,
+    getActivePricingBaseline: getActivePricingBaseline,
     getParam: getParam,
     listPendingConfirmation: listPendingConfirmation,
   };

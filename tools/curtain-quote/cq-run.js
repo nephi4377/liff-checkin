@@ -32,6 +32,13 @@
     globalFabric: document.getElementById('cqGlobalFabric'),
     installFeeMode: document.getElementById('cqInstallFeeMode'),
     quoteModeError: document.getElementById('cqQuoteModeError'),
+    pricingBanner: document.getElementById('cqPricingBanner'),
+    pricingBaselineLabel: document.getElementById('cqPricingBaselineLabel'),
+    startNewV2Btn: document.getElementById('cqStartNewV2Btn'),
+    restoreArchiveBtn: document.getElementById('cqRestoreArchiveBtn'),
+    exportArchiveBtn: document.getElementById('cqExportArchiveBtn'),
+    archiveSelect: document.getElementById('cqArchiveSelect'),
+    archiveSelectWrap: document.getElementById('cqArchiveSelectWrap'),
   };
 
   function applyQuoteToUi(quote) {
@@ -62,9 +69,29 @@
     saveTimer = setTimeout(function () {
       if (PERSIST.saveDraft(state)) {
         el.draftStatus.textContent = '草稿已自動儲存';
-        el.draftStatus.classList.remove('hidden');
+        el.draftStatus.classList.remove('hidden', 'cq-draft-error');
       }
     }, 400);
+  }
+
+  /** 取消 debounce 並將 DOM 最新輸入寫入 state／localStorage */
+  function flushPendingAutosave() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    readAllFromDom();
+    if (!installFeeModeDraftInvalid) {
+      PERSIST.saveDraft(state);
+    }
+  }
+
+  function showDraftError(message) {
+    el.draftStatus.textContent = message;
+    el.draftStatus.classList.remove('hidden');
+    el.draftStatus.classList.add('cq-draft-error');
+  }
+
+  function clearDraftError() {
+    el.draftStatus.classList.remove('cq-draft-error');
   }
 
   function esc(s) {
@@ -188,9 +215,11 @@
   }
 
   function buildAdvancedHtml(win, type) {
-    var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win);
+    var baseline = effectivePricingBaseline();
+    var installMode = installFeeModeDraftInvalid ? 'legacy' : state.installFeeMode || 'legacy';
+    var installPreview = CFG.computeInstallFee(win.openingWidthCm, type, win, installMode);
     var isPanel = type.pricingMode === 'fabric_panel_ma';
-    var trackPerShaku = CFG.getTrackPricePerShaku(type);
+    var trackPerShaku = CFG.getTrackPricePerShaku(type, baseline);
     return (
       '<details class="cq-advanced">' +
       '<summary>其他選項（安裝覆寫、備註）</summary>' +
@@ -288,6 +317,7 @@
   }
 
   function buildWindowCard(win, index) {
+    syncWindowCalcContext();
     var type = CFG.getTypeById(win.curtainTypeId);
     var result = CALC.computeWindow(win);
     var priceUnit = CFG.fabricPriceUnit(type);
@@ -342,7 +372,23 @@
       }
       return;
     }
-    state.installFeeMode = v || 'proposal';
+    if (v === 'legacy' || v === 'proposal') {
+      state.installFeeMode = v;
+    } else if (state.installFeeMode !== 'legacy' && state.installFeeMode !== 'proposal') {
+      state.installFeeMode = 'proposal';
+    }
+  }
+
+  function effectivePricingBaseline() {
+    var res = CFG.resolveQuotePricingBaseline(state.pricingBaseline);
+    return res.ok ? res.baseline : globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+  }
+
+  function syncPricingBaselineToWindows() {
+    var baseline = effectivePricingBaseline();
+    state.windows.forEach(function (w) {
+      w.pricingBaseline = baseline;
+    });
   }
 
   function syncInstallFeeModeToWindows() {
@@ -351,6 +397,234 @@
     state.windows.forEach(function (w) {
       w.installFeeMode = mode;
     });
+  }
+
+  function syncWindowCalcContext() {
+    syncPricingBaselineToWindows();
+    syncInstallFeeModeToWindows();
+  }
+
+  function updatePricingBaselineUi() {
+    var baseline = effectivePricingBaseline();
+    var isV2 = baseline === globalThis.CQ_PRICING_PARAMS.PRICING_BASELINE_DEFAULT;
+    if (el.pricingBanner) {
+      el.pricingBanner.classList.toggle('cq-pricing-v2', isV2);
+      el.pricingBanner.classList.toggle('cq-pricing-v1', !isV2);
+    }
+    if (el.pricingBaselineLabel) {
+      el.pricingBaselineLabel.innerHTML =
+        isV2
+          ? '<strong>定價：GB-89 八項定案（v2）</strong> · pricing-v2-gb89-decision'
+          : '<strong>定價：定案前／舊紀錄（v1）</strong> · pricing-v1-pre-decision';
+    }
+    if (el.startNewV2Btn) {
+      el.startNewV2Btn.classList.toggle('hidden', isV2);
+    }
+    updateArchiveActionsUi();
+  }
+
+  function getSelectedArchiveEntry() {
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok || !strict.archives.length) return null;
+    var id = el.archiveSelect && el.archiveSelect.value;
+    if (id) {
+      var picked = strict.archives.find(function (a) { return a.id === id; });
+      if (picked) return picked;
+    }
+    return strict.archives[strict.archives.length - 1];
+  }
+
+  function updateArchiveActionsUi() {
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取。');
+      if (el.archiveSelectWrap) el.archiveSelectWrap.classList.add('hidden');
+      if (el.restoreArchiveBtn) el.restoreArchiveBtn.classList.add('hidden');
+      if (el.exportArchiveBtn) el.exportArchiveBtn.classList.add('hidden');
+      return;
+    }
+    var archives = strict.archives;
+    var hasArchives = archives.length > 0;
+    if (el.archiveSelectWrap) {
+      el.archiveSelectWrap.classList.toggle('hidden', !hasArchives);
+    }
+    if (el.restoreArchiveBtn) {
+      el.restoreArchiveBtn.classList.toggle('hidden', !hasArchives);
+    }
+    if (el.exportArchiveBtn) {
+      el.exportArchiveBtn.classList.toggle('hidden', !hasArchives);
+    }
+    if (el.archiveSelect && hasArchives) {
+      var prev = el.archiveSelect.value;
+      el.archiveSelect.innerHTML = '';
+      archives.forEach(function (entry) {
+        var opt = document.createElement('option');
+        opt.value = entry.id;
+        opt.textContent = PERSIST.formatArchiveSelectLabel(entry);
+        el.archiveSelect.appendChild(opt);
+      });
+      var stillValid = prev && archives.some(function (a) { return a.id === prev; });
+      el.archiveSelect.value = stillValid ? prev : archives[archives.length - 1].id;
+    }
+  }
+
+  function applyDraftObjectToUi(draft) {
+    if (!draft || !draft.windows || !draft.windows.length) return false;
+    state.quoteTitle = draft.quoteTitle || '';
+    state.customerName = draft.customerName || '';
+    var rawMode = draft.installFeeMode;
+    var hasExplicit =
+      rawMode !== undefined && rawMode !== null && String(rawMode).trim() !== '';
+    var modeRes = CFG.resolveQuoteInstallFeeMode(hasExplicit ? rawMode : undefined);
+    if (!modeRes.ok) {
+      installFeeModeDraftInvalid = true;
+      state.installFeeMode = String(rawMode).trim();
+      if (el.installFeeMode) el.installFeeMode.value = '';
+      if (el.quoteModeError) {
+        el.quoteModeError.textContent =
+          modeRes.message + '（草稿未自動覆寫，請重選安裝費模式）';
+        el.quoteModeError.classList.remove('hidden');
+      }
+    } else {
+      installFeeModeDraftInvalid = false;
+      state.installFeeMode = modeRes.mode;
+      if (el.installFeeMode) el.installFeeMode.value = modeRes.mode;
+      if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+    }
+    if (draft.pricingBaseline) {
+      var baseRes = CFG.resolveQuotePricingBaseline(draft.pricingBaseline);
+      if (baseRes.ok) state.pricingBaseline = baseRes.baseline;
+    } else {
+      state.pricingBaseline = undefined;
+    }
+    state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
+    el.quoteTitle.value = state.quoteTitle;
+    el.customerName.value = state.customerName;
+    return true;
+  }
+
+  function startNewQuoteV2() {
+    var P = globalThis.CQ_PRICING_PARAMS;
+    var msg =
+      '將建立「GB-89 八項定案（v2）」新報價。\n\n' +
+      '目前瀏覽器內的草稿會先備份保留（不刪除），新案不會與舊 v1 草稿混用定價。\n\n是否繼續？';
+    if (!window.confirm(msg)) return;
+    flushPendingAutosave();
+    var archiveRes = PERSIST.appendIndependentArchive(state);
+    if (!archiveRes.ok) {
+      showDraftError(archiveRes.message || '備份失敗，已保留目前草稿。');
+      return;
+    }
+    clearDraftError();
+    installFeeModeDraftInvalid = false;
+    state = CFG.createDefaultState();
+    state.pricingBaseline = P.PRICING_BASELINE_DEFAULT;
+    state.installFeeMode = 'proposal';
+    if (el.installFeeMode) el.installFeeMode.value = 'proposal';
+    if (el.quoteModeError) el.quoteModeError.classList.add('hidden');
+    el.quoteTitle.value = state.quoteTitle;
+    el.customerName.value = state.customerName;
+    quoteVisible = false;
+    el.quotePanel.classList.add('hidden');
+    renderWindows();
+    updateArchiveActionsUi();
+    if (!PERSIST.saveDraft(state)) {
+      showDraftError(
+        'v2 新報價已顯示於畫面，但無法寫入瀏覽器草稿（active draft）。請立即匯出備份或調整儲存空間後再試。',
+      );
+      return;
+    }
+    clearDraftError();
+    el.draftStatus.textContent = '已建立 v2 新報價（舊草稿已備份並已儲存）';
+    el.draftStatus.classList.remove('hidden', 'cq-draft-error');
+  }
+
+  function restoreArchivedDraft() {
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取，還原已中止。');
+      return;
+    }
+    var archives = strict.archives;
+    if (!archives.length) {
+      showDraftError('沒有可還原的備份草稿。');
+      return;
+    }
+    var restoreTarget = getSelectedArchiveEntry();
+    if (!restoreTarget || !restoreTarget.draft) {
+      showDraftError('找不到可還原的備份草稿。');
+      return;
+    }
+    var confirmMsg =
+      '將還原備份草稿「' +
+      (restoreTarget.draft.quoteTitle || '（無標題）') +
+      '」。\n\n' +
+      '目前畫面上的內容會先另存一筆備份，不會無聲覆蓋。\n\n是否繼續？';
+    if (!window.confirm(confirmMsg)) return;
+    var targetId = restoreTarget.id;
+    flushPendingAutosave();
+    var safety = PERSIST.appendIndependentArchive(state);
+    if (!safety.ok) {
+      showDraftError(safety.message || '無法為目前內容建立安全備份，還原已中止。');
+      return;
+    }
+    var strictAfter = PERSIST.readArchivesListStrict();
+    if (!strictAfter.ok) {
+      showDraftError(strictAfter.message || '備份清單無法讀取，還原已中止。');
+      return;
+    }
+    archives = strictAfter.archives;
+    restoreTarget = archives.find(function (a) { return a.id === targetId; }) || null;
+    if (!restoreTarget) {
+      showDraftError('找不到要還原的備份內容。');
+      return;
+    }
+    if (!applyDraftObjectToUi(restoreTarget.draft)) {
+      showDraftError('備份草稿格式無法還原。');
+      return;
+    }
+    quoteVisible = false;
+    el.quotePanel.classList.add('hidden');
+    clearDraftError();
+    el.draftStatus.textContent = '已還原備份草稿';
+    el.draftStatus.classList.remove('hidden');
+    renderWindows();
+    if (!PERSIST.saveDraft(state)) {
+      showDraftError('已還原備份至畫面，但無法寫入瀏覽器草稿。請匯出 JSON 或調整儲存空間。');
+      updateArchiveActionsUi();
+      return;
+    }
+    updateArchiveActionsUi();
+  }
+
+  function exportArchivedDraftJson() {
+    var strict = PERSIST.readArchivesListStrict();
+    if (!strict.ok) {
+      showDraftError(strict.message || '備份清單無法讀取，無法匯出。');
+      return;
+    }
+    var entry = getSelectedArchiveEntry();
+    if (!entry || !entry.draft) {
+      showDraftError('沒有可匯出的備份草稿。');
+      return;
+    }
+    try {
+      var blob = new Blob([JSON.stringify(entry, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      var stamp = (entry.archivedAt || '').replace(/[:.]/g, '-').slice(0, 19);
+      a.href = url;
+      a.download = 'cq-draft-archive-' + (stamp || 'export') + '.json';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      el.draftStatus.textContent = '已下載備份草稿 JSON';
+      el.draftStatus.classList.remove('hidden', 'cq-draft-error');
+    } catch (e) {
+      showDraftError('匯出失敗：' + (e && e.message ? e.message : String(e)));
+    }
   }
 
   function readWindowFromCard(card) {
@@ -442,12 +716,13 @@
     state.windows.forEach(function (win, i) {
       el.windowList.appendChild(buildWindowCard(win, i));
     });
+    updatePricingBaselineUi();
     updateSummaryBar();
   }
 
   function updateSummaryBar() {
     readAllFromDom();
-    syncInstallFeeModeToWindows();
+    syncWindowCalcContext();
     var quote = CALC.computeQuote(state);
     el.windowCount.textContent = String(state.windows.length);
     applyQuoteToUi(quote);
@@ -475,6 +750,7 @@
       card.querySelector('.cq-card-title').textContent = win.roomLabel || '新窗戶';
     }
 
+    syncWindowCalcContext();
     var result = CALC.computeWindow(win);
     updateCardPricing(card, win, result);
     updateSummaryBar();
@@ -516,6 +792,7 @@
 
   function showQuote() {
     readAllFromDom();
+    syncWindowCalcContext();
     var quote = CALC.computeQuote(state);
     if (quote.ok === false) {
       quoteVisible = true;
@@ -537,29 +814,7 @@
   function loadDraftIfAny() {
     var draft = PERSIST.loadDraft();
     if (!draft || !draft.windows || !draft.windows.length) return;
-    state.quoteTitle = draft.quoteTitle || '';
-    state.customerName = draft.customerName || '';
-    var rawMode = draft.installFeeMode;
-    var hasExplicit =
-      rawMode !== undefined && rawMode !== null && String(rawMode).trim() !== '';
-    var modeRes = CFG.resolveQuoteInstallFeeMode(hasExplicit ? rawMode : undefined);
-    if (!modeRes.ok) {
-      installFeeModeDraftInvalid = true;
-      state.installFeeMode = String(rawMode).trim();
-      if (el.installFeeMode) el.installFeeMode.value = '';
-      if (el.quoteModeError) {
-        el.quoteModeError.textContent =
-          modeRes.message + '（草稿未自動覆寫，請重選安裝費模式）';
-        el.quoteModeError.classList.remove('hidden');
-      }
-    } else {
-      installFeeModeDraftInvalid = false;
-      state.installFeeMode = modeRes.mode;
-      if (el.installFeeMode) el.installFeeMode.value = modeRes.mode;
-    }
-    state.windows = draft.windows.map(function (w) { return CFG.createWindow(w); });
-    el.quoteTitle.value = state.quoteTitle;
-    el.customerName.value = state.customerName;
+    applyDraftObjectToUi(draft);
     el.draftStatus.textContent = installFeeModeDraftInvalid
       ? '已載入草稿（安裝費模式需修正）'
       : '已載入上次草稿';
@@ -579,6 +834,15 @@
     el.applyGlobalBtn.addEventListener('click', applyGlobalPrices);
     if (el.installFeeMode) {
       el.installFeeMode.addEventListener('change', updateSummaryBar);
+    }
+    if (el.startNewV2Btn) {
+      el.startNewV2Btn.addEventListener('click', startNewQuoteV2);
+    }
+    if (el.restoreArchiveBtn) {
+      el.restoreArchiveBtn.addEventListener('click', restoreArchivedDraft);
+    }
+    if (el.exportArchiveBtn) {
+      el.exportArchiveBtn.addEventListener('click', exportArchivedDraftJson);
     }
     el.genBtn.addEventListener('click', showQuote);
     el.printBtn.addEventListener('click', function () {

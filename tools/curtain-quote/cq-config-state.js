@@ -26,6 +26,11 @@
     { id: 'legacy', label: '舊安裝基線（對照）' },
   ];
 
+  var PRICING_BASELINE_MODES = [
+    { id: P.PRICING_BASELINE_DEFAULT, label: 'GB-89 八項定案（2026-12-28）' },
+    { id: P.PRICING_BASELINE_LEGACY, label: '定案前試算／舊紀錄（對照）' },
+  ];
+
   var DEFAULT_DIM_RULES = {
     trackExtendEachSideCm: 15,
     topAllowanceCm: 15,
@@ -231,9 +236,15 @@
     return type.pricingMode === 'fabric_panel_ma' ? '碼' : '才';
   }
 
-  function getTrackPricePerShaku(type) {
-    if (type && type.waveTrack) return P.getParam('trackPricePerShakuWave');
-    return P.getParam('trackPricePerShakuStandard');
+  function getTrackPricePerShaku(type, pricingBaseline) {
+    var prev = P.getActivePricingBaseline();
+    if (pricingBaseline) P.setActivePricingBaseline(pricingBaseline);
+    try {
+      if (type && type.waveTrack) return P.getParam('trackPricePerShakuWave');
+      return P.getParam('trackPricePerShakuStandard');
+    } finally {
+      if (pricingBaseline) P.setActivePricingBaseline(prev);
+    }
   }
 
   function labelFromOptions(options, id) {
@@ -349,6 +360,57 @@
     return mode === 'proposal' ? 'install-v2-proposal-pending' : 'install-v1-legacy-baseline';
   }
 
+  function resolveQuotePricingBaseline(raw, opts) {
+    opts = opts || {};
+    if (raw === undefined || raw === null || raw === '') {
+      if (opts.isNewQuote) {
+        return {
+          ok: true,
+          baseline: P.PRICING_BASELINE_DEFAULT,
+          label: 'v2（新報價預設）',
+        };
+      }
+      return {
+        ok: true,
+        baseline: P.PRICING_BASELINE_LEGACY,
+        label: 'v1（缺欄預設／舊草稿）',
+      };
+    }
+    var s = String(raw).trim();
+    if (s === '') {
+      return resolveQuotePricingBaseline(undefined, opts);
+    }
+    if (
+      s === P.PRICING_BASELINE_LEGACY ||
+      s === 'v1' ||
+      s === 'legacy' ||
+      s === 'pre-decision' ||
+      s === '舊基線'
+    ) {
+      return { ok: true, baseline: P.PRICING_BASELINE_LEGACY, label: 'v1（顯式指定）' };
+    }
+    if (
+      s === P.PRICING_BASELINE_DEFAULT ||
+      s === 'v2' ||
+      s === 'current' ||
+      s === 'gb89-decision' ||
+      s === '定案'
+    ) {
+      return { ok: true, baseline: P.PRICING_BASELINE_DEFAULT, label: 'v2（顯式指定）' };
+    }
+    return {
+      ok: false,
+      field: 'pricing_baseline',
+      message: 'pricing_baseline 須為 v1-pre-decision 或 v2-gb89-decision（或別名 v1／v2）',
+    };
+  }
+
+  function pricingBaselineVersionLabel(baseline) {
+    return baseline === P.PRICING_BASELINE_LEGACY
+      ? 'pricing-v1-pre-decision'
+      : 'pricing-v2-gb89-decision';
+  }
+
   function computeInstallFee(widthCm, type, win, installFeeMode) {
     if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
       return Math.round(parseFloat(win.installFeeOverride) || 0);
@@ -374,6 +436,67 @@
       mode: mode,
       version: installFeeModeVersionLabel(mode),
     };
+  }
+
+  /** 估價單安裝費明細文字（須與 computeInstallFee 同模式同額，僅說明不改金額） */
+  function formatInstallFeeDetail(widthCm, type, win, installFeeMode) {
+    var w = parseFloat(widthCm) || 0;
+    var roundedW = Math.round(w);
+    if (win && win.installFeeOverride != null && win.installFeeOverride !== '') {
+      return '手動覆寫 · 窗寬 ' + roundedW + ' cm';
+    }
+    var mode = installFeeMode || (win && win.installFeeMode) || 'legacy';
+    if (mode === 'proposal') {
+      var threshold = P.getParam('installWidthThresholdCm');
+      var base =
+        type.installCategory === 'hard_blind'
+          ? P.getParam('installBaseHardBlind')
+          : P.getParam('installBaseFabricTextile');
+      var extraUnit = P.getParam('installExtraPer30cm');
+      var detail = '基本 ' + base + ' 元（≤' + threshold + 'cm）';
+      if (w > threshold) {
+        detail +=
+          ' · 超寬加收 ' + Math.ceil((w - threshold) / 30) + ' 段 × ' + extraUnit + ' 元';
+      }
+      if (type.installWave) {
+        var waveExtra = P.getParam('installWaveSuffixExtra') || 0;
+        if (waveExtra > 0) detail += ' · 蛇形 +' + waveExtra + ' 元';
+      }
+      return detail + ' · 窗寬 ' + roundedW + ' cm';
+    }
+    if (type.pricingMode === 'fabric_panel_ma') {
+      var spreadThreshold = 150;
+      if (w <= spreadThreshold) {
+        return (
+          '試算表 400＋400 元（窗寬≤' +
+          spreadThreshold +
+          'cm）· 窗寬 ' +
+          roundedW +
+          ' cm'
+        );
+      }
+      var spreadExtra = 50 * Math.ceil((w - spreadThreshold) / 30);
+      return (
+        '試算表 400＋400＋超寬 ' +
+        spreadExtra +
+        ' 元 · 窗寬 ' +
+        roundedW +
+        ' cm'
+      );
+    }
+    var tier = LEGACY_INSTALL_RULES.tiers[legacyInstallTierKey(type)];
+    var shaku = Math.max(1, Math.ceil(w / SHAKU_CM));
+    var extraShaku = Math.max(0, shaku - LEGACY_INSTALL_RULES.baseShakuIncluded);
+    var legacyDetail = tier.label + ' · 基本 ' + tier.baseFee + ' 元';
+    if (extraShaku > 0) {
+      legacyDetail +=
+        ' · 超過 ' +
+        LEGACY_INSTALL_RULES.baseShakuIncluded +
+        ' 尺每尺 +' +
+        LEGACY_INSTALL_RULES.perExtraShaku +
+        ' 元';
+    }
+    return legacyDetail + ' · 寬 ' + shaku + ' 尺（' + roundedW + ' cm）';
   }
 
   function computePanelCount(openingWidthCm, fullnessRatio, rollWidthCm) {
@@ -444,6 +567,14 @@
           : type.pricingMode === 'fabric_panel_ma',
       includeInstall: partial && partial.includeInstall != null ? partial.includeInstall : true,
       clientNote: (partial && partial.clientNote) || '',
+      installFeeMode:
+        partial && partial.installFeeMode != null && partial.installFeeMode !== ''
+          ? partial.installFeeMode
+          : undefined,
+      pricingBaseline:
+        partial && partial.pricingBaseline != null && partial.pricingBaseline !== ''
+          ? partial.pricingBaseline
+          : undefined,
     };
   }
 
@@ -454,6 +585,7 @@
       priceBookVersionDate: '2026-12-27',
       globalFabricPrice: '',
       installFeeMode: 'proposal',
+      pricingBaseline: P.PRICING_BASELINE_DEFAULT,
       windows: [createWindow({ roomLabel: '客廳' })],
     };
   }
@@ -466,6 +598,7 @@
     FABRIC_PANEL_RULES: FABRIC_PANEL_RULES,
     FABRIC_LAYOUT_MODES: FABRIC_LAYOUT_MODES,
     INSTALL_FEE_MODES: INSTALL_FEE_MODES,
+    PRICING_BASELINE_MODES: PRICING_BASELINE_MODES,
     LEGACY_INSTALL_RULES: LEGACY_INSTALL_RULES,
     SHEER_VARIANTS: SHEER_VARIANTS,
     WINDOW_SHAPES: WINDOW_SHAPES,
@@ -485,8 +618,11 @@
     computeLegacyInstallFee: computeLegacyInstallFee,
     computeSpreadsheetInstallFee: computeSpreadsheetInstallFee,
     buildInstallCompare: buildInstallCompare,
+    formatInstallFeeDetail: formatInstallFeeDetail,
     resolveQuoteInstallFeeMode: resolveQuoteInstallFeeMode,
     installFeeModeVersionLabel: installFeeModeVersionLabel,
+    resolveQuotePricingBaseline: resolveQuotePricingBaseline,
+    pricingBaselineVersionLabel: pricingBaselineVersionLabel,
     computePanelCount: computePanelCount,
     createWindow: createWindow,
     createDefaultState: createDefaultState,

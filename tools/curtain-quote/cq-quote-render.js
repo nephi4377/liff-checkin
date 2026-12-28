@@ -102,7 +102,8 @@
       '<p class="cq-quote-meta">價本參考：' + esc(state.priceBookVersionDate || '—') + '</p>' +
       '<p class="cq-quote-meta cq-quote-install-mode">安裝費模式：' +
       esc(quote.installFeeModeLabel || quote.installFeeMode || '—') +
-      ' · ' + esc(quote.installFeeVersion || '') + '</p>' +
+      ' · ' + esc(quote.installFeeVersion || '') +
+      ' · ' + esc(quote.pricingBaselineVersion || '') + '</p>' +
       '</div>' +
       '</header>' +
       (quote.quoteWarnings && quote.quoteWarnings.length
