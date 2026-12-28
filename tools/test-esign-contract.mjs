@@ -122,6 +122,15 @@ test('main only treats 127.0.0.1/localhost + ?dev=1 as local; preview vs staff s
   assert.match(main, /staff_preview/);
   assert.match(main, /mode: 'staff_preview'|staff_preview: true/);
   assert.match(main, /mode: 'staff'/);
+  assert.match(main, /humanizeContractMessage/);
+  assert.match(main, /earlyReviewBanner/);
+  assert.match(main, /reviewBlocked/);
+});
+
+test('main surfaces open failures without silent swallow', () => {
+  const main = readFileSync(mainPath, 'utf8');
+  assert.doesNotMatch(main, /catch \(_\) \{\}/);
+  assert.match(main, /EsignContractApi\.open/);
 });
 
 test('console has 線上合約 tab with payment editor and split preview / sign-B links', () => {
@@ -129,6 +138,10 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /data-tab="esignc"/);
   assert.match(designer, /線上合約/);
   assert.match(designer, /btnEsigncCopy/);
+  assert.match(designer, /btnEsigncSendCopy/);
+  assert.match(designer, /esigncPhaseLine/);
+  assert.match(designer, /esigncHealthLine/);
+  assert.match(designer, /drive_folder_configured/);
   assert.match(designer, /btnEsigncSave/);
   assert.match(designer, /btnEsigncSend/);
   assert.match(designer, /btnEsigncResend/);

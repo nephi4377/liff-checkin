@@ -641,6 +641,8 @@
         '<h4>線上合約</h4>' +
         '<p class="form-hint">案號／總價／工期／付款／客戶欄從案件帶入（勿寫死）。未自訂付款表＝預設 30/30/30/10。系統不做推播；請用官 LINE 回覆傳連結。</p>' +
         '<p id="esigncStatusLine" class="sub">狀態載入中…</p>' +
+        '<p id="esigncPhaseLine" class="sub" style="margin:4px 0 8px;font-weight:600"></p>' +
+        '<p id="esigncHealthLine" class="form-hint" style="margin:0 0 8px;color:#8a5a16"></p>' +
         '<p style="margin:10px 0;word-break:break-all;font-size:13px" id="esigncLinkText">' + escapeHtml(clientLink) + '</p>' +
         '<div id="esigncFields" class="form-hint" style="margin:8px 0;white-space:pre-line"></div>' +
         '<h5 style="margin:14px 0 6px">付款節點（每案可改）</h5>' +
@@ -653,7 +655,8 @@
         '<input type="text" id="esigncTotalOverride" placeholder="例如 100000" style="display:block;width:100%;max-width:240px;margin-top:4px;padding:6px"/></label>' +
         '<p style="margin:12px 0">' +
         '<button type="button" class="btn btn-primary" id="btnEsigncSave">儲存付款表／欄位</button> ' +
-        '<button type="button" class="btn btn-secondary" id="btnEsigncSend">標記已寄出</button> ' +
+        '<button type="button" class="btn btn-secondary" id="btnEsigncSend">僅標記已寄出</button> ' +
+        '<button type="button" class="btn btn-primary" id="btnEsigncSendCopy">標記已寄出並複製客戶連結</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncResend">重發連結（重算審閱期）</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncCopy">複製客戶連結</button> ' +
         '<button type="button" class="btn btn-secondary" id="btnEsigncRefresh">重新整理</button> ' +
@@ -663,10 +666,32 @@
         '<p class="form-hint">全案號可用。「標記已寄出」只記第一次；「重發」會重算審閱等待並清掉客人已打開／提前勾選（已簽名或鎖定不可重發）。「預覽」唯讀；「簽乙方」才可送公司簽名。</p>';
 
       var payState = defaultPay.map(function (r) { return Object.assign({}, r); });
+      var esigncLastRec = null;
+      var esigncLastSent = false;
 
+      function esigncPhaseLabel(rec) {
+        rec = rec || {};
+        if (rec.party_a_signed || (rec.status === 'signed')) return '合約階段：已簽署';
+        if (rec.ready_at || rec.status === 'ready_to_sign') return '合約階段：已完成審閱';
+        if (rec.first_opened_at || rec.status === 'opened' || rec.status === 'early_acked') {
+          return '合約階段：已首開';
+        }
+        if (rec.sent_at || rec.status === 'sent') return '合約階段：已寄出';
+        return '合約階段：未寄出';
+      }
       function setStatusText(t) {
         var line = $('esigncStatusLine');
         if (line) line.textContent = t;
+      }
+      function setPhaseText(t) {
+        var line = $('esigncPhaseLine');
+        if (line) line.textContent = t || '';
+      }
+      function setHealthText(t) {
+        var line = $('esigncHealthLine');
+        if (!line) return;
+        line.textContent = t || '';
+        line.style.display = t ? 'block' : 'none';
       }
       function renderPayRows() {
         var box = $('esigncPayRows');
@@ -724,8 +749,19 @@
           }
           var flag = res.feature_enabled ? '全案開放中' : (res.project_allowed ? '白名單案可用（開關已明示關閉）' : '開關已關閉且非白名單案');
           var rec = res.record || {};
+          esigncLastRec = rec;
+          esigncLastSent = !!rec.sent_at;
           setStatusText('狀態：' + (res.status_label || res.status || '—') + '｜' + flag +
             (rec.payment_schedule_custom ? '｜付款表已自訂' : '｜付款表預設'));
+          setPhaseText(esigncPhaseLabel(rec));
+          var healthParts = [];
+          if (res.drive_folder_configured === false) {
+            healthParts.push('⚠ 尚未設定簽名存檔資料夾（後端 ESIGN_CONTRACT_DRIVE_FOLDER_ID）；客人暫時無法送出簽名。');
+          }
+          if (typeof res.notice_enabled === 'boolean') {
+            healthParts.push('簽約注意事項功能：' + (res.notice_enabled ? '開放中' : '關閉中'));
+          }
+          setHealthText(healthParts.join(' '));
           if (res.client_link) {
             var linkEl = $('esigncLinkText');
             if (linkEl) linkEl.textContent = res.client_link;
@@ -755,14 +791,31 @@
           renderPayRows();
         }
       }
-      function copyLink() {
-        var text = ($('esigncLinkText') && $('esigncLinkText').textContent) || clientLink;
+      function copyLinkText(text) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () { showOk('已複製客戶連結'); })
+          return navigator.clipboard.writeText(text).then(function () { showOk('已複製客戶連結'); })
             .catch(function () { window.prompt('請手動複製：', text); });
-        } else {
-          window.prompt('請手動複製：', text);
         }
+        window.prompt('請手動複製：', text);
+        return Promise.resolve();
+      }
+      async function copyLink(requireSent) {
+        var rec = esigncLastRec || {};
+        if (requireSent && !rec.sent_at && !esigncLastSent) {
+          if (!window.confirm('尚未標記「已寄出」。要先標記並複製連結嗎？')) {
+            showMsg('請先標記已寄出，再複製連結傳給客人（避免客人開啟被拒絕）。');
+            return;
+          }
+          await save(true);
+          rec = esigncLastRec || {};
+        }
+        var text = ($('esigncLinkText') && $('esigncLinkText').textContent) || clientLink;
+        await copyLinkText(text);
+      }
+      async function sendAndCopy() {
+        await save(true);
+        var text = ($('esigncLinkText') && $('esigncLinkText').textContent) || clientLink;
+        await copyLinkText(text);
       }
       async function save(markSent) {
         try {
@@ -815,8 +868,9 @@
       };
       if ($('btnEsigncSave')) $('btnEsigncSave').onclick = function () { save(false); };
       if ($('btnEsigncSend')) $('btnEsigncSend').onclick = function () { save(true); };
+      if ($('btnEsigncSendCopy')) $('btnEsigncSendCopy').onclick = function () { sendAndCopy(); };
       if ($('btnEsigncResend')) $('btnEsigncResend').onclick = resendLink;
-      if ($('btnEsigncCopy')) $('btnEsigncCopy').onclick = copyLink;
+      if ($('btnEsigncCopy')) $('btnEsigncCopy').onclick = function () { copyLink(true); };
       if ($('btnEsigncRefresh')) $('btnEsigncRefresh').onclick = refreshStatus;
       refreshStatus();
     }
