@@ -73,6 +73,9 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   const html = readFileSync(htmlPath, 'utf8');
   assert.match(html, /signSection.*hidden|id="signSection" class="panel hidden"/);
   assert.match(html, /touch-action:\s*none/);
+  assert.match(engine, /ADDRESS_CITY_KEYS/);
+  assert.match(engine, /party_a_name.*name/s);
+  assert.match(engine, /focusFirstInvalid/);
 });
 
 test('GB-95 next templates match backend JSON when present', () => {

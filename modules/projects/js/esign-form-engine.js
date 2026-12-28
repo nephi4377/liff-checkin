@@ -178,9 +178,40 @@ export function defaultValuesForTemplate(tpl, values) {
 
 function inputAutocomplete(f) {
   if (f.autocomplete) return f.autocomplete;
+  const k = f.key || '';
+  if (k === 'party_a_name' || k === 'owner_name') return 'name';
+  if (k === 'party_a_phone' || k === 'owner_phone') return 'tel';
+  if (k === 'party_a_email' || k === 'owner_email' || k.includes('email')) return 'email';
+  if (k === 'party_a_address' || k === 'project_address' || k === 'owner_address') {
+    return 'street-address';
+  }
   if (f.type === 'tel') return 'tel';
   if (f.type === 'email') return 'email';
   return 'off';
+}
+
+const ADDRESS_CITY_KEYS = new Set(['party_a_address', 'project_address', 'owner_address', 'site_address']);
+
+function renderAddressWithCityQuick(f, values, readOnly) {
+  const key = f.key;
+  const val = fieldValue(values, key);
+  const req = f.required ? '<span class="req">*</span>' : '';
+  const fieldReadOnly = readOnly || f.prefill_locked;
+  let html = renderCityQuick(key + '__city', '', fieldReadOnly);
+  html +=
+    '<label class="field"><span>' +
+    escapeHtml(f.label || key) +
+    req +
+    '</span><input type="text" autocomplete="street-address" data-field-key="' +
+    escapeHtml(key) +
+    '" data-required="' +
+    (f.required ? '1' : '0') +
+    '" value="' +
+    escapeHtml(val) +
+    '" ' +
+    (fieldReadOnly ? 'disabled readonly data-readonly="1" ' : '') +
+    '/></label>';
+  return '<div class="address-with-city" data-address-wrap="' + escapeHtml(key) + '">' + html + '</div>';
 }
 
 function renderCityQuick(key, val, readOnly) {
@@ -223,6 +254,9 @@ export function renderFieldControl(f, values, readOnly, tpl) {
   const fieldReadOnly = readOnly || f.type === 'readonly' || f.readonly || f.prefill_locked;
   if (f.type === 'city_quick') {
     return renderCityQuick(key, fieldValue(values, key), fieldReadOnly);
+  }
+  if (ADDRESS_CITY_KEYS.has(key) && !fieldReadOnly) {
+    return renderAddressWithCityQuick(f, values, readOnly);
   }
   if (f.type === 'checkbox') {
     const checked = !!fieldValue(values, key);
@@ -469,10 +503,35 @@ export function renderFormTemplate(tpl, values, readOnly, hooks) {
   }
 }
 
+function applyCityToAddress(root, cityKey, cityLabel) {
+  if (!cityLabel || cityKey.endsWith('__city')) {
+    const wrap = root.querySelector('[data-address-wrap="' + cityKey.replace(/__city$/, '') + '"]');
+    if (!wrap) return;
+    const addrKey = wrap.getAttribute('data-address-wrap');
+    const addrInp = wrap.querySelector('[data-field-key="' + addrKey + '"]');
+    if (!addrInp || addrInp.hasAttribute('data-readonly')) return;
+    const cur = String(addrInp.value || '').trim();
+    const cities = ['台南', '高雄', '嘉義', '屏東'];
+    let rest = cur;
+    for (const c of cities) {
+      if (rest.startsWith(c)) {
+        rest = rest.slice(c.length).trim();
+        break;
+      }
+    }
+    addrInp.value = cityLabel + (rest ? rest : '市');
+    addrInp.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
 function bindCityQuick(root) {
   root.querySelectorAll('.city-quick').forEach((wrap) => {
     const key = wrap.getAttribute('data-city-key');
     const otherInp = wrap.querySelector('.city-other');
+    const addressWrap =
+      key && key.endsWith('__city')
+        ? root.querySelector('[data-address-wrap="' + key.replace(/__city$/, '') + '"]')
+        : null;
     wrap.querySelectorAll('.city-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const v = btn.getAttribute('data-city-val');
@@ -484,6 +543,7 @@ function bindCityQuick(root) {
         } else {
           otherInp.classList.add('hidden');
           otherInp.value = v;
+          if (addressWrap) applyCityToAddress(root, key, v + '市');
         }
         otherInp.dispatchEvent(new Event('input', { bubbles: true }));
       });
@@ -492,6 +552,9 @@ function bindCityQuick(root) {
       otherInp.addEventListener('input', () => {
         if (!otherInp.classList.contains('hidden')) {
           otherInp.setAttribute('data-field-key', key);
+          if (addressWrap && otherInp.value.trim()) {
+            applyCityToAddress(root, key, otherInp.value.trim());
+          }
         }
       });
     }

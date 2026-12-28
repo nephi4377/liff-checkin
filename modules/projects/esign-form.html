@@ -65,6 +65,8 @@
       display: block; width: 100%; margin-top: 0.35rem; padding: 0.55rem 0.65rem;
       font: inherit; border: 1px solid var(--line); border-radius: 0.5rem;
     }
+    label.field.invalid input,
+    label.field.invalid span:not(.req) { color: var(--danger); }
     label.field.invalid input { border-color: var(--danger); box-shadow: 0 0 0 2px rgba(163,59,50,0.15); }
     label.check {
       display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.35rem 0;
