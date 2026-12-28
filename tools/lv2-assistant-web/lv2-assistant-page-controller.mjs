@@ -19,10 +19,14 @@ export function resolveSyntheticProjects(userId, extra = []) {
 }
 
 export class Lv2AssistantPageController {
-  constructor() {
-    this.flow = createInMemoryLv2Flow();
+  /**
+   * @param {{ flow?: import('./lv2-assistant-flow-sim.mjs').InMemoryLv2Flow }} [options]
+   */
+  constructor(options = {}) {
+    this.flow = options.flow ?? createInMemoryLv2Flow();
     this.viewer = null;
     this.jobs = [];
+    this.backendMode = options.backendMode || (options.flow ? 'custom' : 'sim');
   }
 
   assertBrowserSafe(storageSnapshot = {}) {
@@ -40,8 +44,15 @@ export class Lv2AssistantPageController {
     }
     const credentialScan = this.assertBrowserSafe(profile?.storage_snapshot || {});
     if (!credentialScan.ok) return credentialScan;
-    const projects = resolveSyntheticProjects(userId, profile?.authorized_project_ids);
-    this.flow.seedCaseAuth(userId, projects);
+    const projects =
+      Array.isArray(profile?.authorized_project_ids) && profile.authorized_project_ids.length
+        ? [...new Set(profile.authorized_project_ids.map((p) => String(p).trim()).filter(Boolean))]
+        : this.backendMode === 'sim'
+          ? resolveSyntheticProjects(userId, profile?.authorized_project_ids)
+          : [];
+    if (typeof this.flow.seedCaseAuth === 'function') {
+      this.flow.seedCaseAuth(userId, projects);
+    }
     this.viewer = {
       user_id: userId,
       permission: perm.permission,
@@ -77,10 +88,19 @@ export class Lv2AssistantPageController {
   }
 
   async attachCompanyLink({ job_id, url, metadata, file_id, size_bytes = 128 }) {
-    return this.flow.attachAuthorizedCompanyLink({
+    const base = {
       token: this.staffToken(),
       job_id,
       url,
+    };
+    if (this.backendMode === 'gas') {
+      return this.flow.attachAuthorizedCompanyLink({
+        ...base,
+        size_bytes: size_bytes === 128 ? undefined : size_bytes,
+      });
+    }
+    return this.flow.attachAuthorizedCompanyLink({
+      ...base,
       metadata,
       file_id,
       size_bytes,
@@ -93,11 +113,14 @@ export class Lv2AssistantPageController {
       job_id,
       idempotency_key,
       file_id,
-      expected_size_bytes,
+      expected_size_bytes:
+        this.backendMode === 'gas' && expected_size_bytes === undefined
+          ? undefined
+          : expected_size_bytes,
     });
   }
 
-  revokeJob(job_id) {
+  async revokeJob(job_id) {
     return this.flow.revokeJob({ token: this.staffToken(), job_id });
   }
 
@@ -105,12 +128,24 @@ export class Lv2AssistantPageController {
     return this.flow.getJobView(this.viewer?.user_id, job_id, now_ms);
   }
 
-  refreshJobViews(now_ms = Date.now()) {
+  async refreshJobViews(now_ms = Date.now()) {
     if (!this.viewer) return [];
-    this.jobs = this.jobs.map((j) => {
-      const v = this.flow.getJobView(this.viewer.user_id, j.job_id, now_ms);
-      return v.ok ? v.job : j;
-    });
+    if (typeof this.flow.listJobs === 'function') {
+      const listed = await this.flow.listJobs(this.viewer.user_id, now_ms);
+      if (listed.ok && Array.isArray(listed.jobs)) {
+        this.jobs = listed.jobs;
+        return this.jobs;
+      }
+    }
+    const next = [];
+    for (const j of this.jobs) {
+      const v =
+        typeof this.flow.getJobView === 'function'
+          ? await Promise.resolve(this.flow.getJobView(this.viewer.user_id, j.job_id, now_ms))
+          : { ok: false };
+      next.push(v.ok ? v.job : j);
+    }
+    this.jobs = next;
     return this.jobs;
   }
 

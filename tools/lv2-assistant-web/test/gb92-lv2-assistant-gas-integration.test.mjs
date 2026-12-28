@@ -1,0 +1,268 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createLv2GasFlow } from '../lv2-assistant-gas-flow.mjs';
+import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+import {
+  loadLv2Sandbox,
+  parseGasJsonOutput,
+  TEST_USER,
+  TEST_USER_B,
+  TEST_PROJECT,
+  BRIDGE_KEY,
+} from './gb92-gas-vm-sandbox.mjs';
+
+const token = { liff_id_token: 'good' };
+const here = dirname(fileURLToPath(import.meta.url));
+
+function gasClient(context) {
+  return async (action, body) =>
+    parseGasJsonOutput(
+      context[
+        {
+          lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
+          lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
+          lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
+          lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
+          lv2_assistant_job_list: 'handleLv2AssistantJobList_',
+          lv2_assistant_job_get: 'handleLv2AssistantJobGet_',
+          lv2_assistant_job_revoke: 'handleLv2AssistantJobRevoke_',
+          lv2_assistant_job_patch_from_bridge: 'handleLv2AssistantJobPatchFromBridge_',
+        }[action]
+      ]({ ...token, ...body }),
+    );
+}
+
+function readOutbox(context, ss, jobId) {
+  const raw = context.etGetMetaValue_(ss, `lv2_bridge_outbox:${jobId}`);
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  return JSON.parse(String(raw));
+}
+
+test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
+  const html = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
+  assert.doesNotMatch(html, /gb92_sim\s*===/);
+  assert.doesNotMatch(html, /forceSim/);
+  assert.doesNotMatch(html, /127\.0\.0\.1/);
+  assert.match(html, /lv2AssistantCall/);
+});
+
+test('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async () => {
+  const { context, ss } = loadLv2Sandbox();
+  const callAction = gasClient(context);
+  const flow = createLv2GasFlow({ callAction });
+  const page = new Lv2AssistantPageController({ flow, backendMode: 'gas' });
+  page.bootstrapFromHubProfile({
+    user_id: TEST_USER,
+    permission: 3,
+    authorized_project_ids: [TEST_PROJECT],
+  });
+  const created = await page.createJob({
+    idempotency_key: 'int-bridge-1',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  });
+  assert.equal(created.ok, true);
+  const jobId = created.job.job_id;
+  const attach = await page.attachCompanyLink({
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/abc/doc.pdf',
+  });
+  assert.equal(attach.ok, true);
+  const disp = await page.requestDispatch({
+    job_id: jobId,
+    idempotency_key: 'int-dispatch-1',
+    file_id: attach.file_id,
+  });
+  assert.equal(disp.dispatched, true);
+  const outbox = readOutbox(context, ss, jobId);
+  assert.ok(outbox?.payload?.job_id, jobId);
+  const patched = parseGasJsonOutput(
+    context.handleLv2AssistantJobPatchFromBridge_({
+      lv2_assistant_bridge_key: BRIDGE_KEY,
+      bridge_agent: { agent_id: 'agt_dot' },
+      job_id: jobId,
+      status: 'done',
+      result_file_ids: ['id:OUT-GB92'],
+    }),
+  );
+  assert.equal(patched.success, true);
+  const view = await page.getJobView(jobId);
+  assert.equal(view.ok, true);
+  assert.equal(view.job.status, 'done');
+});
+
+test('整合：權限 1 → PERMISSION_TOO_LOW', () => {
+  const { context } = loadLv2Sandbox({ permission: 1 });
+  const res = gasClient(context)(
+    'lv2_assistant_job_create',
+    {
+      idempotency_key: 'p1',
+      instruction_text: 'x',
+      task_type: 'doc_summarize',
+      project_id: TEST_PROJECT,
+    },
+  );
+  return res.then((r) => {
+    assert.equal(r.success, false);
+    assert.match(String(r.message || r.code || ''), /權限/);
+  });
+});
+
+test('整合：跨案 Dropbox → CASE_AUTH_DENIED', async () => {
+  const { context } = loadLv2Sandbox({ sharingFileId: 'id:GB92F2' });
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'case-deny',
+    instruction_text: '整理',
+    task_type: 'format_cleanup',
+    project_id: TEST_PROJECT,
+  });
+  const attach = await call('lv2_assistant_job_attach_input', {
+    job_id: created.job.job_id,
+    url: 'https://www.dropbox.com/scl/fi/x',
+  });
+  assert.equal(attach.code, 'CASE_AUTH_DENIED');
+});
+
+test('整合：他人 job_get → SCOPE_DENIED', async () => {
+  const { context, auth } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'scope-1',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  });
+  const jobId = created.job.job_id;
+  auth.user_id = TEST_USER_B;
+  const denied = await call('lv2_assistant_job_get', { job_id: jobId });
+  assert.equal(denied.code, 'SCOPE_DENIED');
+});
+
+test('整合：upload_prepare → PHASE1_DIRECT_UPLOAD_DISABLED', async () => {
+  const { context } = loadLv2Sandbox();
+  const res = await gasClient(context)('lv2_assistant_upload_prepare', { upload_kind: 'direct_bytes' });
+  assert.equal(res.code, 'PHASE1_DIRECT_UPLOAD_DISABLED');
+});
+
+test('整合：撤銷後派工 → JOB_REVOKED', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'rev-1',
+    instruction_text: '擬稿',
+    task_type: 'draft_proposal',
+    project_id: TEST_PROJECT,
+  });
+  const jobId = created.job.job_id;
+  await call('lv2_assistant_job_attach_input', {
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/x',
+    file_id: 'id:GB92F1',
+    size_bytes: 100,
+  });
+  await call('lv2_assistant_job_revoke', { job_id: jobId });
+  const disp = await call('lv2_assistant_job_request_dispatch', {
+    job_id: jobId,
+    file_id: 'id:GB92F1',
+    idempotency_key: 'after-rev',
+    expected_size_bytes: 100,
+  });
+  assert.equal(disp.code, 'JOB_REVOKED');
+});
+
+test('整合：派工冪等', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'idem-int',
+    instruction_text: '整理',
+    task_type: 'format_cleanup',
+    project_id: TEST_PROJECT,
+  });
+  const jobId = created.job.job_id;
+  await call('lv2_assistant_job_attach_input', {
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/x',
+    file_id: 'id:GB92F1',
+    size_bytes: 100,
+  });
+  const d1 = await call('lv2_assistant_job_request_dispatch', {
+    job_id: jobId,
+    file_id: 'id:GB92F1',
+    idempotency_key: 'idem-d',
+    expected_size_bytes: 100,
+  });
+  const d2 = await call('lv2_assistant_job_request_dispatch', {
+    job_id: jobId,
+    file_id: 'id:GB92F1',
+    idempotency_key: 'idem-d',
+    expected_size_bytes: 100,
+  });
+  assert.equal(d1.dispatched, true);
+  assert.equal(d2.replay, true);
+});
+
+test('整合：processing 逾時 → timed_out（list 檢視）', async () => {
+  const { context, ss } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'to-1',
+    instruction_text: '查找',
+    task_type: 'doc_search_internal',
+    project_id: TEST_PROJECT,
+  });
+  const jobId = created.job.job_id;
+  await call('lv2_assistant_job_attach_input', {
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/x',
+    file_id: 'id:GB92F1',
+    size_bytes: 100,
+  });
+  await call('lv2_assistant_job_request_dispatch', {
+    job_id: jobId,
+    file_id: 'id:GB92F1',
+    idempotency_key: 'to-d',
+    expected_size_bytes: 100,
+  });
+  const jobRaw = context.lv2LoadJob_(ss, jobId);
+  jobRaw.processing_started_at_ms = Date.now() - 31 * 60 * 1000;
+  context.lv2SaveJob_(ss, jobRaw);
+  const listed = await call('lv2_assistant_job_list', {});
+  const row = (listed.jobs || []).find((j) => j.job_id === jobId);
+  assert.equal(row.status, 'timed_out');
+});
+
+test('整合：Bridge 未設定 → BRIDGE_NOT_CONFIGURED', async () => {
+  const { context } = loadLv2Sandbox({ bridgeKey: '' });
+  const res = parseGasJsonOutput(
+    context.handleLv2AssistantJobPatchFromBridge_({
+      lv2_assistant_bridge_key: 'x',
+      bridge_agent: { agent_id: 'agt_dot' },
+      job_id: 'gb92-x',
+      status: 'done',
+    }),
+  );
+  assert.equal(res.code, 'BRIDGE_NOT_CONFIGURED');
+});
+
+test('整合：公開分享連結被拒', async () => {
+  const { context } = loadLv2Sandbox({ linkVisibility: 'public' });
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'pub-1',
+    instruction_text: '摘要',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  });
+  const attach = await call('lv2_assistant_job_attach_input', {
+    job_id: created.job.job_id,
+    url: 'https://www.dropbox.com/scl/fi/x',
+  });
+  assert.equal(attach.code, 'PUBLIC_LINK_FORBIDDEN');
+});

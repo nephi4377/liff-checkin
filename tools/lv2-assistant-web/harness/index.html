@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>GB-92 合成 Harness | 非正式入口</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 text-gray-800 p-4">
+<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
+  此頁僅供隔離合成驗收（in-memory 後端）。正式員工請從 HUB <code>#/lv2-assistant</code> 進入。
+</p>
+<div class="max-w-3xl mx-auto" id="mount"></div>
+<script type="module">
+import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+
+const params = new URLSearchParams(location.search);
+const profile = {
+  user_id: params.get('uid') || 'U_GB92_SIM',
+  permission: Number(params.get('permission') || 2),
+  display_name: params.get('name') || '合成員工',
+  storage_snapshot: {},
+};
+
+const controller = new Lv2AssistantPageController();
+const boot = controller.bootstrapFromHubProfile(profile);
+document.getElementById('mount').innerHTML = boot.ok
+  ? `<p class="text-green-800">Harness bootstrap OK · ${boot.viewer.user_id}</p>`
+  : `<p class="text-red-700">${boot.code || boot.message}</p>`;
+</script>
+</body>
+</html>
