@@ -296,6 +296,13 @@ function setSubmitUi(locked, label) {
   }
 }
 
+/** 通過驗證後立刻同步上鎖，避免連點在 await 前觸發兩次送出。 */
+function acquireSubmitLock() {
+  if (submitLocked) return false;
+  setSubmitUi(true);
+  return true;
+}
+
 function collectForSubmit(tpl) {
   const root = el('formRoot');
   let answers = collectAnswers(root, tpl);
@@ -325,7 +332,7 @@ async function handleSubmit(tpl, pad, ctx, form) {
     setStatus('請先完成手寫簽名', 'warn');
     return;
   }
-  setSubmitUi(true);
+  if (!acquireSubmitLock()) return;
   setStatus('送出中…', '');
   const body = Object.assign({}, ctx, {
     contract_content_hash: form.contract_content_hash,
@@ -398,7 +405,7 @@ async function boot() {
         setStatus('請先完成手寫簽名', 'warn');
         return;
       }
-      setSubmitUi(true);
+      if (!acquireSubmitLock()) return;
       setStatus('預覽：送出中…', '');
       window.setTimeout(() => {
         setSubmitUi(false);

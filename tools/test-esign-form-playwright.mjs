@@ -6,7 +6,8 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { mkdirSync, copyFileSync } from 'node:fs';
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -78,11 +79,42 @@ function contentType(file) {
   return 'text/html';
 }
 
-async function startStaticServer() {
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function startStaticServer(opts = {}) {
   const server = createServer(async (req, res) => {
     try {
       const u = new URL(req.url || '/', 'http://127.0.0.1');
+      if (opts.mockGas && u.pathname === '/mock-gas' && req.method === 'POST') {
+        const raw = await readBody(req);
+        let payload = {};
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch (_) {
+          res.writeHead(400).end('bad json');
+          return;
+        }
+        const out = await opts.mockGas(payload, req);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(out));
+        return;
+      }
       const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+      if (opts.mockGas && rel === 'shared/js/config.js') {
+        const port = server.address().port;
+        res.writeHead(200, { 'Content-Type': 'text/javascript' });
+        res.end(
+          `export const CONFIG = { GAS_WEB_APP_URL: 'http://127.0.0.1:${port}/mock-gas' };`
+        );
+        return;
+      }
       let filePath = path.resolve(root, rel);
       if (filePath.endsWith(path.sep)) filePath += 'index.html';
       const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
@@ -376,6 +408,282 @@ test('acceptance-checklist 明細輸入游標不彈尾', async () => {
   } finally {
     await browser.close();
     server.close();
+  }
+});
+
+async function saveShot(page, filename) {
+  const artifacts = '/opt/cursor/artifacts';
+  const storeMedia =
+    '/cursor/stores/bc-f41e53ba-92dd-445c-ac73-43b568c44a6a/media';
+  mkdirSync(artifacts, { recursive: true });
+  mkdirSync(storeMedia, { recursive: true });
+  const artifactPath = path.join(artifacts, filename);
+  await page.screenshot({ path: artifactPath, fullPage: true });
+  copyFileSync(artifactPath, path.join(storeMedia, filename));
+}
+
+async function assertSignatureVisible(page) {
+  const stats = await page.evaluate(() => {
+    const c = document.getElementById('signCanvas');
+    if (!c) return { ok: false };
+    const ctx = c.getContext('2d');
+    const w = c.width;
+    const h = c.height;
+    let dark = 0;
+    const img = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < img.length; i += 4) {
+      if (img[i] + img[i + 1] + img[i + 2] < 720) dark += 1;
+    }
+    return { ok: dark > 40, dark };
+  });
+  assert.ok(stats.ok, 'signature strokes visible on canvas');
+}
+
+async function extractPdfPageTexts(pdfBuf) {
+  const pwRoot = path.join(root, '.pw-ci', 'node_modules');
+  const pdfjsPath = path.join(pwRoot, 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs');
+  const pdfjs = await import(pathToFileURL(pdfjsPath).href);
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(pdfBuf) }).promise;
+  const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const tc = await page.getTextContent();
+    pages.push(tc.items.map((x) => x.str).join(''));
+  }
+  return pages;
+}
+
+const SYN_RECORD = '00000000-0000-4000-8000-000000000101';
+const SYN_TOKEN = 'syn-token-batch3-a';
+
+function syntheticChangeOrderFormView() {
+  return {
+    success: true,
+    form: {
+      record_id: SYN_RECORD,
+      template_id: 'change-order',
+      contract_content_hash: 'aaaabbbbccccddddeeeeffff00001111222233334444555566667777',
+      locked: false,
+      prefilled: {
+        change_lines: [
+          {
+            item_name: '合成明細',
+            unit: '式',
+            qty: '1',
+            unit_price: '1000',
+            subtotal: '1000',
+            note: '',
+          },
+        ],
+        change_total_amount: '1000',
+      },
+      template: {
+        template_id: 'change-order',
+        title: '工程異動單',
+      },
+    },
+  };
+}
+
+async function gotoSyntheticSignPage(page, base) {
+  const url =
+    base +
+    '/modules/projects/esign-form.html?record_id=' +
+    encodeURIComponent(SYN_RECORD) +
+    '&token=' +
+    encodeURIComponent(SYN_TOKEN);
+  await page.goto(url, GOTO_OPTS);
+  await page.waitForSelector('#formRoot:not(.hidden)', { timeout: FORM_VISIBLE_MS });
+}
+
+test('real submit: double-click sends exactly one synthetic receipt', async () => {
+  const chromium = await getChromium();
+  let submitCalls = 0;
+  const { server, base } = await startStaticServer({
+    mockGas: async (payload) => {
+      if (payload.action === 'esign_form_get') {
+        return syntheticChangeOrderFormView();
+      }
+      if (payload.action === 'esign_form_submit') {
+        submitCalls += 1;
+        return {
+          success: true,
+          form: {
+            status: 'signed',
+            locked: true,
+            party_a_signed_at: '2026-12-29T10:00:00+08:00',
+          },
+        };
+      }
+      return { success: false, message: 'unknown action' };
+    },
+  });
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await gotoSyntheticSignPage(page, base);
+    await fillChangeOrderEditableFields(page);
+    await drawSignature(page);
+    const btn = page.locator('#btnSubmit');
+    await btn.click();
+    await btn.click({ force: true, timeout: 50 }).catch(() => {});
+    await page.waitForFunction(
+      () => /已送出|感謝/.test(document.getElementById('doneMsg')?.textContent || ''),
+      null,
+      { timeout: 12_000 }
+    );
+    assert.equal(submitCalls, 1, 'only one backend submit');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('real submit: failure then retry succeeds once', async () => {
+  const chromium = await getChromium();
+  let submitCalls = 0;
+  const { server, base } = await startStaticServer({
+    mockGas: async (payload) => {
+      if (payload.action === 'esign_form_get') {
+        return syntheticChangeOrderFormView();
+      }
+      if (payload.action === 'esign_form_submit') {
+        submitCalls += 1;
+        if (submitCalls === 1) {
+          return { success: false, message: '合成暫時失敗' };
+        }
+        return {
+          success: true,
+          form: {
+            status: 'signed',
+            locked: true,
+            party_a_signed_at: '2026-12-29T10:05:00+08:00',
+          },
+        };
+      }
+      return { success: false, message: 'unknown action' };
+    },
+  });
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    await gotoSyntheticSignPage(page, base);
+    await fillChangeOrderEditableFields(page);
+    await drawSignature(page);
+    await page.locator('#btnSubmit').click();
+    await page.waitForFunction(
+      () => /合成暫時失敗/.test(document.getElementById('statusLine')?.textContent || ''),
+      null,
+      { timeout: 10_000 }
+    );
+    assert.equal(await page.locator('#btnSubmit').isDisabled(), false);
+    await page.locator('#btnSubmit').click();
+    await page.waitForFunction(
+      () => /已送出|感謝/.test(document.getElementById('doneMsg')?.textContent || ''),
+      null,
+      { timeout: 12_000 }
+    );
+    assert.equal(submitCalls, 2);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+for (const width of [375, 390]) {
+  test(`touch signing screenshot @ ${width}px — no overflow, signature visible`, async () => {
+    const chromium = await getChromium();
+    const { server, base } = await startStaticServer();
+    const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage({
+        viewport: { width, height: 820 },
+        hasTouch: true,
+      });
+      await gotoPreview(page, base, 'change-order');
+      await drawSignature(page);
+      await assertSignatureVisible(page);
+      const overflow = await page.evaluate(() => {
+        const w = document.documentElement;
+        return w.scrollWidth > w.clientWidth + 2;
+      });
+      assert.equal(overflow, false);
+      const signBox = await page.locator('#signSection').boundingBox();
+      assert.ok(signBox && signBox.height > 10);
+      await saveShot(page, `esign-touch-sign-${width}px.png`);
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  });
+}
+
+test('print PDF: signature block stays on one page (avoid-break)', async () => {
+  const chromium = await getChromium();
+  const engineUrl = pathToFileURL(
+    path.join(root, 'modules/projects/js/esign-form-engine.js')
+  ).href;
+  const { buildPrintHtml } = await import(engineUrl);
+  const tplPath = path.join(
+    root,
+    'modules/projects/data/esign-forms/change-order-2026-1229.json'
+  );
+  const tpl = JSON.parse(readFileSync(tplPath, 'utf8'));
+  const lines = [];
+  for (let i = 0; i < 36; i++) {
+    lines.push({
+      item_name: '合成工程項目' + String(i + 1),
+      unit: '式',
+      qty: '1',
+      unit_price: '1200',
+      subtotal: '1200',
+      note: '長文備註填充以迫使分頁',
+    });
+  }
+  const answers = {
+    party_a_name: '王測試',
+    form_date: '115/12/29',
+    project_no: '80099',
+    project_address: '台南市東區測試路1號',
+    change_lines: lines,
+    change_total_amount: String(1200 * lines.length),
+    roc_year: '115',
+    roc_month: '12',
+    roc_day: '29',
+  };
+  const tinySig =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const inner = buildPrintHtml(tpl, answers, tinySig, '2026-12-29T10:00:00+08:00');
+  const formHtml = readFileSync(
+    path.join(root, 'modules/projects/esign-form.html'),
+    'utf8'
+  );
+  const printCss = formHtml.match(/@media print\s*\{[\s\S]*?\n    \}/)?.[0] || '';
+  const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
+    body{font-family:"Microsoft JhengHei",sans-serif;margin:0;padding:12px}
+    ${printCss.replace('@media print', '@media all')}
+    #printArea{display:block !important}
+    </style></head><body><div id="printArea">${inner}</div></body></html>`;
+
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(fullHtml, { waitUntil: 'load' });
+    await page.emulateMedia({ media: 'print' });
+    const pdfBuf = await page.pdf({ format: 'A4', printBackground: true });
+    const pages = await extractPdfPageTexts(pdfBuf);
+    assert.ok(pages.length >= 2, 'expected multi-page PDF');
+    const sigPages = pages
+      .map((text, i) => ({ text, i }))
+      .filter((p) => p.text.includes('業主確認簽署') || p.text.includes('簽署時間'));
+    assert.ok(sigPages.length >= 1, 'signature block should appear in PDF text');
+    const blockPage = sigPages[sigPages.length - 1].text;
+    assert.match(blockPage, /業主確認簽署/);
+    assert.match(blockPage, /簽署時間/);
+    const timePages = pages.filter((p) => p.includes('簽署時間'));
+    assert.equal(timePages.length, 1, 'signed time should not split across pages');
+  } finally {
+    await browser.close();
   }
 });
 

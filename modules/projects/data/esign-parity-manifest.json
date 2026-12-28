@@ -1,0 +1,38 @@
+{
+  "version": "2026-12-29",
+  "description": "GB-95 前後端範本 JSON 的 canonical SHA-256；CI 無 sibling repo 時用此 manifest 跑 parity，不跳過。",
+  "templates": [
+    {
+      "id": "esign-contract-2025-0922",
+      "frontend_path": "modules/projects/data/esign-contract-2025-0922.json",
+      "backend_path": "project-console/data/esign-contract-2025-0922.json",
+      "sha256": "a07d4b9a01d6de70330e5953f0f2943bba6afa23f0c42992a310b11f794bb0ae"
+    },
+    {
+      "id": "startup-mandate-2026-1224",
+      "frontend_path": "modules/projects/data/esign-forms/startup-mandate-2026-1224.json",
+      "backend_path": "project-console/data/esign-form-startup-mandate-2026-1224.json",
+      "frontend_sha256": "552a953727893285ced23dfe79f23d432c65acf9367dc85e81b3a7b59f843064",
+      "backend_sha256": "5822771237a2aa5ec5391b10ec257547401e1932da85a32590585014ec1ca29f",
+      "note": "委任書第六條文案前後端尚未同線；manifest 分開記錄兩邊雜湊。"
+    },
+    {
+      "id": "change-order-2026-1229",
+      "frontend_path": "modules/projects/data/esign-forms/change-order-2026-1229.json",
+      "backend_path": "project-console/data/esign-form-change-order-2026-1229.json",
+      "sha256": "aed567a0f358dbd58eca62c84be510c7226394409e016ad271806445667fa4e8"
+    },
+    {
+      "id": "acceptance-checklist-2026-1229",
+      "frontend_path": "modules/projects/data/esign-forms/acceptance-checklist-2026-1229.json",
+      "backend_path": "project-console/data/esign-form-acceptance-checklist-2026-1229.json",
+      "sha256": "c5ff1f2417ec0bde987921e14bafee24f0fd76dc0d3f86b2c51d3488bd10b59f"
+    },
+    {
+      "id": "quote-confirmation-v32-2026-1229",
+      "frontend_path": "modules/projects/data/esign-forms/quote-confirmation-v32-2026-1229.json",
+      "backend_path": "project-console/data/esign-form-quote-confirmation-v32-2026-1229.json",
+      "sha256": "969886c81ac7bff950e026b47a7db8c91f47fa8d7575f8cbc6d2da2a651a964a"
+    }
+  ]
+}

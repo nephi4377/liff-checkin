@@ -6,7 +6,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import {
+  assertFrontMatchesManifest,
+  DEFAULT_BACKEND_REPO_DIRS,
+  loadEsignParityManifest,
+  manifestEntryForFrontRelPath,
+  sha256CanonicalJsonFile,
+  tryReadBackendSibling,
+} from './lib/esign-parity-manifest.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dataPath = join(root, 'modules/projects/data/esign-forms/startup-mandate-2026-1224.json');
@@ -37,24 +44,18 @@ test('startup-mandate template title and 裕農路地址', () => {
   assert.match(art3.body, /現場實地丈量/);
 });
 
-test('frontend template matches backend copy when present', function () {
-  const front = JSON.parse(readFileSync(dataPath, 'utf8'));
-  const backPath = backendCandidates.find((p) => existsSync(p));
-  if (!backPath) {
-    console.warn('[test-esign-form] skip backend parity — no backend JSON');
-    this.skip();
-    return;
-  }
-  const back = JSON.parse(readFileSync(backPath, 'utf8'));
-  assert.equal(front.template_id, back.template_id);
-  assert.equal(front.version, back.version);
-  assert.equal(front.title, back.title);
-  const fh = createHash('sha256').update(JSON.stringify(front), 'utf8').digest('hex');
-  const bh = createHash('sha256').update(JSON.stringify(back), 'utf8').digest('hex');
-  if (fh !== bh) {
-    console.warn(
-      '[test-esign-form] frontend/backend template hash differs — 後端另線同步前屬預期（例：委任書第六條文案）'
-    );
+test('startup-mandate frontend hash matches parity manifest (and backend when present)', () => {
+  const manifest = loadEsignParityManifest();
+  const rel = 'modules/projects/data/esign-forms/startup-mandate-2026-1224.json';
+  const entry = manifestEntryForFrontRelPath(manifest, rel);
+  assert.ok(entry);
+  const fh = assertFrontMatchesManifest(entry, dataPath);
+  const backPath =
+    backendCandidates.find((p) => existsSync(p)) || tryReadBackendSibling(entry, DEFAULT_BACKEND_REPO_DIRS);
+  if (backPath) {
+    const bh = sha256CanonicalJsonFile(backPath);
+    assert.equal(fh, entry.frontend_sha256, 'frontend startup-mandate vs manifest');
+    assert.equal(bh, entry.backend_sha256, 'backend startup-mandate vs manifest');
   }
 });
 
@@ -68,6 +69,7 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   assert.match(main, /record_id/);
   assert.match(main, /share_token/);
   assert.match(main, /idempotency_key/);
+  assert.match(main, /acquireSubmitLock/);
   assert.match(main, /esign-form-engine/);
   assert.doesNotMatch(main, /makePad\(el\('signCanvas'\)\)/);
   const html = readFileSync(htmlPath, 'utf8');
@@ -81,21 +83,30 @@ test('esign-form uses escaped HTML and lazy sign pad resize', () => {
   assert.match(main, /sessionStorage/);
 });
 
-test('GB-95 next templates match backend JSON when present', () => {
+test('GB-95 next templates match parity manifest (and backend JSON when present)', () => {
+  const manifest = loadEsignParityManifest();
   const ids = ['change-order', 'acceptance-checklist', 'quote-confirmation-v32'];
   for (const tid of ids) {
     const file = tid + '-2026-1229.json';
-    const frontPath = join(root, 'modules/projects/data/esign-forms', file);
+    const frontRel = 'modules/projects/data/esign-forms/' + file;
+    const frontPath = join(root, frontRel);
     const front = JSON.parse(readFileSync(frontPath, 'utf8'));
     assert.equal(front.template_id, tid);
     assert.equal(front.version, '2026-1229');
     assert.ok((front.fields || []).some((f) => f.type === 'line_items' || f.type === 'text'));
-    const backPath = join(root, '../Backend_GAS/project-console/data/esign-form-' + file);
-    if (existsSync(backPath)) {
-      const back = JSON.parse(readFileSync(backPath, 'utf8'));
-      const fh = createHash('sha256').update(JSON.stringify(front), 'utf8').digest('hex');
-      const bh = createHash('sha256').update(JSON.stringify(back), 'utf8').digest('hex');
+    const entry = manifestEntryForFrontRelPath(manifest, frontRel);
+    assert.ok(entry, tid + ' manifest entry');
+    const fh = assertFrontMatchesManifest(entry, frontPath);
+    const backDefault = join(root, '../Backend_GAS/project-console/data/esign-form-' + file);
+    const backResolved =
+      (existsSync(backDefault) ? backDefault : null) ||
+      tryReadBackendSibling(entry, DEFAULT_BACKEND_REPO_DIRS);
+    if (backResolved) {
+      const bh = sha256CanonicalJsonFile(backResolved);
       assert.equal(fh, bh, tid + ' frontend/backend parity');
+      assert.equal(fh, entry.sha256);
+    } else {
+      assert.equal(fh, entry.sha256, tid + ' manifest sha256');
     }
     if (tid === 'acceptance-checklist') {
       assert.equal(front.title, '添心設計會驗後缺失待改善清單');
