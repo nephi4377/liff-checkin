@@ -19,6 +19,10 @@ export const TEST_USER_B = 'Utest00000000000000000000000002';
 export const TEST_PROJECT = 'PRJ-SYNTH-GB92';
 export const BRIDGE_KEY = 'test-lv2-assistant-bridge-key';
 
+export function backendGasAvailable() {
+  return existsSync(join(BACKEND_ROOT, 'project-console/lv2_assistant.js'));
+}
+
 function makeSheet(headers) {
   return {
     headers,
@@ -85,7 +89,46 @@ export function parseGasJsonOutput(out) {
   return out;
 }
 
+/** Dropbox metadata 路徑對齊 job 暫存夾（#542 path 閘） */
+export function bindDropboxForJob(context, job, fileId, size = 100, filename = 'doc.pdf') {
+  context.lv2DropboxFileMetadataForTests_ = (fid) => {
+    if (fid !== fileId) return { ok: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
+    return {
+      ok: true,
+      metadata: {
+        id: fileId,
+        path_display: `${job.job_folder_path}/in/${filename}`,
+        size,
+      },
+    };
+  };
+  context.lv2DropboxSharingMetadataForTests_ = (url) => ({
+    ok: true,
+    metadata: {
+      id: fileId,
+      resolved: true,
+      link_permissions: { requested_visibility: { '.tag': 'team_only' } },
+      url,
+    },
+  });
+}
+
+export function attachForJob(context, token, job, fileId = 'id:GB92F1', size = 100) {
+  bindDropboxForJob(context, job, fileId, size);
+  return parseGasJsonOutput(
+    context.handleLv2AssistantJobAttachInput_({
+      ...token,
+      job_id: job.job_id,
+      url: 'https://www.dropbox.com/scl/fi/abc/doc.pdf?rlkey=z',
+      file_id: fileId,
+    }),
+  );
+}
+
 export function loadLv2Sandbox(opts = {}) {
+  if (!backendGasAvailable()) {
+    throw new Error(`Backend_GAS not found at ${BACKEND_ROOT}`);
+  }
   const pc = join(BACKEND_ROOT, 'project-console');
   const tabs = {
     dispatch_tasks: makeSheet([
@@ -120,19 +163,6 @@ export function loadLv2Sandbox(opts = {}) {
   const sites = opts.sites || [{ 案號: TEST_PROJECT, 專案負責人: TEST_USER, 專案分區: '測試' }];
   const bridgeKey = opts.bridgeKey === undefined ? BRIDGE_KEY : opts.bridgeKey;
 
-  const dropboxFiles = opts.dropboxFiles || {
-    'id:GB92F1': {
-      id: 'id:GB92F1',
-      path_display: `/添心內部/Lv2公務暫存/2026/${TEST_PROJECT}/gb92-x/in/doc.pdf`,
-      size: 100,
-    },
-    'id:GB92F2': {
-      id: 'id:GB92F2',
-      path_display: `/添心內部/正式案場/PRJ-OTHER/doc.pdf`,
-      size: 100,
-    },
-  };
-
   const context = vm.createContext({
     console,
     Date,
@@ -160,9 +190,20 @@ export function loadLv2Sandbox(opts = {}) {
     },
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: (k) => (k === 'LV2_ASSISTANT_BRIDGE_KEY' ? bridgeKey : ''),
+        getProperty: (k) => {
+          if (k === 'LV2_ASSISTANT_BRIDGE_KEY') {
+            return opts.bridgeKey === null ? '' : bridgeKey;
+          }
+          if (k === 'EMPLOYEE_TODO_BRIDGE_KEY') return opts.employeeBridgeKey ?? '';
+          if (k === 'RELAY_PUBLIC_URL') return opts.relayUrl ?? '';
+          return '';
+        },
       }),
     },
+    lv2DispatchBridgeJobForTests_:
+      opts.dispatchHook === false
+        ? undefined
+        : (payload) => ({ ok: true, message_id: `msg-test-${String(payload.job_id || '').slice(0, 12)}` }),
     ContentService: {
       createTextOutput: (s) => ({
         getContent: () => s,
@@ -178,12 +219,8 @@ export function loadLv2Sandbox(opts = {}) {
     msResolveStaffPreviewAuthStrictLiff_: (payload) => {
       if (!payload?.liff_id_token) return { ok: false, message: '缺少 liff_id_token' };
       if (payload.liff_id_token === 'invalid') return { ok: false, message: 'LIFF 驗證失敗' };
-      return {
-        ok: true,
-        user_id: auth.user_id,
-        display_name: auth.display_name,
-        permission: auth.permission,
-      };
+      if ((auth.permission || 0) < 2) return { ok: false, message: '權限不足' };
+      return auth;
     },
     _getAllSitesRaw_: () => sites,
     _hubUserCanSeeProject_: (p, profile) => {
@@ -203,9 +240,17 @@ export function loadLv2Sandbox(opts = {}) {
       },
     }),
     lv2DropboxFileMetadataForTests_: (fileId) => {
-      const meta = dropboxFiles[fileId];
-      if (!meta) return { ok: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-      return { ok: true, metadata: meta };
+      if (fileId === 'id:GB92F2') {
+        return {
+          ok: true,
+          metadata: {
+            id: 'id:GB92F2',
+            path_display: `/添心內部/正式案場/PRJ-OTHER/doc.pdf`,
+            size: 100,
+          },
+        };
+      }
+      return { ok: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
     },
     tinaSafeEqual_: (a, b) => a === b,
     etBridgeSafeEqual_: (a, b) => a === b,

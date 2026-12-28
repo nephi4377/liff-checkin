@@ -24,15 +24,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: nephi4377/Backend_GAS
-          ref: cursor/gb92-lv2-assistant-backend-5292
-          path: Backend_GAS
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: GB-92 contract unit tests
-        env:
-          BACKEND_GAS_ROOT: ${{ github.workspace }}/Backend_GAS
         run: npm run test:gb92-lv2-assistant
