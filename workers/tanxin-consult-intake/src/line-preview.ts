@@ -1,6 +1,7 @@
 import {
   BUDGET_TIER_LABELS,
   type BudgetTierId,
+  CONTACT_TYPE_LABELS,
   displayStyleOrStorage,
   isBudgetTierId,
   quizFieldDisplay,
@@ -41,12 +42,7 @@ function quizLines(quiz: Record<string, unknown> | undefined): string[] {
         });
       continue;
     }
-    const label =
-      key === 'house'
-        ? quizFieldDisplay('house', raw)
-        : key === 'style'
-          ? quizFieldDisplay('style', raw)
-          : quizFieldDisplay('storage', raw);
+    const label = quizFieldDisplay(key, raw);
     const prefix = key === 'house' ? '測驗屋型' : key === 'style' ? '測驗風格' : '測驗收納';
     out.push(`${prefix}：${label}`);
   }
@@ -58,27 +54,31 @@ export function formatLineMessagePreview(
   payload: Record<string, unknown>,
 ): string {
   const name = String(payload.name ?? '');
-  const ct = String(payload.contact_type ?? '');
+  const ctKey = String(payload.contact_type ?? '');
+  const ctLabel = CONTACT_TYPE_LABELS[ctKey] || ctKey;
   const cv = String(payload.contact_value ?? '');
   const regionKey = String(payload.region ?? '');
-  const region =
-    REGION_LABELS[regionKey] || String(payload.region_note ?? '') || regionKey;
+  let region = '';
+  if (regionKey && REGION_LABELS[regionKey]) {
+    region = REGION_LABELS[regionKey];
+  } else {
+    const note = String(payload.region_note ?? '').trim();
+    if (note) region = note;
+  }
 
   const budgetKey = String(payload.budget_tier ?? '');
   let budget = '';
   if (budgetKey && isBudgetTierId(budgetKey)) {
     budget = BUDGET_TIER_LABELS[budgetKey as BudgetTierId];
-  } else if (budgetKey) {
-    budget = budgetKey;
   }
 
   const houseType = String(payload.house_type ?? '');
-  const houseLabel = HOUSE_TYPE_LABELS[houseType] || houseType;
+  const houseLabel = HOUSE_TYPE_LABELS[houseType] || '';
 
   const lines = [
     `【官網新諮詢】${consultationId}`,
     `稱呼：${name}`,
-    `聯絡：${ct} ${cv}`,
+    `聯絡：${ctLabel} ${cv}`,
   ];
   if (region) lines.push(`區域：${region}`);
   if (houseLabel) lines.push(`屋種：${houseLabel}`);

@@ -71,10 +71,27 @@
     return Object.keys(quiz || {}).length > 0;
   }
 
+  function styleStorageListLabel(key, raw) {
+    var map =
+      key === 'style' ? catalog.QUIZ_STYLE_LABELS : key === 'storage' ? catalog.QUIZ_STORAGE_LABELS : null;
+    if (!map || !raw) return raw || '';
+    var parts = String(raw)
+      .split(',')
+      .map(function (s) {
+        return s.trim();
+      })
+      .filter(Boolean);
+    if (!parts.length) return '';
+    return parts
+      .map(function (code) {
+        return map[code] || code;
+      })
+      .join('、');
+  }
+
   function quizLabel(key, raw) {
     if (!raw) return '';
-    if (key === 'style' && catalog.QUIZ_STYLE_LABELS) return catalog.QUIZ_STYLE_LABELS[raw] || raw;
-    if (key === 'storage' && catalog.QUIZ_STORAGE_LABELS) return catalog.QUIZ_STORAGE_LABELS[raw] || raw;
+    if (key === 'style' || key === 'storage') return styleStorageListLabel(key, raw);
     if (key === 'house' && catalog.QUIZ_HOUSE_LABELS) return catalog.QUIZ_HOUSE_LABELS[raw] || raw;
     if (key === 'spaces' && catalog.QUIZ_SPACE_LABELS) return catalog.QUIZ_SPACE_LABELS[raw] || raw;
     return raw;

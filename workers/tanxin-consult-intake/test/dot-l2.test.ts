@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   BUDGET_TIER_IDS,
   BUDGET_TIER_LABELS,
+  displayStyleOrStorageList,
   FORBIDDEN_CUSTOMER_COPY,
   WELCOME_LEAD,
   quizFieldDisplay,
@@ -95,20 +96,27 @@ describe('Dot L2 / 小介驗收', () => {
     expect(quizFieldDisplay('style', 'warm')).toBe('溫潤暖調');
     expect(quizFieldDisplay('storage', 'closed')).toBe('隱藏門片收納');
     expect(quizFieldDisplay('storage', 'robot')).toBe('掃地機器人歸位');
+    expect(displayStyleOrStorageList('closed,robot', 'storage')).toBe(
+      '隱藏門片收納、掃地機器人歸位',
+    );
+    expect(quizFieldDisplay('storage', 'closed,robot')).toBe('隱藏門片收納、掃地機器人歸位');
 
     const preview = formatLineMessagePreview('TXC-20260101-001', {
       name: '李小姐',
       contact_type: 'phone',
       contact_value: '0911111111',
       budget_tier: '80_100',
-      quiz: { house: 'townhouse', style: 'warm', storage: 'robot' },
+      region: 'tainan',
+      quiz: { house: 'townhouse', style: 'warm', storage: 'closed,robot' },
     });
+    expect(preview).toContain('聯絡：電話 0911111111');
     expect(preview).toContain('預算區間：80–100 萬（未稅）');
     expect(preview).toContain('測驗屋型：透天');
     expect(preview).toContain('溫潤暖調');
-    expect(preview).toContain('掃地機器人歸位');
+    expect(preview).toContain('測驗收納：隱藏門片收納、掃地機器人歸位');
+    expect(preview).not.toMatch(/\bphone\b/i);
     expect(preview).not.toContain('townhouse');
-    expect(preview).not.toContain('warm');
+    expect(preview).not.toContain('closed,robot');
   });
 
   it('4a: POST /consult success returns 201', async () => {

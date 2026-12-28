@@ -207,10 +207,28 @@ export function isBudgetTierId(v: string): v is BudgetTierId {
   return (BUDGET_TIER_IDS as readonly string[]).includes(v);
 }
 
+export const CONTACT_TYPE_LABELS: Record<string, string> = {
+  phone: '電話',
+  line: 'LINE',
+};
+
+/** 逗號分隔的多個測驗代碼 → 繁中用「、」串接 */
+export function displayStyleOrStorageList(value: string, kind: 'style' | 'storage'): string {
+  const map = kind === 'style' ? QUIZ_STYLE_LABELS : QUIZ_STORAGE_LABELS;
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const parts = trimmed
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const codes = parts.length ? parts : [trimmed];
+  return codes.map((code) => map[code] || code).join('、');
+}
+
 export function quizFieldDisplay(key: string, raw: string): string {
   if (!raw) return '';
-  if (key === 'style') return QUIZ_STYLE_LABELS[raw] || raw;
-  if (key === 'storage') return QUIZ_STORAGE_LABELS[raw] || raw;
+  if (key === 'style') return displayStyleOrStorageList(raw, 'style');
+  if (key === 'storage') return displayStyleOrStorageList(raw, 'storage');
   if (key === 'house') return QUIZ_HOUSE_LABELS[raw] || raw;
   if (key === 'spaces') return QUIZ_SPACE_LABELS[raw] || raw;
   return raw;
@@ -218,8 +236,7 @@ export function quizFieldDisplay(key: string, raw: string): string {
 
 /** 若為已知測驗代碼則轉繁中，否則原樣（表單手填中文） */
 export function displayStyleOrStorage(value: string, kind: 'style' | 'storage'): string {
-  const map = kind === 'style' ? QUIZ_STYLE_LABELS : QUIZ_STORAGE_LABELS;
-  return map[value] || value;
+  return displayStyleOrStorageList(value, kind);
 }
 
 export function sanitizeText(input: string, max: number): string {
