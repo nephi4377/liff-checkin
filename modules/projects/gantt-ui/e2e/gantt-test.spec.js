@@ -1,6 +1,49 @@
 import { test, expect } from '@playwright/test';
 
 /**
+ * 載入後主區會捲到「今天」；長條中心或右緣常在可視區外，Playwright 依螢幕座標點擊會 miss。
+ * 先捲主區再取主區內可見的拖曳起點（對齊 ganttInteraction 邊緣 10px 判 resize）。
+ */
+async function mouseDragGanttBar(page, bar, { mode = 'move', deltaPx = 96, steps = 8 } = {}) {
+  await bar.scrollIntoViewIfNeeded();
+  const coords = await bar.evaluate(
+    (el, { mode, deltaPx }) => {
+      const main = el.closest('.gantt-main');
+      if (!main) return null;
+      let r = el.getBoundingClientRect();
+      const m = main.getBoundingClientRect();
+      const centerX = r.left + r.width / 2;
+      if (centerX < m.left + 24 || centerX > m.right - 24) {
+        const absLeft = r.left - m.left + main.scrollLeft;
+        main.scrollLeft = Math.max(0, absLeft - 60);
+        r = el.getBoundingClientRect();
+      }
+      const y = r.top + r.height / 2;
+      let startX;
+      if (mode === 'resize-right') {
+        startX = Math.min(r.right - 3, m.right - 20);
+        startX = Math.max(startX, r.left + 12);
+      } else if (mode === 'resize-left') {
+        startX = Math.max(r.left + 3, m.left + 20);
+        startX = Math.min(startX, r.right - 12);
+      } else {
+        const ideal = r.left + r.width / 2;
+        startX = Math.min(Math.max(ideal, m.left + 8), m.right - 8);
+        startX = Math.min(Math.max(startX, r.left + 4), Math.max(r.left + 4, r.right - 4));
+      }
+      const endX = mode === 'resize-left' ? startX - deltaPx : startX + deltaPx;
+      return { startX, startY: y, endX, endY: y };
+    },
+    { mode, deltaPx }
+  );
+  expect(coords).toBeTruthy();
+  await page.mouse.move(coords.startX, coords.startY);
+  await page.mouse.down();
+  await page.mouse.move(coords.endX, coords.endY, { steps });
+  await page.mouse.up();
+}
+
+/**
  * 關鍵流程驗收（?ganttTest=1&demo=1）
  * 拖曳改期／前置連動／Undo·Redo／撞期紅框／客人版匯出／讀取失敗擋存
  */
@@ -19,13 +62,7 @@ test.describe('關鍵流程補強', () => {
 
     // 木作主體：多天條、既有拖曳測穩定
     const bar = page.getByTestId('gantt-bar').nth(3);
-    await bar.scrollIntoViewIfNeeded();
-    const box = await bar.boundingBox();
-    expect(box).toBeTruthy();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 96, box.y + box.height / 2, { steps: 8 });
-    await page.mouse.up();
+    await mouseDragGanttBar(page, bar);
 
     await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
@@ -48,11 +85,7 @@ test.describe('關鍵流程補強', () => {
     ).trim();
 
     const bar = page.getByTestId('gantt-bar').nth(3);
-    const box = await bar.boundingBox();
-    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
-    await page.mouse.up();
+    await mouseDragGanttBar(page, bar, { mode: 'resize-right', deltaPx: 90, steps: 6 });
     await expect(page.getByTestId('gantt-preview')).toBeVisible();
     await expect(page.getByTestId('gantt-preview')).toContainText(/連動|後續/);
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
@@ -74,12 +107,7 @@ test.describe('關鍵流程補強', () => {
     const original = (await woodRow.getByTestId('gantt-date-range').innerText()).trim();
 
     const bar = page.getByTestId('gantt-bar').nth(3);
-    await bar.scrollIntoViewIfNeeded();
-    const box = await bar.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 96, box.y + box.height / 2, { steps: 8 });
-    await page.mouse.up();
+    await mouseDragGanttBar(page, bar);
     await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
@@ -715,13 +743,7 @@ test.describe('第四輪：日期唯讀、自由重疊、手機驗收', () => {
     // 丈量列（index 2；前面多了假日錨點）往左拖到木作區間附近
     // 短條常貼在左欄邊緣：不 scrollIntoView 時 boundingBox 仍有值，但點擊會打到左欄
     const bar = page.getByTestId('gantt-bar').nth(2);
-    await bar.scrollIntoViewIfNeeded();
-    const box = await bar.boundingBox();
-    expect(box).toBeTruthy();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 - 96, box.y + box.height / 2, { steps: 8 });
-    await page.mouse.up();
+    await mouseDragGanttBar(page, bar, { mode: 'move', deltaPx: -96 });
 
     await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId('gantt-preview')).toContainText('不連動');
@@ -842,11 +864,7 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
 
     // 拖木作右端延長並套用（連動整批算一步）
     const bar = page.getByTestId('gantt-bar').nth(3);
-    const box = await bar.boundingBox();
-    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width + 90, box.y + box.height / 2, { steps: 6 });
-    await page.mouse.up();
+    await mouseDragGanttBar(page, bar, { mode: 'resize-right', deltaPx: 90, steps: 6 });
     await expect(page.getByTestId('gantt-preview')).toBeVisible();
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
