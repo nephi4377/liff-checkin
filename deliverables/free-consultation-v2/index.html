@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>裝修諮詢｜添心設計</title>
+  <meta name="description" content="留下聯絡方式，添心設計顧問將依您方便的時段與您聯繫。">
+  <link rel="stylesheet" href="consult-form.css">
+  <!-- 上線時改為實際託管路徑或 WP 外掛 CDN -->
+  <script>
+    window.TANXIN_CONSULT_CONFIG = {
+      apiBaseUrl: 'https://REPLACE_WITH_WORKER_HOST',
+      turnstileSiteKey: 'REPLACE_WITH_TURNSTILE_SITE_KEY',
+      lineUrl: 'https://lin.ee/2HMnY5u'
+    };
+  </script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</head>
+<body>
+  <div class="tx-consult-wrap" id="tx-consult-root">
+    <h1>預約裝修諮詢</h1>
+    <p class="tx-lead">只需留下稱呼與聯絡方式；其餘需求可在下方選填區補充。我們會依您勾選的方便時段聯絡（無需先選固定預約日期）。</p>
+
+    <div class="tx-redlines" role="note">
+      <strong>溝通前請先了解</strong>
+      <ul>
+        <li>官網提供的是<strong>免費諮詢</strong>，不含免費丈量、免費設計圖或到府估價。</li>
+        <li>服務範圍以<strong>台南、高雄與嘉義以南</strong>為主；其他縣市會依案件評估，並非全省皆可施工。</li>
+        <li>表單預算欄位為<strong>未稅</strong>參考區間；實際費用依現場、圖面與工程範圍報價。</li>
+      </ul>
+    </div>
+
+    <form id="tx-consult-form" class="tx-form" novalidate>
+      <div class="tx-field">
+        <label for="field-name">怎麼稱呼您 <span aria-hidden="true">*</span></label>
+        <input id="field-name" name="name" type="text" maxlength="20" required autocomplete="name" placeholder="例：陳小姐">
+      </div>
+
+      <div class="tx-field">
+        <span>聯絡方式 <span aria-hidden="true">*</span></span>
+        <span class="tx-hint">電話或 LINE 二擇一即可</span>
+        <div class="tx-contact-toggle" role="group" aria-label="聯絡方式類型">
+          <button type="button" id="btn-contact-phone">手機</button>
+          <button type="button" id="btn-contact-line">LINE</button>
+        </div>
+        <label class="tx-hp" for="field-contact" id="label-contact">手機號碼</label>
+        <input id="field-contact" name="contact" type="tel" required>
+      </div>
+
+      <div class="tx-field">
+        <label class="tx-check-row" for="field-privacy">
+          <input type="checkbox" id="field-privacy" name="privacy" value="1">
+          <span>我已閱讀並同意<a href="https://tanxin.space/privacy-policy-2/" target="_blank" rel="noopener">個資告知</a>，同意添心設計以本次填寫內容與我聯繫。</span>
+        </label>
+      </div>
+
+      <div class="tx-hp" aria-hidden="true">
+        <label for="field-website">Website</label>
+        <input type="text" id="field-website" name="website" tabindex="-1" autocomplete="off">
+      </div>
+
+      <details class="tx-details">
+        <summary>多告訴我們一點（選填）</summary>
+        <div class="tx-details-inner">
+          <div class="tx-field">
+            <label for="field-consult-mode">想怎麼聊</label>
+            <select id="field-consult-mode" name="consult_mode">
+              <option value="">請選擇</option>
+              <option value="phone">電話聊聊</option>
+              <option value="line_text">LINE 文字</option>
+              <option value="visit">到門市面談</option>
+              <option value="online_first">先線上問問題再約</option>
+            </select>
+          </div>
+
+          <fieldset class="tx-field">
+            <legend>方便聯絡時段（可複選）</legend>
+            <div class="tx-chip-grid">
+              <label><input type="checkbox" name="preferred_times" value="weekday_morning">平日 10:00–12:00</label>
+              <label><input type="checkbox" name="preferred_times" value="weekday_afternoon">平日 14:00–17:00</label>
+              <label><input type="checkbox" name="preferred_times" value="weekday_evening">平日 19:00–21:00</label>
+              <label><input type="checkbox" name="preferred_times" value="saturday_day">週六 10:00–17:00</label>
+              <label><input type="checkbox" name="preferred_times" value="line_text_first">請先 LINE 文字</label>
+            </div>
+          </fieldset>
+
+          <div class="tx-field">
+            <label for="field-region">區域</label>
+            <select id="field-region" name="region">
+              <option value="">請選擇</option>
+              <option value="tainan">台南市</option>
+              <option value="kaohsiung">高雄市</option>
+              <option value="chiayi">嘉義市／縣</option>
+              <option value="pingtung">屏東縣</option>
+              <option value="other">其他縣市</option>
+            </select>
+          </div>
+          <div class="tx-field">
+            <label for="field-region-note">區域備註</label>
+            <input id="field-region-note" type="text" maxlength="80" placeholder="例：台南新市、高雄鳳山">
+          </div>
+
+          <div class="tx-field">
+            <label for="field-house-type">屋種</label>
+            <select id="field-house-type" name="house_type">
+              <option value="">請選擇</option>
+              <option value="apt">公寓／華廈（無電梯）</option>
+              <option value="elevator_low">電梯華廈（10 樓以下）</option>
+              <option value="elevator_high">電梯大樓（11 樓以上）</option>
+              <option value="terrace">透天住宅</option>
+              <option value="commercial">商業空間</option>
+              <option value="other">其他</option>
+            </select>
+          </div>
+          <div class="tx-field">
+            <label for="field-house-type-other">屋種（其他）</label>
+            <input id="field-house-type-other" type="text" maxlength="40">
+          </div>
+
+          <div class="tx-field">
+            <label for="field-house-age">屋齡</label>
+            <select id="field-house-age" name="house_age">
+              <option value="">請選擇</option>
+              <option value="presale">預售屋</option>
+              <option value="new">新成屋</option>
+              <option value="under10">10 年以下</option>
+              <option value="11-20">11–20 年</option>
+              <option value="21-30">21–30 年</option>
+              <option value="over30">30 年以上</option>
+            </select>
+          </div>
+
+          <div class="tx-field">
+            <label for="field-ping">室內坪數（約）</label>
+            <input id="field-ping" type="text" maxlength="20" placeholder="例：25 坪">
+          </div>
+
+          <div class="tx-field">
+            <label for="field-budget">工程預算（未稅，參考）</label>
+            <select id="field-budget" name="budget_tier">
+              <option value="">尚未確定／先聊聊</option>
+              <option value="lt80">80 萬以下</option>
+              <option value="80-150">80–150 萬</option>
+              <option value="150-250">150–250 萬</option>
+              <option value="250-400">250–400 萬</option>
+              <option value="gt400">400 萬以上</option>
+            </select>
+            <span class="tx-hint">金額為未稅工程參考，不含家具家電與設備自購。</span>
+          </div>
+          <div class="tx-field">
+            <label for="field-budget-note">預算補充</label>
+            <input id="field-budget-note" type="text" maxlength="120" placeholder="例：含系統櫃、不含冷氣">
+          </div>
+
+          <div class="tx-field">
+            <label for="field-start">預計開始裝修</label>
+            <select id="field-start" name="start_when">
+              <option value="">請選擇</option>
+              <option value="asap">越快越好</option>
+              <option value="1-3m">1–3 個月內</option>
+              <option value="3-6m">3–6 個月內</option>
+              <option value="6-12m">半年到一年</option>
+              <option value="explore">還在了解階段</option>
+            </select>
+          </div>
+
+          <fieldset class="tx-field">
+            <legend>想裝修的空間（可複選）</legend>
+            <div class="tx-chip-grid">
+              <label><input type="checkbox" name="spaces" value="living">客廳餐廳</label>
+              <label><input type="checkbox" name="spaces" value="kitchen">廚房</label>
+              <label><input type="checkbox" name="spaces" value="master">主臥</label>
+              <label><input type="checkbox" name="spaces" value="bedroom">其他臥室</label>
+              <label><input type="checkbox" name="spaces" value="bath">衛浴</label>
+              <label><input type="checkbox" name="spaces" value="study">書房／工作區</label>
+              <label><input type="checkbox" name="spaces" value="entry">玄關收納</label>
+              <label><input type="checkbox" name="spaces" value="whole">全室</label>
+            </div>
+          </fieldset>
+
+          <div class="tx-field">
+            <label for="field-style">偏好風格</label>
+            <input id="field-style" type="text" maxlength="60" placeholder="例：北歐、侘寂、現代簡約">
+          </div>
+          <div class="tx-field">
+            <label for="field-storage">收納需求</label>
+            <input id="field-storage" type="text" maxlength="120" placeholder="例：鞋櫃、小孩房衣櫃">
+          </div>
+          <div class="tx-field">
+            <label for="field-usage-notes">用途與老屋問題</label>
+            <textarea id="field-usage-notes" rows="3" maxlength="500" placeholder="例：與長輩同住、漏水壁癌、想改善動線"></textarea>
+          </div>
+          <div class="tx-field">
+            <label for="field-floor-plan">平面圖</label>
+            <input id="field-floor-plan" type="text" maxlength="200" placeholder="有圖可於聯絡時提供雲端連結或帶至門市">
+          </div>
+
+          <div class="tx-field">
+            <span>測驗帶入摘要（唯讀）</span>
+            <pre id="quiz-summary" class="tx-quiz-box" hidden></pre>
+          </div>
+        </div>
+      </details>
+
+      <div id="turnstile-container" class="tx-turnstile">
+        <div id="turnstile-widget"></div>
+      </div>
+
+      <div class="tx-actions">
+        <button type="submit" class="tx-btn-primary" id="btn-submit">送出諮詢</button>
+        <a class="tx-btn-line" id="link-line-official" href="https://lin.ee/2HMnY5u" target="_blank" rel="noopener">或加入官方 LINE</a>
+      </div>
+      <div id="tx-form-message" class="tx-msg" hidden></div>
+    </form>
+  </div>
+  <script src="consult-form.js"></script>
+</body>
+</html>
