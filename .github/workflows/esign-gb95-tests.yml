@@ -26,18 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: nephi4377/backend_gas
-          path: backend_gas
-          sparse-checkout: |
-            project-console/data/esign-contract-2025-0922.json
-            project-console/data/esign-forms/startup-mandate-2026-1224.json
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: E-sign node tests
-        env:
-          ESIGN_BACKEND_CONTRACT_JSON: ${{ github.workspace }}/backend_gas/project-console/data/esign-contract-2025-0922.json
-          ESIGN_FORM_BACKEND_JSON: ${{ github.workspace }}/backend_gas/project-console/data/esign-forms/startup-mandate-2026-1224.json
         run: node --test tools/test-esign-contract.mjs tools/test-esign-form.mjs
