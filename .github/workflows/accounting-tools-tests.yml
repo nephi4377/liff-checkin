@@ -20,6 +20,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Fetch backend esign template (optional parity)
+        id: esign_backend
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: nephi4377/backend_gas
+          path: _esign_backend_gas
+          sparse-checkout: project-console/data/esign-contract-2025-0922.json
+          sparse-checkout-cone-mode: false
+
       - name: Reject merge conflict markers in tracked files
         run: |
           set -euo pipefail
@@ -31,6 +41,8 @@ jobs:
 
       - name: ESIGN contract template smoke (backend compare skipped when absent)
         run: node --test tools/test-esign-contract.mjs
+        env:
+          ESIGN_BACKEND_CONTRACT_JSON: ${{ steps.esign_backend.outcome == 'success' && format('{0}/_esign_backend_gas/project-console/data/esign-contract-2025-0922.json', github.workspace) || '' }}
 
       - name: Run modules/accounting/tools/test-*.js
         run: |
