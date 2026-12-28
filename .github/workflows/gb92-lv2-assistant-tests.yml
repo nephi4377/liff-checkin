@@ -1,4 +1,4 @@
-# GB-92 權限二設計助理第一期（合約單元）；僅 PR／手動，不部署
+# GB-92 權限二設計助理第一期（合約單元 + GAS vm 整合）；僅 PR／手動，不部署
 name: GB-92 Lv2 assistant web tests
 
 on:
@@ -18,14 +18,46 @@ on:
 permissions:
   contents: read
 
+# 對齊 Backend_GAS PR #542（merge main + sandbox 匯出）
+env:
+  BACKEND_GAS_REF: 1070cbac824a28ad53251d03ac995c0d018ff1b1
+
 jobs:
   contract-unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: nephi4377/Backend_GAS
+          ref: ${{ env.BACKEND_GAS_REF }}
+          path: Backend_GAS
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: GB-92 contract + GAS vm integration
+        env:
+          BACKEND_GAS_ROOT: ${{ github.workspace }}/Backend_GAS
+        run: npm run test:gb92-lv2-assistant
+
+  hub-browser-isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: GB-92 contract unit tests
-        run: npm run test:gb92-lv2-assistant
+      - name: Install Playwright (temp dir, no repo lockfile)
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.60.0
+          npx playwright install --with-deps chromium
+      - name: GB-92 HUB harness browser tests (375px)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/pw/node_modules/playwright
+        run: npm run test:gb92-lv2-assistant:hub-browser

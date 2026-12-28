@@ -1,0 +1,274 @@
+/**
+ * GB-92 隔離 HUB 殼層 + 合成 UI 瀏覽器驗收（375px、防連點、雙合成身分）
+ * 對齊 agent_live_test_channel 原則：僅 harness、無正式 API／無真客戶。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
+import {
+  PERSONA_A,
+  PERSONA_B,
+  GB92_SYNTH_CONTROLLED_LINK,
+  GB92_SYNTH_PROJECT_A,
+  GB92_SYNTH_PROJECT_B,
+} from '../harness/synthetic-personas.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const HARNESS = '/tools/lv2-assistant-web/harness';
+const VIEWPORT = { width: 375, height: 812 };
+const COOLDOWN_MS = 800;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css',
+};
+
+function startServer() {
+  const server = http.createServer((req, res) => {
+    const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    let file = path.join(ROOT, urlPath);
+    if (!file.startsWith(ROOT)) {
+      res.writeHead(403);
+      return res.end();
+    }
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+      file = path.join(file, 'index.html');
+    }
+    if (!fs.existsSync(file)) {
+      res.writeHead(404);
+      return res.end('404');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+
+function shellUrl(base, persona) {
+  const q = new URLSearchParams({
+    uid: persona.user_id,
+    name: persona.display_name,
+    permission: String(persona.permission),
+    projects: persona.authorized_project_ids.join(','),
+  });
+  return `${base}${HARNESS}/hub-shell.html?${q}`;
+}
+
+async function stubTailwind(context) {
+  await context.route('https://cdn.tailwindcss.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* tailwind stub */' }),
+  );
+}
+
+async function assertNoHorizontalOverflow(page) {
+  const overflow = await page.evaluate(() => {
+    const el = document.documentElement;
+    return el.scrollWidth > el.clientWidth + 1;
+  });
+  assert.equal(overflow, false, '375px 視窗不應水平溢位');
+}
+
+async function assertPrimaryButtonsVisible(page) {
+  for (const id of ['btn-create', 'btn-attach', 'btn-dispatch']) {
+    const box = await page.locator(`#${id}`).boundingBox();
+    assert.ok(box, `#${id} 應可見`);
+    assert.ok(box.y >= 0 && box.y + box.height <= VIEWPORT.height + 2, `#${id} 不應被裁切出視窗`);
+  }
+}
+
+async function runPersonaFlow(page, persona) {
+  await page.evaluate((p) => {
+    window.__gb92Harness.pendingFileId = p.input_file_id;
+    window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+  }, persona);
+
+  await page.locator('#btn-create').click();
+  await page.waitForSelector('#attach-panel:not(.hidden)');
+  await page.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+  await page.locator('#btn-attach').click();
+  await page.waitForFunction(() => {
+    const s = document.getElementById('status')?.textContent || '';
+    return s.includes('登錄') || s.includes('連結');
+  });
+
+  await page.waitForTimeout(COOLDOWN_MS + 120);
+  await page.locator('#btn-dispatch').click();
+  await page.waitForTimeout(COOLDOWN_MS + 120);
+
+  const jobId = await page.evaluate(() => window.__gb92Harness.activeJobId);
+  assert.ok(jobId, '應有 activeJobId');
+
+  const outcome = await page.evaluate(
+    async ({ jid, outId, size }) => {
+      const bridge = window.__gb92Harness.completeBridgeWriteback(jid, outId, size);
+      await window.__gb92Harness.controller.refreshJobViews();
+      const view = window.__gb92Harness.controller.getJobView(jid);
+      return { bridge, status: view.ok ? view.job.status : view.code };
+    },
+    { jid: jobId, outId: persona.output_file_id, size: 64 },
+  );
+  assert.equal(outcome.bridge.ok, true, 'Bridge 合成回寫應成功');
+  assert.equal(outcome.status, 'done', '回讀狀態應為 done');
+
+  await page.waitForTimeout(COOLDOWN_MS + 120);
+  await page.locator('#btn-refresh').click();
+  const listHasDone = await page.waitForFunction(
+    (jid) => {
+      const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
+      return row && row.textContent.includes('done');
+    },
+    jobId,
+    { timeout: 10000 },
+  );
+  assert.ok(listHasDone);
+  return jobId;
+}
+
+test('瀏覽器：員工甲完整流程（HUB 登入→連結→派工→Bridge→done）', async (t) => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    page.on('pageerror', (err) => {
+      page.__gb92Errors = page.__gb92Errors || [];
+      page.__gb92Errors.push(String(err));
+    });
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const childPage = page.frame({ url: /lv2-assistant-sim-ui/ });
+    assert.ok(childPage, 'iframe 應載入合成 UI');
+
+    await childPage.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await assertNoHorizontalOverflow(childPage);
+    await assertPrimaryButtonsVisible(childPage);
+
+    const jobId = await runPersonaFlow(childPage, PERSONA_A);
+    assert.ok(jobId.startsWith('gb92-'), 'job_id 格式應為合成前綴');
+    const view = await childPage.evaluate((jid) => window.__gb92Harness.controller.getJobView(jid), jobId);
+    assert.equal(view.job.project_id, GB92_SYNTH_PROJECT_A);
+    assert.equal(view.job.status, 'done');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：員工乙權限隔離＋甲不可見乙案', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const ctxA = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(ctxA);
+    const pageA = await ctxA.newPage();
+    await pageA.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const childA = pageA.frame({ url: /lv2-assistant-sim-ui/ });
+    await childA.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    const jobA = await runPersonaFlow(childA, PERSONA_A);
+
+    const ctxB = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(ctxB);
+    const pageB = await ctxB.newPage();
+    await pageB.goto(shellUrl(base, PERSONA_B), { waitUntil: 'networkidle' });
+    const childB = pageB.frame({ url: /lv2-assistant-sim-ui/ });
+    await childB.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+
+    const denied = await childB.evaluate((jid) => window.__gb92Harness.controller.getJobView(jid), jobA);
+    assert.equal(denied.ok, false);
+    assert.ok(
+      ['SCOPE_DENIED', 'NOT_FOUND'].includes(denied.code),
+      `乙不可讀甲工作（隔離記憶體）實際: ${denied.code}`,
+    );
+
+    const jobB = await runPersonaFlow(childB, PERSONA_B);
+
+    const listText = await childB.locator('#job-list').innerText();
+    assert.ok(listText.includes(GB92_SYNTH_PROJECT_B));
+    assert.ok(listText.includes(jobB));
+    assert.ok(!listText.includes(jobA), '乙的清單不應出現甲的工作編號');
+
+    await assertNoHorizontalOverflow(childB);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：派工連點只計入一次', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+    await child.evaluate((p) => {
+      window.__gb92Harness.pendingFileId = p.input_file_id;
+      window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+    }, PERSONA_A);
+    await child.locator('#btn-create').click();
+    await child.waitForSelector('#attach-panel:not(.hidden)');
+    await child.waitForTimeout(COOLDOWN_MS + 120);
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-attach').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('登錄') || s.includes('連結');
+    });
+    await child.waitForTimeout(COOLDOWN_MS + 120);
+    await child.locator('#btn-dispatch').click();
+    await child.locator('#btn-dispatch').click();
+    const after = await child.evaluate(() => window.__gb92Harness.getDispatchCount());
+    assert.equal(after, 1, '連點派工只應計入一次');
+    const btnLabel = await child.locator('#btn-dispatch').innerText();
+    assert.match(btnLabel, /處理中|送出處理/, '派工期間按鈕應顯示處理中或已恢復');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：建立工作連點只送出一筆', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const child = page.frame({ url: /lv2-assistant-sim-ui/ });
+    await child.waitForSelector('#main:not(.hidden)', { timeout: 20000 });
+
+    await child.locator('#btn-create').dblclick({ delay: 20 });
+    await child.waitForTimeout(500);
+    const items = await child.locator('#job-list li[data-job-id]').count();
+    assert.equal(items, 1, '連點建立只應產生一筆工作');
+    const btnText = await child.locator('#btn-create').innerText();
+    assert.notEqual(btnText, '處理中…', '完成後按鈕應恢復原文');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

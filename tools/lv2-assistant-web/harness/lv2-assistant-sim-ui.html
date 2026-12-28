@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>GB-92 合成 UI | harness only</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+<div class="max-w-3xl mx-auto p-4 sm:p-6">
+    <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+      合成 harness（in-memory）；正式入口為 HUB <code>#/lv2-assistant</code>。
+    </p>
+    <div id="status" class="mb-4 text-sm rounded-lg border px-3 py-2 bg-white border-gray-200 text-gray-600">
+        <span class="inline-block align-middle w-4 h-4 mr-2 border-2 border-gray-200 rounded-full spinner"></span>正在確認身分…
+    </div>
+    <div id="main" class="hidden space-y-4">
+        <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+            <h2 class="text-sm font-semibold mb-2">建立工作</h2>
+            <label class="block text-xs text-gray-600 mb-1">案件</label>
+            <select id="project_id" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2 max-w-full"></select>
+            <label class="block text-xs text-gray-600 mb-1">任務類型</label>
+            <select id="task_type" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2 max-w-full"></select>
+            <label class="block text-xs text-gray-600 mb-1">工作說明</label>
+            <textarea id="instruction" rows="3" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2 max-w-full" placeholder="請摘要這份文件…"></textarea>
+            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">建立工作</button>
+            <p id="job-hint" class="text-xs text-gray-400 mt-2 break-all"></p>
+        </section>
+        <section id="attach-panel" class="hidden bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+            <h2 class="text-sm font-semibold mb-2">貼公司 Dropbox 連結</h2>
+            <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2 max-w-full" placeholder="https://www.dropbox.com/scl/fi/…" />
+            <div class="flex flex-wrap gap-2">
+            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 min-h-[44px]">登錄連結</button>
+            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
+            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2 min-h-[44px]">撤銷工作</button>
+            </div>
+        </section>
+        <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm overflow-hidden">
+            <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+                <h2 class="text-sm font-semibold">我的工作</h2>
+                <button id="btn-refresh" type="button" class="text-xs text-sky-600 min-h-[44px] px-2">重新整理</button>
+            </div>
+            <ul id="job-list" class="divide-y divide-gray-100 text-sm break-words"></ul>
+        </section>
+    </div>
+</div>
+<script type="module">
+import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+import { createInMemoryLv2Flow } from '../lv2-assistant-flow-sim.mjs';
+import {
+  GB92_SYNTH_CONTROLLED_LINK,
+  teamLinkMeta,
+} from './synthetic-personas.mjs';
+
+const $ = (id) => document.getElementById(id);
+let activeJobId = null;
+let lastFileId = null;
+let lastFileSize = 128;
+let dispatchKeyCounter = 0;
+let uiBusy = false;
+let actionCooldownUntil = 0;
+const BUSY_LABEL = '處理中…';
+const COOLDOWN_MS = 800;
+
+const flow = createInMemoryLv2Flow();
+const controller = new Lv2AssistantPageController({ flow, backendMode: 'sim' });
+
+function hubTarget() {
+    try {
+        if (window.parent && window.parent !== window) return window.parent;
+    } catch (e) { /* cross-origin */ }
+    return null;
+}
+
+function requestHubProfile() {
+    return new Promise((resolve) => {
+        const target = hubTarget();
+        if (!target) {
+            resolve(null);
+            return;
+        }
+        const timeout = setTimeout(() => resolve(null), 8000);
+        function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev?.data || ev.data.type !== 'hub_profile') return;
+            clearTimeout(timeout);
+            window.removeEventListener('message', onMsg);
+            resolve(ev.data.profile || null);
+        }
+        window.addEventListener('message', onMsg);
+        target.postMessage({ type: 'request_hub_profile' }, window.location.origin);
+    });
+}
+
+function setStatus(html, tone = 'info') {
+    const tones = {
+        info: 'bg-white border-gray-200 text-gray-600',
+        ok: 'bg-green-50 border-green-200 text-green-800',
+        warn: 'bg-amber-50 border-amber-200 text-amber-800',
+        err: 'bg-red-50 border-red-200 text-red-700',
+    };
+    $('status').className = 'mb-4 text-sm rounded-lg border px-3 py-2 ' + (tones[tone] || tones.info);
+    $('status').innerHTML = html;
+}
+
+function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
+
+function setButtonsBusy(busy, activeId) {
+    for (const id of ACTION_BUTTON_IDS) {
+        const el = $(id);
+        if (!el) continue;
+        el.disabled = busy;
+        if (busy && id === activeId) {
+            if (!el.dataset.prevText) el.dataset.prevText = el.textContent;
+            el.textContent = BUSY_LABEL;
+        } else if (!busy && el.dataset.prevText) {
+            el.textContent = el.dataset.prevText;
+            delete el.dataset.prevText;
+        }
+    }
+}
+
+function runWithUiLock(activeId, fn) {
+    const now = Date.now();
+    if (uiBusy || now < actionCooldownUntil) return;
+    uiBusy = true;
+    actionCooldownUntil = now + COOLDOWN_MS;
+    setButtonsBusy(true, activeId);
+    Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            uiBusy = false;
+            setButtonsBusy(false);
+        });
+}
+
+async function renderJobs() {
+    const result = await controller.refreshJobViews();
+    const hint = controller.retentionHint();
+    if (!result.ok && result.error) {
+        if (!result.jobs.length) {
+            $('job-list').innerHTML = `<li class="py-2 text-red-600">${esc(result.error.message)}</li>`;
+            return result;
+        }
+        setStatus(`${esc(result.error.message)}（顯示上次載入的列表）`, 'warn');
+    }
+    const list = result.jobs;
+    if (!list.length) {
+        $('job-list').innerHTML = '<li class="py-2 text-gray-400">尚無工作</li>';
+        return result;
+    }
+    $('job-list').innerHTML = list.map((j) => {
+        const mark = j.staging_cleanup_mark === 'pending_cleanup'
+            ? `<span class="text-amber-700 text-xs">暫存逾 ${hint.days} 天 · ${hint.mark}</span>`
+            : '';
+        return `<li class="py-2" data-job-id="${esc(j.job_id)}">
+            <div class="font-mono text-xs text-gray-500 break-all">${esc(j.job_id)}</div>
+            <div>${esc(j.status)} · ${esc(j.project_id)}</div>
+            <div class="text-xs text-gray-600">${esc(j.instruction_text)}</div>
+            ${mark}
+        </li>`;
+    }).join('');
+    return result;
+}
+
+function bindActions() {
+    $('btn-create').addEventListener('click', () => {
+        runWithUiLock('btn-create', async () => {
+            const projectId = $('project_id').value;
+            if (!projectId) {
+                setStatus('請先選擇案件。', 'warn');
+                return;
+            }
+            const r = await controller.createJob({
+                idempotency_key: `ui-create-${Date.now()}`,
+                instruction_text: $('instruction').value.trim() || '合成測試工作',
+                task_type: $('task_type').value,
+                project_id: projectId,
+            });
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                return;
+            }
+            activeJobId = r.job.job_id;
+            lastFileId = null;
+            $('job-hint').textContent = `工作編號：${r.job.job_id}`;
+            $('attach-panel').classList.remove('hidden');
+            setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
+            await renderJobs();
+        });
+    });
+    $('btn-attach').addEventListener('click', () => {
+        if (!activeJobId) return;
+        runWithUiLock('btn-attach', async () => {
+            const url = $('dropbox_url').value.trim() || GB92_SYNTH_CONTROLLED_LINK;
+            const meta = teamLinkMeta(window.__gb92Harness?.pendingFileId || 'id:GB92-SIM-IN');
+            const fid = meta.id;
+            const size = window.__gb92Harness?.pendingFileSize || 128;
+            const r = await controller.attachCompanyLink({
+                job_id: activeJobId,
+                url,
+                metadata: meta,
+                file_id: fid,
+                size_bytes: size,
+            });
+            setStatus(r.ok ? '連結已登錄（合成後端）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
+            if (r.ok && r.file_id) {
+                lastFileId = r.file_id;
+                lastFileSize = size;
+            }
+            await renderJobs();
+        });
+    });
+    $('btn-dispatch').addEventListener('click', () => {
+        if (!activeJobId || !lastFileId) {
+            setStatus('請先登錄連結。', 'warn');
+            return;
+        }
+        runWithUiLock('btn-dispatch', async () => {
+            const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
+            const r = await controller.requestDispatch({
+                job_id: activeJobId,
+                idempotency_key: key,
+                file_id: lastFileId,
+                expected_size_bytes: lastFileSize,
+            });
+            if (!r.replay) dispatchKeyCounter += 1;
+            setStatus(
+                r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code),
+                r.ok ? 'ok' : 'err',
+            );
+            await renderJobs();
+        });
+    });
+    $('btn-revoke').addEventListener('click', () => {
+        if (!activeJobId) return;
+        runWithUiLock('btn-revoke', async () => {
+            const r = await controller.revokeJob(activeJobId);
+            setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
+            await renderJobs();
+        });
+    });
+    $('btn-refresh').addEventListener('click', () => {
+        runWithUiLock('btn-refresh', () => renderJobs());
+    });
+}
+
+/**
+ * 模擬 Bridge／Dot 回寫完成（僅 harness）
+ */
+function completeBridgeWriteback(jobId, resultFileId, sizeBytes = 80) {
+    const token = controller.staffToken();
+    if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    flow.registerDropboxFile({
+        token,
+        job_id: jobId,
+        file_id: resultFileId,
+        size_bytes: sizeBytes,
+        sim_server_side: true,
+    });
+    return flow.completeJob({
+        token,
+        job_id: jobId,
+        result_file_id: resultFileId,
+        employee_user_id_for_acl: controller.viewer?.user_id,
+    });
+}
+
+window.__gb92Harness = {
+    controller,
+    flow,
+    get activeJobId() { return activeJobId; },
+    set pendingFileId(v) { this._pendingFileId = v; },
+    get pendingFileId() { return this._pendingFileId; },
+    set pendingFileSize(v) { this._pendingFileSize = v; },
+    get pendingFileSize() { return this._pendingFileSize; },
+    completeBridgeWriteback,
+    getDispatchCount: () => flow.getDispatchCount(),
+};
+
+async function init() {
+    const profile = await requestHubProfile();
+    if (!profile) {
+        setStatus('無法取得 HUB 身分；請從 hub-shell 開啟此頁。', 'err');
+        return;
+    }
+    const boot = controller.bootstrapFromHubProfile(profile);
+    if (!boot.ok) {
+        setStatus(esc(boot.message || boot.code), 'err');
+        return;
+    }
+    $('main').classList.remove('hidden');
+    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· 合成 harness`, 'ok');
+    $('task_type').innerHTML = boot.task_types.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    const projects = boot.viewer.authorized_project_ids;
+    $('project_id').innerHTML = projects.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+    $('instruction').value = 'GB-92 合成端到端驗收';
+    bindActions();
+    await renderJobs();
+}
+
+init();
+</script>
+</body>
+</html>

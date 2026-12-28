@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>GB-92 HUB 合成殼層（隔離）</title>
+    <style>
+        body { margin: 0; font-family: system-ui, sans-serif; background: #f3f4f6; }
+        .banner {
+            font-size: 11px; color: #92400e; background: #fffbeb; border-bottom: 1px solid #fde68a;
+            padding: 6px 10px;
+        }
+        iframe { width: 100%; height: calc(100vh - 32px); border: 0; }
+    </style>
+</head>
+<body>
+<p class="banner">
+  隔離 HUB 測試殼層：僅本機／CI 短時效驗收；模擬 postMessage 登入，不接正式 LINE／不擴權。
+</p>
+<iframe id="lv2" title="Lv2 assistant sim"></iframe>
+<script type="module">
+import { GB92_SYNTH_USER_A, GB92_SYNTH_PROJECT_A } from './synthetic-fixtures.mjs';
+
+const params = new URLSearchParams(location.search);
+const personaUid = params.get('uid') || GB92_SYNTH_USER_A;
+const personaName = params.get('name') || '合成員工';
+const personaPerm = Number(params.get('permission') || 2);
+const projectsParam = params.get('projects');
+const projects = projectsParam
+  ? projectsParam.split(',').map((p) => p.trim()).filter(Boolean)
+  : [params.get('project') || GB92_SYNTH_PROJECT_A];
+
+const hubProfile = {
+  user_id: personaUid,
+  permission: personaPerm,
+  display_name: personaName,
+  authorized_project_ids: projects,
+  storage_snapshot: {},
+};
+
+const FAKE_TOKEN = [
+  '{"alg":"HS256"}',
+  JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 7200, sub: personaUid }),
+  'gb92sim',
+].map((p, i) => (i < 2 ? btoa(p).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : p)).join('.');
+
+const pageOrigin = window.location.origin;
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== pageOrigin) return;
+  const data = ev.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'request_hub_profile') {
+    ev.source.postMessage({ type: 'hub_profile', profile: hubProfile }, ev.origin);
+  }
+  if (data.type === 'request_hub_liff_token') {
+    ev.source.postMessage({ type: 'hub_liff_token', token: FAKE_TOKEN }, ev.origin);
+  }
+  if (data.type === 'request_hub_liff_relogin') {
+    ev.source.postMessage({ type: 'hub_liff_relogin_result', started: false }, ev.origin);
+  }
+});
+
+document.getElementById('lv2').src = 'lv2-assistant-sim-ui.html';
+</script>
+</body>
+</html>

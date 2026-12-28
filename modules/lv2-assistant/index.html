@@ -9,6 +9,7 @@
     <style>
         .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
     </style>
 </head>
 <body class="bg-gray-50 text-gray-800">
@@ -39,7 +40,7 @@
             <select id="task_type" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2"></select>
             <label class="block text-xs text-gray-600 mb-1">工作說明</label>
             <textarea id="instruction" rows="3" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="請摘要這份文件…"></textarea>
-            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700">建立工作</button>
+            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">建立工作</button>
             <p id="job-hint" class="text-xs text-gray-400 mt-2"></p>
         </section>
 
@@ -47,9 +48,9 @@
             <h2 class="text-sm font-semibold mb-2">貼公司 Dropbox 連結</h2>
             <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；瀏覽器不會保存 Dropbox 服務憑證，也不開放直傳大檔。</p>
             <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="https://www.dropbox.com/scl/fi/…" />
-            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2">登錄連結</button>
-            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700">送出處理</button>
-            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2">撤銷工作</button>
+            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2 min-h-[44px]">登錄連結</button>
+            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
+            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2 min-h-[44px]">撤銷工作</button>
         </section>
 
         <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
@@ -73,6 +74,40 @@ let liffToken = '';
 let activeJobId = null;
 let lastFileId = null;
 let dispatchKeyCounter = 0;
+let uiBusy = false;
+let actionCooldownUntil = 0;
+const BUSY_LABEL = '處理中…';
+const COOLDOWN_MS = 800;
+const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
+
+function setButtonsBusy(busy, activeId) {
+    for (const id of ACTION_BUTTON_IDS) {
+        const el = $(id);
+        if (!el) continue;
+        el.disabled = busy;
+        if (busy && id === activeId) {
+            if (!el.dataset.prevText) el.dataset.prevText = el.textContent;
+            el.textContent = BUSY_LABEL;
+        } else if (!busy && el.dataset.prevText) {
+            el.textContent = el.dataset.prevText;
+            delete el.dataset.prevText;
+        }
+    }
+}
+
+function runWithUiLock(activeId, fn) {
+    const now = Date.now();
+    if (uiBusy || now < actionCooldownUntil) return;
+    uiBusy = true;
+    actionCooldownUntil = now + COOLDOWN_MS;
+    setButtonsBusy(true, activeId);
+    Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            uiBusy = false;
+            setButtonsBusy(false);
+        });
+}
 
 function hubTarget() {
     try {
@@ -276,64 +311,74 @@ async function init() {
 }
 
 function bindActions() {
-    $('btn-create').addEventListener('click', async () => {
-        const projectId = $('project_id').value;
-        if (!projectId) {
-            setStatus('請先選擇案件，或回到主控台等待專案載入。', 'warn');
-            return;
-        }
-        const r = await controller.createJob({
-            idempotency_key: `ui-create-${Date.now()}`,
-            instruction_text: $('instruction').value.trim(),
-            task_type: $('task_type').value,
-            project_id: projectId,
+    $('btn-create').addEventListener('click', () => {
+        runWithUiLock('btn-create', async () => {
+            const projectId = $('project_id').value;
+            if (!projectId) {
+                setStatus('請先選擇案件，或回到主控台等待專案載入。', 'warn');
+                return;
+            }
+            const r = await controller.createJob({
+                idempotency_key: `ui-create-${Date.now()}`,
+                instruction_text: $('instruction').value.trim(),
+                task_type: $('task_type').value,
+                project_id: projectId,
+            });
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                return;
+            }
+            activeJobId = r.job.job_id;
+            lastFileId = null;
+            $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
+            $('attach-panel').classList.remove('hidden');
+            setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
+            await renderJobs();
         });
-        if (!r.ok) {
-            setStatus(esc(r.message || r.code), 'err');
-            return;
-        }
-        activeJobId = r.job.job_id;
-        lastFileId = null;
-        $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
-        $('attach-panel').classList.remove('hidden');
-        setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
-        await renderJobs();
     });
-    $('btn-attach').addEventListener('click', async () => {
+    $('btn-attach').addEventListener('click', () => {
         if (!activeJobId) return;
-        const url = $('dropbox_url').value.trim();
-        const r = await controller.attachCompanyLink({
-            job_id: activeJobId,
-            url,
-            size_bytes: undefined,
+        runWithUiLock('btn-attach', async () => {
+            const url = $('dropbox_url').value.trim();
+            const r = await controller.attachCompanyLink({
+                job_id: activeJobId,
+                url,
+                size_bytes: undefined,
+            });
+            setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
+            if (r.ok && r.file_id) lastFileId = r.file_id;
+            await renderJobs();
         });
-        setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-        if (r.ok && r.file_id) lastFileId = r.file_id;
-        await renderJobs();
     });
-    $('btn-dispatch').addEventListener('click', async () => {
+    $('btn-dispatch').addEventListener('click', () => {
         if (!activeJobId || !lastFileId) {
             setStatus('請先登錄連結。', 'warn');
             return;
         }
-        const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
-        const r = await controller.requestDispatch({
-            job_id: activeJobId,
-            idempotency_key: key,
-            file_id: lastFileId,
-            expected_size_bytes: undefined,
+        runWithUiLock('btn-dispatch', async () => {
+            const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
+            const r = await controller.requestDispatch({
+                job_id: activeJobId,
+                idempotency_key: key,
+                file_id: lastFileId,
+                expected_size_bytes: undefined,
+            });
+            if (!r.replay) dispatchKeyCounter += 1;
+            setStatus(r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code), r.ok ? 'ok' : 'err');
+            await renderJobs();
         });
-        if (!r.replay) dispatchKeyCounter += 1;
-        setStatus(r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-        await renderJobs();
     });
-    $('btn-revoke').addEventListener('click', async () => {
+    $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
-        const r = await controller.revokeJob(activeJobId);
-        setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
-        await renderJobs();
+        runWithUiLock('btn-revoke', async () => {
+            const r = await controller.revokeJob(activeJobId);
+            setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
+            await renderJobs();
+        });
     });
-    $('btn-refresh').addEventListener('click', () => renderJobs());
+    $('btn-refresh').addEventListener('click', () => {
+        runWithUiLock('btn-refresh', () => renderJobs());
+    });
 }
 
 async function renderJobs() {

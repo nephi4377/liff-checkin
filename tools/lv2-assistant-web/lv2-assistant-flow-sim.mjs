@@ -1,7 +1,6 @@
 /**
  * GB-92 隔離假資料：端到端流程模擬（無真實 GAS／Dropbox／Bridge）
  */
-import { createHash } from 'node:crypto';
 import {
   assertDotFileAccess,
   assertJobScopedToUser,
@@ -20,8 +19,16 @@ import {
   validateUploadVerificationGate,
 } from './lv2-assistant-contract.mjs';
 
+/** 瀏覽器 harness 可載入；Node 整合測試用相同確定性雜湊 */
 function sha256(text) {
-  return createHash('sha256').update(text).digest('hex');
+  let h = 2166136261;
+  const s = String(text);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const hex = (h >>> 0).toString(16).padStart(8, '0');
+  return (hex + hex + hex + hex).slice(0, 64);
 }
 
 export function createInMemoryLv2Flow() {
