@@ -8,7 +8,10 @@
     "test:rtdb-auth-merge": "vitest run",
     "test:rtdb-rules": "firebase emulators:exec --config firebase/emulator.firebase.json --only database,auth --project demo-tanxin-rtdb-rules \"node firebase/rtdb-rules.quotations.test.mjs\"",
     "test:rtdb-rules-legacy": "firebase emulators:exec --config firebase/emulator.firebase.json --only database,auth --project demo-tanxin-legacy \"node firebase/rtdb-rules.legacy-compat.test.mjs\"",
-    "test:budget-web-e2e": "playwright test -c playwright.config.cjs"
+    "test:budget-web-e2e": "playwright test -c playwright.config.cjs",
+    "test:curtain-quote:unit": "node --test tools/curtain-quote/test/gb89-curtain-quote.test.mjs tools/curtain-quote/test/gb89-cq-persist.test.mjs",
+    "test:curtain-quote:e2e": "npx playwright test -c tools/curtain-quote/test/playwright.config.cjs",
+    "test:curtain-quote": "npm run test:curtain-quote:unit && npm run test:curtain-quote:e2e"
   },
   "dependencies": {
     "firebase": "^11.10.0",

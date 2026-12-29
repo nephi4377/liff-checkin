@@ -51,13 +51,21 @@ assert(pretax[0].amount === 8952, '切換還原：9400 含稅 → 未稅 8952');
 assert(pretax[1].amount === -271, '切換還原：−285 含稅 → 未稅 −271');
 assert(pretax[1].tax_inclusive === false, '還原後清含稅標記');
 
+var cacheBust = require('./lib/read-cache-bust');
 var pay = fs.readFileSync(path.join(root, 'modules/accounting/payment_request.html'), 'utf8');
 var rev = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
+function assertTaxModeVer(html, label) {
+  var v = cacheBust.readCacheBustVersion(html, 'accounting_tax_mode.js');
+  assert(v, label + ' tax_mode cache bust present');
+  assert(cacheBust.isPureNumericVersion(v), label + ' tax_mode pure digits (got v=' + v + ')');
+  assert(cacheBust.parseNumericVersion(v) >= 14, label + ' tax_mode >= v14 (got v=' + v + ')');
+}
 assert(!/taxDisabled\s*=\s*!isNaN\(amt\)\s*&&\s*amt\s*<\s*0/.test(pay), 'payment_request 不再因負數禁用含稅');
 assert(!/taxDisabled\s*=\s*!isNaN\(amt\)\s*&&\s*amt\s*<\s*0/.test(rev), 'ledger_review 不再因負數禁用含稅');
 assert(!/setTaxControlsDisabled\(row,\s*!isNaN\(a\)\s*&&\s*a\s*<\s*0\)/.test(pay), 'payment_request 輸入時不禁用含稅');
 assert(!/setTaxControlsDisabled\(row,\s*!isNaN\(a\)\s*&&\s*a\s*<\s*0\)/.test(rev), 'ledger_review 輸入時不禁用含稅');
-assert(/accounting_tax_mode\.js\?v=14/.test(pay) && /accounting_tax_mode\.js\?v=14/.test(rev), 'cache bust v=14');
+assertTaxModeVer(pay, 'payment_request');
+assertTaxModeVer(rev, 'ledger_review');
 assert(Tax.segHtml('inclusive', 'payment').indexOf('未稅・逐筆加 5%') < 0, 'segHtml 不顯示逐筆加 5% 選項');
 assert(Tax.segHtml('per_row', 'payment').indexOf('未稅・逐筆加 5%') < 0, '即使目前為 per_row 也不顯示該按鈕');
 assert(Tax.segHtml('inclusive', 'payment').indexOf('未稅／含稅自選') >= 0, '仍顯示自選模式');

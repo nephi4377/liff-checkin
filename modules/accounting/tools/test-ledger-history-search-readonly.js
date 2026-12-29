@@ -5,12 +5,19 @@ var fs = require('fs');
 var path = require('path');
 var assert = require('assert');
 
+var cacheBust = require('./lib/read-cache-bust');
 var root = path.join(__dirname, '..');
 var html = fs.readFileSync(path.join(root, 'ledger_history.html'), 'utf8');
 var api = fs.readFileSync(path.join(root, '../../shared/js/accounting_api.js'), 'utf8');
 
-assert(html.indexOf('accounting_api.js?v=112') >= 0, 'cache bust v=111');
-assert(html.indexOf('ledger_entry_map.js?v=6') >= 0, 'ledger map');
+var apiVer = cacheBust.readCacheBustVersion(html, 'accounting_api.js');
+assert(apiVer, 'cache bust present');
+assert(cacheBust.isPureNumericVersion(apiVer), 'cache bust pure digits (got v=' + apiVer + ')');
+assert(cacheBust.parseNumericVersion(apiVer) >= 112, 'cache bust >= v112 (got v=' + apiVer + ')');
+var mapVer = cacheBust.readCacheBustVersion(html, 'ledger_entry_map.js');
+assert(mapVer, 'ledger map cache bust present');
+assert(cacheBust.isPureNumericVersion(mapVer), 'ledger map pure digits (got v=' + mapVer + ')');
+assert(cacheBust.parseNumericVersion(mapVer) >= 6, 'ledger map >= v6 (got v=' + mapVer + ')');
 assert(html.indexOf('parseHistoryAmountQuery') >= 0, 'amount query normalizer');
 assert(html.indexOf('id="histScope"') >= 0, 'scope select for boss');
 assert(html.indexOf('>全部</option>') >= 0, 'all scope option');

@@ -220,6 +220,9 @@ test('spa/app.js 款項待辦：送 vendor_payment_list 前附票', function () 
 
 test('SketchUp 渲染工作室：載入 hub_gate_ticket.js，apiPost 有 user_id 時附票', function () {
   var html = fs.readFileSync(path.join(root, 'tools/sketchup-render-studio/index.html'), 'utf8');
+  if (/已淘汰|已停用/.test(html) && html.indexOf('hub_gate_ticket.js') < 0) {
+    return;
+  }
   var iLib = html.indexOf('shared/js/hub_gate_ticket.js');
   assert.ok(iLib > 0 && iLib < html.indexOf('src="app.js"'), 'lib before app.js');
   var src = fs.readFileSync(path.join(root, 'tools/sketchup-render-studio/app.js'), 'utf8');

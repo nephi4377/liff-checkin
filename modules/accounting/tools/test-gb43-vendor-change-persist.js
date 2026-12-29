@@ -7,6 +7,7 @@ var path = require('path');
 var assert = require('assert');
 
 var root = path.join(__dirname, '..', '..', '..');
+var cacheBust = require('./lib/read-cache-bust');
 var api = fs.readFileSync(path.join(root, 'shared/js/accounting_api.js'), 'utf8');
 var review = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
 var patchMod = require(path.join(root, 'shared/js/accounting_vendor_review_patch.js'));
@@ -14,7 +15,10 @@ var patchMod = require(path.join(root, 'shared/js/accounting_vendor_review_patch
 assert(/vendorPaymentApprove:[\s\S]*if \(patch && patch\.vendor_id\) body\.vendor_id/.test(api),
   'approve API forwards vendor_id');
 assert(/AccountingVendorReviewPatch/.test(review), 'ledger_review loads vendor review patch helper');
-assert(/accounting_vendor_review_patch\.js\?v=1/.test(review), 'script tag present');
+var patchVer = cacheBust.readCacheBustVersion(review, 'accounting_vendor_review_patch.js');
+assert(patchVer, 'vendor review patch cache bust present');
+assert(cacheBust.isPureNumericVersion(patchVer), 'patch pure digits (got v=' + patchVer + ')');
+assert(cacheBust.parseNumericVersion(patchVer) >= 1, 'patch >= v1 (got v=' + patchVer + ')');
 assert(/ensureSavedVendorSnapshot\(item\)/.test(review), 'bind ensures saved snapshot');
 assert(/applyVendorPreviewFields\(item, hit\)/.test(review), 'preview uses helper');
 assert(/buildVendorFieldsForPatch\(item, vid, vname\)/.test(review), 'readPatch uses helper');
