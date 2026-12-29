@@ -14,6 +14,7 @@ function assert(cond, msg) {
 }
 
 var root = path.resolve(__dirname, '../../..');
+var cacheBust = require('./lib/read-cache-bust');
 var pay = fs.readFileSync(path.join(root, 'modules/accounting/payment_request.html'), 'utf8');
 var api = fs.readFileSync(path.join(root, 'shared/js/accounting_api.js'), 'utf8');
 
@@ -30,7 +31,10 @@ assert(/ocrPhotos/.test(payOcrWindow), 'payment OCR payload uses ocrPhotos');
 assert(/buildOcrPhotosPayload_\(selected\)/.test(payOcrWindow), 'builds OCR payload from selected');
 assert(!/photos:\s*photosPayload\(\)/.test(payOcrWindow), 'OCR call does not use photosPayload()');
 
-assert(/accounting_api\.js\?v=114/.test(pay), 'api cache bust v=114');
+var apiVer = cacheBust.readCacheBustVersion(pay, 'accounting_api.js');
+assert(apiVer, 'api cache bust present');
+assert(cacheBust.isPureNumericVersion(apiVer), 'api cache bust pure digits (got v=' + apiVer + ')');
+assert(cacheBust.parseNumericVersion(apiVer) >= 114, 'api cache bust >= v114 (got v=' + apiVer + ')');
 assert(/AI 辨識逾時（約 3 分鐘）/.test(api), 'OCR abort human message');
 assert(/timeoutMs === undefined \? 180000/.test(api), 'paymentRequestOcrAnalyze defaults to 180s');
 

@@ -1,30 +1,45 @@
 const fs = require('fs');
+const path = require('path');
+
+const defaultFixture = path.join(__dirname, 'fixtures/budget_context_auditor_minimal.json');
+const jsonPath = process.argv[2] ? path.resolve(process.argv[2]) : defaultFixture;
 
 try {
-    const jsonStr = fs.readFileSync('c:\\Users\\a9999\\Dropbox\\CodeBackups\\CODING\\assets\\budget_context_1774483600337.json', 'utf8');
-    const data = JSON.parse(jsonStr);
+  if (!fs.existsSync(jsonPath)) {
+    throw new Error('找不到 JSON：' + jsonPath + '（可傳入路徑，例：node tools/test_auditor.js ./my.json）');
+  }
+  const jsonStr = fs.readFileSync(jsonPath, 'utf8');
+  const data = JSON.parse(jsonStr);
 
-    console.log('JSON 讀取成功, total items:', data.items.length);
-    const appData = data;
+  console.log('JSON 讀取成功, total items:', data.items.length);
+  const appData = data;
 
-    // 模擬 renderList
-    const items = appData.items || [];
-    
-    // Group by zone
-    const zones = {};
-    items.forEach(it => {
-        const z = it.zone || '未分類區域';
-        if(!zones[z]) zones[z] = [];
-        zones[z].push(it);
-    });
+  const items = appData.items || [];
 
-    Object.keys(zones).forEach(zName => {
-        zones[zName].forEach(item => {
-            const isVerified = item.verification && item.verification.is_ok;
-            const statusClass = item.completion_percent === 100 ? 'badge-done' : (item.completion_percent > 0 ? 'badge-process' : 'badge-pending');
-            const statusText = item.completion_percent === 100 ? '已完工' : (item.completion_percent > 0 ? '施工中' : '等候中');
+  const zones = {};
+  items.forEach((it) => {
+    const z = it.zone || '未分類區域';
+    if (!zones[z]) zones[z] = [];
+    zones[z].push(it);
+  });
 
-            const html = `
+  Object.keys(zones).forEach((zName) => {
+    zones[zName].forEach((item) => {
+      const isVerified = item.verification && item.verification.is_ok;
+      const statusClass =
+        item.completion_percent === 100
+          ? 'badge-done'
+          : item.completion_percent > 0
+            ? 'badge-process'
+            : 'badge-pending';
+      const statusText =
+        item.completion_percent === 100
+          ? '已完工'
+          : item.completion_percent > 0
+            ? '施工中'
+            : '等候中';
+
+      const html = `
                 <div class="item-main">
                     <div class="name">${item.name}</div>
                     <div class="spec">${item.spec || ''}</div>
@@ -49,12 +64,14 @@ try {
                     <div class="verify-info">${isVerified ? `${item.verification.verified_by || '系統'}<br>${item.verification.verified_at || ''}` : ''}</div>
                 </div>
             `;
-            // 如果跑到這且沒有例外，就說明這是可以執行的。
-        });
+      if (!html.includes(item.name)) {
+        throw new Error('HTML 組裝異常：' + item.id);
+      }
     });
+  });
 
-    console.log('✅ 所有 HTML 組裝測試通過！沒有發生 Exception。');
-
+  console.log('✅ 所有 HTML 組裝測試通過！沒有發生 Exception。');
 } catch (e) {
-    console.error('❌ Exception 發生:', e.message);
+  console.error('❌ Exception 發生:', e.message);
+  process.exitCode = 1;
 }

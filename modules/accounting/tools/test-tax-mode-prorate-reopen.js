@@ -262,9 +262,17 @@ assert(afterMixed.item_desc.indexOf('〔未稅1000〕') >= 0, '混合取消勾�
 assert(mixedUn.amount === 800, '混合未稅列金額不變');
 
 // HTML 必須走 setRowTaxInclusive／保護 stripTaxTag
+var cacheBust = require('./lib/read-cache-bust');
 var pay = fs.readFileSync(path.join(root, 'modules/accounting/payment_request.html'), 'utf8');
 var rev = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
-assert(/accounting_tax_mode\.js\?v=14/.test(pay) && /accounting_tax_mode\.js\?v=14/.test(rev), 'cache bust v=14');
+function assertTaxModeVer(html, label) {
+  var v = cacheBust.readCacheBustVersion(html, 'accounting_tax_mode.js');
+  assert(v, label + ' tax_mode cache bust present');
+  assert(cacheBust.isPureNumericVersion(v), label + ' tax_mode pure digits (got v=' + v + ')');
+  assert(cacheBust.parseNumericVersion(v) >= 14, label + ' tax_mode >= v14 (got v=' + v + ')');
+}
+assertTaxModeVer(pay, 'payment_request');
+assertTaxModeVer(rev, 'ledger_review');
 assert(/setRowTaxInclusive/.test(pay) && /setRowTaxInclusive/.test(rev), 'onTaxInclusiveChange 呼叫 setRowTaxInclusive');
 assert(/AccountingTaxMode\.stripTaxTag/.test(pay) && /AccountingTaxMode\.stripTaxTag/.test(rev), 'HTML stripTaxTag 走共用');
 assert(/restoredTax/.test(rev), 'ledger_review 回填 restoredTax');

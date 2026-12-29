@@ -291,15 +291,88 @@ function buildPrintHtml(print) {
   `;
 }
 
-function syncUi(record, auth) {
+function humanizeContractMessage(msg) {
+  const m = String(msg || '').trim();
+  if (!m) return '無法繼續，請稍後再試或聯絡添心同事。';
+  if (m.indexOf('LINE') >= 0 || m.indexOf('liff') >= 0) {
+    return '請用 LINE 開啟此連結（在聊天室點同事傳的連結），不要用一般瀏覽器直接開。';
+  }
+  if (m.indexOf('綁定') >= 0 || m.indexOf('無權') >= 0) {
+    return '您的 LINE 尚未綁定這個案號。請在官 LINE 用「客戶財務入口」完成綁定，或請同事確認案號與連結是否正確。';
+  }
+  if (m.indexOf('尚未標記寄出') >= 0 || m.indexOf('尚未寄出') >= 0) {
+    return '同事尚未把這份合約標記為「已寄出」。請先聯絡添心，請同事在主控台標記後再開啟。';
+  }
+  return m;
+}
+
+function showAuthGuide(text, on) {
+  show('authGuidePanel', on);
+  if (el('authGuideText')) el('authGuideText').textContent = text || '';
+}
+
+function renderEarlyReviewBanner(record) {
+  const banner = el('earlyReviewBanner');
+  if (!banner || !record) {
+    show('earlyReviewBanner', false);
+    return;
+  }
+  const locked = !!(record.locked || record.party_a_signed || record.ready_at);
+  const days = record.review_elapsed_days;
+  const needEarly =
+    !locked &&
+    record.sent_at &&
+    record.first_opened_at &&
+    !record.review_satisfied &&
+    !record.voluntary_early_ack &&
+    typeof days === 'number' &&
+    days >= 0 &&
+    days < (record.review_days || 7);
+  show('earlyReviewBanner', needEarly);
+  if (needEarly && el('earlyReviewText')) {
+    el('earlyReviewText').textContent =
+      `依規定需審閱 ${record.review_days || 7} 日；目前約已過 ${days} 日。您可以等待審閱期滿，或勾選下方「自願提前」後再按「完成審閱」。`;
+  }
+}
+
+function setReviewActionsEnabled(enabled, reason) {
+  ['btnEarly', 'btnReady', 'btnPaper', 'earlyCheck'].forEach((id) => {
+    const node = el(id);
+    if (!node) return;
+    if (id === 'earlyCheck') node.disabled = !enabled;
+    else node.disabled = !enabled;
+  });
+  if (!enabled && reason) {
+    setStatus(humanizeContractMessage(reason), 'warn');
+  }
+}
+
+function syncUi(record, auth, opts) {
+  opts = opts || {};
+  const reviewBlocked = !!opts.reviewBlocked;
   const locked = !!(record && record.locked);
   const paper = !!(record && record.paper_opted);
   const previewOnly = auth.mode === 'staff_preview' || !!auth.staff_preview;
-  const canA = !previewOnly && !!(record && record.can_sign_party_a) && auth.mode === 'customer';
+  const canA =
+    !reviewBlocked &&
+    !previewOnly &&
+    !!(record && record.can_sign_party_a) &&
+    auth.mode === 'customer';
   // 僅「簽乙方」入口（mode=staff、無 staff_preview）可簽
-  const canB = !previewOnly && !!(record && record.can_sign_party_b) && auth.mode === 'staff';
-  const showReview = !previewOnly && !locked && !paper && !(record && record.party_a_signed) && auth.mode === 'customer';
+  const canB =
+    !reviewBlocked &&
+    !previewOnly &&
+    !!(record && record.can_sign_party_b) &&
+    auth.mode === 'staff';
+  const showReview =
+    !reviewBlocked &&
+    !previewOnly &&
+    !locked &&
+    !paper &&
+    !(record && record.party_a_signed) &&
+    auth.mode === 'customer';
   show('reviewActions', showReview);
+  setReviewActionsEnabled(showReview, '');
   show('signPartyA', canA);
   show('signPartyB', canB);
   const showAfter =
@@ -334,20 +407,36 @@ async function boot() {
   const padB = makePad(el('canvasB'));
 
   let data;
+  let reviewBlocked = false;
+  let reviewBlockReason = '';
   try {
     data = await EsignContractApi.get(auth);
   } catch (e) {
-    setStatus(e.message || '載入失敗', 'err');
+    const msg = humanizeContractMessage(e.message || '載入失敗');
+    setStatus(msg, 'err');
+    showAuthGuide(msg, auth.mode === 'customer');
+    setReviewActionsEnabled(false, msg);
     return;
   }
   if (!data.success) {
-    setStatus(data.message || '無法開啟合約', 'err');
+    const msg = humanizeContractMessage(data.message || '無法開啟合約');
+    setStatus(msg, 'err');
+    showAuthGuide(msg, auth.mode === 'customer');
+    setReviewActionsEnabled(false, msg);
+    if (data.record) {
+      renderContract(data.contract, data.record.case_fields);
+      renderReview(data.record);
+      renderCaseSummary(data.record);
+    }
     return;
   }
+
+  showAuthGuide('', false);
 
   renderContract(data.contract, data.record && data.record.case_fields);
   renderReview(data.record);
   renderCaseSummary(data.record);
+  renderEarlyReviewBanner(data.record);
   el('hashMeta').textContent = `內容雜湊：${(data.contract_content_hash || '').slice(0, 12)}…`;
 
   if (auth.mode === 'customer' && !(data.record && data.record.locked)) {
@@ -357,11 +446,28 @@ async function boot() {
         data.record = opened.record;
         renderReview(opened.record);
         renderCaseSummary(opened.record);
+        renderEarlyReviewBanner(opened.record);
+      } else {
+        reviewBlocked = true;
+        reviewBlockReason = opened.message || '無法開始審閱';
+        if (opened.record) {
+          data.record = opened.record;
+          renderReview(opened.record);
+          renderCaseSummary(opened.record);
+          renderEarlyReviewBanner(opened.record);
+        }
+        setStatus(humanizeContractMessage(reviewBlockReason), 'err');
+        showAuthGuide(humanizeContractMessage(reviewBlockReason), true);
       }
-    } catch (_) {}
+    } catch (eOpen) {
+      reviewBlocked = true;
+      reviewBlockReason = eOpen.message || '開啟審閱失敗';
+      setStatus(humanizeContractMessage(reviewBlockReason), 'err');
+      showAuthGuide(humanizeContractMessage(reviewBlockReason), true);
+    }
   }
 
-  syncUi(data.record, auth);
+  syncUi(data.record, auth, { reviewBlocked });
   setStatus(
     data.record && data.record.locked
       ? '已鎖定（可回看／列印）'
@@ -398,6 +504,7 @@ async function boot() {
       }
       data.record = res.record;
       renderReview(res.record);
+      renderEarlyReviewBanner(res.record);
       syncUi(res.record, auth);
       setStatus('已記下自願提前', 'ok');
     } catch (e) {
@@ -412,16 +519,27 @@ async function boot() {
     try {
       const res = await EsignContractApi.ready(await refreshHashBody());
       if (!res.success) {
-        setStatus(res.message || '尚不可簽約', 'err');
+        const msg = humanizeContractMessage(res.message || '尚不可簽約');
+        setStatus(msg, 'err');
+        if (msg.indexOf('審閱期') >= 0 || msg.indexOf('自願提前') >= 0) {
+          show('earlyReviewBanner', true);
+          if (el('earlyReviewText')) el('earlyReviewText').textContent = msg;
+        }
         el('btnReady').disabled = false;
         return;
       }
       data.record = res.record;
       renderReview(res.record);
+      renderEarlyReviewBanner(res.record);
       syncUi(res.record, auth);
       setStatus('審閱完成，可簽名', 'ok');
     } catch (e) {
-      setStatus(e.message || '送出失敗', 'err');
+      const msg = humanizeContractMessage(e.message || '送出失敗');
+      setStatus(msg, 'err');
+      if (msg.indexOf('審閱期') >= 0 || msg.indexOf('自願提前') >= 0) {
+        show('earlyReviewBanner', true);
+        if (el('earlyReviewText')) el('earlyReviewText').textContent = msg;
+      }
     }
     el('btnReady').disabled = false;
   };

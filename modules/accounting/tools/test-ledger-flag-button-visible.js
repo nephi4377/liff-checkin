@@ -5,11 +5,15 @@ var fs = require('fs');
 var path = require('path');
 var assert = require('assert');
 
+var cacheBust = require('./lib/read-cache-bust');
 var root = path.join(__dirname, '..');
 var html = fs.readFileSync(path.join(root, 'ledger_history.html'), 'utf8');
 var api = fs.readFileSync(path.join(root, '../../shared/js/accounting_api.js'), 'utf8');
 
-assert(html.indexOf('accounting_api.js?v=112') >= 0, 'cache bust');
+var apiVer = cacheBust.readCacheBustVersion(html, 'accounting_api.js');
+assert(apiVer, 'cache bust present');
+assert(cacheBust.isPureNumericVersion(apiVer), 'cache bust pure digits (got v=' + apiVer + ')');
+assert(cacheBust.parseNumericVersion(apiVer) >= 112, 'cache bust >= v112 (got v=' + apiVer + ')');
 assert(html.indexOf('LedgerEntryMap.showEditButton') >= 0, 'edit via server flag');
 assert(html.indexOf("'btn-edit'") >= 0, 'edit button');
 assert(html.indexOf("'void-ledger'") >= 0, 'void button');
