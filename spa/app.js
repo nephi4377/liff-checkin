@@ -186,6 +186,8 @@ const App = {
         const canUseKnowledgeBase = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         /** 派工單／派工清單（#/employee-todo → 獨立頁）：顯示門檻對齊 employee-todo 寫入（權限 ≥ 2）；獨立網址與專用 LIFF 不變 */
         const canUseDispatchEntry = computed(() => Number(currentUser.value?.permission || 0) >= 2);
+        /** GB-92 內部公務助理（#/lv2-assistant）：權限 ≥ 2；授權由 API＋逐案清單驗證 */
+        const canUseLv2Assistant = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         const isHelpActive = computed(() => {
             const hash = window.location.hash || '#';
             const path = hash.split('?')[0];
@@ -392,6 +394,7 @@ const App = {
         routes['#/employee-editor'] = { name: 'iframe', src: 'modules/attendance/employee_editor.html', title: '員工資料編輯' }; // [v515.0 修正] 改為絕對路徑
         // 公司知識庫（注意：#/knowledge 已被 index.html 轉去公開 FAQ 頁，故用 #/kb）
         routes['#/kb'] = { name: 'iframe', src: 'modules/kb/index.html', title: '公司知識庫' };
+        routes['#/lv2-assistant'] = { name: 'iframe', src: 'modules/lv2-assistant/index.html', title: '內部公務助理' };
         const handleRouteChange = () => {
             const hash = window.location.hash || '#';
             // [v425.0 架構優化] 處理帶有查詢參數的 hash 路由
@@ -420,6 +423,11 @@ const App = {
                 return;
             }
             if (path === '#/kb' && Number(currentUser.value?.permission || 0) > 0
+                && Number(currentUser.value?.permission || 0) < 2) {
+                window.location.replace('#/dashboard');
+                return;
+            }
+            if (path === '#/lv2-assistant' && Number(currentUser.value?.permission || 0) > 0
                 && Number(currentUser.value?.permission || 0) < 2) {
                 window.location.replace('#/dashboard');
                 return;
@@ -1364,6 +1372,7 @@ const App = {
             hasAdminRights,
             canViewStaffStatusBoard,
             canUseKnowledgeBase,
+            canUseLv2Assistant,
             canUseDispatchEntry,
             handleNotificationAction,
             clearAllNotifications,

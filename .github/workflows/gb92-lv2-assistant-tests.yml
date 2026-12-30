@@ -1,0 +1,29 @@
+# GB-92 權限二設計助理第一期（合約單元）；僅 PR／手動，不部署
+name: GB-92 Lv2 assistant web tests
+
+on:
+  pull_request:
+    paths:
+      - 'SPEC/GB-92_LV2_ASSISTANT_WEB_PHASE1.md'
+      - 'tools/lv2-assistant-web/**'
+      - 'modules/lv2-assistant/**'
+      - 'spa/app.js'
+      - 'spa/Dashboard.js'
+      - 'package.json'
+      - '.github/workflows/gb92-lv2-assistant-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: GB-92 contract unit tests
+        run: npm run test:gb92-lv2-assistant
