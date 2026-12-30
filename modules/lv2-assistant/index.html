@@ -95,9 +95,9 @@ const BUSY_LABEL = '處理中…';
 const COOLDOWN_MS = 800;
 const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
 
-function guardAttachPanelButtons() {
+async function guardAttachPanelButtons() {
     if (!activeJobId) return;
-    const v = controller.getJobView(activeJobId);
+    const v = await controller.getJobView(activeJobId);
     if (!v.ok) return;
     syncAttachPanelState({
         job: v.job,
@@ -350,7 +350,7 @@ async function init() {
         selectedJobId = jobId;
         activeJobId = jobId;
         $('attach-panel').classList.remove('hidden');
-        const picked = controller.getJobView(jobId);
+        const picked = await controller.getJobView(jobId);
         if (picked.ok) attachFiles.syncFromJob(picked.job);
         await renderJobs();
         remindAttachIfMissing(true);
@@ -388,9 +388,9 @@ function bindActions() {
     });
     $('btn-attach').addEventListener('click', () => {
         if (!activeJobId) return;
-        const v0 = controller.getJobView(activeJobId);
-        if (v0.ok && jobBlocksAttachActions(v0.job)) return;
         runWithUiLock('btn-attach', async () => {
+            const v0 = await controller.getJobView(activeJobId);
+            if (v0.ok && jobBlocksAttachActions(v0.job)) return;
             const url = $('dropbox_url').value.trim();
             const r = await controller.attachCompanyLink({
                 job_id: activeJobId,
@@ -403,15 +403,23 @@ function bindActions() {
         });
     });
     $('btn-dispatch').addEventListener('click', () => {
-        const vPre = activeJobId ? controller.getJobView(activeJobId) : { ok: false };
-        const dispatchFileId =
-            activeJobId && vPre.ok ? resolveApprovedInputFileId(vPre.job) : '';
         if (!activeJobId) {
             setStatus('請先建立或選擇一筆工作。', 'warn');
             return;
         }
-        if (vPre.ok && jobBlocksAttachActions(vPre.job)) return;
         runWithUiLock('btn-dispatch', async () => {
+            const vPre = await controller.getJobView(activeJobId);
+            if (!vPre.ok) {
+                setStatus(esc(vPre.message || vPre.code || '無法讀取這筆工作，請重新整理後再送出。'), 'err');
+                return;
+            }
+            if (jobBlocksAttachActions(vPre.job)) return;
+            const dispatchFileId = resolveApprovedInputFileId(vPre.job);
+            const registeredIds = Array.isArray(vPre.job?.input_file_ids) ? vPre.job.input_file_ids : [];
+            if (registeredIds.length && !dispatchFileId) {
+                setStatus('已登錄的附件還沒讀到檔案編號，請重新整理後再送出。', 'warn');
+                return;
+            }
             const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
             const r = await controller.requestDispatch({
                 job_id: activeJobId,
@@ -426,10 +434,10 @@ function bindActions() {
     });
     $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
-        const vRev = controller.getJobView(activeJobId);
-        if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
-        if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
         runWithUiLock('btn-revoke', async () => {
+            const vRev = await controller.getJobView(activeJobId);
+            if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
+            if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
             const r = await controller.revokeJob(activeJobId);
             setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
             await renderJobs();
@@ -444,10 +452,10 @@ function pickJob(list, jobId) {
     return list.find((j) => j.job_id === jobId) || null;
 }
 
-function resolvePanelJob(list) {
+async function resolvePanelJob(list) {
     let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
     if (selectedJobId && !detailJob) {
-        const v = controller.getJobView(selectedJobId);
+        const v = await controller.getJobView(selectedJobId);
         detailJob = v.ok ? v.job : null;
     }
     return activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
@@ -475,11 +483,11 @@ async function renderJobs() {
     renderJobList($('job-list'), list, selectedJobId, hint);
     let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
     if (selectedJobId && !detailJob) {
-        const v = controller.getJobView(selectedJobId);
+        const v = await controller.getJobView(selectedJobId);
         detailJob = v.ok ? v.job : null;
     }
     renderJobDetail($('job-detail'), detailJob);
-    const panelJob = resolvePanelJob(list);
+    const panelJob = await resolvePanelJob(list);
     if (activeJobId) attachFiles.syncFromJob(panelJob);
     syncAttachPanelState({
         job: panelJob,

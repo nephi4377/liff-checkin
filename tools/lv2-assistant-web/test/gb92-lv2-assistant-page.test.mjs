@@ -47,7 +47,7 @@ test('頁面控制器：建立工作＋貼連結＋派工', async () => {
     expected_size_bytes: 128,
   });
   assert.equal(disp.dispatched, true);
-  const view = c.getJobView(jobId);
+  const view = await c.getJobView(jobId);
   assert.equal(view.ok, true);
   assert.equal(view.job.status, 'processing');
 });

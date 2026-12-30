@@ -109,8 +109,8 @@ async function runPersonaFlow(page, persona) {
   const jobId = await page.evaluate(() => window.__gb92Harness.activeJobId);
   assert.ok(jobId, '應有 activeJobId');
   await page.waitForFunction(
-    (jid) => {
-      const v = window.__gb92Harness?.controller?.getJobView(jid);
+    async (jid) => {
+      const v = await window.__gb92Harness?.controller?.getJobView(jid);
       if (v?.ok && v.job?.input_file_ids?.length) return true;
       const row = document.querySelector(`#job-list [data-job-id="${jid}"]`);
       return row && row.getAttribute('data-ui-bucket') === 'link_logged';
@@ -309,12 +309,12 @@ test('瀏覽器：同源雙分頁共享 localStorage — 乙 SCOPE_DENIED（非�
     const childB = await simFrame(pageB);
     await assertNoHorizontalOverflow(childB);
 
-    const sharedProof = await childB.evaluate((jid) => {
+    const sharedProof = await childB.evaluate(async (jid) => {
       const raw = localStorage.getItem('gb92-lv2-assistant-isolated-v1');
       const data = raw ? JSON.parse(raw) : null;
       const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
       const hasJobInStore = jobs.some((j) => j.job_id === jid);
-      const denied = window.__gb92Harness.controller.getJobView(jid);
+      const denied = await window.__gb92Harness.controller.getJobView(jid);
       return {
         jobCount: jobs.length,
         hasJobInStore,
@@ -574,8 +574,8 @@ test('瀏覽器：切換工作不共用 file_id；刷新還原；無連結要求
       });
       const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
       await child.waitForFunction(
-        ({ jid, fid }) => {
-          const v = window.__gb92Harness.controller.getJobView(jid);
+        async ({ jid, fid }) => {
+          const v = await window.__gb92Harness.controller.getJobView(jid);
           const ids = v?.ok && Array.isArray(v.job?.input_file_ids) ? v.job.input_file_ids : [];
           return ids.includes(fid);
         },
@@ -616,7 +616,7 @@ test('瀏覽器：切換工作不共用 file_id；刷新還原；無連結要求
     await child.waitForSelector('#attach-panel:not(.hidden)');
     const jobEmpty = await child.evaluate(() => window.__gb92Harness.activeJobId);
     await child.locator(`#job-list [data-job-id="${jobEmpty}"]`).click();
-    await child.waitForTimeout(120);
+    await child.waitForTimeout(COOLDOWN_MS + 120);
     dispatchId = await child.evaluate(() => window.__gb92Harness.getDispatchFileId());
     assert.equal(dispatchId, '', '未登錄連結的工作應無 file_id');
     await child.locator('#btn-dispatch').click();

@@ -129,7 +129,10 @@ export class Lv2AssistantPageController {
       size_bytes,
     });
     if (attached.ok) {
-      const jobRef = attached.job || this.flow.getJobView(this.viewer?.user_id, job_id)?.job;
+      const viewed = attached.job
+        ? { ok: true, job: attached.job }
+        : await Promise.resolve(this.flow.getJobView(this.viewer?.user_id, job_id));
+      const jobRef = viewed?.job;
       if (jobRef) this._rememberJob(jobRef);
     }
     return attached;
@@ -153,7 +156,7 @@ export class Lv2AssistantPageController {
   }
 
   getJobView(job_id, now_ms) {
-    return this.flow.getJobView(this.viewer?.user_id, job_id, now_ms);
+    return Promise.resolve(this.flow.getJobView(this.viewer?.user_id, job_id, now_ms));
   }
 
   /**
