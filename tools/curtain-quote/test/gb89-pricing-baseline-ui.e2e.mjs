@@ -108,6 +108,10 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
 
     await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v1/);
     await expect(page.locator('#cqStartNewV2Btn')).toBeVisible();
+    await page.locator('details.cq-panel > summary').filter({ hasText: '怎麼量？計價說明' }).click();
+    await expect(page.locator('#cqHelpTrackPricePerShaku')).toHaveText('40');
+    await expect(page.locator('#cqHelpOldDraftPricing')).toContainText('目前這份是舊草稿');
+    await expect(page.locator('#cqHelpOldDraftPricing')).toContainText('建立新報價（GB-89 八項定案 v2）');
     await fillDrapeFields(page);
     await expect(page.locator('#cqGrandTotal')).toContainText(V1_GRAND_TOTAL);
     await assertTrackUnitPriceInQuote(page, 40);
@@ -116,6 +120,8 @@ test.describe('CurtainQuote 定價基線 v1 草稿 → v2 新報價（布簾 210
     await page.locator('#cqStartNewV2Btn').click();
 
     await expect(page.locator('#cqPricingBanner')).toHaveClass(/cq-pricing-v2/);
+    await expect(page.locator('#cqHelpTrackPricePerShaku')).toHaveText('45');
+    await expect(page.locator('#cqHelpOldDraftPricing')).toContainText('舊草稿仍沿用舊價');
     await fillDrapeFields(page);
     await expect(page.locator('#cqGrandTotal')).toContainText(V2_GRAND_TOTAL);
     await page.locator('[data-field="fabricPricePerCai"]').first().fill(V2_MARKER_FABRIC);

@@ -39,6 +39,8 @@
     exportArchiveBtn: document.getElementById('cqExportArchiveBtn'),
     archiveSelect: document.getElementById('cqArchiveSelect'),
     archiveSelectWrap: document.getElementById('cqArchiveSelectWrap'),
+    helpTrackPricePerShaku: document.getElementById('cqHelpTrackPricePerShaku'),
+    helpOldDraftPricing: document.getElementById('cqHelpOldDraftPricing'),
   };
 
   function applyQuoteToUi(quote) {
@@ -419,6 +421,23 @@
     }
     if (el.startNewV2Btn) {
       el.startNewV2Btn.classList.toggle('hidden', isV2);
+    }
+    var P = globalThis.CQ_PRICING_PARAMS;
+    var prevBaseline = P.getActivePricingBaseline();
+    P.setActivePricingBaseline(baseline);
+    var trackPrice;
+    try {
+      trackPrice = P.getParam('trackPricePerShakuStandard');
+    } finally {
+      P.setActivePricingBaseline(prevBaseline);
+    }
+    if (el.helpTrackPricePerShaku) {
+      el.helpTrackPricePerShaku.textContent = String(trackPrice);
+    }
+    if (el.helpOldDraftPricing) {
+      el.helpOldDraftPricing.textContent = isV2
+        ? '舊草稿仍沿用舊價（一般軌道 40 元／尺）。要用新價請按「建立新報價（GB-89 八項定案 v2）」。'
+        : '目前這份是舊草稿，一般軌道仍以 40 元／尺計算。要用新價請按「建立新報價（GB-89 八項定案 v2）」。';
     }
     updateArchiveActionsUi();
   }
