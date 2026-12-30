@@ -57,8 +57,8 @@ test.describe('LayoutPlanner 畫面回歸', () => {
 
     await expect(page).toHaveScreenshot('lp-demo-2d.png', {
       animations: 'disabled',
-      // ubuntu-24.04 runner 字型／抗鋸齒與 snapshot 基準可能約 5% 像素差（見 CI lp-demo-2d）
-      maxDiffPixelRatio: 0.06,
+      // Noto CJK／runner 字型與本機 snapshot 可能差 ~300px；保留 clip + mask 仍鎖幾何
+      maxDiffPixels: 420,
       mask: visualRegressionMasks(page),
       clip: clip2d,
     });
