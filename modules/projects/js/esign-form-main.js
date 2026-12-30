@@ -98,6 +98,8 @@ function makePad(canvas) {
   let drawing = false;
   let dirty = false;
   let lastWidth = 0;
+  let strokes = [];
+  let signedWidth = 0;
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -106,8 +108,6 @@ function makePad(canvas) {
       : 320;
     // 手機捲動、鍵盤彈出也會觸發 resize；寬度沒變就不重設，免得簽名被清掉。
     if (Math.abs(w - lastWidth) < 1) return;
-    const kept = dirty ? canvas.toDataURL('image/png') : '';
-    const keptWidth = lastWidth;
     lastWidth = w;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -117,12 +117,12 @@ function makePad(canvas) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#1c2430';
-    if (kept) {
-      const img = new Image();
-      const drawW = Math.min(w, keptWidth);
-      img.onload = () => ctx.drawImage(img, 0, 0, drawW, (180 * drawW) / keptWidth);
-      img.src = kept;
-    }
+    const scale = signedWidth ? Math.min(1, w / signedWidth) : 1;
+    strokes.forEach((pts) => {
+      ctx.beginPath();
+      pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x * scale, p.y * scale));
+      ctx.stroke();
+    });
   }
 
   function pos(ev) {
@@ -135,6 +135,8 @@ function makePad(canvas) {
     ev.preventDefault();
     drawing = true;
     const p = pos(ev);
+    if (!strokes.length) signedWidth = lastWidth;
+    strokes.push([p]);
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
   }
@@ -142,9 +144,11 @@ function makePad(canvas) {
     if (!drawing) return;
     ev.preventDefault();
     const p = pos(ev);
+    strokes[strokes.length - 1].push(p);
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
     dirty = true;
+    if (el('submitStatus')) el('submitStatus').textContent = '';
   }
   function end(ev) {
     if (!drawing) return;
@@ -165,6 +169,7 @@ function makePad(canvas) {
     resize,
     clear() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      strokes = [];
       dirty = false;
     },
     isDirty() {
@@ -289,6 +294,7 @@ function renderClauseForm(root, tpl, values, readOnly) {
     inp.addEventListener('change', () => {
       const lab = inp.closest('label');
       if (lab) lab.classList.remove('invalid');
+      el('submitStatus').textContent = '';
     });
   });
 }
