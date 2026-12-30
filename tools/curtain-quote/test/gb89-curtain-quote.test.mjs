@@ -594,6 +594,15 @@ describe('GB-89 窗簾估價驗收（公開頁引擎）', () => {
     assert.equal(legacyDraft.grandTotal, 2360);
   });
 
+  it('計價說明：一般軌道寫 v2 的 45，並註明舊草稿 40 與新報價按鈕', () => {
+    const html = fs.readFileSync(path.join(CQ_DIR, '..', 'CurtainQuote.html'), 'utf8');
+    assert.equal(P.getParam('trackPricePerShakuStandard'), 45);
+    assert.match(html, /軌道（<span id="cqHelpTrackPricePerShaku">45<\/span>元／尺）/);
+    assert.ok(!html.includes('軌道（40元／尺）'));
+    assert.match(html, /舊草稿仍沿用舊價（一般軌道 40 元／尺）/);
+    assert.match(html, /建立新報價（GB-89 八項定案 v2）/);
+  });
+
   it('軌道明細 unitPrice：v2 為 45、v1 為 40；明細與計算一致', () => {
     const partial = { curtainTypeId: 'fabric_drape', openingWidthCm: 210, openingHeightCm: 229 };
     const v2 = windowResult(engine, partial);
