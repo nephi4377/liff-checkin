@@ -1,0 +1,58 @@
+# 會計模組 tools 煙測 + 合併衝突標記掃描（GB-93）
+name: Accounting tools smoke tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accounting-tools-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  accounting-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch backend esign template (optional parity)
+        id: esign_backend
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: nephi4377/backend_gas
+          path: _esign_backend_gas
+          sparse-checkout: project-console/data/esign-contract-2025-0922.json
+          sparse-checkout-cone-mode: false
+
+      - name: Reject merge conflict markers in tracked files
+        run: |
+          set -euo pipefail
+          if git grep -n -E '^<<<<<<< |^=======$|^>>>>>>> ' -- .; then
+            echo "::error::Tracked files still contain git merge conflict markers"
+            exit 1
+          fi
+          echo "No conflict markers in tracked files."
+
+      - name: ESIGN contract template smoke (backend compare skipped when absent)
+        run: node --test tools/test-esign-contract.mjs
+        env:
+          ESIGN_BACKEND_CONTRACT_JSON: ${{ steps.esign_backend.outcome == 'success' && format('{0}/_esign_backend_gas/project-console/data/esign-contract-2025-0922.json', github.workspace) || '' }}
+
+      - name: Run modules/accounting/tools/test-*.js
+        run: |
+          set -euo pipefail
+          count=0
+          for f in modules/accounting/tools/test-*.js; do
+            echo ""
+            echo "========== node $f =========="
+            node "$f"
+            count=$((count + 1))
+          done
+          echo ""
+          echo "All $count accounting tool smoke tests passed."

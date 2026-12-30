@@ -4,6 +4,7 @@
  */
 import { createRequire } from 'module';
 import { writeFileSync, unlinkSync } from 'fs';
+import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -12,7 +13,7 @@ const require = createRequire(join(__dirname, 'package.json'));
 const XLSX = require('xlsx');
 const parser = require('./budget-quote-parser-lib.js');
 
-const FIXTURE_PATH = join(__dirname, '_tmp_budget_parse_778_fixture.xlsx');
+const FIXTURE_PATH = join(tmpdir(), `budget_parse_778_fixture_${process.pid}.xlsx`);
 const TARGET_ADJUST_SUM = 116480;
 const METADATA_KW = ['估價單', '電話'];
 

@@ -76,6 +76,15 @@ export default {
             return !(p < 2);
         });
 
+        const openEsignForm = () => {
+            window.location.hash = '#/esign-form-staff';
+        };
+
+        const esignFormCardVisible = computed(() => {
+            const p = Number(props.currentUser?.permission || 0);
+            return !(p < 2);
+        });
+
         // [v426.0 SPA化] 統一所有內部連結為 hash 路由
         const addSiteUrl = computed(() => `#/new-site`);
         const approvalDashboardUrl = computed(() => `#/approval-dashboard`);
@@ -402,6 +411,8 @@ export default {
             quoteEditorCardVisible,
             openEsignContract,
             esignContractCardVisible,
+            openEsignForm,
+            esignFormCardVisible,
             addSiteUrl,
             approvalDashboardUrl,
             leaveRequestUrl,
@@ -696,6 +707,15 @@ export default {
                         <div class="min-w-0 flex-1">
                             <h2 class="text-base font-bold text-gray-800 leading-tight">線上合約</h2>
                             <p class="text-xs text-gray-500 mt-1 leading-snug">有填案號直接開簽約單；沒填則先選案件（與報價共用選案）。</p>
+                        </div>
+                    </a>
+                    <a v-if="esignFormCardVisible" href="#" data-testid="hub-esign-form-entry"
+                        @click.prevent="openEsignForm"
+                        class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-teal-600 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                        <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center text-xl">📝</div>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-base font-bold text-gray-800 leading-tight">線上簽署表格</h2>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">啟動委任書等通用表格：選範本、開連結、查已簽與列印。</p>
                         </div>
                     </a>
                 </div>

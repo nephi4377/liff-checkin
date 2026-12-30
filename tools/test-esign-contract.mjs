@@ -16,10 +16,21 @@ const mainPath = join(root, 'modules/projects/js/esign-contract-main.js');
 const designerPath = join(root, 'modules/accounting/designer-customer-finance.html');
 const accountingApiPath = join(root, 'shared/js/accounting_api.js');
 
+const backendRelativePaths = [
+  'project-console/data/esign-contract-2025-0922.json',
+];
+const backendRepoDirs = [
+  process.env.ESIGN_BACKEND_REPO_DIR,
+  '../backend_gas',
+  '../Backend_GAS',
+  '../backend_gas-contract2',
+  '../Backend_GAS-contract2',
+].filter(Boolean);
 const backendCandidates = [
   process.env.ESIGN_BACKEND_CONTRACT_JSON,
-  join(root, '../backend_gas/project-console/data/esign-contract-2025-0922.json'),
-  join(root, '../Backend_GAS/project-console/data/esign-contract-2025-0922.json'),
+  ...backendRepoDirs.flatMap((dir) =>
+    backendRelativePaths.map((rel) => join(root, dir, rel))
+  ),
 ].filter(Boolean);
 
 test('contract template JSON exists with version and 29 articles', () => {
@@ -33,10 +44,14 @@ test('contract template JSON exists with version and 29 articles', () => {
   assert.ok(json.paper_option_note);
 });
 
+const missingBackendMsg =
+  '找不到後端 esign-contract-2025-0922.json。本機可將 backend_gas 放在 repo 同層，或設定 ESIGN_BACKEND_CONTRACT_JSON（完整路徑）／ESIGN_BACKEND_REPO_DIR（repo 目錄）。';
+
 test('frontend template matches backend copy when present', function () {
   const front = JSON.parse(readFileSync(dataPath, 'utf8'));
   let backPath = backendCandidates.find((p) => existsSync(p));
   if (!backPath) {
+    console.warn('[test-esign-contract] skip backend parity — ' + missingBackendMsg);
     this.skip();
     return;
   }
@@ -101,6 +116,15 @@ test('main only treats 127.0.0.1/localhost + ?dev=1 as local; preview vs staff s
   assert.match(main, /staff_preview/);
   assert.match(main, /mode: 'staff_preview'|staff_preview: true/);
   assert.match(main, /mode: 'staff'/);
+  assert.match(main, /humanizeContractMessage/);
+  assert.match(main, /earlyReviewBanner/);
+  assert.match(main, /reviewBlocked/);
+});
+
+test('main surfaces open failures without silent swallow', () => {
+  const main = readFileSync(mainPath, 'utf8');
+  assert.doesNotMatch(main, /catch \(_\) \{\}/);
+  assert.match(main, /EsignContractApi\.open/);
 });
 
 test('console has 線上合約 tab with payment editor and split preview / sign-B links', () => {
@@ -108,6 +132,11 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /data-tab="esignc"/);
   assert.match(designer, /線上合約/);
   assert.match(designer, /btnEsigncCopy/);
+  assert.match(designer, /btnEsigncSendCopy/);
+  assert.match(designer, /if \(!saved\) return/);
+  assert.match(designer, /esigncPhaseLine/);
+  assert.match(designer, /esigncHealthLine/);
+  assert.match(designer, /drive_folder_configured/);
   assert.match(designer, /btnEsigncSave/);
   assert.match(designer, /btnEsigncSend/);
   assert.match(designer, /btnEsigncResend/);

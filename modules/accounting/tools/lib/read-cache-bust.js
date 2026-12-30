@@ -9,10 +9,22 @@ function readCacheBustVersion(text, assetSubstring) {
   return m ? m[1] : null;
 }
 
+function isPureNumericVersion(token) {
+  return token != null && /^\d+$/.test(String(token));
+}
+
+function parseNumericVersion(token) {
+  if (!isPureNumericVersion(token)) return NaN;
+  return parseInt(String(token), 10);
+}
+
 function assertApiCacheBust(html, minNumeric) {
   var v = readCacheBustVersion(html, 'accounting_api.js');
   if (!v) return { ok: false, reason: 'missing accounting_api.js?v=' };
-  var n = parseInt(String(v).replace(/[^0-9].*$/, ''), 10);
+  if (!isPureNumericVersion(v)) {
+    return { ok: false, reason: 'accounting_api.js?v=' + v + ' is not pure digits' };
+  }
+  var n = parseNumericVersion(v);
   if (minNumeric != null && (!isFinite(n) || n < minNumeric)) {
     return { ok: false, reason: 'accounting_api.js?v=' + v + ' < ' + minNumeric };
   }
@@ -21,5 +33,7 @@ function assertApiCacheBust(html, minNumeric) {
 
 module.exports = {
   readCacheBustVersion: readCacheBustVersion,
+  isPureNumericVersion: isPureNumericVersion,
+  parseNumericVersion: parseNumericVersion,
   assertApiCacheBust: assertApiCacheBust
 };
