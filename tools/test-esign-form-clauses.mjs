@@ -13,6 +13,7 @@ import {
   buildDateHtml,
   figureUrl,
 } from '../modules/projects/js/esign-form-clauses.js';
+import { signPadScale } from '../modules/projects/js/esign-form-sign-pad-scale.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const forms = join(root, 'modules/projects/data/esign-forms');
@@ -76,4 +77,11 @@ test('frontend template matches backend copy when present', (t) => {
     return;
   }
   assert.deepEqual(tpl, JSON.parse(readFileSync(back, 'utf8')));
+});
+
+test('signature scale fits every stroke by width and height, never enlarges', () => {
+  assert.equal(signPadScale([], 300, 180), 1);
+  assert.equal(signPadScale([[{ x: 100, y: 90 }]], 300, 180), 1);
+  assert.equal(signPadScale([[{ x: 600, y: 90 }]], 300, 180), 0.5);
+  assert.equal(signPadScale([[{ x: 100, y: 90 }], [{ x: 200, y: 360 }]], 600, 180), 0.5);
 });

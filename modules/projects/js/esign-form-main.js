@@ -9,6 +9,7 @@ import {
   buildDateHtml,
   isClauseLayout,
 } from './esign-form-clauses.js';
+import { signPadScale } from './esign-form-sign-pad-scale.js';
 
 /** 預覽站的網址帶子路徑，讀不到 /shared/js/config.js；預覽又不送後端，所以用到才載入。 */
 async function esignFormApi() {
@@ -92,6 +93,8 @@ function fillTemplate(str, values, escapeValues) {
   });
 }
 
+const PAD_HEIGHT = 180;
+
 function makePad(canvas) {
   if (!canvas) return null;
   const ctx = canvas.getContext('2d');
@@ -99,7 +102,7 @@ function makePad(canvas) {
   let dirty = false;
   let lastWidth = 0;
   let strokes = [];
-  let signedWidth = 0;
+  let scale = 1;
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -111,13 +114,13 @@ function makePad(canvas) {
     lastWidth = w;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(w * dpr));
-    canvas.height = Math.max(1, Math.floor(180 * dpr));
+    canvas.height = Math.max(1, Math.floor(PAD_HEIGHT * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#1c2430';
-    const scale = signedWidth ? Math.min(1, w / signedWidth) : 1;
+    scale = signPadScale(strokes, w, PAD_HEIGHT);
     strokes.forEach((pts) => {
       ctx.beginPath();
       pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x * scale, p.y * scale));
@@ -131,12 +134,15 @@ function makePad(canvas) {
     return { x: t.clientX - r.left, y: t.clientY - r.top };
   }
 
+  function toStored(p) {
+    return { x: p.x / scale, y: p.y / scale };
+  }
+
   function start(ev) {
     ev.preventDefault();
     drawing = true;
     const p = pos(ev);
-    if (!strokes.length) signedWidth = lastWidth;
-    strokes.push([p]);
+    strokes.push([toStored(p)]);
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
   }
@@ -144,7 +150,7 @@ function makePad(canvas) {
     if (!drawing) return;
     ev.preventDefault();
     const p = pos(ev);
-    strokes[strokes.length - 1].push(p);
+    strokes[strokes.length - 1].push(toStored(p));
     ctx.lineTo(p.x, p.y);
     ctx.stroke();
     dirty = true;
@@ -170,6 +176,7 @@ function makePad(canvas) {
     clear() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       strokes = [];
+      scale = 1;
       dirty = false;
     },
     isDirty() {
