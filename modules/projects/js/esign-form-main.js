@@ -1,10 +1,23 @@
 /**
  * 通用線上簽署表格（GB-95）— 對齊後端 EsignForm
  */
-import { EsignFormApi } from './esign-form-api.js';
+import {
+  bindClauseToggle,
+  buildAgreementHtml,
+  buildClausesHtml,
+  buildClausesPrintHtml,
+  buildDateHtml,
+  isClauseLayout,
+} from './esign-form-clauses.js';
+
+/** 預覽站的網址帶子路徑，讀不到 /shared/js/config.js；預覽又不送後端，所以用到才載入。 */
+async function esignFormApi() {
+  return (await import('./esign-form-api.js')).EsignFormApi;
+}
 
 const TEMPLATE_FILES = {
   'startup-mandate': './data/esign-forms/startup-mandate-2026-1224.json',
+  'renovation-notes': './data/esign-forms/renovation-notes-2026-1230-draft.json',
 };
 
 function qs(name) {
@@ -20,6 +33,11 @@ function setStatus(text, tone) {
   if (!box) return;
   box.textContent = text || '';
   box.dataset.tone = tone || '';
+  const near = el('submitStatus');
+  if (near) {
+    near.textContent = tone === 'warn' || tone === 'err' ? text || '' : '';
+    near.dataset.tone = tone || '';
+  }
 }
 
 function show(id, on) {
@@ -30,6 +48,11 @@ function show(id, on) {
 function isLocalHost() {
   const h = location.hostname;
   return h === '127.0.0.1' || h === 'localhost';
+}
+
+/** 預覽只讀範本、不送後端；正式站不開放。 */
+function isPreviewHost() {
+  return isLocalHost() || /^raw(cdn)?\.githack\.com$/.test(location.hostname);
 }
 
 function isPreview() {
@@ -74,12 +97,18 @@ function makePad(canvas) {
   const ctx = canvas.getContext('2d');
   let drawing = false;
   let dirty = false;
+  let lastWidth = 0;
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
     const w = rect.width > 2 ? rect.width : canvas.parentElement
       ? canvas.parentElement.clientWidth
       : 320;
+    // 手機捲動、鍵盤彈出也會觸發 resize；寬度沒變就不重設，免得簽名被清掉。
+    if (Math.abs(w - lastWidth) < 1) return;
+    const kept = dirty ? canvas.toDataURL('image/png') : '';
+    const keptWidth = lastWidth;
+    lastWidth = w;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(180 * dpr));
@@ -88,7 +117,12 @@ function makePad(canvas) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#1c2430';
-    dirty = false;
+    if (kept) {
+      const img = new Image();
+      const drawW = Math.min(w, keptWidth);
+      img.onload = () => ctx.drawImage(img, 0, 0, drawW, (180 * drawW) / keptWidth);
+      img.src = kept;
+    }
   }
 
   function pos(ev) {
@@ -187,11 +221,11 @@ function validateTemplate(tpl, answers) {
   let ok = true;
   fields.forEach((f) => {
     if (f.type === 'signature') return;
-    const inp = el('formRoot') && el('formRoot').querySelector('[data-field-key="' + f.key + '"]');
-    const wrap = inp && inp.closest('label.field');
+    const inp = document.querySelector('.wrap [data-field-key="' + f.key + '"]');
+    const wrap = inp && inp.closest('label.field, label.check');
     let valid = true;
-    if (f.required && f.type !== 'checkbox') {
-      valid = String(answers[f.key] || '').trim() !== '';
+    if (f.required) {
+      valid = f.type === 'checkbox' ? !!answers[f.key] : String(answers[f.key] || '').trim() !== '';
     }
     if (f.required_if && answers[f.required_if]) {
       valid = String(answers[f.key] || '').trim() !== '';
@@ -199,6 +233,8 @@ function validateTemplate(tpl, answers) {
     if (wrap) wrap.classList.toggle('invalid', !valid);
     if (!valid) ok = false;
   });
+  const firstInvalid = document.querySelector('.wrap .invalid');
+  if (firstInvalid) firstInvalid.scrollIntoView({ block: 'center' });
   const referral = fields.filter((f) => f.required_group === 'referral' && f.type === 'checkbox');
   if (referral.length) {
     const any = referral.some((f) => answers[f.key]);
@@ -239,9 +275,31 @@ function renderPartyBFixed(pb) {
   );
 }
 
+function renderClauseForm(root, tpl, values, readOnly) {
+  const agreement = buildAgreementHtml(tpl, values, readOnly);
+  const date = buildDateHtml(tpl, values, readOnly);
+  // 簽完後簽名區會整塊收起，同意與日期改放在條文下方才看得到。
+  root.innerHTML = buildClausesHtml(tpl) + (readOnly ? agreement + date : '');
+  bindClauseToggle(root);
+  show('formRoot', true);
+  el('signTop').innerHTML = readOnly ? '' : agreement;
+  el('signBottom').innerHTML = readOnly ? '' : date;
+  el('signTitle').innerHTML = '客戶簽名<span class="req">*</span>';
+  el('signSection').querySelectorAll('input').forEach((inp) => {
+    inp.addEventListener('change', () => {
+      const lab = inp.closest('label');
+      if (lab) lab.classList.remove('invalid');
+    });
+  });
+}
+
 function renderFormTemplate(tpl, values, readOnly) {
   const root = el('formRoot');
   if (!root || !tpl) return;
+  if (isClauseLayout(tpl)) {
+    renderClauseForm(root, tpl, values || {}, readOnly);
+    return;
+  }
   values = Object.assign({}, defaultRocValues(), values || {});
   const parts = [];
 
@@ -321,7 +379,15 @@ function renderFieldControl(f, values, readOnly) {
   );
 }
 
+/** 附圖還沒載完就列印會印出空白格。 */
+async function printArea() {
+  const imgs = Array.from(el('printArea').querySelectorAll('img'));
+  await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+  window.print();
+}
+
 function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
+  if (isClauseLayout(tpl)) return buildClausesPrintHtml(tpl, answers, sigUrl, signedAt);
   const values = Object.assign({}, answers || {});
   let html = '<h1>' + escapeHtml(tpl.title || '') + '</h1>';
   html += '<pre style="white-space:pre-wrap;font-family:inherit">';
@@ -385,7 +451,7 @@ function linkContext() {
 }
 
 async function boot() {
-  const preview = isPreview() && isLocalHost();
+  const preview = isPreview() && isPreviewHost();
 
   if (preview) {
     const tid = qs('template') || 'startup-mandate';
@@ -397,13 +463,16 @@ async function boot() {
       return;
     }
     if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
-    if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
+    if (el('formSub')) {
+      el('formSub').textContent =
+        (tpl.subtitle ? tpl.subtitle + '。' : '') + '預覽模式：可試填與試簽，不會送出到後端。';
+    }
     renderFormTemplate(tpl, {}, false);
     const pad = ensureSignPad();
     setStatus('預覽模式（未開單）', 'ok');
     el('btnClearSign').onclick = () => pad && pad.clear();
     el('btnSubmit').onclick = () => {
-      const answers = collectAnswers(el('formRoot'));
+      const answers = collectAnswers(document.querySelector('.wrap'));
       if (!validateTemplate(tpl, answers)) {
         setStatus('請完成紅框必填欄位', 'warn');
         return;
@@ -412,15 +481,33 @@ async function boot() {
         setStatus('請先完成手寫簽名', 'warn');
         return;
       }
-      setStatus('預覽：欄位與簽名完成（未送出）', 'ok');
+      if (!isClauseLayout(tpl)) {
+        setStatus('預覽：欄位與簽名完成（未送出）', 'ok');
+        return;
+      }
+      el('btnSubmit').disabled = true;
+      el('btnSubmit').textContent = '送出中…';
+      setStatus('送出中…', '');
+      const sig = pad.toDataUrl();
+      setTimeout(() => {
+        show('signSection', false);
+        el('doneMsg').textContent = '預覽完成：欄位與簽名都有填好。這是測試頁，沒有送出任何資料。';
+        show('doneSection', true);
+        el('btnPrint').onclick = () => {
+          el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, '');
+          printArea();
+        };
+        setStatus('預覽完成（未送出）', 'ok');
+        el('doneSection').scrollIntoView({ block: 'center' });
+      }, 600);
     };
     el('btnPrint').onclick = () => {
-      const answers = collectAnswers(el('formRoot'));
+      const answers = collectAnswers(document.querySelector('.wrap'));
       answers.party_a_name = answers.party_a_name || '（預覽）';
       el('printArea').innerHTML = buildPrintHtml(tpl, answers, pad.toDataUrl(), '');
-      window.print();
+      printArea();
     };
-    show('doneSection', true);
+    show('doneSection', !isClauseLayout(tpl));
     if (el('doneMsg')) el('doneMsg').textContent = '預覽模式：可用上方「列印／另存 PDF」。';
     return;
   }
@@ -433,7 +520,7 @@ async function boot() {
 
   let data;
   try {
-    data = await EsignFormApi.get(ctx);
+    data = await (await esignFormApi()).get(ctx);
   } catch (e) {
     setStatus(e.message || '載入失敗', 'err');
     return;
@@ -446,6 +533,7 @@ async function boot() {
   const form = data.form;
   const tpl = form.template;
   if (el('formTitle')) el('formTitle').textContent = tpl.title || '線上簽署表格';
+  if (tpl.subtitle && el('formSub')) el('formSub').textContent = tpl.subtitle;
 
   if (form.locked) {
     const snap = form.snapshot || {};
@@ -458,7 +546,7 @@ async function boot() {
     el('btnPrint').onclick = () => {
       const sig = snap.party_a_signature_data_url || '';
       el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, form.party_a_signed_at || '');
-      window.print();
+      printArea();
     };
     return;
   }
@@ -469,7 +557,7 @@ async function boot() {
   el('btnClearSign').onclick = () => pad && pad.clear();
 
   el('btnSubmit').onclick = async () => {
-    const answers = collectAnswers(el('formRoot'));
+    const answers = collectAnswers(document.querySelector('.wrap'));
     if (!validateTemplate(tpl, answers)) {
       setStatus('請完成紅框必填欄位', 'warn');
       return;
@@ -486,7 +574,7 @@ async function boot() {
       answers,
     });
     try {
-      const res = await EsignFormApi.submit(body);
+      const res = await (await esignFormApi()).submit(body);
       if (!res.success) {
         setStatus(res.message || '送出失敗', 'err');
         el('btnSubmit').disabled = false;
@@ -505,7 +593,7 @@ async function boot() {
           pad.isDirty() ? pad.toDataUrl() : '',
           signed.party_a_signed_at || ''
         );
-        window.print();
+        printArea();
       };
     } catch (eSub) {
       setStatus(eSub.message || '送出失敗', 'err');
@@ -514,10 +602,10 @@ async function boot() {
   };
 
   el('btnPrint').onclick = () => {
-    const answers = collectAnswers(el('formRoot'));
+    const answers = collectAnswers(document.querySelector('.wrap'));
     if (pad && pad.isDirty()) {
       el('printArea').innerHTML = buildPrintHtml(tpl, answers, pad.toDataUrl(), '');
-      window.print();
+      printArea();
     } else {
       setStatus('請先完成手寫簽名再列印', 'warn');
     }
