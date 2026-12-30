@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS consultation_id_seq (
+  day_key TEXT PRIMARY KEY NOT NULL,
+  last_seq INTEGER NOT NULL DEFAULT 0
+);

@@ -11,7 +11,9 @@
     "test:budget-web-e2e": "playwright test -c playwright.config.cjs",
     "test:curtain-quote:unit": "node --test tools/curtain-quote/test/gb89-curtain-quote.test.mjs tools/curtain-quote/test/gb89-cq-persist.test.mjs",
     "test:curtain-quote:e2e": "npx playwright test -c tools/curtain-quote/test/playwright.config.cjs",
-    "test:curtain-quote": "npm run test:curtain-quote:unit && npm run test:curtain-quote:e2e"
+    "test:curtain-quote": "npm run test:curtain-quote:unit && npm run test:curtain-quote:e2e",
+    "test:consult-intake": "npm test --prefix workers/tanxin-consult-intake",
+    "test": "npm run test:consult-intake"
   },
   "dependencies": {
     "firebase": "^11.10.0",
