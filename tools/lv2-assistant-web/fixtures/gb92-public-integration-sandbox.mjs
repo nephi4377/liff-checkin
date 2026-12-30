@@ -251,6 +251,13 @@ export function loadLv2Sandbox(opts = {}) {
       };
     },
 
+    handleLv2AssistantCaseList_() {
+      return {
+        success: true,
+        cases: [{ project_id: TEST_PROJECT, project_name: '合成案' }],
+      };
+    },
+
     handleLv2AssistantJobList_() {
       const jobs = [];
       for (const [id, j] of context._jobs.entries()) {

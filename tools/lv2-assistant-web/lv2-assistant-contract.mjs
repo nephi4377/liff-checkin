@@ -10,10 +10,10 @@ export const STAGING_RETENTION_DAYS = 30;
 /** 第一期候選：檔案只接受後端查核過的公司 Dropbox 連結（不開瀏覽器直傳／upload_session） */
 export const PHASE1_ATTACHMENT_POLICY = 'authorized_company_link_only';
 /** 派工後處理逾時（合約預設；正式秒數見 SPEC 待確認） */
-export const JOB_PROCESSING_TIMEOUT_MS_DEFAULT = 30 * 60 * 1000;
-/** 正式案／工作授權來源（實作對齊既有專案／待辦，本期不新增試算表分頁） */
+export const JOB_PROCESSING_TIMEOUT_MS_DEFAULT = 24 * 60 * 60 * 1000;
+/** 正式案／工作授權來源：權限 ≥2 可選進行中案件 */
 export const FORMAL_CASE_AUTHORITY_SOURCE =
-  'hub_liff_strict_employee_table_plus_per_project_grant_list';
+  'lv2_permission_ge_2_active_cases';
 const MS_PER_DAY = 86_400_000;
 
 const BROWSER_FORBIDDEN_CREDENTIAL_KEYS = [
@@ -69,6 +69,9 @@ const BRIDGE_INPUT_ALLOWED_KEYS = new Set([
   'instruction_text',
   'controlled_links',
   'task_type',
+  'project_id',
+  'project_name',
+  'requester_name',
 ]);
 
 export const GB92_TASK_TYPES = Object.freeze([
@@ -228,6 +231,9 @@ export function buildBridgeJobSubmitPayload(input) {
     idempotency_key: idempotencyKey,
     task_type: taskType,
     instruction_text: instruction,
+    project_id: String(input.project_id || '').trim(),
+    project_name: String(input.project_name || '').trim(),
+    requester_name: String(input.requester_name || '').trim(),
     controlled_links: links.map((l) => ({
       kind: String(l.kind || 'dropbox'),
       file_id: l.file_id ? String(l.file_id) : undefined,

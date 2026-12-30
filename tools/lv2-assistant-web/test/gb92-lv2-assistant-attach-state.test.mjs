@@ -29,6 +29,10 @@ test('Dropbox home：僅公司暫存路徑、拒絕 rlkey', () => {
   const p = '/添心內部/Lv2公務暫存/2026/PRJ/gb92-1/out';
   assert.equal(normalizeCompanyDropboxPath(p), p);
   assert.equal(normalizeCompanyDropboxPath('https://evil.com/x?rlkey=z'), '');
+  assert.equal(
+    normalizeCompanyDropboxPath('/添心設計/設計圖/PRJ-SYNTH-A/平面圖.pdf'),
+    '/添心設計/設計圖/PRJ-SYNTH-A/平面圖.pdf',
+  );
   const href = buildDropboxHomeHref(p);
   assert.ok(href.startsWith('https://www.dropbox.com/home/'));
   assert.ok(!href.includes('rlkey'));

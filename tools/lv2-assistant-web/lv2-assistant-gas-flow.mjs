@@ -19,7 +19,13 @@ export function createLv2GasFlow(deps) {
 
   return {
     seedCaseAuth() {
-      /* 逐案授權由 GAS 查員工表＋專案清單 */
+      /* 案件清單由 GAS lv2_assistant_case_list 提供 */
+    },
+
+    async listCases() {
+      const res = await callAction('lv2_assistant_case_list', {});
+      if (res.success === false) return fail(res);
+      return { ok: true, cases: Array.isArray(res.cases) ? res.cases : [] };
     },
 
     async createJob({ idempotency_key, instruction_text, task_type, project_id }) {

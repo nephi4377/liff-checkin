@@ -298,37 +298,44 @@ export function createInMemoryLv2Flow(options = {}) {
         if (job.revoked_at_ms != null || job.status === 'revoked') {
           return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
         }
-        const file = files.get(file_id);
-        if (!file) return { ok: false, code: 'FILE_NOT_FOUND' };
-        const dotAccess = assertDotFileAccess({
-          employeeUserId: auth.user_id,
-          fileRecord: file,
-          elevated: false,
-        });
-        if (!dotAccess.ok) return dotAccess;
-        const gate = validateUploadVerificationGate({
-          job_id,
-          file_id,
-          project_id: job.project_id,
-          authorized_project_ids: authorizedProjectIds(auth.user_id),
-          expected_size_bytes,
-          verified_size_bytes: file.size_bytes,
-          upload_status: 'complete',
-          owner_user_id: auth.user_id,
-          uploader_user_id: auth.user_id,
-          job_folder_path: file.job_folder_path,
-          file_parent_path: file.file_parent_path,
-          permission_verified: true,
-          staging_acl_isolated: true,
-          folder_members: ['company_service'],
-        });
-        if (!gate.ok) return { ok: false, gate, dispatched: false };
+        const links = [];
+        if (file_id) {
+          const file = files.get(file_id);
+          if (!file) return { ok: false, code: 'FILE_NOT_FOUND' };
+          const dotAccess = assertDotFileAccess({
+            employeeUserId: auth.user_id,
+            fileRecord: file,
+            elevated: false,
+          });
+          if (!dotAccess.ok) return dotAccess;
+          const gate = validateUploadVerificationGate({
+            job_id,
+            file_id,
+            project_id: job.project_id,
+            authorized_project_ids: authorizedProjectIds(auth.user_id),
+            expected_size_bytes,
+            verified_size_bytes: file.size_bytes,
+            upload_status: 'complete',
+            owner_user_id: auth.user_id,
+            uploader_user_id: auth.user_id,
+            job_folder_path: file.job_folder_path,
+            file_parent_path: file.file_parent_path,
+            permission_verified: true,
+            staging_acl_isolated: true,
+            folder_members: ['company_service'],
+          });
+          if (!gate.ok) return { ok: false, gate, dispatched: false };
+          links.push({ kind: 'dropbox', file_id });
+        }
         const built = buildBridgeJobSubmitPayload({
           job_id,
           idempotency_key,
           task_type: job.task_type,
           instruction_text: job.instruction_text,
-          controlled_links: [{ kind: 'dropbox', file_id }],
+          project_id: job.project_id,
+          project_name: job.project_name || job.project_id,
+          requester_name: auth.display_name || '',
+          controlled_links: links,
         });
         if (!built.ok) return built;
         const idemKey = `dispatch:${idempotency_key}`;

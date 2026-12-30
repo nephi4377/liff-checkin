@@ -55,8 +55,9 @@ export function renderJobList(listEl, jobs, selectedJobId, retentionHint, opts =
           data-ui-bucket="${escHtml(ui.bucket)}"
           data-task-type="${escHtml(j.task_type || '')}">
           <div class="font-mono text-xs text-gray-500 break-all">${escHtml(j.job_id)}</div>
-          <div><span class="font-medium ${statusTone}">${escHtml(ui.labelZh)}</span> · ${escHtml(j.project_id)}</div>
+          <div><span class="font-medium ${statusTone}">${escHtml(ui.labelZh)}</span> · ${escHtml(j.project_id)}${j.project_name ? ` ${escHtml(j.project_name)}` : ''}</div>
           <div class="text-xs text-gray-600 line-clamp-2">${escHtml(j.instruction_text)}</div>
+          ${j.worker_summary_text ? `<div class="text-xs text-emerald-800 mt-1 whitespace-pre-wrap">${escHtml(j.worker_summary_text)}</div>` : ''}
           ${mark}
         </li>`;
     })
@@ -106,7 +107,7 @@ export function renderJobDetail(detailEl, job, opts = {}) {
       <div><dt class="text-gray-500 inline">工作編號：</dt><dd class="inline font-mono">${escHtml(job.job_id)}</dd></div>
       <div><dt class="text-gray-500 inline">任務類型：</dt><dd class="inline" data-task-type="${escHtml(job.task_type || '')}">${escHtml(taskTypeLabelZh(job.task_type))}</dd></div>
       <div><dt class="text-gray-500 inline">狀態：</dt><dd class="inline" data-status="${escHtml(ui.dataStatus)}" data-ui-bucket="${escHtml(ui.bucket)}">${escHtml(ui.labelZh)}</dd></div>
-      <div><dt class="text-gray-500 inline">案件：</dt><dd class="inline">${escHtml(job.project_id)}</dd></div>
+      <div><dt class="text-gray-500 inline">案件：</dt><dd class="inline">${escHtml(job.project_id)}${job.project_name ? ` ${escHtml(job.project_name)}` : ''}</dd></div>
       <div><dt class="text-gray-500 inline">說明：</dt><dd class="block mt-0.5 text-gray-800">${escHtml(job.instruction_text)}</dd></div>
       <div><dt class="text-gray-500 inline">輸入 Dropbox：</dt><dd class="block mt-0.5">${inputLink}</dd></div>
       <div><dt class="text-gray-500 inline">成果連結：</dt><dd class="block mt-0.5">${resultLinks}</dd></div>

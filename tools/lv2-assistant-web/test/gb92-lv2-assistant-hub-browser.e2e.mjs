@@ -622,7 +622,7 @@ test('瀏覽器：切換工作不共用 file_id；刷新還原；無連結要求
     await child.locator('#btn-dispatch').click();
     await child.waitForFunction(() => {
       const s = document.getElementById('status')?.textContent || '';
-      return s.includes('尚未登錄連結');
+      return s.includes('已送出處理') || s.includes('處理中');
     });
   } finally {
     await browser.close();

@@ -29,6 +29,7 @@ function gasClient(context) {
     lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
     lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
     lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
+    lv2_assistant_case_list: 'handleLv2AssistantCaseList_',
     lv2_assistant_job_list: 'handleLv2AssistantJobList_',
     lv2_assistant_job_get: 'handleLv2AssistantJobGet_',
     lv2_assistant_job_revoke: 'handleLv2AssistantJobRevoke_',
@@ -222,7 +223,7 @@ gasIt('整合：processing 逾時 → timed_out（list 持久化）', async () =
     expected_size_bytes: 100,
   });
   const jobRaw = context.lv2LoadJob_(ss, job.job_id);
-  jobRaw.processing_started_at_ms = Date.now() - 31 * 60 * 1000;
+  jobRaw.processing_started_at_ms = Date.now() - 25 * 60 * 60 * 1000;
   context.lv2SaveJob_(ss, jobRaw);
   const listed = await call('lv2_assistant_job_list', {});
   const row = (listed.jobs || []).find((j) => j.job_id === job.job_id);
