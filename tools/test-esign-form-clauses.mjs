@@ -16,6 +16,7 @@ import {
 } from '../modules/projects/js/esign-form-clauses.js';
 import { isRealIsoDate, isRealRocDate } from '../modules/projects/js/esign-form-dates.js';
 import { verifiedFigureUrl } from '../modules/projects/js/esign-form-figures.js';
+import { signedGate, withPrintMark } from '../modules/projects/js/esign-form-integrity.js';
 import { signPadScale } from '../modules/projects/js/esign-form-sign-pad-scale.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -140,4 +141,30 @@ test('only real calendar dates pass', () => {
   assert.equal(isRealRocDate('115', '2', '29'), false);
   assert.equal(isRealRocDate('2026', '1', '1'), false);
   assert.equal(isRealRocDate('115', '某月', '1'), false);
+});
+
+test('only a fully verified signed form prints without conditions', () => {
+  const sig = { signature_status: 'ok', signature_data_url: 'data:image/png;base64,AAAA' };
+  const level = (o) => signedGate({ ...sig, ...o }).level;
+  assert.equal(level({ integrity_status: 'verified' }), 'ok');
+  assert.equal(level({ integrity_status: 'unverified' }), 'ack');
+  ['mismatch', 'unavailable', 'no_snapshot', undefined, 'something-new'].forEach((s) =>
+    assert.equal(level({ integrity_status: s }), 'block', String(s))
+  );
+  ['verified', 'unverified'].forEach((s) => {
+    assert.equal(level({ integrity_status: s, signature_status: 'unreadable', signature_data_url: '' }), 'block');
+    assert.equal(level({ integrity_status: s, signature_status: 'mismatch', signature_data_url: '' }), 'block');
+  });
+  ['unverified', 'no_snapshot', undefined].forEach((s) =>
+    assert.match(signedGate({ ...sig, integrity_status: s }).message, /未能驗證原始內容/)
+  );
+});
+
+test('an unverified printout is marked, a verified one carries its digest', () => {
+  const d = 'a'.repeat(64);
+  assert.ok(withPrintMark('<p>x</p>', 'ok', d).includes(d));
+  assert.ok(!withPrintMark('<p>x</p>', 'ok', '<b>').includes('<b>'));
+  const marked = withPrintMark('<p>x</p>', 'ack', d);
+  assert.equal(marked.split('未能驗證原始內容，僅供參考').length - 1, 3);
+  assert.ok(!marked.includes(d));
 });

@@ -11,6 +11,7 @@ import {
 } from './esign-form-clauses.js';
 import { isRealIsoDate, isRealRocDate } from './esign-form-dates.js';
 import { lockFigures } from './esign-form-figures.js';
+import { signedGate, withPrintMark } from './esign-form-integrity.js';
 import { signPadScale } from './esign-form-sign-pad-scale.js';
 
 /** 預覽站的網址帶子路徑，讀不到 /shared/js/config.js；預覽又不送後端，所以用到才載入。 */
@@ -472,25 +473,18 @@ function linkContext() {
   };
 }
 
-/** 已簽紀錄有任何對不上的地方就說明原因；空字串表示完整。 */
-function signedProblem(form, sig) {
-  if (form.content_verified === false) return '簽署內容和簽署時的紀錄不符，請聯絡添心同仁';
-  if (form.signature_status === 'mismatch') return '簽名檔和簽署時不同，請聯絡添心同仁';
-  if (!sig) return '已簽署，但暫時讀不到原簽名；請重新整理，仍不行請聯絡添心同仁';
-  return '';
+/** 已簽表單的答案：以簽署時的快照為準。 */
+function signedAnswers(form) {
+  return (form.snapshot && form.snapshot.filled && form.snapshot.filled.answers) || form.prefilled || {};
 }
 
-/**
- * 簽完後的畫面與列印：內容、答案、簽名都用後端保存的那一份。
- * @param {string} [localSig] 剛送出成功時，後端沒回傳簽名圖才用
- */
-async function showSigned(form, message, localSig) {
-  const tpl = form.template;
-  const filled = (form.snapshot && form.snapshot.filled) || {};
-  const answers = filled.answers || form.prefilled || {};
-  const sig = form.signature_data_url || (form.signature_status === 'mismatch' ? '' : localSig) || '';
+/** 簽完後的畫面：內容、答案、簽名都用後端保存的那一份；能不能列印看核對結果。 */
+async function showSigned(form, message, ctx) {
+  const gate = signedGate(form);
+  const sig = form.signature_data_url || '';
   const signedAt = form.party_a_signed_at || '';
-  renderFormTemplate(tpl, answers, true);
+  el('printArea').innerHTML = '';
+  renderFormTemplate(form.template, signedAnswers(form), true);
   show('signSection', false);
   show('doneSection', true);
   el('doneMsg').textContent = message;
@@ -498,17 +492,54 @@ async function showSigned(form, message, localSig) {
   if (sig) el('signedSigImg').src = sig;
   el('signedAt').textContent = signedAt ? '簽署時間（台北）：' + signedAt : '';
 
-  const problem = signedProblem(form, sig);
-  el('btnPrint').disabled = !!problem;
-  setStatus(problem || '已簽署', problem ? 'err' : 'ok');
-  el('btnPrint').onclick = () => {
-    el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, signedAt);
-    return printArea(true);
+  const tell = (text, tone) => {
+    setStatus(text || '已簽署', text ? tone : 'ok');
+    el('integrityNote').textContent = text;
+    el('integrityNote').dataset.tone = tone;
   };
-  if ((await lockFigures(el('formRoot'))) && !problem) {
-    el('btnPrint').disabled = true;
-    setStatus('已簽署，但部分附圖讀不到，或和簽署時不同；請重新整理，仍不行請聯絡添心同仁', 'err');
+  tell(gate.message, gate.level === 'ack' ? 'warn' : 'err');
+  const ack = el('ackUnverified');
+  const btn = el('btnPrint');
+  ack.checked = false;
+  show('ackRow', gate.level === 'ack');
+  btn.disabled = true;
+  const figuresOk = !(await lockFigures(el('formRoot')));
+  if (!figuresOk && gate.level !== 'block') {
+    show('ackRow', false);
+    tell('部分附圖讀不到，或和簽署時不同，不能列印；請重新整理，仍不行請聯絡添心同仁', 'err');
   }
+  const refresh = () => {
+    btn.disabled = !figuresOk || !(gate.level === 'ok' || (gate.level === 'ack' && ack.checked));
+  };
+  ack.onchange = refresh;
+  refresh();
+
+  btn.onclick = async () => {
+    btn.disabled = true;
+    el('printArea').innerHTML = '';
+    setStatus('列印前核對中…', '');
+    const latest = await esignFormApi().then((api) => api.get(ctx)).catch(() => null);
+    if (!latest || !latest.success || !latest.form || !latest.form.locked) {
+      setStatus('暫時無法核對，這次沒有列印，請稍後再按一次', 'err');
+      el('integrityNote').textContent = '暫時無法核對，這次沒有列印，請稍後再按一次';
+      el('integrityNote').dataset.tone = 'err';
+      refresh();
+      return;
+    }
+    const now = latest.form;
+    if (signedGate(now).level !== gate.level || now.integrity_digest !== form.integrity_digest) {
+      await showSigned(now, '列印前核對發現狀態有變，已更新畫面，這次沒有列印。', ctx);
+      return;
+    }
+    tell(gate.message, 'warn');
+    el('printArea').innerHTML = withPrintMark(
+      buildPrintHtml(now.template, signedAnswers(now), now.signature_data_url, now.party_a_signed_at || ''),
+      gate.level,
+      now.integrity_digest
+    );
+    await printArea(true);
+    refresh();
+  };
 }
 
 async function boot() {
@@ -598,7 +629,7 @@ async function boot() {
   if (tpl.subtitle && el('formSub')) el('formSub').textContent = tpl.subtitle;
 
   if (form.locked) {
-    await showSigned(form, '此表格已完成簽署並鎖定，無法再修改。');
+    await showSigned(form, '此表格已完成簽署並鎖定，無法再修改。', ctx);
     return;
   }
 
@@ -634,14 +665,14 @@ async function boot() {
     }
     if (res.success) {
       const signed = res.form || Object.assign({}, form, { prefilled: answers });
-      await showSigned(signed, '已完成簽署，感謝您！可列印留存。', sig);
+      await showSigned(signed, '已完成簽署，感謝您！', ctx);
       return;
     }
     // 斷線或別的分頁先送出時，後端可能已經簽完：以後端保存的為準。
     if (!res.field_errors) {
       const latest = await esignFormApi().then((api) => api.get(ctx)).catch(() => null);
       if (latest && latest.success && latest.form && latest.form.locked) {
-        await showSigned(latest.form, '此表格已完成簽署並鎖定，以下是已保存的內容。');
+        await showSigned(latest.form, '此表格已完成簽署並鎖定，以下是已保存的內容。', ctx);
         return;
       }
     }

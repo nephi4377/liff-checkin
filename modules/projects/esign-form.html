@@ -142,6 +142,11 @@
     #signedSig { margin: 0 0 0.9rem; }
     #signedSig img { display: block; width: 100%; max-width: 420px; border: 1px solid var(--line); border-radius: 0.5rem; background: #fff; }
     #signedSig figcaption { margin-top: 0.35rem; font-size: 0.88rem; color: var(--muted); }
+    #integrityNote { margin: 0 0 0.75rem; line-height: 1.6; color: var(--danger); }
+    #integrityNote[data-tone="warn"] { color: var(--warn); }
+    #integrityNote:empty { display: none; }
+    #ackRow { align-items: center; min-height: 2.75rem; margin: 0 0 0.75rem; font-size: 1rem; }
+    #ackRow input { flex: none; width: 1.4rem; height: 1.4rem; margin: 0; }
     #printArea { display: none; }
     @media print {
       @page { size: A4; margin: 14mm; }
@@ -158,6 +163,12 @@
       #printArea .figures { grid-template-columns: 1fr 1fr 1fr; }
       #printArea figure, #printArea .stage, #printArea .print-sign { break-inside: avoid; }
       #printArea h3 { break-after: avoid; }
+      #printArea .print-digest { font-size: 8pt; color: #555; overflow-wrap: anywhere; }
+      #printArea .print-mark { padding: 6pt; border: 1.5pt solid #000; font-weight: 700; text-align: center; }
+      #printArea .print-watermark {
+        position: fixed; top: 45%; left: 0; right: 0; text-align: center; transform: rotate(-24deg);
+        font-size: 26pt; font-weight: 700; color: rgba(0, 0, 0, 0.12);
+      }
     }
   </style>
 </head>
@@ -191,6 +202,8 @@
         <img id="signedSigImg" alt="已簽署的簽名" />
         <figcaption id="signedAt"></figcaption>
       </figure>
+      <p id="integrityNote" role="alert"></p>
+      <label id="ackRow" class="check hidden"><input type="checkbox" id="ackUnverified" /><span>我知道這份內容未經驗證，僅供參考</span></label>
       <button type="button" id="btnPrint">列印／另存 PDF</button>
     </section>
   </div>
