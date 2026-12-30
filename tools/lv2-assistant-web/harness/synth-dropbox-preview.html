@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>GB-92 合成授權連結預覽（harness only）</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    .badge { display: inline-block; background: #fef3c7; color: #92400e; padding: 0.25rem 0.5rem; border-radius: 0.375rem; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+  <p class="badge">合成 harness · 非正式 Dropbox · 無真實 token</p>
+  <h1>授權連結預覽（虛構）</h1>
+  <p id="meta"></p>
+  <p>此頁僅供 GB-92 隔離測試點擊成果／輸入連結，不會連線正式服務。</p>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const jobId = q.get('job_id') || '（未指定）';
+    const kind = q.get('kind') || 'result';
+    document.getElementById('meta').textContent = `工作：${jobId} · 類型：${kind}`;
+  </script>
+</body>
+</html>

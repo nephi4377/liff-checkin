@@ -10,7 +10,7 @@ import {
 } from './lv2-assistant-contract.mjs';
 
 const SYNTH_PROJECTS_BY_USER = {
-  __default: ['PRJ-SYNTH-001'],
+  __default: ['PRJ-SYNTH-GB92'],
 };
 
 export function resolveSyntheticProjects(userId, extra = []) {
@@ -19,10 +19,14 @@ export function resolveSyntheticProjects(userId, extra = []) {
 }
 
 export class Lv2AssistantPageController {
-  constructor() {
-    this.flow = createInMemoryLv2Flow();
+  /**
+   * @param {{ flow?: import('./lv2-assistant-flow-sim.mjs').InMemoryLv2Flow }} [options]
+   */
+  constructor(options = {}) {
+    this.flow = options.flow ?? createInMemoryLv2Flow();
     this.viewer = null;
     this.jobs = [];
+    this.backendMode = options.backendMode || (options.flow ? 'custom' : 'sim');
   }
 
   assertBrowserSafe(storageSnapshot = {}) {
@@ -40,8 +44,15 @@ export class Lv2AssistantPageController {
     }
     const credentialScan = this.assertBrowserSafe(profile?.storage_snapshot || {});
     if (!credentialScan.ok) return credentialScan;
-    const projects = resolveSyntheticProjects(userId, profile?.authorized_project_ids);
-    this.flow.seedCaseAuth(userId, projects);
+    const projects =
+      Array.isArray(profile?.authorized_project_ids) && profile.authorized_project_ids.length
+        ? [...new Set(profile.authorized_project_ids.map((p) => String(p).trim()).filter(Boolean))]
+        : this.backendMode === 'sim'
+          ? resolveSyntheticProjects(userId, profile?.authorized_project_ids)
+          : [];
+    if (typeof this.flow.seedCaseAuth === 'function') {
+      this.flow.seedCaseAuth(userId, projects);
+    }
     this.viewer = {
       user_id: userId,
       permission: perm.permission,
@@ -77,14 +88,28 @@ export class Lv2AssistantPageController {
   }
 
   async attachCompanyLink({ job_id, url, metadata, file_id, size_bytes = 128 }) {
-    return this.flow.attachAuthorizedCompanyLink({
+    const base = {
       token: this.staffToken(),
       job_id,
       url,
+    };
+    if (this.backendMode === 'gas') {
+      return this.flow.attachAuthorizedCompanyLink({
+        ...base,
+        size_bytes: size_bytes === 128 ? undefined : size_bytes,
+      });
+    }
+    const attached = await this.flow.attachAuthorizedCompanyLink({
+      ...base,
       metadata,
       file_id,
       size_bytes,
     });
+    if (attached.ok) {
+      const jobRef = attached.job || this.flow.getJobView(this.viewer?.user_id, job_id)?.job;
+      if (jobRef) this._rememberJob(jobRef);
+    }
+    return attached;
   }
 
   async requestDispatch({ job_id, idempotency_key, file_id, expected_size_bytes }) {
@@ -93,11 +118,14 @@ export class Lv2AssistantPageController {
       job_id,
       idempotency_key,
       file_id,
-      expected_size_bytes,
+      expected_size_bytes:
+        this.backendMode === 'gas' && expected_size_bytes === undefined
+          ? undefined
+          : expected_size_bytes,
     });
   }
 
-  revokeJob(job_id) {
+  async revokeJob(job_id) {
     return this.flow.revokeJob({ token: this.staffToken(), job_id });
   }
 
@@ -105,13 +133,38 @@ export class Lv2AssistantPageController {
     return this.flow.getJobView(this.viewer?.user_id, job_id, now_ms);
   }
 
-  refreshJobViews(now_ms = Date.now()) {
-    if (!this.viewer) return [];
-    this.jobs = this.jobs.map((j) => {
-      const v = this.flow.getJobView(this.viewer.user_id, j.job_id, now_ms);
-      return v.ok ? v.job : j;
-    });
-    return this.jobs;
+  /**
+   * @returns {Promise<{ ok: boolean, jobs: object[], error?: { code: string, message: string } }>}
+   */
+  async refreshJobViews(now_ms = Date.now()) {
+    if (!this.viewer) {
+      return { ok: false, jobs: [], error: { code: 'NO_VIEWER', message: '尚未登入' } };
+    }
+    if (typeof this.flow.listJobs === 'function') {
+      const listed = await this.flow.listJobs(this.viewer.user_id, now_ms);
+      if (listed.ok && Array.isArray(listed.jobs)) {
+        this.jobs = listed.jobs;
+        this.lastJobListError = null;
+        return { ok: true, jobs: this.jobs };
+      }
+      const error = {
+        code: listed.code || 'LIST_FAILED',
+        message: listed.message || '無法載入工作清單',
+      };
+      this.lastJobListError = error;
+      return { ok: false, jobs: this.jobs, error };
+    }
+    const next = [];
+    for (const j of this.jobs) {
+      const v =
+        typeof this.flow.getJobView === 'function'
+          ? await Promise.resolve(this.flow.getJobView(this.viewer.user_id, j.job_id, now_ms))
+          : { ok: false };
+      next.push(v.ok ? v.job : j);
+    }
+    this.jobs = next;
+    this.lastJobListError = null;
+    return { ok: true, jobs: this.jobs };
   }
 
   _rememberJob(job) {

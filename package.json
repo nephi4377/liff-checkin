@@ -12,7 +12,8 @@
     "test:curtain-quote:unit": "node --test tools/curtain-quote/test/gb89-curtain-quote.test.mjs tools/curtain-quote/test/gb89-cq-persist.test.mjs",
     "test:curtain-quote:e2e": "npx playwright test -c tools/curtain-quote/test/playwright.config.cjs",
     "test:curtain-quote": "npm run test:curtain-quote:unit && npm run test:curtain-quote:e2e",
-    "test:gb92-lv2-assistant": "node --test tools/lv2-assistant-web/test/gb92-lv2-assistant.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-e2e.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-page.test.mjs"
+    "test:gb92-lv2-assistant": "node --test tools/lv2-assistant-web/test/gb92-lv2-assistant.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-e2e.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-page.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-gas-integration.test.mjs tools/lv2-assistant-web/test/gb92-lv2-assistant-attach-state.test.mjs",
+    "test:gb92-lv2-assistant:hub-browser": "node --test --test-concurrency=1 tools/lv2-assistant-web/test/gb92-lv2-assistant-hub-browser.e2e.mjs"
   },
   "dependencies": {
     "firebase": "^11.10.0",

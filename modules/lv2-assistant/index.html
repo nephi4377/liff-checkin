@@ -9,14 +9,14 @@
     <style>
         .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
     </style>
 </head>
 <body class="bg-gray-50 text-gray-800">
 <!--
-  GB-92 權限二內部公務助理（第一期候選）
-  - 僅 HUB iframe；授權依 LIFF token＋逐案清單（合成模式用假資料）
-  - 第一期附件：只貼已授權公司 Dropbox 連結（瀏覽器不持有服務憑證、不直傳大檔）
-  - 網址 uid／permission 不作為授權依據
+  GB-92 權限二內部公務助理（第一期 — 正式 API 接線）
+  - 僅 HUB iframe；LIFF token → project-console lv2_assistant_*
+  - 合成／gb92_sim 僅 tools/lv2-assistant-web/harness/
 -->
 <div class="max-w-3xl mx-auto p-4 sm:p-6">
     <div class="flex items-center gap-3 mb-4">
@@ -40,17 +40,17 @@
             <select id="task_type" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2"></select>
             <label class="block text-xs text-gray-600 mb-1">工作說明</label>
             <textarea id="instruction" rows="3" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="請摘要這份文件…"></textarea>
-            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700">建立工作</button>
+            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">建立工作</button>
             <p id="job-hint" class="text-xs text-gray-400 mt-2"></p>
         </section>
 
         <section id="attach-panel" class="hidden bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
             <h2 class="text-sm font-semibold mb-2">貼公司 Dropbox 連結</h2>
-            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；瀏覽器不會保存 Dropbox 服務憑證，也不開放直傳大檔。</p>
+            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；後端查核後只存檔案參照（file_id），不會把分享連結的 rlkey 等權限參數寫進資料庫。詳情區「開啟連結」若有的話僅供輔助，正式開檔靠公司已授權路徑。</p>
             <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="https://www.dropbox.com/scl/fi/…" />
-            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2">登錄連結</button>
-            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700">送出處理</button>
-            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2">撤銷工作</button>
+            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2 min-h-[44px]">登錄連結</button>
+            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
+            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2 min-h-[44px]">撤銷工作</button>
         </section>
 
         <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
@@ -58,18 +58,242 @@
                 <h2 class="text-sm font-semibold">我的工作</h2>
                 <button id="btn-refresh" type="button" class="text-xs text-sky-600">重新整理</button>
             </div>
-            <ul id="job-list" class="divide-y divide-gray-100 text-sm"></ul>
+            <ul id="job-list" class="divide-y divide-gray-100 text-sm break-words"></ul>
+            <div id="job-detail" class="mt-3 pt-3 border-t border-gray-100 hidden"></div>
         </section>
     </div>
 </div>
 
 <script type="module">
+import { CONFIG } from '../../shared/js/config.js';
+import { lv2AssistantCall } from '../../shared/js/lv2_assistant_api.js';
 import { Lv2AssistantPageController } from '../../tools/lv2-assistant-web/lv2-assistant-page-controller.mjs';
+import { createLv2GasFlow } from '../../tools/lv2-assistant-web/lv2-assistant-gas-flow.mjs';
+import {
+  bindJobListSelection,
+  renderJobDetail,
+  renderJobList,
+  syncAttachPanelState,
+  taskTypeSelectHtml,
+  jobBlocksAttachActions,
+  jobBlocksRevokeAction,
+} from '../../tools/lv2-assistant-web/lv2-assistant-ui.mjs';
+import {
+  createPerJobAttachFileStore,
+  MSG_REATTACH_INPUT_ZH,
+  resolveApprovedInputFileId,
+} from '../../tools/lv2-assistant-web/lv2-assistant-attach-state.mjs';
 
 const $ = (id) => document.getElementById(id);
-const controller = new Lv2AssistantPageController();
+let liffToken = '';
 let activeJobId = null;
+let selectedJobId = null;
+const attachFiles = createPerJobAttachFileStore();
 let dispatchKeyCounter = 0;
+let uiBusy = false;
+let actionCooldownUntil = 0;
+const BUSY_LABEL = '處理中…';
+const COOLDOWN_MS = 800;
+const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
+
+function guardAttachPanelButtons() {
+    if (!activeJobId) return;
+    const v = controller.getJobView(activeJobId);
+    if (!v.ok) return;
+    syncAttachPanelState({
+        job: v.job,
+        attachPanelEl: $('attach-panel'),
+        btnAttach: $('btn-attach'),
+        btnDispatch: $('btn-dispatch'),
+        btnRevoke: $('btn-revoke'),
+    });
+}
+
+function setButtonsBusy(busy, activeId) {
+    for (const id of ACTION_BUTTON_IDS) {
+        const el = $(id);
+        if (!el) continue;
+        el.disabled = busy;
+        if (busy && id === activeId) {
+            if (!el.dataset.prevText) el.dataset.prevText = el.textContent;
+            el.textContent = BUSY_LABEL;
+        } else if (!busy && el.dataset.prevText) {
+            el.textContent = el.dataset.prevText;
+            delete el.dataset.prevText;
+        }
+    }
+    if (!busy) guardAttachPanelButtons();
+}
+
+function runWithUiLock(activeId, fn) {
+    const now = Date.now();
+    if (uiBusy || now < actionCooldownUntil) return;
+    uiBusy = true;
+    actionCooldownUntil = now + COOLDOWN_MS;
+    setButtonsBusy(true, activeId);
+    Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            uiBusy = false;
+            setButtonsBusy(false);
+        });
+}
+
+function hubTarget() {
+    try {
+        if (window.parent && window.parent !== window) return window.parent;
+    } catch (e) { /* cross-origin */ }
+    return null;
+}
+
+function requestHubProfile() {
+    return new Promise((resolve) => {
+        const target = hubTarget();
+        if (!target) {
+            resolve(null);
+            return;
+        }
+        const timeout = setTimeout(() => resolve(null), 8000);
+        function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev?.data || ev.data.type !== 'hub_profile') return;
+            clearTimeout(timeout);
+            window.removeEventListener('message', onMsg);
+            resolve(ev.data.profile || null);
+        }
+        window.addEventListener('message', onMsg);
+        try {
+            target.postMessage({ type: 'request_hub_profile' }, window.location.origin);
+        } catch (e) {
+            clearTimeout(timeout);
+            resolve(null);
+        }
+    });
+}
+
+const TOKEN_MIN_LEFT_SEC = 60;
+
+function tokenExp(token) {
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        return typeof payload.exp === 'number' ? payload.exp : 0;
+    } catch (e) {
+        return 0;
+    }
+}
+
+function isTokenFresh(token) {
+    return tokenExp(token) > Math.floor(Date.now() / 1000) + TOKEN_MIN_LEFT_SEC;
+}
+
+function requestTokenOnce() {
+    return new Promise((resolve) => {
+        const target = hubTarget();
+        if (!target) {
+            resolve({ replied: false, token: '' });
+            return;
+        }
+        let done = false;
+        const finish = (v) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(v);
+        };
+        const timer = setTimeout(() => finish({ replied: false, token: '' }), 4000);
+        function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev?.data || ev.data.type !== 'hub_liff_token') return;
+            finish({ replied: true, token: ev.data.token || '' });
+        }
+        window.addEventListener('message', onMsg);
+        try {
+            target.postMessage({ type: 'request_hub_liff_token' }, window.location.origin);
+        } catch (e) {
+            finish({ replied: false, token: '' });
+        }
+    });
+}
+
+async function getFreshToken() {
+    if (liffToken && isTokenFresh(liffToken)) return liffToken;
+    for (let i = 0; i < 3; i++) {
+        const r = await requestTokenOnce();
+        if (r.token && isTokenFresh(r.token)) {
+            liffToken = r.token;
+            return liffToken;
+        }
+        if (r.replied) return '';
+        if (i < 2) await new Promise((res) => setTimeout(res, 800));
+    }
+    return '';
+}
+
+function requestHubRelogin(force) {
+    return new Promise((resolve) => {
+        const target = hubTarget();
+        if (!target) {
+            resolve(false);
+            return;
+        }
+        let done = false;
+        const finish = (v) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(v);
+        };
+        const timer = setTimeout(() => finish(false), 3000);
+        function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev?.data || ev.data.type !== 'hub_liff_relogin_result') return;
+            finish(!!ev.data.started);
+        }
+        window.addEventListener('message', onMsg);
+        try {
+            target.postMessage({ type: 'request_hub_liff_relogin', force: !!force }, window.location.origin);
+        } catch (e) {
+            finish(false);
+        }
+    });
+}
+
+function isLv2AuthFailure(res) {
+    if (!res || res.success !== false) return false;
+    const msg = String(res.message || '');
+    const code = String(res.code || '');
+    return /LIFF|登入|token|驗證|憑證/i.test(msg) || /AUTH|LIFF/i.test(code);
+}
+
+async function callLv2Action(action, body) {
+    const token = await getFreshToken();
+    if (!token) {
+        return { success: false, code: 'AUTH', message: '登入憑證已過期，請重新整理主控台或重新登入 LINE' };
+    }
+    let res = await lv2AssistantCall(action, body, {
+        apiUrl: CONFIG.GAS_WEB_APP_URL,
+        liffToken: token,
+    });
+    if (isLv2AuthFailure(res)) {
+        liffToken = '';
+        const retryToken = await getFreshToken();
+        if (retryToken) {
+            res = await lv2AssistantCall(action, body, {
+                apiUrl: CONFIG.GAS_WEB_APP_URL,
+                liffToken: retryToken,
+            });
+        }
+        if (isLv2AuthFailure(res)) {
+            await requestHubRelogin(false);
+        }
+    }
+    return res;
+}
+
+const gasFlow = createLv2GasFlow({ callAction: callLv2Action });
+const controller = new Lv2AssistantPageController({ flow: gasFlow, backendMode: 'gas' });
 
 function setStatus(html, tone = 'info') {
     const tones = {
@@ -86,36 +310,15 @@ function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function requestHubProfile() {
-    return new Promise((resolve) => {
-        const params = new URLSearchParams(window.location.search);
-        const forceSim = params.get('gb92_sim') === '1' || window.location.hostname === '127.0.0.1';
-        if (forceSim) {
-            const uid = params.get('uid') || 'U_GB92_SIM';
-            resolve({
-                user_id: uid,
-                permission: Number(params.get('permission') || 2),
-                display_name: params.get('name') || '合成員工',
-                storage_snapshot: {},
-            });
-            return;
-        }
-        const timeout = setTimeout(() => resolve(null), 8000);
-        function onMsg(ev) {
-            if (!ev?.data || ev.data.type !== 'hub_profile') return;
-            clearTimeout(timeout);
-            window.removeEventListener('message', onMsg);
-            resolve(ev.data.profile || null);
-        }
-        window.addEventListener('message', onMsg);
-        window.parent.postMessage({ type: 'request_hub_profile' }, '*');
-    });
-}
-
 async function init() {
     const profile = await requestHubProfile();
     if (!profile) {
-        setStatus('無法取得 HUB 身分；請從主控台進入，或在本機加 <code>?gb92_sim=1</code> 做合成驗收。', 'err');
+        setStatus('無法取得 HUB 身分；請從 LINE 主控台進入「內部公務助理」。', 'err');
+        return;
+    }
+    liffToken = await getFreshToken();
+    if (!liffToken) {
+        setStatus('無法取得 LIFF 登入票；請重新整理主控台或重新登入 LINE。', 'err');
         return;
     }
     const boot = controller.bootstrapFromHubProfile(profile);
@@ -124,94 +327,161 @@ async function init() {
         return;
     }
     $('main').classList.remove('hidden');
-    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· 合成候選模式`, 'ok');
-  $('task_type').innerHTML = boot.task_types.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
-    $('project_id').innerHTML = boot.viewer.authorized_project_ids.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+    const modeLabel = '正式 API（project-console）';
+    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· ${modeLabel}`, 'ok');
+    $('task_type').innerHTML = taskTypeSelectHtml(boot.task_types);
+    const projects = boot.viewer.authorized_project_ids;
+    if (!projects.length) {
+        $('project_id').innerHTML = '<option value="">（請從主控台載入專案清單）</option>';
+    } else {
+        $('project_id').innerHTML = projects.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+    }
+    bindJobListSelection($('job-list'), async (jobId) => {
+        selectedJobId = jobId;
+        activeJobId = jobId;
+        $('attach-panel').classList.remove('hidden');
+        const picked = controller.getJobView(jobId);
+        if (picked.ok) attachFiles.syncFromJob(picked.job);
+        await renderJobs();
+        remindAttachIfMissing(true);
+    });
     bindActions();
-    renderJobs();
+    await renderJobs();
 }
 
 function bindActions() {
-    $('btn-create').addEventListener('click', async () => {
-        const r = await controller.createJob({
-            idempotency_key: `ui-create-${Date.now()}`,
-            instruction_text: $('instruction').value.trim(),
-            task_type: $('task_type').value,
-            project_id: $('project_id').value,
+    $('btn-create').addEventListener('click', () => {
+        runWithUiLock('btn-create', async () => {
+            const projectId = $('project_id').value;
+            if (!projectId) {
+                setStatus('請先選擇案件，或回到主控台等待專案載入。', 'warn');
+                return;
+            }
+            const r = await controller.createJob({
+                idempotency_key: `ui-create-${Date.now()}`,
+                instruction_text: $('instruction').value.trim(),
+                task_type: $('task_type').value,
+                project_id: projectId,
+            });
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                return;
+            }
+            activeJobId = r.job.job_id;
+            selectedJobId = r.job.job_id;
+            attachFiles.forget(r.job.job_id);
+            $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
+            $('attach-panel').classList.remove('hidden');
+            setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
+            await renderJobs();
         });
-        if (!r.ok) {
-            setStatus(esc(r.message || r.code), 'err');
-            return;
-        }
-        activeJobId = r.job.job_id;
-        $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
-        $('attach-panel').classList.remove('hidden');
-        setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
-        renderJobs();
     });
-    $('btn-attach').addEventListener('click', async () => {
+    $('btn-attach').addEventListener('click', () => {
         if (!activeJobId) return;
-        const url = $('dropbox_url').value.trim();
-        const fileId = `id:LNK-${Date.now()}`;
-        const r = await controller.attachCompanyLink({
-            job_id: activeJobId,
-            url,
-            file_id: fileId,
-            size_bytes: 128,
-            metadata: {
-                id: fileId,
-                resolved: true,
-                link_permissions: { requested_visibility: { '.tag': 'team_only' } },
-            },
+        const v0 = controller.getJobView(activeJobId);
+        if (v0.ok && jobBlocksAttachActions(v0.job)) return;
+        runWithUiLock('btn-attach', async () => {
+            const url = $('dropbox_url').value.trim();
+            const r = await controller.attachCompanyLink({
+                job_id: activeJobId,
+                url,
+                size_bytes: undefined,
+            });
+            setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
+            if (r.ok && r.file_id) attachFiles.remember(activeJobId, r.file_id);
+            await renderJobs();
         });
-        setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-        if (r.ok) window.__gb92_last_file_id = fileId;
-        renderJobs();
     });
-    $('btn-dispatch').addEventListener('click', async () => {
-        if (!activeJobId || !window.__gb92_last_file_id) {
-            setStatus('請先登錄連結。', 'warn');
+    $('btn-dispatch').addEventListener('click', () => {
+        const vPre = activeJobId ? controller.getJobView(activeJobId) : { ok: false };
+        const dispatchFileId =
+            activeJobId && vPre.ok ? resolveApprovedInputFileId(vPre.job) : '';
+        if (!activeJobId || !dispatchFileId) {
+            setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
             return;
         }
-        const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
-        const r = await controller.requestDispatch({
-            job_id: activeJobId,
-            idempotency_key: key,
-            file_id: window.__gb92_last_file_id,
-            expected_size_bytes: 128,
+        if (vPre.ok && jobBlocksAttachActions(vPre.job)) return;
+        runWithUiLock('btn-dispatch', async () => {
+            const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
+            const r = await controller.requestDispatch({
+                job_id: activeJobId,
+                idempotency_key: key,
+                file_id: dispatchFileId,
+                expected_size_bytes: undefined,
+            });
+            if (!r.replay) dispatchKeyCounter += 1;
+            setStatus(r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code), r.ok ? 'ok' : 'err');
+            await renderJobs();
         });
-        if (r.replay) dispatchKeyCounter += 0;
-        else dispatchKeyCounter += 1;
-        setStatus(r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-        renderJobs();
     });
     $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
-        const r = controller.revokeJob(activeJobId);
-        setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
-        renderJobs();
+        const vRev = controller.getJobView(activeJobId);
+        if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
+        if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
+        runWithUiLock('btn-revoke', async () => {
+            const r = await controller.revokeJob(activeJobId);
+            setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
+            await renderJobs();
+        });
     });
-    $('btn-refresh').addEventListener('click', () => renderJobs());
+    $('btn-refresh').addEventListener('click', () => {
+        runWithUiLock('btn-refresh', () => renderJobs());
+    });
 }
 
-function renderJobs() {
-    const list = controller.refreshJobViews();
-    const hint = controller.retentionHint();
-    if (!list.length) {
-        $('job-list').innerHTML = '<li class="py-2 text-gray-400">尚無工作</li>';
-        return;
+function pickJob(list, jobId) {
+    return list.find((j) => j.job_id === jobId) || null;
+}
+
+function resolvePanelJob(list) {
+    let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
+    if (selectedJobId && !detailJob) {
+        const v = controller.getJobView(selectedJobId);
+        detailJob = v.ok ? v.job : null;
     }
-    $('job-list').innerHTML = list.map((j) => {
-        const mark = j.staging_cleanup_mark === 'pending_cleanup'
-            ? `<span class="text-amber-700 text-xs">暫存逾 ${hint.days} 天 · ${hint.mark}</span>`
-            : '';
-        return `<li class="py-2">
-            <div class="font-mono text-xs text-gray-500">${esc(j.job_id)}</div>
-            <div>${esc(j.status)} · ${esc(j.project_id)}</div>
-            <div class="text-xs text-gray-600 truncate">${esc(j.instruction_text)}</div>
-            ${mark}
-        </li>`;
-    }).join('');
+    return activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
+}
+
+function remindAttachIfMissing(quiet) {
+    if (!activeJobId) return;
+    const v = controller.getJobView(activeJobId);
+    if (!v.ok || jobBlocksAttachActions(v.job)) return;
+    const fid = attachFiles.getForJob(activeJobId, v.job);
+    if (!fid && !quiet) setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
+}
+
+async function renderJobs() {
+    const result = await controller.refreshJobViews();
+    const hint = controller.retentionHint();
+    if (!result.ok && result.error) {
+        if (!result.jobs.length) {
+            $('job-list').innerHTML = `<li class="py-2 text-red-600">${esc(result.error.message)}</li>`;
+            return;
+        }
+        setStatus(`${esc(result.error.message)}（顯示上次載入的列表）`, 'warn');
+    }
+    const list = result.jobs;
+    attachFiles.syncAllFromJobs(list);
+    if (selectedJobId && !pickJob(list, selectedJobId) && list.length) {
+        selectedJobId = list[0].job_id;
+    }
+    renderJobList($('job-list'), list, selectedJobId, hint);
+    let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
+    if (selectedJobId && !detailJob) {
+        const v = controller.getJobView(selectedJobId);
+        detailJob = v.ok ? v.job : null;
+    }
+    renderJobDetail($('job-detail'), detailJob);
+    const panelJob = resolvePanelJob(list);
+    if (activeJobId) attachFiles.syncFromJob(panelJob);
+    syncAttachPanelState({
+        job: panelJob,
+        attachPanelEl: $('attach-panel'),
+        btnAttach: $('btn-attach'),
+        btnDispatch: $('btn-dispatch'),
+        btnRevoke: $('btn-revoke'),
+    });
 }
 
 init();

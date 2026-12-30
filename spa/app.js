@@ -1264,6 +1264,30 @@ const App = {
                 refreshShopNewOrders();
                 return;
             }
+            if (type === 'request_hub_profile') {
+                if (event.origin !== window.location.origin) return;
+                const cu = currentUser.value;
+                const up = userProfile.value;
+                const projectIds = (allProjects.value || [])
+                    .map((p) => String(p.id || p['案號'] || '').trim())
+                    .filter(Boolean);
+                const profile = {
+                    user_id: String(cu?.userId || up?.userId || '').trim(),
+                    permission: Number(cu?.permission || 0),
+                    display_name: String(
+                        cu?.userName || cu?.displayName || up?.displayName || '員工',
+                    ).trim(),
+                    authorized_project_ids: projectIds,
+                    storage_snapshot: {},
+                };
+                if (event.source && typeof event.source.postMessage === 'function') {
+                    event.source.postMessage(
+                        { type: 'hub_profile', profile },
+                        event.origin,
+                    );
+                }
+                return;
+            }
             if (type === 'request_hub_liff_token') {
                 let tok = '';
                 try {

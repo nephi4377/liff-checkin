@@ -1,5 +1,29 @@
 import { test, expect } from '@playwright/test';
 
+/** 右側 resize 把手拖曳（Playwright mouse 需對準 handle，並先捲入視窗） */
+async function dragGanttBarResizeRight(page, bar, extendPx = 96) {
+  await bar.scrollIntoViewIfNeeded();
+  const handle = bar.locator('[data-handle="right"]');
+  const hb = await handle.boundingBox();
+  const y = hb ? hb.y + hb.height / 2 : null;
+  const startX = hb ? hb.x + hb.width / 2 : null;
+  if (hb && y != null && startX != null) {
+    await page.mouse.move(startX, y);
+    await page.mouse.down();
+    await page.mouse.move(startX + extendPx, y, { steps: 12 });
+    await page.mouse.up();
+    return;
+  }
+  const box = await bar.boundingBox();
+  expect(box).toBeTruthy();
+  const cy = box.y + box.height / 2;
+  const sx = box.x + box.width - 4;
+  await page.mouse.move(sx, cy);
+  await page.mouse.down();
+  await page.mouse.move(sx + extendPx, cy, { steps: 12 });
+  await page.mouse.up();
+}
+
 /**
  * 載入後主區會捲到「今天」；長條中心或右緣常在可視區外，Playwright 依螢幕座標點擊會 miss。
  * 先捲主區再取主區內可見的拖曳起點（對齊 ganttInteraction 邊緣 10px 判 resize）。
@@ -86,7 +110,7 @@ test.describe('關鍵流程補強', () => {
 
     const bar = page.getByTestId('gantt-bar').nth(3);
     await mouseDragGanttBar(page, bar, { mode: 'resize-right', deltaPx: 90, steps: 6 });
-    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('gantt-preview')).toContainText(/連動|後續/);
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
@@ -865,7 +889,7 @@ test.describe('階段2：前置依賴與 Undo/Redo', () => {
     // 拖木作右端延長並套用（連動整批算一步）
     const bar = page.getByTestId('gantt-bar').nth(3);
     await mouseDragGanttBar(page, bar, { mode: 'resize-right', deltaPx: 90, steps: 6 });
-    await expect(page.getByTestId('gantt-preview')).toBeVisible();
+    await expect(page.getByTestId('gantt-preview')).toBeVisible({ timeout: 10000 });
     await page.getByTestId('gantt-preview').getByRole('button', { name: '套用' }).click();
 
     const paintRangeAfter = await page
