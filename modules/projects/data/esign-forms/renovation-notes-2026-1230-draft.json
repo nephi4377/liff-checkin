@@ -14,8 +14,9 @@
       "body": "板材皆採用F3等級低甲醛環保木芯板與E1等級系統板材(升級F1/E0等級需另外加價)",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/01.webp",
-          "caption": "E1系統板與F3木心板"
+          "src": "renovation-notes-2026-1230/01-beb5bef9.webp",
+          "caption": "E1系統板與F3木心板",
+          "sha256": "beb5bef9e366885ffd3a41976b71629edb921396f24498942f3096aae665b25b"
         }
       ]
     },
@@ -25,12 +26,14 @@
       "body": "板材最大面積是4 * 8台尺，超過會採用拼接工法，若有指定對花，我們將會更改施作方法為油漆工法。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/02a.webp",
-          "caption": "大面積板材拼接縫（箭頭處）"
+          "src": "renovation-notes-2026-1230/02a-21e51df2.webp",
+          "caption": "大面積板材拼接縫（箭頭處）",
+          "sha256": "21e51df2a4e6abb61f31169e2d0ca51e9863823bf8b52ab1c96a2376cef32279"
         },
         {
-          "src": "renovation-notes-2026-1230/02b.webp",
-          "caption": "木紋板材拼接縫（箭頭處）"
+          "src": "renovation-notes-2026-1230/02b-1989c323.webp",
+          "caption": "木紋板材拼接縫（箭頭處）",
+          "sha256": "1989c323567518f05fc68671ff26ec28c778cf0994a214ed852abd3a8423302d"
         }
       ]
     },
@@ -40,12 +43,14 @@
       "body": "面材是PVC耐磨材料，如需耐熱加強可加價採用美耐皿等材質或枱面外加強化玻璃。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/03a.webp",
-          "caption": "PVC耐磨面材"
+          "src": "renovation-notes-2026-1230/03a-a04180a9.webp",
+          "caption": "PVC耐磨面材",
+          "sha256": "a04180a9c05e2e83f7eea225ab37d713a498b3f295ea6e54956c1ab77bf2ab12"
         },
         {
-          "src": "renovation-notes-2026-1230/03b.webp",
-          "caption": "枱面外加強化玻璃"
+          "src": "renovation-notes-2026-1230/03b-81980d13.webp",
+          "caption": "枱面外加強化玻璃",
+          "sha256": "81980d136609eeb8b60af883aa17bb4041e891179b2a5b72ffddbe1c9c4a1b06"
         }
       ]
     },
@@ -65,12 +70,14 @@
       "body": "木作裝潢局部會有釘孔或鎖螺絲產生，此為工法正常現象，會出現於在內部和側面和高於200公分的上緣，無釘孔和鎖螺絲工法需額外加價討論。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/06a.webp",
-          "caption": "釘孔（箭頭處）"
+          "src": "renovation-notes-2026-1230/06a-3be654ea.webp",
+          "caption": "釘孔（箭頭處）",
+          "sha256": "3be654eac23423f75bae90a7e59857cb33a8f03c3e2b999c7c648e726f5a2f0b"
         },
         {
-          "src": "renovation-notes-2026-1230/06b.webp",
-          "caption": "鎖螺絲（箭頭處）"
+          "src": "renovation-notes-2026-1230/06b-46de7c6b.webp",
+          "caption": "鎖螺絲（箭頭處）",
+          "sha256": "46de7c6b571fe66b345a42c60eb0e9b3e4b27993564db6e32aac5bb009d4ec7c"
         }
       ]
     },
@@ -80,16 +87,19 @@
       "body": "PVC面材，收邊偶有破口，將採用補土處理，若無法接受建議改實木貼皮五/七度上漆工法。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/07a.webp",
-          "caption": "補土處理"
+          "src": "renovation-notes-2026-1230/07a-d02ce53e.webp",
+          "caption": "補土處理",
+          "sha256": "d02ce53e7770c9f665b085775e0617adb4ffc2d161d38a1265d6063d25e1bc1a"
         },
         {
-          "src": "renovation-notes-2026-1230/07b.webp",
-          "caption": "補土位置"
+          "src": "renovation-notes-2026-1230/07b-1a7276c8.webp",
+          "caption": "補土位置",
+          "sha256": "1a7276c80196b6aabc63760b33aaf4514043d3d7a7b7495f0d98bfa9c5b2ffaf"
         },
         {
-          "src": "renovation-notes-2026-1230/07c.webp",
-          "caption": "應補土位置"
+          "src": "renovation-notes-2026-1230/07c-0964b4f9.webp",
+          "caption": "應補土位置",
+          "sha256": "0964b4f9b10b36c0d6b44b910622080d7c0155e45ae2eeabc07a66dee60f0828"
         }
       ]
     },
@@ -99,12 +109,14 @@
       "body": "若購買空間利用大師掀板處會開孔設計，方便掀蓋和透氣，惟在背面可能會有「撕裂的問題」。掀板的背面，使用最耐用的卡榫設計，但其背後釘孔不會另行批土補釘孔」請見諒。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/08a.webp",
-          "caption": "掀板開孔（箭頭處）"
+          "src": "renovation-notes-2026-1230/08a-e2c9a3f4.webp",
+          "caption": "掀板開孔（箭頭處）",
+          "sha256": "e2c9a3f40e5324dd0386324d946d70214195813908244975ccfc40226e8539af"
         },
         {
-          "src": "renovation-notes-2026-1230/08b.webp",
-          "caption": "掀板背面卡榫（箭頭處）"
+          "src": "renovation-notes-2026-1230/08b-e0c487d9.webp",
+          "caption": "掀板背面卡榫（箭頭處）",
+          "sha256": "e0c487d9a2834c2156a51aa183a564a2942bfd9191550136be45bfd2b4a32cca"
         }
       ]
     },
@@ -119,12 +131,14 @@
       "body": "正常的木作封邊及封底 僅製作“一般可見＂之使用範圍處（例如：隔板正面處，櫃體正側面處..等），其餘如有封邊封底需求，可先詢問討論。\n(不進行封邊處，例如：櫃底、櫃頂、間接照明等)",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/10a.webp",
-          "caption": "櫃頂不進行封邊（箭頭處）"
+          "src": "renovation-notes-2026-1230/10a-8275e837.webp",
+          "caption": "櫃頂不進行封邊（箭頭處）",
+          "sha256": "8275e837301e7507b4902952d7a1f9564f9fc5e66b6d2803f329d1ec8486f4d9"
         },
         {
-          "src": "renovation-notes-2026-1230/10b.webp",
-          "caption": "櫃底不進行封邊（箭頭處）"
+          "src": "renovation-notes-2026-1230/10b-de834007.webp",
+          "caption": "櫃底不進行封邊（箭頭處）",
+          "sha256": "de83400781854415d3e7bfb7c3286351e934a4a349ad274c2eb6bcddda197fc8"
         }
       ]
     },
@@ -144,24 +158,29 @@
       "body": "我們公司提供粗清服務，涵蓋了大型廢棄物垃圾處理、保護材料回收以及剩餘材料的搬運等。這些服務旨在處理裝潢工程完工後，確保您的空間快速恢復整潔，為您節省寶貴的時間。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/13a.webp",
-          "caption": "廁所地板髒汙"
+          "src": "renovation-notes-2026-1230/13a-6218d88b.webp",
+          "caption": "廁所地板髒汙",
+          "sha256": "6218d88b299c061083f7618d2673d97e8cdc12c45f03ef24b269eec1239f4ba3"
         },
         {
-          "src": "renovation-notes-2026-1230/13b.webp",
-          "caption": "馬桶髒汙"
+          "src": "renovation-notes-2026-1230/13b-3d5eefcb.webp",
+          "caption": "馬桶髒汙",
+          "sha256": "3d5eefcb3ddbb820febbeebbdbfe96af96d2735f24663e0dee0e4d2f56068d5b"
         },
         {
-          "src": "renovation-notes-2026-1230/13c.webp",
-          "caption": "馬桶粉塵"
+          "src": "renovation-notes-2026-1230/13c-1a8d8887.webp",
+          "caption": "馬桶粉塵",
+          "sha256": "1a8d8887b494bf868f3ec0c7199f64b2ade932117f8b17cc0a257943581f819e"
         },
         {
-          "src": "renovation-notes-2026-1230/13d.webp",
-          "caption": "門片髒汙"
+          "src": "renovation-notes-2026-1230/13d-9e91aa93.webp",
+          "caption": "門片髒汙",
+          "sha256": "9e91aa9351478d4b509d0c92eeab44ab84754b034c1d9525163f7b8389f41f79"
         },
         {
-          "src": "renovation-notes-2026-1230/13e.webp",
-          "caption": "櫃體殘膠"
+          "src": "renovation-notes-2026-1230/13e-117ab393.webp",
+          "caption": "櫃體殘膠",
+          "sha256": "117ab3939b7c944e51af46e8e83a46d161fc3db679e71fd3b31fe5ee8fce2ee1"
         }
       ],
       "callout": "請注意，我們的粗清服務範圍 ” 不包括 ”：\n如門片的污漬、粉塵、殘膠、廁所的細部清潔等細清工程。\n\n細清工程的範疇，需要由專門的細清公司進行評估和處理\n若需要細清服務，我們將另請細清公司為您家進行現場評估並提供報價。\n\n※以下5張附圖為細清公司之範疇，非本公司粗清範圍服務"
@@ -172,12 +191,14 @@
       "body": "1. 牆面裂痕屬自然現象（熱脹冷縮、地震位移、異材質交接處）。油漆僅為表層裝飾，水泥牆結構開裂時裂痕會延伸至表面，不在油漆保固範圍內。\n2. 此類裂痕屬後續維護，公司可協助處理並酌收費用。\n3. 如想減少裂痕，可改做木作壁板。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/14a.webp",
-          "caption": "異材質交接處（木板與水泥）裂痕"
+          "src": "renovation-notes-2026-1230/14a-81aa6d98.webp",
+          "caption": "異材質交接處（木板與水泥）裂痕",
+          "sha256": "81aa6d98b52752a65c04f68ef61535a7bfb0e858a0829a63037847fa48bbc5fc"
         },
         {
-          "src": "renovation-notes-2026-1230/14b.webp",
-          "caption": "水泥牆裂"
+          "src": "renovation-notes-2026-1230/14b-6b3d0663.webp",
+          "caption": "水泥牆裂",
+          "sha256": "6b3d06638ee6438ca0cceabd15d340c2d7bce18d0c1e70ccf39a55f28d0d782c"
         }
       ],
       "draft": true,
@@ -189,8 +210,9 @@
       "body": "【收尾補漆（按次計價）】\n1. 報價內含一次收尾補漆，安排在細清完成、大型家具搬入之後。\n2. 收尾當天請務必到場，與師傅逐處確認並以紙膠帶標示需補位置，補完後於「油漆收尾確認單」簽名，師傅才會退場。\n3. 當天無法到場者，可指定代理人，或由我們拍照錄影存證，以確認單紀錄為準。\n4. 確認單簽署後才提出的補漆，視為新的一次，另收工資。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/15a.webp",
-          "caption": "牆面需補漆處（箭頭處）"
+          "src": "renovation-notes-2026-1230/15a-7d14c550.webp",
+          "caption": "牆面需補漆處（箭頭處）",
+          "sha256": "7d14c55001a9f2bb34ea853f844d381032de5ac70693dcf62c2bd33956913ac9"
         }
       ],
       "draft": true
@@ -201,12 +223,14 @@
       "body": "【施工內容】\n1. 油漆施工以手刷為主，包含髒污處上漆恢復原色，以及牆面與櫃體交接處縫隙填縫。\n2. 水泥牆如需全面整平（批土打磨或木作打底），屬另外計價項目，請於施工前告知。\n\n【驗收標準】\n1. 驗收時於正常室內照明下，距離牆面約 1～1.5 公尺，以正面目視檢查。\n2. 合格標準為顏色均勻，無漏刷、流痕或明顯色差，櫃體與牆面交接處已填縫。\n3. 手刷本身會有刷痕，牆面原有的細小顆粒屬牆體原本狀況；以上兩者，以及需以手電筒或強烈側光才看得到的紋路，皆屬正常現象，不列為瑕疵。",
       "figures": [
         {
-          "src": "renovation-notes-2026-1230/16a.webp",
-          "caption": "牆面紋路不平整需整平示意"
+          "src": "renovation-notes-2026-1230/16a-fb11618d.webp",
+          "caption": "牆面紋路不平整需整平示意",
+          "sha256": "fb11618df6f108a8042ed5f67f24f8153a5656dc3228ef5b48551ec372bf60f1"
         },
         {
-          "src": "renovation-notes-2026-1230/16b.webp",
-          "caption": "漆面局部凸起需修補示意"
+          "src": "renovation-notes-2026-1230/16b-c178189d.webp",
+          "caption": "漆面局部凸起需修補示意",
+          "sha256": "c178189d62adc114136ec34818c41f00be8f9d2e011e7b6aaf5e47a272022174"
         }
       ],
       "draft": true

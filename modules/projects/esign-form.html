@@ -138,6 +138,10 @@
     @media (min-width: 640px) {
       .figures { grid-template-columns: 1fr 1fr; }
     }
+    .figure-missing { margin: 0; padding: 0.75rem; color: var(--danger); border: 1px solid var(--danger); border-radius: 0.5rem; }
+    #signedSig { margin: 0 0 0.9rem; }
+    #signedSig img { display: block; width: 100%; max-width: 420px; border: 1px solid var(--line); border-radius: 0.5rem; background: #fff; }
+    #signedSig figcaption { margin-top: 0.35rem; font-size: 0.88rem; color: var(--muted); }
     #printArea { display: none; }
     @media print {
       @page { size: A4; margin: 14mm; }
@@ -150,9 +154,9 @@
       #printArea h1 { font-size: 16pt; text-align: center; }
       #printArea .sig-img { max-width: 220px; border: 1px solid #999; }
       #printArea .print-sub { text-align: center; }
-      #printArea .body, #printArea .callout { font-size: 11pt; line-height: 1.45; }
+      #printArea .body, #printArea .callout { font-size: 11pt; line-height: 1.45; white-space: pre-wrap; }
       #printArea .figures { grid-template-columns: 1fr 1fr 1fr; }
-      #printArea figure, #printArea .stage { break-inside: avoid; }
+      #printArea figure, #printArea .stage, #printArea .print-sign { break-inside: avoid; }
       #printArea h3 { break-after: avoid; }
     }
   </style>
@@ -183,6 +187,10 @@
 
     <section id="doneSection" class="panel hidden">
       <p id="doneMsg" style="margin:0 0 0.75rem;font-size:1rem;line-height:1.5"></p>
+      <figure id="signedSig" class="hidden">
+        <img id="signedSigImg" alt="已簽署的簽名" />
+        <figcaption id="signedAt"></figcaption>
+      </figure>
       <button type="button" id="btnPrint">列印／另存 PDF</button>
     </section>
   </div>

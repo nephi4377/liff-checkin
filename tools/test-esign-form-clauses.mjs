@@ -1,7 +1,8 @@
 /**
  * 裝修事項說明（form_layout: clauses）範本與畫面測試
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -13,6 +14,8 @@ import {
   buildDateHtml,
   figureUrl,
 } from '../modules/projects/js/esign-form-clauses.js';
+import { isRealIsoDate, isRealRocDate } from '../modules/projects/js/esign-form-dates.js';
+import { verifiedFigureUrl } from '../modules/projects/js/esign-form-figures.js';
 import { signPadScale } from '../modules/projects/js/esign-form-sign-pad-scale.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -84,4 +87,57 @@ test('signature scale fits every stroke by width and height, never enlarges', ()
   assert.equal(signPadScale([[{ x: 100, y: 90 }]], 300, 180), 1);
   assert.equal(signPadScale([[{ x: 600, y: 90 }]], 300, 180), 0.5);
   assert.equal(signPadScale([[{ x: 100, y: 90 }], [{ x: 200, y: 360 }]], 600, 180), 0.5);
+});
+
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+test('every figure in every template is pinned by hash and file name', () => {
+  const lock = JSON.parse(readFileSync(join(forms, 'figures.lock.json'), 'utf8'));
+  readdirSync(forms)
+    .filter((n) => n.endsWith('.json') && n !== 'figures.lock.json')
+    .flatMap((n) => JSON.parse(readFileSync(join(forms, n), 'utf8')).articles.flatMap((a) => a.figures || []))
+    .forEach((f) => {
+      assert.equal(sha256(readFileSync(join(forms, f.src))), f.sha256, f.src);
+      assert.ok(f.src.includes('-' + f.sha256.slice(0, 8) + '.'), f.src);
+      assert.equal(lock[f.src], f.sha256, f.src);
+    });
+});
+
+// 已簽表單會一直引用當時的圖檔，所以 lock 裡的檔案不能刪、不能改；換圖要用新檔名。
+test('locked figure files are never removed or replaced', () => {
+  const lock = JSON.parse(readFileSync(join(forms, 'figures.lock.json'), 'utf8'));
+  assert.ok(Object.keys(lock).length >= 24);
+  Object.entries(lock).forEach(([src, hash]) => {
+    assert.ok(existsSync(join(forms, src)), src);
+    assert.equal(sha256(readFileSync(join(forms, src))), hash, src);
+  });
+});
+
+test('signed figures are shown only when the bytes match the signed hash', async (t) => {
+  const bytes = Buffer.from('fake image');
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async () => new Response(bytes, { headers: { 'content-type': 'image/webp' } });
+  assert.match(await verifiedFigureUrl('x', sha256(bytes)), /^blob:/);
+  assert.equal(await verifiedFigureUrl('x', sha256('other')), '');
+  globalThis.fetch = async () => new Response('', { status: 404 });
+  assert.equal(await verifiedFigureUrl('x', sha256('')), '');
+  globalThis.fetch = async () => {
+    throw new Error('offline');
+  };
+  assert.equal(await verifiedFigureUrl('x', sha256(bytes)), '');
+});
+
+test('only real calendar dates pass', () => {
+  ['2026-12-30', '2028-02-29', '2000-02-29'].forEach((d) => assert.equal(isRealIsoDate(d), true, d));
+  ['2026-02-29', '2026-02-30', '2100-02-29', '2026-04-31', '2026-13-01', '2026-1-1', '0000-01-01', '', null].forEach((d) =>
+    assert.equal(isRealIsoDate(d), false, String(d))
+  );
+  assert.equal(isRealRocDate('117', '2', '29'), true);
+  assert.equal(isRealRocDate('１１５', '１', '１'), true);
+  assert.equal(isRealRocDate('115', '2', '29'), false);
+  assert.equal(isRealRocDate('2026', '1', '1'), false);
+  assert.equal(isRealRocDate('115', '某月', '1'), false);
 });

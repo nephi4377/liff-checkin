@@ -9,6 +9,8 @@ import {
   buildDateHtml,
   isClauseLayout,
 } from './esign-form-clauses.js';
+import { isRealIsoDate, isRealRocDate } from './esign-form-dates.js';
+import { lockFigures } from './esign-form-figures.js';
 import { signPadScale } from './esign-form-sign-pad-scale.js';
 
 /** 預覽站的網址帶子路徑，讀不到 /shared/js/config.js；預覽又不送後端，所以用到才載入。 */
@@ -110,7 +112,7 @@ function makePad(canvas) {
       ? canvas.parentElement.clientWidth
       : 320;
     // 手機捲動、鍵盤彈出也會觸發 resize；寬度沒變就不重設，免得簽名被清掉。
-    if (Math.abs(w - lastWidth) < 1) return;
+    if (w < 2 || Math.abs(w - lastWidth) < 1) return;
     lastWidth = w;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -209,11 +211,8 @@ async function loadLocalTemplate(templateId) {
   return res.json();
 }
 
-function fieldValue(values, key) {
-  const v = values[key];
-  if (v === true || v === '1' || v === 1) return true;
-  if (v === false || v === '0' || v === 0 || v == null) return '';
-  return String(v);
+function isChecked(v) {
+  return v === true || v === 'true' || v === '1' || v === 1;
 }
 
 function collectAnswers(root) {
@@ -228,34 +227,40 @@ function collectAnswers(root) {
   return answers;
 }
 
+/** @returns {string} 要給客人看的提示；全部正確時為空字串 */
 function validateTemplate(tpl, answers) {
   const fields = tpl.fields || [];
-  let ok = true;
+  const has = (key) => String(answers[key] || '').trim() !== '';
+  const rocKeys = ['roc_year', 'roc_month', 'roc_day'];
+  const badRoc =
+    rocKeys.every((k) => fields.some((f) => f.key === k) && has(k)) &&
+    !isRealRocDate(...rocKeys.map((k) => answers[k]));
+  let missing = false;
+  let badDate = badRoc;
   fields.forEach((f) => {
     if (f.type === 'signature') return;
     const inp = document.querySelector('.wrap [data-field-key="' + f.key + '"]');
     const wrap = inp && inp.closest('label.field, label.check');
     let valid = true;
-    if (f.required) {
-      valid = f.type === 'checkbox' ? !!answers[f.key] : String(answers[f.key] || '').trim() !== '';
+    if (f.required) valid = f.type === 'checkbox' ? !!answers[f.key] : has(f.key);
+    if (f.required_if && answers[f.required_if]) valid = has(f.key);
+    if (!valid) missing = true;
+    if (f.type === 'date' && has(f.key) && !isRealIsoDate(answers[f.key])) {
+      valid = false;
+      badDate = true;
     }
-    if (f.required_if && answers[f.required_if]) {
-      valid = String(answers[f.key] || '').trim() !== '';
-    }
+    if (badRoc && rocKeys.includes(f.key)) valid = false;
     if (wrap) wrap.classList.toggle('invalid', !valid);
-    if (!valid) ok = false;
   });
   const firstInvalid = document.querySelector('.wrap .invalid');
   if (firstInvalid) firstInvalid.scrollIntoView({ block: 'center' });
+  if (missing) return '請完成紅框必填欄位';
+  if (badDate) return '日期不正確，請確認年月日';
   const referral = fields.filter((f) => f.required_group === 'referral' && f.type === 'checkbox');
-  if (referral.length) {
-    const any = referral.some((f) => answers[f.key]);
-    if (!any) {
-      ok = false;
-      setStatus('請至少勾選一項「如何得知添心設計」', 'warn');
-    }
+  if (referral.length && !referral.some((f) => answers[f.key])) {
+    return '請至少勾選一項「如何得知添心設計」';
   }
-  return ok;
+  return '';
 }
 
 function renderPartyBFixed(pb) {
@@ -360,7 +365,7 @@ function renderFormTemplate(tpl, values, readOnly) {
 function renderFieldControl(f, values, readOnly) {
   const key = f.key;
   if (f.type === 'checkbox') {
-    const checked = !!fieldValue(values, key);
+    const checked = isChecked(values[key]);
     return (
       '<label class="check"><input type="checkbox" data-field-key="' +
       escapeHtml(key) +
@@ -372,7 +377,7 @@ function renderFieldControl(f, values, readOnly) {
       '</span></label>'
     );
   }
-  const val = fieldValue(values, key);
+  const val = String(values[key] ?? '');
   const req = f.required ? '<span class="req">*</span>' : '';
   return (
     '<label class="field"><span>' +
@@ -392,8 +397,12 @@ function renderFieldControl(f, values, readOnly) {
   );
 }
 
-/** 附圖還沒載完就列印會印出空白格。 */
-async function printArea() {
+/** 附圖還沒載完就列印會印出空白格；signed 時附圖須與簽署時相同才列印。 */
+async function printArea(signed) {
+  if (signed && (await lockFigures(el('printArea')))) {
+    setStatus('附圖讀不到，或和簽署時不同，暫時不能列印；請重新整理，仍不行請聯絡添心同仁', 'err');
+    return;
+  }
   const imgs = Array.from(el('printArea').querySelectorAll('img'));
   await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
   window.print();
@@ -426,7 +435,7 @@ function buildPrintHtml(tpl, answers, sigUrl, signedAt) {
   html += '<br/>地址：' + escapeHtml(values.party_a_address || '');
   html += '<br/>電話：' + escapeHtml(values.party_a_phone || '');
   if (sigUrl && String(sigUrl).indexOf('data:image/') === 0) {
-    html += '<br/><img class="sig-img" src="' + sigUrl + '" alt="簽名"/>';
+    html += '<br/><img class="sig-img" src="' + escapeHtml(sigUrl) + '" alt="簽名"/>';
   }
   html += '</div><div><strong>乙方</strong><br/>';
   const pb = tpl.party_b_fixed || {};
@@ -463,6 +472,45 @@ function linkContext() {
   };
 }
 
+/** 已簽紀錄有任何對不上的地方就說明原因；空字串表示完整。 */
+function signedProblem(form, sig) {
+  if (form.content_verified === false) return '簽署內容和簽署時的紀錄不符，請聯絡添心同仁';
+  if (form.signature_status === 'mismatch') return '簽名檔和簽署時不同，請聯絡添心同仁';
+  if (!sig) return '已簽署，但暫時讀不到原簽名；請重新整理，仍不行請聯絡添心同仁';
+  return '';
+}
+
+/**
+ * 簽完後的畫面與列印：內容、答案、簽名都用後端保存的那一份。
+ * @param {string} [localSig] 剛送出成功時，後端沒回傳簽名圖才用
+ */
+async function showSigned(form, message, localSig) {
+  const tpl = form.template;
+  const filled = (form.snapshot && form.snapshot.filled) || {};
+  const answers = filled.answers || form.prefilled || {};
+  const sig = form.signature_data_url || (form.signature_status === 'mismatch' ? '' : localSig) || '';
+  const signedAt = form.party_a_signed_at || '';
+  renderFormTemplate(tpl, answers, true);
+  show('signSection', false);
+  show('doneSection', true);
+  el('doneMsg').textContent = message;
+  show('signedSig', !!sig);
+  if (sig) el('signedSigImg').src = sig;
+  el('signedAt').textContent = signedAt ? '簽署時間（台北）：' + signedAt : '';
+
+  const problem = signedProblem(form, sig);
+  el('btnPrint').disabled = !!problem;
+  setStatus(problem || '已簽署', problem ? 'err' : 'ok');
+  el('btnPrint').onclick = () => {
+    el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, signedAt);
+    return printArea(true);
+  };
+  if ((await lockFigures(el('formRoot'))) && !problem) {
+    el('btnPrint').disabled = true;
+    setStatus('已簽署，但部分附圖讀不到，或和簽署時不同；請重新整理，仍不行請聯絡添心同仁', 'err');
+  }
+}
+
 async function boot() {
   const preview = isPreview() && isPreviewHost();
 
@@ -486,8 +534,9 @@ async function boot() {
     el('btnClearSign').onclick = () => pad && pad.clear();
     el('btnSubmit').onclick = () => {
       const answers = collectAnswers(document.querySelector('.wrap'));
-      if (!validateTemplate(tpl, answers)) {
-        setStatus('請完成紅框必填欄位', 'warn');
+      const problem = validateTemplate(tpl, answers);
+      if (problem) {
+        setStatus(problem, 'warn');
         return;
       }
       if (!pad || !pad.isDirty()) {
@@ -549,18 +598,7 @@ async function boot() {
   if (tpl.subtitle && el('formSub')) el('formSub').textContent = tpl.subtitle;
 
   if (form.locked) {
-    const snap = form.snapshot || {};
-    const answers = snap.answers || form.prefilled || {};
-    renderFormTemplate(tpl, answers, true);
-    show('signSection', false);
-    show('doneSection', true);
-    if (el('doneMsg')) el('doneMsg').textContent = '此表格已完成簽署並鎖定，無法再修改。';
-    setStatus('已簽署', 'ok');
-    el('btnPrint').onclick = () => {
-      const sig = snap.party_a_signature_data_url || '';
-      el('printArea').innerHTML = buildPrintHtml(tpl, answers, sig, form.party_a_signed_at || '');
-      printArea();
-    };
+    await showSigned(form, '此表格已完成簽署並鎖定，無法再修改。');
     return;
   }
 
@@ -571,8 +609,9 @@ async function boot() {
 
   el('btnSubmit').onclick = async () => {
     const answers = collectAnswers(document.querySelector('.wrap'));
-    if (!validateTemplate(tpl, answers)) {
-      setStatus('請完成紅框必填欄位', 'warn');
+    const problem = validateTemplate(tpl, answers);
+    if (problem) {
+      setStatus(problem, 'warn');
       return;
     }
     if (!pad || !pad.isDirty()) {
@@ -581,37 +620,33 @@ async function boot() {
     }
     el('btnSubmit').disabled = true;
     setStatus('送出中…', '');
+    const sig = pad.toDataUrl();
     const body = Object.assign({}, ctx, {
       contract_content_hash: form.contract_content_hash,
-      signature_data_url: pad.toDataUrl(),
+      signature_data_url: sig,
       answers,
     });
+    let res;
     try {
-      const res = await (await esignFormApi()).submit(body);
-      if (!res.success) {
-        setStatus(res.message || '送出失敗', 'err');
-        el('btnSubmit').disabled = false;
+      res = await (await esignFormApi()).submit(body);
+    } catch (eSub) {
+      res = { success: false, message: eSub.message };
+    }
+    if (res.success) {
+      const signed = res.form || Object.assign({}, form, { prefilled: answers });
+      await showSigned(signed, '已完成簽署，感謝您！可列印留存。', sig);
+      return;
+    }
+    // 斷線或別的分頁先送出時，後端可能已經簽完：以後端保存的為準。
+    if (!res.field_errors) {
+      const latest = await esignFormApi().then((api) => api.get(ctx)).catch(() => null);
+      if (latest && latest.success && latest.form && latest.form.locked) {
+        await showSigned(latest.form, '此表格已完成簽署並鎖定，以下是已保存的內容。');
         return;
       }
-      const signed = res.form || form;
-      renderFormTemplate(tpl, answers, true);
-      show('signSection', false);
-      show('doneSection', true);
-      if (el('doneMsg')) el('doneMsg').textContent = '已完成簽署，感謝您！可列印留存。';
-      setStatus('已送出', 'ok');
-      el('btnPrint').onclick = () => {
-        el('printArea').innerHTML = buildPrintHtml(
-          tpl,
-          answers,
-          pad.isDirty() ? pad.toDataUrl() : '',
-          signed.party_a_signed_at || ''
-        );
-        printArea();
-      };
-    } catch (eSub) {
-      setStatus(eSub.message || '送出失敗', 'err');
-      el('btnSubmit').disabled = false;
     }
+    setStatus(Object.values(res.field_errors || {})[0] || res.message || '送出失敗', 'err');
+    el('btnSubmit').disabled = false;
   };
 
   el('btnPrint').onclick = () => {

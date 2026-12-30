@@ -31,6 +31,7 @@ function figuresHtml(art, lazy) {
       if (!url) return '';
       return (
         '<figure><img src="' + url + '" alt="' + esc(f.caption) + '"' +
+        (f.sha256 ? ' data-sha256="' + esc(f.sha256) + '"' : '') +
         (lazy ? ' loading="lazy"' : '') +
         ' /><figcaption>' + esc(f.caption) + '</figcaption></figure>'
       );
@@ -122,12 +123,13 @@ export function buildClausesPrintHtml(tpl, answers, sigUrl, signedAt) {
           (art.draft ? '（草稿）' : '') + '</h3>' + clauseBodyHtml(art, false) + '</section>'
       )
       .join('') +
-    '<p>' + esc(tpl.closing_statement) + '</p>' +
+    '<div class="print-sign"><p>' + esc(tpl.closing_statement) + '</p>' +
     (agree ? '<p>' + (a[agree.key] ? '■ ' : '□ ') + esc(agree.label) + '</p>' : '') +
     '<p>' + esc(tpl.closing_block_title) + '：' +
     (sig.indexOf('data:image/') === 0 ? '<img class="sig-img" src="' + esc(sig) + '" alt="簽名" />' : '') +
     '</p><p>日期：' + esc(a.signed_date) + '</p>' +
-    (signedAt ? '<p>簽署時間（台北）：' + esc(signedAt) + '</p>' : '')
+    (signedAt ? '<p>簽署時間（台北）：' + esc(signedAt) + '</p>' : '') +
+    '</div>'
   );
 }
 
