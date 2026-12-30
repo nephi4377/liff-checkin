@@ -16,6 +16,7 @@ import {
   TEST_PROJECT,
   BRIDGE_KEY,
 } from './gb92-gas-vm-sandbox.mjs';
+import { resolveApprovedInputFileId } from '../lv2-assistant-attach-state.mjs';
 
 const token = { liff_id_token: 'good' };
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,7 @@ function gasClient(context) {
     lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
     lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
     lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
+    lv2_assistant_case_list: 'handleLv2AssistantCaseList_',
     lv2_assistant_job_list: 'handleLv2AssistantJobList_',
     lv2_assistant_job_get: 'handleLv2AssistantJobGet_',
     lv2_assistant_job_revoke: 'handleLv2AssistantJobRevoke_',
@@ -53,6 +55,14 @@ test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
   assert.doesNotMatch(html, /forceSim/);
   assert.doesNotMatch(html, /127\.0\.0\.1/);
   assert.match(html, /lv2AssistantCall/);
+  assert.match(
+    html,
+    /runWithUiLock\('btn-dispatch'[\s\S]*await controller\.getJobView\(activeJobId\)[\s\S]*resolveApprovedInputFileId\(vPre\.job\)/,
+  );
+  assert.doesNotMatch(
+    html,
+    /btn-dispatch[\s\S]{0,180}const vPre = activeJobId \? controller\.getJobView\(activeJobId\)/,
+  );
 });
 
 gasIt('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async () => {
@@ -222,7 +232,7 @@ gasIt('整合：processing 逾時 → timed_out（list 持久化）', async () =
     expected_size_bytes: 100,
   });
   const jobRaw = context.lv2LoadJob_(ss, job.job_id);
-  jobRaw.processing_started_at_ms = Date.now() - 31 * 60 * 1000;
+  jobRaw.processing_started_at_ms = Date.now() - 25 * 60 * 60 * 1000;
   context.lv2SaveJob_(ss, jobRaw);
   const listed = await call('lv2_assistant_job_list', {});
   const row = (listed.jobs || []).find((j) => j.job_id === job.job_id);
@@ -267,6 +277,48 @@ gasIt('整合：Bridge 未設定 → BRIDGE_NOT_CONFIGURED', async () => {
     ),
   );
   assert.equal(res.code, 'BRIDGE_NOT_CONFIGURED');
+});
+
+gasIt('整合：未 await 的 getJobView 沒有 ok；await 後才拿得到已核准 file_id', async () => {
+  const { context } = loadLv2Sandbox();
+  const callAction = gasClient(context);
+  const flow = createLv2GasFlow({ callAction });
+  const page = new Lv2AssistantPageController({ flow, backendMode: 'gas' });
+  page.bootstrapFromHubProfile({
+    user_id: TEST_USER,
+    permission: 3,
+    authorized_project_ids: [TEST_PROJECT],
+  });
+  const created = await page.createJob({
+    idempotency_key: 'await-view-1',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  });
+  assert.equal(created.ok, true);
+  const jobId = created.job.job_id;
+  bindDropboxForJob(context, created.job, 'id:GB92F1', 100);
+  const attach = await page.attachCompanyLink({
+    job_id: jobId,
+    url: 'https://www.dropbox.com/scl/fi/abc/doc.pdf',
+  });
+  assert.equal(attach.ok, true);
+  const pending = page.getJobView(jobId);
+  assert.equal(typeof pending.then, 'function');
+  assert.equal(pending.ok, undefined);
+  const mistaken = pending.ok ? resolveApprovedInputFileId(pending.job) : '';
+  assert.equal(mistaken, '');
+  const view = await pending;
+  assert.equal(view.ok, true);
+  const approved = resolveApprovedInputFileId(view.job);
+  assert.equal(approved, attach.file_id);
+  const disp = await page.requestDispatch({
+    job_id: jobId,
+    idempotency_key: 'await-view-dispatch',
+    file_id: approved,
+  });
+  assert.equal(disp.dispatched, true);
+  assert.equal(disp.bridge_payload?.controlled_links?.[0]?.file_id, approved);
 });
 
 gasIt('整合：公開分享連結被拒', async () => {

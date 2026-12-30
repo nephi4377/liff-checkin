@@ -47,9 +47,25 @@ test('頁面控制器：建立工作＋貼連結＋派工', async () => {
     expected_size_bytes: 128,
   });
   assert.equal(disp.dispatched, true);
-  const view = c.getJobView(jobId);
+  const view = await c.getJobView(jobId);
   assert.equal(view.ok, true);
   assert.equal(view.job.status, 'processing');
+});
+
+test('頁面控制器：不附檔也能派工', async () => {
+  const c = new Lv2AssistantPageController();
+  assert.equal(c.bootstrapFromHubProfile({ user_id: 'U_PAGE', permission: 2 }).ok, true);
+  const created = await c.createJob({
+    idempotency_key: 'page-nofile',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+  });
+  assert.equal(created.ok, true);
+  const disp = await c.requestDispatch({
+    job_id: created.job.job_id,
+    idempotency_key: 'page-dispatch-nofile',
+  });
+  assert.equal(disp.dispatched, true);
 });
 
 test('頁面控制器：暫存保留提示', () => {
@@ -62,7 +78,7 @@ test('頁面控制器：暫存保留提示', () => {
 test('顯示：五種 UI 狀態（含已登錄待送出）', () => {
   assert.deepEqual(resolveLv2JobUiStatus({ status: 'awaiting_upload', input_file_ids: [] }), {
     bucket: 'awaiting_link',
-    labelZh: '待補連結',
+    labelZh: '待送出',
     dataStatus: 'awaiting_upload',
   });
   assert.deepEqual(resolveLv2JobUiStatus({ status: 'awaiting_upload', input_file_ids: ['id:X'] }).labelZh, '已登錄待送出');

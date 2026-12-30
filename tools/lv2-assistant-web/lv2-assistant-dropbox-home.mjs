@@ -16,7 +16,8 @@ export function normalizeCompanyDropboxPath(path) {
   if (!raw || /:\/\/|rlkey|access_token|oauth_token/i.test(raw)) return '';
   const withSlash = raw.startsWith('/') ? raw : `/${raw}`;
   const inStaging = STAGING_PATH_MARKERS.some((m) => withSlash.includes(m));
-  if (!inStaging) return '';
+  const inCompany = withSlash.startsWith('/添心設計/') || withSlash.startsWith('/添心內部/');
+  if (!inStaging && !inCompany) return '';
   return withSlash;
 }
 

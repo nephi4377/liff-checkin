@@ -58,8 +58,31 @@ export class Lv2AssistantPageController {
       permission: perm.permission,
       display_name: String(profile?.display_name || '員工'),
       authorized_project_ids: projects,
+      authorized_cases: projects.map((project_id) => ({ project_id, project_name: project_id })),
     };
     return { ok: true, viewer: this.viewer, task_types: GB92_TASK_TYPES };
+  }
+
+  applyAuthorizedCases(cases) {
+    if (!this.viewer) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    const list = Array.isArray(cases) ? cases : [];
+    const normalized = [];
+    const seen = new Set();
+    for (const row of list) {
+      const projectId = String(row?.project_id || row || '').trim();
+      if (!projectId || seen.has(projectId)) continue;
+      seen.add(projectId);
+      normalized.push({
+        project_id: projectId,
+        project_name: String(row?.project_name || projectId).trim() || projectId,
+      });
+    }
+    this.viewer.authorized_cases = normalized;
+    this.viewer.authorized_project_ids = normalized.map((c) => c.project_id);
+    if (typeof this.flow.seedCaseAuth === 'function') {
+      this.flow.seedCaseAuth(this.viewer.user_id, this.viewer.authorized_project_ids);
+    }
+    return { ok: true, viewer: this.viewer };
   }
 
   staffToken() {
@@ -106,7 +129,10 @@ export class Lv2AssistantPageController {
       size_bytes,
     });
     if (attached.ok) {
-      const jobRef = attached.job || this.flow.getJobView(this.viewer?.user_id, job_id)?.job;
+      const viewed = attached.job
+        ? { ok: true, job: attached.job }
+        : await Promise.resolve(this.flow.getJobView(this.viewer?.user_id, job_id));
+      const jobRef = viewed?.job;
       if (jobRef) this._rememberJob(jobRef);
     }
     return attached;
@@ -130,7 +156,7 @@ export class Lv2AssistantPageController {
   }
 
   getJobView(job_id, now_ms) {
-    return this.flow.getJobView(this.viewer?.user_id, job_id, now_ms);
+    return Promise.resolve(this.flow.getJobView(this.viewer?.user_id, job_id, now_ms));
   }
 
   /**

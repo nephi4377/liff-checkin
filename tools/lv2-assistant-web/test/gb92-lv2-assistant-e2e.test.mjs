@@ -273,7 +273,7 @@ test('E2E：處理逾時標記 timed_out', async () => {
     file_id: 'id:TO',
     expected_size_bytes: 2,
   });
-  const started = Date.now() - 31 * 60 * 1000;
+  const started = Date.now() - 25 * 60 * 60 * 1000;
   const job = flow.getJob('U_to', jobId).job;
   job.processing_started_at_ms = started;
   const view = flow.applyProcessingTimeout({ job_id: jobId, now_ms: Date.now() });

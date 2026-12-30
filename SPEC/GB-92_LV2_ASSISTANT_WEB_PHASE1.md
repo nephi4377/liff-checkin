@@ -54,8 +54,8 @@
 | 1 | LINE 開主控台 → 內部公務助理 | 驗 LIFF；≥2 才可進 |
 | 2 | 選任務類型＋填說明 | 擋禁止字眼 |
 | 3 | 按「建立工作」 | **後端**給 `job_id`＋暫存路徑；**還不派工** |
-| 4 | 附檔：上傳到公司暫存或貼 **公司 Dropbox 連結** | 檔案 **直傳公司受控暫存**（見第三節）；橋不帶檔體 |
-| 5 | 按「送出處理」 | 後端查 Dropbox 權限／大小／目錄 → 才派工 |
+| 4 | 附檔：上傳到公司暫存或貼 **公司 Dropbox 連結**（可略過） | 檔案 **直傳公司受控暫存**（見第三節）；橋不帶檔體 |
+| 5 | 按「送出處理」 | 先讀回這筆工作；已登錄附件要帶核准 file_id。沒附檔也可派工。後端查 Dropbox 權限／大小／目錄 → 才派工 |
 | 6 | 等待 | Dot 處理；結果進暫存 **out/** |
 | 7 | 看結果連結 | 僅本人可見；標「草案」 |
 | 8 | 要放正式案號資料夾／寄客戶 | **人工核准**，本系統不自動做 |
@@ -182,10 +182,10 @@ sequenceDiagram
 ### 4.3 登入與逐案授權（拍板）
 
 - **登入**：員工 **只走現有公司 HUB（LIFF）**；不信網址參數冒充身分。  
-- **正式案權來源（seq 314）**：`hub_liff_strict_employee_table_plus_per_project_grant_list` — 先驗員工表權限 ≥2，再對 **逐案授權清單**（對齊既有專案／待辦；合約 `assertEmployeeCaseAuthorization`／常數 `FORMAL_CASE_AUTHORITY_SOURCE`）。  
+- **正式案權來源（2026-12-31 可用修正）**：`lv2_permission_ge_2_active_cases` — 權限 ≥2 可選進行中案件（有案號、未結案）。頁面用 `lv2_assistant_case_list`，不再只看主控台「專案負責人」。
 - **上傳／連結權限**：僅 **獲該案授權** 之本人可建工作、登錄連結、派工、讀暫存參照；跨員工、匿名、公開分享一律拒。  
 - **授權**：後端維護 **員工 × 案號** 授權清單（**本期 PR 不新增試算表分頁**）；無授權 → **不建工作、不簽上傳、不派工、不提供檔案參照**。  
-- **暫存路徑**：`…/Lv2公務暫存/…/{案號}/{job_id}/`（公司受控）；派工前 `validateCompanyStagingPath`（合約）。  
+- **附件**：可不附檔送出。若附檔，路徑須含本案案號，且在工作暫存或 `/添心設計/`、`/添心內部/` 公司案件資料夾。公開連結與他案路徑拒絕。
 - **Dot**：僅能在員工已授權案件範圍內讀寫暫存；**不得升權**、不得觸及服務憑證。
 
 ### 4.4 受控連結（以 file_id 為主）
@@ -258,13 +258,13 @@ sequenceDiagram
 - **稽核事件**（任務列 `audit.events`／`meta` `lv2_audit:{seq}`）：至少包含 `job_created`、`input_link_attached`、`dispatch_started`、`job_revoked`、`processing_timed_out`（合約 `recordAuditEvent`）。  
 - **去重**：`idempotency_key` → `lv2_idem:`／`dispatch:` 前綴；衝突 `IDEMPOTENCY_CONFLICT`；相同 key 回放不重複派工（`evaluateIdempotencySubmit`）。  
 - **撤銷**：本人可撤銷未完成工作 → `status=revoked`；已撤銷 **不可再派工**（`evaluateJobRevocation`／`JOB_REVOKED`）。  
-- **處理逾時**：`processing` 超過合約預設（`JOB_PROCESSING_TIMEOUT_MS_DEFAULT`，正式秒數待確認）→ `timed_out`；**不刪暫存、不動正式案夾**（`evaluateJobProcessingTimeout`）。
+- **處理逾時**：`processing` 超過 **24 小時**（`JOB_PROCESSING_TIMEOUT_MS_DEFAULT`）→ `timed_out`；**不刪暫存、不動正式案夾**。逾時後 Dot 仍可回寫 `done`。
 
 ### 6.4 Dot 回寫
 
-- Bridge 回調 GAS：`lv2_assistant_job_patch_from_bridge`（僅伺服器金鑰）。  
-- Body 例：`{ "job_id", "status", "result_file_ids", "worker_summary_text" }`（**無二進位**）。  
-- GAS 驗 job 存在、狀態合法，再更新列；員工以 `job_get` 拉結果。
+- Dot 用溝通橋工具 `lv2_assistant_job_patch`（MCP 與 `POST /api/v1/lv2_assistant_job_patch`），僅 `agt_dot`。Worker 用既有橋接金鑰轉給 GAS `lv2_assistant_job_patch_from_bridge`。
+- Body 例：`{ "job_id", "status", "result_file_ids", "worker_summary_text" }`（**無二進位**）。可寫狀態：`processing`、`done`、`failed`、`needs_human`。
+- 員工頁直接顯示 `worker_summary_text`，不必靠 Dropbox。
 
 ---
 
@@ -323,9 +323,9 @@ sequenceDiagram
 
 1. ~~暫存保留天數~~ → **已拍板 30 天、僅標記待清**。  
 2. 小檔 150MB 邊界實測。  
-3. 處理逾時秒數與重試上限。  
+3. ~~處理逾時秒數~~ → **已定 24 小時**；逾時後仍可回寫完成。重試上限仍待確認。
 4. 送 Dot 前是否需主管按鈕。  
-5. 逐案授權清單與既有專案權限的對齊表（實作 PR）。
+5. ~~逐案授權清單~~ → **權限 ≥2 可選進行中案件**。
 
 ---
 
@@ -336,3 +336,5 @@ sequenceDiagram
 | 2026-12-28 | 多輪：架構圖、Dropbox 直傳-only、file_id／sharing 查核、任務與狀態機、員工驗收流程 |
 | 2026-12-28 23:57 | 豪哥 seq 313：移除員工個人 Dropbox；公司暫存＋HUB 登入＋逐案授權；暫存 30 天僅標記；橋不傳檔體；合成假資料驗收測試 |
 | 2026-12-29 | 豪哥 seq 314／315：憑證邊界、案權來源、稽核／撤銷／逾時／去重；第一期候選頁＋控制器＋擴充測試 |
+| 2026-12-31 | 可用修正：不附檔可送出、案件清單、頁面顯示文字結果、24 小時逾時、Dot 回寫工具 |
+| 2026-12-31 | 送出前須 await 讀回工作，已登錄附件不可當成無檔派工 |

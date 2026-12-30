@@ -44,7 +44,7 @@ export function resolveLv2JobUiStatus(job) {
   if (status === 'awaiting_upload' && hasInput) {
     return { bucket: 'link_logged', labelZh: '已登錄待送出', dataStatus: 'awaiting_upload' };
   }
-  return { bucket: 'awaiting_link', labelZh: '待補連結', dataStatus: 'awaiting_upload' };
+  return { bucket: 'awaiting_link', labelZh: '待送出', dataStatus: 'awaiting_upload' };
 }
 
 export function taskTypeLabelZh(taskType) {

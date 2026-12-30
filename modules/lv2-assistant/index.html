@@ -23,7 +23,7 @@
         <div class="w-10 h-10 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center text-xl">🤝</div>
         <div>
             <h1 class="text-xl font-bold">內部公務助理</h1>
-            <p class="text-xs text-gray-500">填工作說明、貼公司 Dropbox 連結、送出後由 Dot 處理。暫存滿 30 天僅標記待清，不動正式案夾。</p>
+            <p class="text-xs text-gray-500">選案件、填說明後可直接送出。需要檔案時可貼路徑含案號的公司 Dropbox 連結。完成後這裡會顯示 Dot 的文字結果。</p>
         </div>
     </div>
 
@@ -45,8 +45,8 @@
         </section>
 
         <section id="attach-panel" class="hidden bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
-            <h2 class="text-sm font-semibold mb-2">貼公司 Dropbox 連結</h2>
-            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">第一期僅接受已授權公司連結；後端查核後只存檔案參照（file_id），不會把分享連結的 rlkey 等權限參數寫進資料庫。詳情區「開啟連結」若有的話僅供輔助，正式開檔靠公司已授權路徑。</p>
+            <h2 class="text-sm font-semibold mb-2">附件（可略過）</h2>
+            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">沒有檔案也可以送出。若要附檔，請貼公司 Dropbox 連結：路徑須含本案案號，且在工作暫存或公司案件資料夾。公開連結不能用。後端只存檔案參照，不保存分享權限參數。</p>
             <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="https://www.dropbox.com/scl/fi/…" />
             <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2 min-h-[44px]">登錄連結</button>
             <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
@@ -80,7 +80,6 @@ import {
 } from '../../tools/lv2-assistant-web/lv2-assistant-ui.mjs';
 import {
   createPerJobAttachFileStore,
-  MSG_REATTACH_INPUT_ZH,
   resolveApprovedInputFileId,
 } from '../../tools/lv2-assistant-web/lv2-assistant-attach-state.mjs';
 
@@ -96,9 +95,9 @@ const BUSY_LABEL = '處理中…';
 const COOLDOWN_MS = 800;
 const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
 
-function guardAttachPanelButtons() {
+async function guardAttachPanelButtons() {
     if (!activeJobId) return;
-    const v = controller.getJobView(activeJobId);
+    const v = await controller.getJobView(activeJobId);
     if (!v.ok) return;
     syncAttachPanelState({
         job: v.job,
@@ -330,17 +329,28 @@ async function init() {
     const modeLabel = '正式 API（project-console）';
     setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· ${modeLabel}`, 'ok');
     $('task_type').innerHTML = taskTypeSelectHtml(boot.task_types);
-    const projects = boot.viewer.authorized_project_ids;
-    if (!projects.length) {
-        $('project_id').innerHTML = '<option value="">（請從主控台載入專案清單）</option>';
+    const casesRes = await callLv2Action('lv2_assistant_case_list', {});
+    if (casesRes.success === false) {
+        setStatus(esc(casesRes.message || casesRes.code || '無法載入案件清單'), 'err');
+        return;
+    }
+    controller.applyAuthorizedCases(casesRes.cases || []);
+    const cases = controller.viewer.authorized_cases || [];
+    if (!cases.length) {
+        $('project_id').innerHTML = '<option value="">（目前沒有進行中案件）</option>';
     } else {
-        $('project_id').innerHTML = projects.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+        $('project_id').innerHTML = cases.map((c) => {
+            const label = c.project_name && c.project_name !== c.project_id
+                ? `${c.project_id} ${c.project_name}`
+                : c.project_id;
+            return `<option value="${esc(c.project_id)}">${esc(label)}</option>`;
+        }).join('');
     }
     bindJobListSelection($('job-list'), async (jobId) => {
         selectedJobId = jobId;
         activeJobId = jobId;
         $('attach-panel').classList.remove('hidden');
-        const picked = controller.getJobView(jobId);
+        const picked = await controller.getJobView(jobId);
         if (picked.ok) attachFiles.syncFromJob(picked.job);
         await renderJobs();
         remindAttachIfMissing(true);
@@ -372,15 +382,15 @@ function bindActions() {
             attachFiles.forget(r.job.job_id);
             $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
             $('attach-panel').classList.remove('hidden');
-            setStatus('工作已建立，請貼公司 Dropbox 連結後送出。', 'ok');
+            setStatus('工作已建立，可直接送出；需要檔案時再貼公司 Dropbox 連結。', 'ok');
             await renderJobs();
         });
     });
     $('btn-attach').addEventListener('click', () => {
         if (!activeJobId) return;
-        const v0 = controller.getJobView(activeJobId);
-        if (v0.ok && jobBlocksAttachActions(v0.job)) return;
         runWithUiLock('btn-attach', async () => {
+            const v0 = await controller.getJobView(activeJobId);
+            if (v0.ok && jobBlocksAttachActions(v0.job)) return;
             const url = $('dropbox_url').value.trim();
             const r = await controller.attachCompanyLink({
                 job_id: activeJobId,
@@ -393,20 +403,28 @@ function bindActions() {
         });
     });
     $('btn-dispatch').addEventListener('click', () => {
-        const vPre = activeJobId ? controller.getJobView(activeJobId) : { ok: false };
-        const dispatchFileId =
-            activeJobId && vPre.ok ? resolveApprovedInputFileId(vPre.job) : '';
-        if (!activeJobId || !dispatchFileId) {
-            setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
+        if (!activeJobId) {
+            setStatus('請先建立或選擇一筆工作。', 'warn');
             return;
         }
-        if (vPre.ok && jobBlocksAttachActions(vPre.job)) return;
         runWithUiLock('btn-dispatch', async () => {
+            const vPre = await controller.getJobView(activeJobId);
+            if (!vPre.ok) {
+                setStatus(esc(vPre.message || vPre.code || '無法讀取這筆工作，請重新整理後再送出。'), 'err');
+                return;
+            }
+            if (jobBlocksAttachActions(vPre.job)) return;
+            const dispatchFileId = resolveApprovedInputFileId(vPre.job);
+            const registeredIds = Array.isArray(vPre.job?.input_file_ids) ? vPre.job.input_file_ids : [];
+            if (registeredIds.length && !dispatchFileId) {
+                setStatus('已登錄的附件還沒讀到檔案編號，請重新整理後再送出。', 'warn');
+                return;
+            }
             const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
             const r = await controller.requestDispatch({
                 job_id: activeJobId,
                 idempotency_key: key,
-                file_id: dispatchFileId,
+                file_id: dispatchFileId || undefined,
                 expected_size_bytes: undefined,
             });
             if (!r.replay) dispatchKeyCounter += 1;
@@ -416,10 +434,10 @@ function bindActions() {
     });
     $('btn-revoke').addEventListener('click', () => {
         if (!activeJobId) return;
-        const vRev = controller.getJobView(activeJobId);
-        if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
-        if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
         runWithUiLock('btn-revoke', async () => {
+            const vRev = await controller.getJobView(activeJobId);
+            if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
+            if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
             const r = await controller.revokeJob(activeJobId);
             setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
             await renderJobs();
@@ -434,21 +452,17 @@ function pickJob(list, jobId) {
     return list.find((j) => j.job_id === jobId) || null;
 }
 
-function resolvePanelJob(list) {
+async function resolvePanelJob(list) {
     let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
     if (selectedJobId && !detailJob) {
-        const v = controller.getJobView(selectedJobId);
+        const v = await controller.getJobView(selectedJobId);
         detailJob = v.ok ? v.job : null;
     }
     return activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
 }
 
-function remindAttachIfMissing(quiet) {
-    if (!activeJobId) return;
-    const v = controller.getJobView(activeJobId);
-    if (!v.ok || jobBlocksAttachActions(v.job)) return;
-    const fid = attachFiles.getForJob(activeJobId, v.job);
-    if (!fid && !quiet) setStatus(MSG_REATTACH_INPUT_ZH, 'warn');
+function remindAttachIfMissing(_quiet) {
+    /* 附件可略過，不再擋送出 */
 }
 
 async function renderJobs() {
@@ -469,11 +483,11 @@ async function renderJobs() {
     renderJobList($('job-list'), list, selectedJobId, hint);
     let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
     if (selectedJobId && !detailJob) {
-        const v = controller.getJobView(selectedJobId);
+        const v = await controller.getJobView(selectedJobId);
         detailJob = v.ok ? v.job : null;
     }
     renderJobDetail($('job-detail'), detailJob);
-    const panelJob = resolvePanelJob(list);
+    const panelJob = await resolvePanelJob(list);
     if (activeJobId) attachFiles.syncFromJob(panelJob);
     syncAttachPanelState({
         job: panelJob,
