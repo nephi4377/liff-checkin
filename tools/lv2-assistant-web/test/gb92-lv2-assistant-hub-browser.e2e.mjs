@@ -496,3 +496,113 @@ test('瀏覽器：送出連點只計入一次', async () => {
     server.close();
   }
 });
+
+test('瀏覽器：貼上連結未按加入仍會附上', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate((p) => {
+      window.__gb92Harness.pendingFileId = p.input_file_id;
+      window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+    }, PERSONA_A);
+    await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A} 的會議重點`);
+    await child.locator('#btn-attach').click();
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-submit').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成');
+    }, null, { timeout: 8000 });
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    const view = await child.evaluate((jid) => window.__gb92Harness.controller.getJobView(jid), jobId);
+    assert.ok((view.job.input_file_ids || []).length >= 1, '未按加入的連結仍應附上');
+    assert.equal(await child.locator('#dropbox_url').inputValue(), '');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：本機檔結果不明後重整不另開一筆', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate(() => {
+      const harness = window.__gb92Harness;
+      harness.dropNextSubmitResponse = true;
+      const flow = harness.flow;
+      const origList = flow.listJobs.bind(flow);
+      let failListAfterDrop = false;
+      const origSubmit = flow.submitChat.bind(flow);
+      flow.submitChat = async (input) => {
+        const submitted = await origSubmit(input);
+        failListAfterDrop = true;
+        return submitted;
+      };
+      flow.listJobs = (viewerUserId, nowMs) => {
+        if (failListAfterDrop) {
+          failListAfterDrop = false;
+          return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+        }
+        return origList(viewerUserId, nowMs);
+      };
+    });
+    await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A} 附件`);
+    await child.locator('#btn-attach').click();
+    await child.locator('#file-input').setInputFiles({
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('hello-note'),
+    });
+    await child.locator('#btn-submit').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('還不確定') || s.includes('再選一次');
+    }, null, { timeout: 8000 });
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const restored = await simFrame(page);
+    const status = await restored.locator('#status').innerText();
+    assert.match(status, /再選一次|還不確定/);
+    const listText = await restored.locator('#attach-list').innerText();
+    assert.match(listText, /note\.txt/);
+    await restored.locator('#btn-submit').click();
+    await restored.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+        || s.includes('再選一次') || s.includes('還不確定');
+    }, null, { timeout: 8000 });
+    const afterMissing = await restored.locator('#status').innerText();
+    if (afterMissing.includes('再選一次')) {
+      await restored.locator('#file-input').setInputFiles({
+        name: 'note.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('hello-note'),
+      });
+      await restored.locator('#btn-submit').click();
+      await restored.waitForFunction(() => {
+        const s = document.getElementById('status')?.textContent || '';
+        return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成');
+      }, null, { timeout: 8000 });
+    }
+    const count = await restored.locator('#chat-thread [data-job-id]').count();
+    assert.equal(count, 1, '重整後再送不應另開一筆');
+    assert.equal(await restored.evaluate(() => window.__gb92Harness.getDispatchCount()), 1);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

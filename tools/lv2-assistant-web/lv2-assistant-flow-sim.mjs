@@ -319,7 +319,8 @@ export function createInMemoryLv2Flow(options = {}) {
         allowed_readers: readers,
         source: 'authorized_link',
       });
-      job.input_file_ids = [...(job.input_file_ids || []), fid];
+      job.input_file_ids = [...(job.input_file_ids || [])];
+      if (!job.input_file_ids.includes(fid)) job.input_file_ids.push(fid);
       job.status = 'awaiting_upload';
       job.last_input_url = url;
       job.updated_at_ms = Date.now();
@@ -354,6 +355,7 @@ export function createInMemoryLv2Flow(options = {}) {
         job_folder_path: job.job_folder_path,
         file_parent_path: `${job.job_folder_path}/in`,
         allowed_readers: readers,
+        source: sim_server_side ? 'company_staging' : 'authorized_link',
       });
       return { ok: true };
     },
@@ -585,6 +587,22 @@ export function createInMemoryLv2Flow(options = {}) {
   };
   api.uploadCompanyFile = async (input) => {
     const jobId = String(input.job_id || '').trim();
+    const liveBefore = jobs.get(jobId);
+    const contentSha = sha256(String(input.content_base64 || ''));
+    if (liveBefore) {
+      for (const existingId of liveBefore.input_file_ids || []) {
+        const rec = files.get(existingId);
+        const sameContent = rec && rec.source === 'company_staging' && (
+          (contentSha && rec.content_sha256 === contentSha && String(input.content_base64 || ''))
+          || (!String(input.content_base64 || '') && rec.filename === String(input.filename || input.name || '')
+            && Number(rec.size_bytes || 0) === Number(input.size_bytes || input.size || 0))
+        );
+        if (sameContent) {
+          const viewed = api.getJobView(input.token?.user_id, jobId);
+          return { ok: true, reused: true, file_id: existingId, job: viewed.ok ? viewed.job : liveBefore };
+        }
+      }
+    }
     const fid = String(input.file_id || `id:SIM-UP-${jobId}-${Date.now()}`);
     const uploaded = api.registerDropboxFile({
       token: input.token,
@@ -595,6 +613,14 @@ export function createInMemoryLv2Flow(options = {}) {
     });
     if (!uploaded.ok) return uploaded;
     const live = jobs.get(jobId);
+    const rec = files.get(fid);
+    if (rec) {
+      rec.source = 'company_staging';
+      rec.filename = String(input.filename || input.name || '');
+      rec.content_sha256 = contentSha;
+      rec.size_bytes = Number(input.size_bytes || input.size || rec.size_bytes || 64) || 64;
+      files.set(fid, rec);
+    }
     if (live) {
       live.input_file_ids = [...(live.input_file_ids || [])];
       if (!live.input_file_ids.includes(fid)) live.input_file_ids.push(fid);
@@ -627,6 +653,8 @@ export function createInMemoryLv2Flow(options = {}) {
         ? input.files.map((file) => ({
           filename: String(file?.filename || file?.name || ''),
           size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+          mime: String(file?.mime || file?.type || ''),
+          content_sha256: sha256(String(file?.content_base64 || file?.base64 || '')),
         }))
         : [],
     }));
@@ -656,6 +684,11 @@ export function createInMemoryLv2Flow(options = {}) {
       for (let i = 0; i < input.files.length; i++) {
         const file = input.files[i] || {};
         const fid = String(file.file_id || `id:SIM-UP-${jobId}-${i + 1}`);
+        const liveNow = jobs.get(jobId) || current;
+        if ((liveNow.input_file_ids || []).includes(fid)) {
+          fileId = fid;
+          continue;
+        }
         const uploaded = api.registerDropboxFile({
           token: input.token,
           job_id: jobId,
@@ -667,8 +700,16 @@ export function createInMemoryLv2Flow(options = {}) {
           const viewed = api.getJobView(input.token?.user_id, jobId);
           return { ...uploaded, job: viewed.ok ? viewed.job : current };
         }
+        const rec = files.get(fid);
+        if (rec) {
+          rec.source = 'company_staging';
+          rec.filename = String(file.filename || file.name || '');
+          rec.content_sha256 = sha256(String(file.content_base64 || file.base64 || ''));
+          files.set(fid, rec);
+        }
         const live = jobs.get(jobId);
-        live.input_file_ids = [...(live.input_file_ids || []), fid];
+        live.input_file_ids = [...(live.input_file_ids || [])];
+        if (!live.input_file_ids.includes(fid)) live.input_file_ids.push(fid);
         jobs.set(jobId, live);
         fileId = fid;
       }

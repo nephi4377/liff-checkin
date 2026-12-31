@@ -56,6 +56,16 @@ test('員工頁可見文字不含內部用語', () => {
   assert.match(failed, /處理失敗/);
 });
 
+test('正式頁與模擬頁都會帶上尚未加入的連結', () => {
+  const formal = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
+  const harness = readFileSync(join(here, '../harness/lv2-assistant-sim-ui.html'), 'utf8');
+  for (const html of [formal, harness]) {
+    assert.match(html, /includePendingDropboxLink/);
+    assert.match(html, /takePendingDropboxLink/);
+    assert.match(html, /pendingPayloadAttachItems/);
+  }
+});
+
 test('重新整理可還原輸入草稿', async () => {
   const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
   const { readComposerDraft, writeComposerDraft } = await import('../lv2-assistant-composer.mjs');

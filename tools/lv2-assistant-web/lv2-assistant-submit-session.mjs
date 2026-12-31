@@ -181,3 +181,19 @@ export function pendingRetryDispatchKey(job) {
   if (submitKey) return `${submitKey}:dispatch`;
   return jobId ? `pending-retry-${jobId}` : '';
 }
+
+function fileFingerprint(file = {}) {
+  return `${String(file?.filename || file?.name || '')}\0${Number(file?.size_bytes || file?.size || 0) || 0}`;
+}
+
+export function pendingSubmitFilesNeedReselect(pending, input = {}) {
+  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
+  if (!wanted.length) return false;
+  const got = Array.isArray(input.files) ? input.files : [];
+  if (got.length !== wanted.length) return true;
+  const a = wanted.map(fileFingerprint).sort();
+  const b = got.map(fileFingerprint).sort();
+  return a.some((value, idx) => value !== b[idx]);
+}
+
+export const FILES_NEED_RESELECT_MESSAGE = '剛才選的檔案重新整理後要再選一次。再按送出仍是同一筆，不會另外開一筆。';

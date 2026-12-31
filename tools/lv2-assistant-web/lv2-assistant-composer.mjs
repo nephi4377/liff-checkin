@@ -64,6 +64,70 @@ export function collectSubmitAttachPayload(items = []) {
   };
 }
 
+export function attachItemLabel(item = {}) {
+  if (item.kind === 'file' || item.kind === 'file-missing') {
+    const size = formatFileSizeZh(item.size);
+    const name = String(item.name || '檔案');
+    return item.kind === 'file-missing' ? `${name}（${size}）— 請再選一次` : `${name}（${size}）`;
+  }
+  return String(item.url || '');
+}
+
+export function includePendingDropboxLink(items = [], rawUrl) {
+  const url = String(rawUrl || '').trim();
+  const list = Array.isArray(items) ? items.slice() : [];
+  if (!url) return { ok: true, items: list, consumed: false };
+  if (list.some((item) => item?.kind === 'link' && String(item.url || '').trim() === url)) {
+    return { ok: true, items: list, consumed: true };
+  }
+  if (!canAddAttach(list)) {
+    return {
+      ok: false,
+      items: list,
+      consumed: false,
+      message: '一次最多附 5 個檔案或連結。剛才貼上的連結還沒加入，請先移除一個再送出。',
+    };
+  }
+  list.push({ kind: 'link', url });
+  return { ok: true, items: list, consumed: true };
+}
+
+export function pendingPayloadAttachItems(payload = {}) {
+  const urls = [];
+  const pushUrl = (value) => {
+    const url = String(value || '').trim();
+    if (url && !urls.includes(url)) urls.push(url);
+  };
+  pushUrl(payload.url);
+  for (const extra of payload.urls || []) pushUrl(extra);
+  const items = urls.map((url) => ({ kind: 'link', url }));
+  for (const file of payload.files || []) {
+    items.push({
+      kind: 'file-missing',
+      name: String(file?.filename || file?.name || '檔案'),
+      size: Number(file?.size_bytes || file?.size || 0) || 0,
+    });
+  }
+  return items;
+}
+
+export function replaceMissingAttachFile(items = [], file) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  if (!file) return { items: list, replaced: false };
+  const idx = list.findIndex((item) => item?.kind === 'file-missing'
+    && String(item.name || '') === String(file.name || '')
+    && Number(item.size || 0) === Number(file.size || 0));
+  if (idx >= 0) {
+    list[idx] = { kind: 'file', file, name: file.name, size: file.size };
+    return { items: list, replaced: true };
+  }
+  return { items: list, replaced: false };
+}
+
+export function hasUnrestoredAttachFiles(items = []) {
+  return (Array.isArray(items) ? items : []).some((item) => item?.kind === 'file-missing');
+}
+
 export async function fileToUploadPayload(file) {
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);

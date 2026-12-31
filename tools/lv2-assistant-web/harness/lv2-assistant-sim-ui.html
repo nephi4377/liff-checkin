@@ -67,14 +67,19 @@ import {
   bindExampleButtons,
 } from '../lv2-assistant-chat-ui.mjs';
 import {
+  attachItemLabel,
   attachLimitHint,
   canAddAttach,
   clearComposerDraft,
   collectSubmitAttachPayload,
-  formatFileSizeZh,
+  hasUnrestoredAttachFiles,
+  includePendingDropboxLink,
+  pendingPayloadAttachItems,
   readComposerDraft,
+  replaceMissingAttachFile,
   writeComposerDraft,
 } from '../lv2-assistant-composer.mjs';
+import { FILES_NEED_RESELECT_MESSAGE } from '../lv2-assistant-submit-session.mjs';
 import { resolveLv2JobUiStatus } from '../lv2-assistant-display.mjs';
 import {
   GB92_SYNTH_CONTROLLED_LINK,
@@ -252,7 +257,7 @@ function renderAttachList() {
     const list = $('attach-list');
     if (!list) return;
     list.innerHTML = attachItems.map((item, idx) => {
-        const label = item.kind === 'file' ? `${item.name}（${formatFileSizeZh(item.size)}）` : item.url;
+        const label = attachItemLabel(item);
         return `<li class="flex items-center justify-between gap-2 text-xs bg-white border border-gray-200 rounded-lg px-2 py-2"><span class="break-all min-w-0 flex-1">${esc(label)}</span><button type="button" class="underline shrink-0" data-attach-index="${idx}">移除</button></li>`;
     }).join('');
     if ($('attach-hint')) $('attach-hint').textContent = `${attachLimitHint(attachItems)} 公開連結不能用。沒有檔案也可以送出。`;
@@ -272,17 +277,43 @@ function addLinkAttach(url) {
     saveComposerDraft();
 }
 
+function takePendingDropboxLink() {
+    const result = includePendingDropboxLink(attachItems, $('dropbox_url').value);
+    if (!result.ok) {
+        setStatus(result.message, 'warn');
+        return false;
+    }
+    attachItems = result.items;
+    if (result.consumed) $('dropbox_url').value = '';
+    if (attachItems.length) {
+        $('attach-row').classList.remove('hidden');
+        renderAttachList();
+        saveComposerDraft();
+    }
+    return true;
+}
+
 function addFileAttaches(fileList) {
     for (const file of Array.from(fileList || [])) {
+        const size = file.size || 64;
+        if (size > 3 * 1024 * 1024) {
+            setStatus(`「${file.name}」超過 3 MB，請改傳較小的檔，或貼公司連結。`, 'warn');
+            continue;
+        }
+        const replaced = replaceMissingAttachFile(attachItems, { name: file.name, size });
+        if (replaced.replaced) {
+            attachItems = replaced.items.map((item) => (
+                item.kind === 'file' && item.name === file.name && Number(item.size) === Number(size)
+                    ? { kind: 'file', file, name: file.name, size }
+                    : item
+            ));
+            continue;
+        }
         if (!canAddAttach(attachItems)) {
             setStatus('一次最多附 5 個檔案或連結。', 'warn');
             break;
         }
-        if (file.size > 3 * 1024 * 1024) {
-            setStatus(`「${file.name}」超過 3 MB，請改傳較小的檔，或貼公司連結。`, 'warn');
-            continue;
-        }
-        attachItems.push({ kind: 'file', file, name: file.name, size: file.size || 64 });
+        attachItems.push({ kind: 'file', file, name: file.name, size });
     }
     $('attach-row').classList.remove('hidden');
     renderAttachList();
@@ -338,18 +369,15 @@ function restorePendingSubmitDraft() {
         renderShortcuts();
     }
     if (payload.parent_job_id) setFollow(payload.parent_job_id);
-    const urls = [];
-    if (payload.url) urls.push(payload.url);
-    for (const extra of payload.urls || []) {
-        if (extra && !urls.includes(extra)) urls.push(extra);
-    }
-    if (urls.length) {
-        attachItems = urls.map((url) => ({ kind: 'link', url }));
+    attachItems = pendingPayloadAttachItems(payload);
+    if (attachItems.length) {
         $('attach-row').classList.remove('hidden');
         renderAttachList();
     }
     autoGrowInstruction();
-    setStatus('剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
+    setStatus(hasUnrestoredAttachFiles(attachItems)
+        ? FILES_NEED_RESELECT_MESSAGE
+        : '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
 }
 
 function renderJobs() {
@@ -376,7 +404,7 @@ async function paintJobs(seq) {
 
 function syncStatusFromJobs(jobs) {
     const current = ($('status') && $('status').textContent) || '';
-    if (current.includes('還不確定') || current.includes('請先') || current.includes('過期') || current.includes('無法')) return;
+    if (current.includes('還不確定') || current.includes('再選一次') || current.includes('請先') || current.includes('過期') || current.includes('無法')) return;
     const list = Array.isArray(jobs) ? jobs.slice() : [];
     if (!list.length) return;
     list.sort((a, b) => Number(b.updated_at_ms || 0) - Number(a.updated_at_ms || 0));
@@ -432,7 +460,7 @@ async function submitOnce() {
         setStatus('請先寫下你要交代的事。', 'warn');
         return;
     }
-    if ($('dropbox_url').value.trim()) addLinkAttach($('dropbox_url').value);
+    if (!takePendingDropboxLink()) return;
     const collected = collectSubmitAttachPayload(attachItems);
     const attachUrl = collected.url || '';
     const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
@@ -456,7 +484,9 @@ async function submitOnce() {
         size_bytes: attachUrl ? size : undefined,
     });
     if (!r.ok) {
-        const hint = r.ambiguous
+        const hint = r.code === 'FILES_NEED_RESELECT'
+            ? (r.message || FILES_NEED_RESELECT_MESSAGE)
+            : r.ambiguous
             ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
             : (r.message || r.code);
         setStatus(esc(hint), 'err');
@@ -538,7 +568,11 @@ async function init() {
     bindFollowUpButtons($('chat-thread'), (jobId) => setFollow(jobId));
     bindPendingJobActions($('chat-thread'), {
         onRetry: (jobId) => runWithUiLock(async () => {
-            if ($('dropbox_url').value.trim()) addLinkAttach($('dropbox_url').value);
+            if (!takePendingDropboxLink()) return;
+            if (hasUnrestoredAttachFiles(attachItems)) {
+                setStatus(FILES_NEED_RESELECT_MESSAGE, 'warn');
+                return;
+            }
             const collected = collectSubmitAttachPayload(attachItems);
             const attachUrl = collected.url || '';
             const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';

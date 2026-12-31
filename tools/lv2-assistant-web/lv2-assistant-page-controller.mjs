@@ -10,11 +10,14 @@ import {
 } from './lv2-assistant-contract.mjs';
 import {
   clearSubmitSession,
+  FILES_NEED_RESELECT_MESSAGE,
   findJobBySubmitKey,
+  fingerprintSubmitIntent,
   isAmbiguousSubmitFailure,
   isSettledSubmitJob,
   markSubmitSessionJob,
   pendingRetryDispatchKey,
+  pendingSubmitFilesNeedReselect,
   readSubmitSession,
   resolveSubmitIdentity,
   resolveSubmitStore,
@@ -146,6 +149,34 @@ export class Lv2AssistantPageController {
   async submitChat(input = {}) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    const pendingBefore = this.pendingSubmitSession();
+    const filesNeedReselect = pendingSubmitFilesNeedReselect(pendingBefore, input);
+    if (pendingBefore) {
+      const prior = await this.reconcilePendingSubmit(pendingBefore);
+      if (prior.job) {
+        markSubmitSessionJob(this.submitStore, this.viewer.user_id, prior.job.job_id);
+        const samePendingIntent = filesNeedReselect
+          || fingerprintSubmitIntent(input) === pendingBefore.fingerprint;
+        if (isSettledSubmitJob(prior.job) && samePendingIntent) {
+          this._rememberJob(prior.job);
+          clearSubmitSession(this.submitStore, this.viewer.user_id);
+          return {
+            ok: true,
+            replay: true,
+            dispatched: false,
+            job: prior.job,
+          };
+        }
+      }
+      if (filesNeedReselect) {
+        return {
+          ok: false,
+          code: 'FILES_NEED_RESELECT',
+          message: FILES_NEED_RESELECT_MESSAGE,
+          ambiguous: true,
+        };
+      }
+    }
     const identity = resolveSubmitIdentity({
       store: this.submitStore,
       userId: this.viewer.user_id,
