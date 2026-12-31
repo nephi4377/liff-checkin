@@ -27,6 +27,7 @@ const gasIt = backendGasAvailable()
 function gasClient(context) {
   const map = {
     lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
+    lv2_assistant_job_submit: 'handleLv2AssistantJobSubmit_',
     lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
     lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
     lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
@@ -55,14 +56,12 @@ test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
   assert.doesNotMatch(html, /forceSim/);
   assert.doesNotMatch(html, /127\.0\.0\.1/);
   assert.match(html, /lv2AssistantCall/);
-  assert.match(
-    html,
-    /runWithUiLock\('btn-dispatch'[\s\S]*await controller\.getJobView\(activeJobId\)[\s\S]*resolveApprovedInputFileId\(vPre\.job\)/,
-  );
-  assert.doesNotMatch(
-    html,
-    /btn-dispatch[\s\S]{0,180}const vPre = activeJobId \? controller\.getJobView\(activeJobId\)/,
-  );
+  assert.match(html, /lv2_assistant_job_submit|submitChat/);
+  assert.match(html, /btn-submit/);
+  assert.doesNotMatch(html, /btn-create/);
+  assert.doesNotMatch(html, /btn-dispatch/);
+  assert.match(html, /bindPendingJobActions/);
+  assert.doesNotMatch(html, /setInterval/);
 });
 
 gasIt('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async () => {
@@ -319,6 +318,79 @@ gasIt('整合：未 await 的 getJobView 沒有 ok；await 後才拿得到已核
   });
   assert.equal(disp.dispatched, true);
   assert.equal(disp.bridge_payload?.controlled_links?.[0]?.file_id, approved);
+});
+
+gasIt('整合：回應遺失後重試只建立一筆，完成後重送回原工作', async () => {
+  const { context } = loadLv2Sandbox();
+  const callAction = gasClient(context);
+  const flow = createLv2GasFlow({ callAction });
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = async (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  const page = new Lv2AssistantPageController({ flow, backendMode: 'gas' });
+  assert.equal(page.bootstrapFromHubProfile({
+    user_id: TEST_USER,
+    permission: 2,
+    authorized_project_ids: [TEST_PROJECT],
+  }).ok, true);
+  const payload = {
+    instruction_text: `請摘要 ${TEST_PROJECT}`,
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  };
+  const lost = await page.submitChat(payload);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.ambiguous, true);
+  const pending = page.pendingSubmitSession();
+  assert.ok(pending?.key);
+  const retry = await page.submitChat(payload);
+  assert.equal(retry.ok, true);
+  const listed = await callAction('lv2_assistant_job_list', {});
+  assert.equal((listed.jobs || []).length, 1);
+  const patched = await callAction('lv2_assistant_job_patch_from_bridge', {
+    job_id: retry.job.job_id,
+    status: 'done',
+    worker_summary_text: '合成摘要完成',
+    result_file_ids: ['id:OUT-GB92'],
+    lv2_assistant_bridge_key: BRIDGE_KEY,
+    bridge_agent: { agent_id: 'agt_dot' },
+  });
+  assert.equal(patched.success, true);
+  const replay = await page.submitChat({ ...payload, idempotency_key: pending.key });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.job.job_id, retry.job.job_id);
+  assert.equal(replay.job.status, 'done');
+});
+
+gasIt('整合：聊天一次送出可不選案件', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const submitted = await call('lv2_assistant_job_submit', {
+    idempotency_key: 'gas-chat-unspec',
+    instruction_text: '幫我整理內部會議重點',
+  });
+  assert.equal(submitted.success, true);
+  assert.equal(submitted.job.project_id, 'unspecified');
+  assert.equal(submitted.dispatched, true);
+  assert.equal(submitted.bridge_payload.case_auth_verified, true);
 });
 
 gasIt('整合：公開分享連結被拒', async () => {

@@ -10,56 +10,47 @@
         .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
         button:disabled { opacity: 0.55; cursor: not-allowed; }
+        body { min-height: 100dvh; }
     </style>
 </head>
 <body class="bg-gray-50 text-gray-800">
 <!--
-  GB-92 權限二內部公務助理（第一期 — 正式 API 接線）
+  GB-92 權限二內部公務助理（聊天改版）
   - 僅 HUB iframe；LIFF token → project-console lv2_assistant_*
   - 合成／gb92_sim 僅 tools/lv2-assistant-web/harness/
 -->
-<div class="max-w-3xl mx-auto p-4 sm:p-6">
-    <div class="flex items-center gap-3 mb-4">
+<div class="max-w-3xl mx-auto min-h-dvh flex flex-col p-3 sm:p-4">
+    <div class="flex items-center gap-3 mb-2">
         <div class="w-10 h-10 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center text-xl">🤝</div>
         <div>
             <h1 class="text-xl font-bold">內部公務助理</h1>
-            <p class="text-xs text-gray-500">選案件、填說明後可直接送出。需要檔案時可貼路徑含案號的公司 Dropbox 連結。完成後這裡會顯示 Dot 的文字結果。</p>
+            <p class="text-xs text-gray-500">寫下需求後按「送出」。案件和檔案都可以不填。完成後可在同一串「繼續問」。</p>
         </div>
     </div>
 
-    <div id="status" class="mb-4 text-sm rounded-lg border px-3 py-2 bg-white border-gray-200 text-gray-600">
+    <div id="status" class="mb-3 text-sm rounded-lg border px-3 py-2 bg-white border-gray-200 text-gray-600">
         <span class="inline-block align-middle w-4 h-4 mr-2 border-2 border-gray-200 rounded-full spinner"></span>正在確認身分…
     </div>
 
-    <div id="main" class="hidden space-y-4">
-        <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
-            <h2 class="text-sm font-semibold mb-2">建立工作</h2>
-            <label class="block text-xs text-gray-600 mb-1">案件</label>
-            <select id="project_id" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2"></select>
-            <label class="block text-xs text-gray-600 mb-1">任務類型</label>
-            <select id="task_type" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2"></select>
-            <label class="block text-xs text-gray-600 mb-1">工作說明</label>
-            <textarea id="instruction" rows="3" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="請摘要這份文件…"></textarea>
-            <button id="btn-create" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">建立工作</button>
-            <p id="job-hint" class="text-xs text-gray-400 mt-2"></p>
-        </section>
-
-        <section id="attach-panel" class="hidden bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
-            <h2 class="text-sm font-semibold mb-2">附件（可略過）</h2>
-            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1 mb-2">沒有檔案也可以送出。若要附檔，請貼公司 Dropbox 連結：路徑須含本案案號，且在工作暫存或公司案件資料夾。公開連結不能用。後端只存檔案參照，不保存分享權限參數。</p>
-            <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm mb-2" placeholder="https://www.dropbox.com/scl/fi/…" />
-            <button id="btn-attach" type="button" class="bg-sky-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-sky-700 mr-2 min-h-[44px]">登錄連結</button>
-            <button id="btn-dispatch" type="button" class="bg-emerald-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-emerald-700 min-h-[44px]">送出處理</button>
-            <button id="btn-revoke" type="button" class="text-sm text-red-600 px-2 py-2 min-h-[44px]">撤銷工作</button>
-        </section>
-
-        <section class="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
-            <div class="flex items-center justify-between mb-2">
-                <h2 class="text-sm font-semibold">我的工作</h2>
-                <button id="btn-refresh" type="button" class="text-xs text-sky-600">重新整理</button>
+    <div id="main" class="hidden flex-1 flex flex-col min-h-0">
+        <div id="chat-thread" class="flex-1 overflow-y-auto space-y-3 pb-3 min-h-[40vh]"></div>
+        <section class="sticky bottom-0 bg-gray-50 pt-2 pb-1 border-t border-gray-200">
+            <div id="shortcut-row" class="flex flex-wrap gap-2 mb-2"></div>
+            <div class="flex items-center gap-2 mb-2">
+                <label class="text-xs text-gray-500 shrink-0" for="project_id">案件（可略過）</label>
+                <select id="project_id" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]"></select>
             </div>
-            <ul id="job-list" class="divide-y divide-gray-100 text-sm break-words"></ul>
-            <div id="job-detail" class="mt-3 pt-3 border-t border-gray-100 hidden"></div>
+            <p id="follow-hint" class="hidden text-xs text-violet-700 mb-2">正在接續上一則。寫好後按「送出」。<button type="button" id="btn-cancel-follow" class="ml-2 underline">取消</button></p>
+            <div id="attach-row" class="hidden mb-2">
+                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司 Dropbox 連結（可略過）</label>
+                <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]" placeholder="https://www.dropbox.com/scl/fi/…" />
+                <p class="text-xs text-amber-700 mt-1">公開連結不能用。沒有檔案也可以送出。</p>
+            </div>
+            <div class="flex items-end gap-2">
+                <button id="btn-attach" type="button" class="min-h-[44px] min-w-[44px] rounded-lg border border-gray-300 bg-white text-lg" title="附檔" aria-label="附檔">📎</button>
+                <textarea id="instruction" rows="3" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm" placeholder="例如：幫我整理 9997 的會議重點…"></textarea>
+                <button id="btn-submit" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">送出</button>
+            </div>
         </section>
     </div>
 </div>
@@ -69,74 +60,28 @@ import { CONFIG } from '../../shared/js/config.js';
 import { lv2AssistantCall } from '../../shared/js/lv2_assistant_api.js';
 import { Lv2AssistantPageController } from '../../tools/lv2-assistant-web/lv2-assistant-page-controller.mjs';
 import { createLv2GasFlow } from '../../tools/lv2-assistant-web/lv2-assistant-gas-flow.mjs';
+import { resolveShortcutTaskType } from '../../tools/lv2-assistant-web/lv2-assistant-chat-logic.mjs';
 import {
-  bindJobListSelection,
-  renderJobDetail,
-  renderJobList,
-  syncAttachPanelState,
-  taskTypeSelectHtml,
-  jobBlocksAttachActions,
-  jobBlocksRevokeAction,
-} from '../../tools/lv2-assistant-web/lv2-assistant-ui.mjs';
-import {
-  createPerJobAttachFileStore,
-  resolveApprovedInputFileId,
-} from '../../tools/lv2-assistant-web/lv2-assistant-attach-state.mjs';
+  shortcutButtonsHtml,
+  caseSelectHtml,
+  renderChatThreads,
+  bindFollowUpButtons,
+  bindPendingJobActions,
+} from '../../tools/lv2-assistant-web/lv2-assistant-chat-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 let liffToken = '';
-let activeJobId = null;
-let selectedJobId = null;
-const attachFiles = createPerJobAttachFileStore();
-let dispatchKeyCounter = 0;
+let selectedShortcut = '';
+let followParentId = '';
 let uiBusy = false;
 let actionCooldownUntil = 0;
+let pollTimer = null;
+let pollStopped = true;
+let refreshSeq = 0;
+let renderChain = Promise.resolve();
 const BUSY_LABEL = '處理中…';
 const COOLDOWN_MS = 800;
-const ACTION_BUTTON_IDS = ['btn-create', 'btn-attach', 'btn-dispatch', 'btn-revoke', 'btn-refresh'];
-
-async function guardAttachPanelButtons() {
-    if (!activeJobId) return;
-    const v = await controller.getJobView(activeJobId);
-    if (!v.ok) return;
-    syncAttachPanelState({
-        job: v.job,
-        attachPanelEl: $('attach-panel'),
-        btnAttach: $('btn-attach'),
-        btnDispatch: $('btn-dispatch'),
-        btnRevoke: $('btn-revoke'),
-    });
-}
-
-function setButtonsBusy(busy, activeId) {
-    for (const id of ACTION_BUTTON_IDS) {
-        const el = $(id);
-        if (!el) continue;
-        el.disabled = busy;
-        if (busy && id === activeId) {
-            if (!el.dataset.prevText) el.dataset.prevText = el.textContent;
-            el.textContent = BUSY_LABEL;
-        } else if (!busy && el.dataset.prevText) {
-            el.textContent = el.dataset.prevText;
-            delete el.dataset.prevText;
-        }
-    }
-    if (!busy) guardAttachPanelButtons();
-}
-
-function runWithUiLock(activeId, fn) {
-    const now = Date.now();
-    if (uiBusy || now < actionCooldownUntil) return;
-    uiBusy = true;
-    actionCooldownUntil = now + COOLDOWN_MS;
-    setButtonsBusy(true, activeId);
-    Promise.resolve()
-        .then(fn)
-        .finally(() => {
-            uiBusy = false;
-            setButtonsBusy(false);
-        });
-}
+const POLL_MS = 4000;
 
 function hubTarget() {
     try {
@@ -301,12 +246,133 @@ function setStatus(html, tone = 'info') {
         warn: 'bg-amber-50 border-amber-200 text-amber-800',
         err: 'bg-red-50 border-red-200 text-red-700',
     };
-    $('status').className = 'mb-4 text-sm rounded-lg border px-3 py-2 ' + (tones[tone] || tones.info);
+    $('status').className = 'mb-3 text-sm rounded-lg border px-3 py-2 ' + (tones[tone] || tones.info);
     $('status').innerHTML = html;
 }
 
 function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function setSubmitBusy(busy) {
+    const btn = $('btn-submit');
+    if (!btn) return;
+    btn.disabled = busy;
+    if (busy) {
+        if (!btn.dataset.prevText) btn.dataset.prevText = btn.textContent;
+        btn.textContent = BUSY_LABEL;
+    } else if (btn.dataset.prevText) {
+        btn.textContent = btn.dataset.prevText;
+        delete btn.dataset.prevText;
+    }
+}
+
+function runWithUiLock(fn, { cooldown = true } = {}) {
+    const now = Date.now();
+    if (uiBusy || (cooldown && now < actionCooldownUntil)) return;
+    uiBusy = true;
+    if (cooldown) actionCooldownUntil = now + COOLDOWN_MS;
+    setSubmitBusy(true);
+    Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            uiBusy = false;
+            setSubmitBusy(false);
+        });
+}
+
+function stopPoll() {
+    pollStopped = true;
+    if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+    }
+}
+
+function schedulePoll() {
+    if (pollStopped || document.hidden || pollTimer) return;
+    pollTimer = setTimeout(async () => {
+        pollTimer = null;
+        if (pollStopped || document.hidden) return;
+        try {
+            await renderJobs();
+        } catch (e) { /* 下次再刷 */ }
+        schedulePoll();
+    }, POLL_MS);
+}
+
+function startPoll() {
+    if (document.hidden) return;
+    pollStopped = false;
+    schedulePoll();
+}
+
+function bindPageLifecycle() {
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPoll();
+        else {
+            renderJobs();
+            startPoll();
+        }
+    });
+    window.addEventListener('pagehide', stopPoll);
+    window.addEventListener('beforeunload', stopPoll);
+}
+
+function renderShortcuts() {
+    $('shortcut-row').innerHTML = shortcutButtonsHtml(selectedShortcut);
+    $('shortcut-row').querySelectorAll('[data-shortcut-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-shortcut-id');
+            selectedShortcut = selectedShortcut === id ? '' : id;
+            renderShortcuts();
+        });
+    });
+}
+
+function setFollow(jobId) {
+    followParentId = jobId || '';
+    $('follow-hint').classList.toggle('hidden', !followParentId);
+    if (followParentId) $('instruction').focus();
+}
+
+function restorePendingSubmitDraft() {
+    const pending = controller.pendingSubmitSession();
+    const payload = pending && pending.payload;
+    if (!payload) return;
+    if (payload.instruction_text) $('instruction').value = payload.instruction_text;
+    if (payload.project_id) $('project_id').value = payload.project_id;
+    if (payload.shortcut_id) {
+        selectedShortcut = payload.shortcut_id;
+        renderShortcuts();
+    }
+    if (payload.parent_job_id) setFollow(payload.parent_job_id);
+    if (payload.url) {
+        $('dropbox_url').value = payload.url;
+        $('attach-row').classList.remove('hidden');
+    }
+    setStatus('剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
+}
+
+function renderJobs() {
+    const seq = ++refreshSeq;
+    const run = renderChain.then(() => paintJobs(seq));
+    renderChain = run.then(() => {}, () => {});
+    return run;
+}
+
+async function paintJobs(seq) {
+    const result = await controller.refreshJobViews();
+    if (seq !== refreshSeq) return result;
+    if (!result.ok && result.error) {
+        if (!result.jobs.length) {
+            $('chat-thread').innerHTML = `<p class="text-sm text-red-600 py-4">${esc(result.error.message)}</p>`;
+            return result;
+        }
+        setStatus(`${esc(result.error.message)}（顯示上次載入的對話）`, 'warn');
+    }
+    renderChatThreads($('chat-thread'), result.jobs);
+    return result;
 }
 
 async function init() {
@@ -326,176 +392,88 @@ async function init() {
         return;
     }
     $('main').classList.remove('hidden');
-    const modeLabel = '正式 API（project-console）';
-    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· ${modeLabel}`, 'ok');
-    $('task_type').innerHTML = taskTypeSelectHtml(boot.task_types);
+    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）`, 'ok');
+    renderShortcuts();
     const casesRes = await callLv2Action('lv2_assistant_case_list', {});
     if (casesRes.success === false) {
         setStatus(esc(casesRes.message || casesRes.code || '無法載入案件清單'), 'err');
         return;
     }
     controller.applyAuthorizedCases(casesRes.cases || []);
-    const cases = controller.viewer.authorized_cases || [];
-    if (!cases.length) {
-        $('project_id').innerHTML = '<option value="">（目前沒有進行中案件）</option>';
-    } else {
-        $('project_id').innerHTML = cases.map((c) => {
-            const label = c.project_name && c.project_name !== c.project_id
-                ? `${c.project_id} ${c.project_name}`
-                : c.project_id;
-            return `<option value="${esc(c.project_id)}">${esc(label)}</option>`;
-        }).join('');
-    }
-    bindJobListSelection($('job-list'), async (jobId) => {
-        selectedJobId = jobId;
-        activeJobId = jobId;
-        $('attach-panel').classList.remove('hidden');
-        const picked = await controller.getJobView(jobId);
-        if (picked.ok) attachFiles.syncFromJob(picked.job);
-        await renderJobs();
-        remindAttachIfMissing(true);
+    $('project_id').innerHTML = caseSelectHtml(controller.viewer.authorized_cases || [], '');
+    restorePendingSubmitDraft();
+    $('btn-attach').addEventListener('click', () => {
+        $('attach-row').classList.toggle('hidden');
+        if (!$('attach-row').classList.contains('hidden')) $('dropbox_url').focus();
     });
-    bindActions();
-    await renderJobs();
-}
-
-function bindActions() {
-    $('btn-create').addEventListener('click', () => {
-        runWithUiLock('btn-create', async () => {
-            const projectId = $('project_id').value;
-            if (!projectId) {
-                setStatus('請先選擇案件，或回到主控台等待專案載入。', 'warn');
+    $('btn-cancel-follow').addEventListener('click', () => setFollow(''));
+    bindFollowUpButtons($('chat-thread'), (jobId) => setFollow(jobId));
+    bindPendingJobActions($('chat-thread'), {
+        onRetry: (jobId) => {
+            runWithUiLock(async () => {
+                const r = await controller.retryPendingChat({
+                    job_id: jobId,
+                    url: $('dropbox_url').value.trim() || undefined,
+                });
+                if (!r.ok) {
+                    setStatus(esc(r.message || r.code), 'err');
+                    await renderJobs();
+                    return;
+                }
+                $('dropbox_url').value = '';
+                $('attach-row').classList.add('hidden');
+                setStatus('已送出。Dot 處理中，這頁會自動更新。', 'ok');
+                await renderJobs();
+            }, { cooldown: false });
+        },
+        onCancel: (jobId) => {
+            runWithUiLock(async () => {
+                const r = await controller.revokeJob(jobId);
+                if (!r.ok) {
+                    setStatus(esc(r.message || r.code), 'err');
+                    await renderJobs();
+                    return;
+                }
+                setStatus('已取消這則。', 'ok');
+                await renderJobs();
+            }, { cooldown: false });
+        },
+    });
+    $('btn-submit').addEventListener('click', () => {
+        runWithUiLock(async () => {
+            const text = $('instruction').value.trim();
+            if (!text) {
+                setStatus('請先寫下你要交代的事。', 'warn');
                 return;
             }
-            const r = await controller.createJob({
-                idempotency_key: `ui-create-${Date.now()}`,
-                instruction_text: $('instruction').value.trim(),
-                task_type: $('task_type').value,
-                project_id: projectId,
+            const shortcut = resolveShortcutTaskType(selectedShortcut);
+            const r = await controller.submitChat({
+                instruction_text: text,
+                task_type: shortcut.task_type,
+                project_id: $('project_id').value,
+                shortcut_id: selectedShortcut,
+                parent_job_id: followParentId || undefined,
+                url: $('dropbox_url').value.trim() || undefined,
             });
             if (!r.ok) {
-                setStatus(esc(r.message || r.code), 'err');
+                const hint = r.ambiguous
+                    ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
+                    : (r.message || r.code);
+                setStatus(esc(hint), 'err');
+                await renderJobs();
                 return;
             }
-            activeJobId = r.job.job_id;
-            selectedJobId = r.job.job_id;
-            attachFiles.forget(r.job.job_id);
-            $('job-hint').textContent = `工作編號：${r.job.job_id}${r.replay ? '（冪等回放）' : ''}`;
-            $('attach-panel').classList.remove('hidden');
-            setStatus('工作已建立，可直接送出；需要檔案時再貼公司 Dropbox 連結。', 'ok');
+            $('instruction').value = '';
+            $('dropbox_url').value = '';
+            $('attach-row').classList.add('hidden');
+            setFollow('');
+            setStatus('已送出。Dot 處理中，這頁會自動更新。', 'ok');
             await renderJobs();
         });
     });
-    $('btn-attach').addEventListener('click', () => {
-        if (!activeJobId) return;
-        runWithUiLock('btn-attach', async () => {
-            const v0 = await controller.getJobView(activeJobId);
-            if (v0.ok && jobBlocksAttachActions(v0.job)) return;
-            const url = $('dropbox_url').value.trim();
-            const r = await controller.attachCompanyLink({
-                job_id: activeJobId,
-                url,
-                size_bytes: undefined,
-            });
-            setStatus(r.ok ? '連結已登錄（後端查核通過）。' : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-            if (r.ok && r.file_id) attachFiles.remember(activeJobId, r.file_id);
-            await renderJobs();
-        });
-    });
-    $('btn-dispatch').addEventListener('click', () => {
-        if (!activeJobId) {
-            setStatus('請先建立或選擇一筆工作。', 'warn');
-            return;
-        }
-        runWithUiLock('btn-dispatch', async () => {
-            const vPre = await controller.getJobView(activeJobId);
-            if (!vPre.ok) {
-                setStatus(esc(vPre.message || vPre.code || '無法讀取這筆工作，請重新整理後再送出。'), 'err');
-                return;
-            }
-            if (jobBlocksAttachActions(vPre.job)) return;
-            const dispatchFileId = resolveApprovedInputFileId(vPre.job);
-            const registeredIds = Array.isArray(vPre.job?.input_file_ids) ? vPre.job.input_file_ids : [];
-            if (registeredIds.length && !dispatchFileId) {
-                setStatus('已登錄的附件還沒讀到檔案編號，請重新整理後再送出。', 'warn');
-                return;
-            }
-            const key = `ui-dispatch-${activeJobId}-${dispatchKeyCounter}`;
-            const r = await controller.requestDispatch({
-                job_id: activeJobId,
-                idempotency_key: key,
-                file_id: dispatchFileId || undefined,
-                expected_size_bytes: undefined,
-            });
-            if (!r.replay) dispatchKeyCounter += 1;
-            setStatus(r.ok ? (r.dispatched ? '已送出處理。' : '冪等回放，未重複派工。') : esc(r.message || r.code), r.ok ? 'ok' : 'err');
-            await renderJobs();
-        });
-    });
-    $('btn-revoke').addEventListener('click', () => {
-        if (!activeJobId) return;
-        runWithUiLock('btn-revoke', async () => {
-            const vRev = await controller.getJobView(activeJobId);
-            if (vRev.ok && jobBlocksRevokeAction(vRev.job)) return;
-            if (!window.confirm('確定要撤銷這筆工作？撤銷後無法再登錄連結或送出。')) return;
-            const r = await controller.revokeJob(activeJobId);
-            setStatus(r.ok ? '工作已撤銷。' : esc(r.message || r.code), r.ok ? 'warn' : 'err');
-            await renderJobs();
-        });
-    });
-    $('btn-refresh').addEventListener('click', () => {
-        runWithUiLock('btn-refresh', () => renderJobs());
-    });
-}
-
-function pickJob(list, jobId) {
-    return list.find((j) => j.job_id === jobId) || null;
-}
-
-async function resolvePanelJob(list) {
-    let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
-    if (selectedJobId && !detailJob) {
-        const v = await controller.getJobView(selectedJobId);
-        detailJob = v.ok ? v.job : null;
-    }
-    return activeJobId ? pickJob(list, activeJobId) || detailJob : detailJob;
-}
-
-function remindAttachIfMissing(_quiet) {
-    /* 附件可略過，不再擋送出 */
-}
-
-async function renderJobs() {
-    const result = await controller.refreshJobViews();
-    const hint = controller.retentionHint();
-    if (!result.ok && result.error) {
-        if (!result.jobs.length) {
-            $('job-list').innerHTML = `<li class="py-2 text-red-600">${esc(result.error.message)}</li>`;
-            return;
-        }
-        setStatus(`${esc(result.error.message)}（顯示上次載入的列表）`, 'warn');
-    }
-    const list = result.jobs;
-    attachFiles.syncAllFromJobs(list);
-    if (selectedJobId && !pickJob(list, selectedJobId) && list.length) {
-        selectedJobId = list[0].job_id;
-    }
-    renderJobList($('job-list'), list, selectedJobId, hint);
-    let detailJob = selectedJobId ? pickJob(list, selectedJobId) : null;
-    if (selectedJobId && !detailJob) {
-        const v = await controller.getJobView(selectedJobId);
-        detailJob = v.ok ? v.job : null;
-    }
-    renderJobDetail($('job-detail'), detailJob);
-    const panelJob = await resolvePanelJob(list);
-    if (activeJobId) attachFiles.syncFromJob(panelJob);
-    syncAttachPanelState({
-        job: panelJob,
-        attachPanelEl: $('attach-panel'),
-        btnAttach: $('btn-attach'),
-        btnDispatch: $('btn-dispatch'),
-        btnRevoke: $('btn-revoke'),
-    });
+    bindPageLifecycle();
+    await renderJobs();
+    startPoll();
 }
 
 init();

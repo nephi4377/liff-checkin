@@ -17,7 +17,14 @@ import {
   scanInstructionForForbiddenRequests,
   validateControlledDropboxReference,
   validateUploadVerificationGate,
+  isLv2UnspecifiedProjectId,
 } from './lv2-assistant-contract.mjs';
+import {
+  resolveLv2JobCase,
+  composeFollowUpInstruction,
+  applyDraftOnlyInstruction,
+  resolveShortcutTaskType,
+} from './lv2-assistant-chat-logic.mjs';
 import { resolveApprovedInputFileId } from './lv2-assistant-attach-state.mjs';
 
 /** 瀏覽器 harness 可載入；Node 整合測試用相同確定性雜湊 */
@@ -71,6 +78,8 @@ export function createInMemoryLv2Flow(options = {}) {
   const files = new Map();
   /** @type {Map<string, Set<string>>} employee_user_id -> project_id set */
   const caseAuthByEmployee = new Map();
+  /** @type {Map<string, object[]>} */
+  const caseMetaByEmployee = new Map();
   let dispatchCount = hydrateFlowState(options.initialState, jobs, files, idemStore, caseAuthByEmployee);
   let lock = Promise.resolve();
   const harness = {
@@ -118,6 +127,12 @@ export function createInMemoryLv2Flow(options = {}) {
     return set ? [...set] : [];
   }
 
+  function authorizedCases(userId) {
+    const meta = caseMetaByEmployee.get(userId);
+    if (Array.isArray(meta) && meta.length) return meta;
+    return authorizedProjectIds(userId).map((project_id) => ({ project_id, project_name: project_id }));
+  }
+
   function enrichJobClientRefs(job, now_ms) {
     if (!job) return job;
     const view = enrichJobWithRetentionView(job, now_ms ?? Date.now());
@@ -146,9 +161,14 @@ export function createInMemoryLv2Flow(options = {}) {
     return view;
   }
 
-  return {
-    seedCaseAuth: (userId, projectIds) => {
-      caseAuthByEmployee.set(userId, new Set(projectIds));
+  const api = {
+    seedCaseAuth: (userId, projectIds, cases) => {
+      const ids = Array.isArray(projectIds) ? projectIds : [];
+      caseAuthByEmployee.set(userId, new Set(ids));
+      const meta = Array.isArray(cases) && cases.length
+        ? cases
+        : ids.map((project_id) => ({ project_id, project_name: project_id }));
+      caseMetaByEmployee.set(userId, meta);
       return { ok: true };
     },
     getDispatchCount: () => dispatchCount,
@@ -168,21 +188,62 @@ export function createInMemoryLv2Flow(options = {}) {
       if (!scope.ok) return scope;
       return { ok: true, job };
     },
-    createJob: ({ token, idempotency_key, instruction_text, task_type = 'doc_summarize', project_id }) =>
+    createJob: ({
+      token,
+      idempotency_key,
+      instruction_text,
+      task_type,
+      project_id,
+      shortcut_id,
+      parent_job_id,
+    }) =>
       withLock(async () => {
         const auth = verifyToken(token);
         if (!auth.ok) return auth;
         if (auth.permission < 2) return { ok: false, code: 'PERMISSION_TOO_LOW' };
-        const textCheck = scanInstructionForForbiddenRequests(instruction_text);
+        const userText = String(instruction_text || '').trim();
+        const userCheck = scanInstructionForForbiddenRequests(userText);
+        if (!userCheck.ok) return userCheck;
+        let parent = null;
+        if (parent_job_id) {
+          parent = jobs.get(String(parent_job_id).trim());
+          const scope = assertJobScopedToUser(parent, auth.user_id);
+          if (!scope.ok) return scope;
+          const parentStatus = String(parent.status || '').toLowerCase();
+          if (!['done', 'failed', 'timed_out'].includes(parentStatus)) {
+            return { ok: false, code: 'PARENT_NOT_READY', message: '上一則還沒完成，暫時不能追問' };
+          }
+        }
+        const shortcut = resolveShortcutTaskType(shortcut_id);
+        const resolvedType = String(task_type || shortcut.task_type || 'format_cleanup').trim();
+        let composed = parent
+          ? composeFollowUpInstruction({ parent, follow_up_text: userText })
+          : userText;
+        composed = applyDraftOnlyInstruction(composed, shortcut_id);
+        const textCheck = scanInstructionForForbiddenRequests(composed);
         if (!textCheck.ok) return textCheck;
-        const projectId = String(project_id || 'PRJ-SYNTH-001').trim();
-        const authProjects = authorizedProjectIds(auth.user_id);
-        if (!authProjects.includes(projectId)) {
+        const resolvedCase = resolveLv2JobCase({
+          selected_project_id: project_id || (!isLv2UnspecifiedProjectId(parent?.project_id) ? parent.project_id : ''),
+          instruction_text: userText,
+          authorized_cases: authorizedCases(auth.user_id),
+        });
+        if (!resolvedCase.ok) return resolvedCase;
+        if (!resolvedCase.case_unspecified && !authorizedProjectIds(auth.user_id).includes(resolvedCase.project_id)) {
           return { ok: false, code: 'CASE_AUTH_DENIED', message: '未獲此案件授權' };
         }
+        if (resolvedCase.case_unspecified && !composed.includes('未指定案件')) {
+          composed = `${composed}\n（未指定案件：內部工作）`;
+        }
+        const afterMark = scanInstructionForForbiddenRequests(composed);
+        if (!afterMark.ok) return afterMark;
+        const projectId = resolvedCase.project_id;
         const jobId = `gb92-${Date.now()}-${jobs.size + 1}`;
         const folder = `/添心內部/Lv2公務暫存/2026/${projectId}/${jobId}`;
-        const payloadHash = sha256(JSON.stringify({ instruction_text, idempotency_key }));
+        const payloadHash = sha256(JSON.stringify({
+          instruction_text: composed,
+          idempotency_key,
+          parent_job_id: parent_job_id || '',
+        }));
         const idem = evaluateIdempotencySubmit({
           idempotencyKey: idempotency_key,
           priorRecord: idemStore.get(idempotency_key),
@@ -191,17 +252,25 @@ export function createInMemoryLv2Flow(options = {}) {
         });
         if (!idem.ok) return idem;
         if (idem.mode === 'replay' && idem.item) {
-          return { ok: true, job: idem.item, replay: true };
+          const live = jobs.get(idem.item.job_id) || idem.item;
+          return { ok: true, job: live, replay: true };
         }
         const createdAt = Date.now();
         const job = {
           job_id: jobId,
           project_id: projectId,
+          project_name: resolvedCase.project_name,
+          case_unspecified: !!resolvedCase.case_unspecified,
           requester_user_id: auth.user_id,
-          instruction_text,
-          task_type,
+          instruction_text: composed,
+          user_instruction_text: userText,
+          task_type: resolvedType,
+          shortcut_id: shortcut.shortcut_id || undefined,
+          parent_job_id: parent ? parent.job_id : undefined,
+          thread_id: parent ? (parent.thread_id || parent.job_id) : jobId,
           job_folder_path: folder,
           created_at_ms: createdAt,
+          idempotency_key,
           status: 'awaiting_upload',
           result_links: [],
           input_file_ids: [],
@@ -313,6 +382,7 @@ export function createInMemoryLv2Flow(options = {}) {
             file_id,
             project_id: job.project_id,
             authorized_project_ids: authorizedProjectIds(auth.user_id),
+            allow_unspecified: isLv2UnspecifiedProjectId(job.project_id),
             expected_size_bytes,
             verified_size_bytes: file.size_bytes,
             upload_status: 'complete',
@@ -335,6 +405,11 @@ export function createInMemoryLv2Flow(options = {}) {
           project_id: job.project_id,
           project_name: job.project_name || job.project_id,
           requester_name: auth.display_name || '',
+          requester_user_id: auth.user_id,
+          case_auth_verified: true,
+          case_authority_source: 'lv2_permission_ge_2_active_cases',
+          case_unspecified: !!job.case_unspecified || isLv2UnspecifiedProjectId(job.project_id),
+          parent_job_id: job.parent_job_id,
           controlled_links: links,
         });
         if (!built.ok) return built;
@@ -501,4 +576,77 @@ export function createInMemoryLv2Flow(options = {}) {
         elevated,
       }),
   };
+  api.submitChat = async (input) => {
+    const created = await api.createJob(input);
+    if (!created.ok) return created;
+    const jobId = created.job.job_id;
+    const auth = created.job?.requester_user_id || input.token?.user_id;
+    const attachKey = `${input.idempotency_key}:submit-attach`;
+    const attachHash = sha256(JSON.stringify({
+      url: String(input.url || '').trim(),
+      file_id: String(input.file_id || '').trim(),
+    }));
+    const attachIdem = evaluateIdempotencySubmit({
+      idempotencyKey: attachKey,
+      priorRecord: idemStore.get(attachKey),
+      payloadHash: attachHash,
+      actorId: auth,
+    });
+    if (!attachIdem.ok) {
+      const viewed = api.getJobView(input.token?.user_id, jobId);
+      return { ...attachIdem, job: viewed.ok ? viewed.job : created.job };
+    }
+    if (attachIdem.mode === 'create') {
+      idemStore.set(attachKey, {
+        payload_hash: attachHash,
+        actor_id: auth,
+        item: { job_id: jobId },
+      });
+    }
+    const current = jobs.get(jobId) || created.job;
+    const alreadySent = ['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(
+      String(current.status || '').toLowerCase(),
+    );
+    let fileId = '';
+    if (input.url && !alreadySent) {
+      const attached = await api.attachAuthorizedCompanyLink({
+        token: input.token,
+        job_id: jobId,
+        url: input.url,
+        metadata: input.metadata,
+        file_id: input.file_id,
+        size_bytes: input.size_bytes,
+      });
+      if (!attached.ok) {
+        const viewed = api.getJobView(input.token?.user_id, jobId);
+        return { ...attached, job: viewed.ok ? viewed.job : current };
+      }
+      fileId = attached.file_id || '';
+    }
+    const dispatched = await api.requestDispatch({
+      token: input.token,
+      job_id: jobId,
+      idempotency_key: `${input.idempotency_key}:dispatch`,
+      file_id: fileId || undefined,
+      expected_size_bytes: input.size_bytes,
+    });
+    const viewed = api.getJobView(input.token?.user_id, jobId);
+    if (!dispatched.ok) {
+      return { ...dispatched, job: viewed.ok ? viewed.job : current };
+    }
+    if (alreadySent && viewed.ok) {
+      return {
+        ok: true,
+        replay: true,
+        dispatched: false,
+        job: viewed.job,
+        bridge_payload: dispatched.bridge_payload,
+      };
+    }
+    return {
+      ...dispatched,
+      job: viewed.ok ? viewed.job : created.job,
+    };
+  };
+  return api;
 }

@@ -165,6 +165,37 @@ export function loadLv2Sandbox(opts = {}) {
       context._jobs.set(job.job_id, { ...job });
     },
 
+    async handleLv2AssistantJobSubmit_(payload) {
+      const created = await context.handleLv2AssistantJobCreate_(payload);
+      if (!created || created.success === false) return created;
+      let job = created.job;
+      let fileId = '';
+      if (payload.url) {
+        const attached = await context.handleLv2AssistantJobAttachInput_({
+          ...payload,
+          job_id: job.job_id,
+        });
+        if (!attached || attached.success === false) return { ...(attached || {}), job };
+        fileId = attached.file_id || '';
+        job = attached.job || job;
+      }
+      const dispatched = await context.handleLv2AssistantJobRequestDispatch_({
+        ...payload,
+        job_id: job.job_id,
+        file_id: fileId || undefined,
+        idempotency_key: `${payload.idempotency_key}:dispatch`,
+      });
+      const latest = context.lv2LoadJob_(ss, job.job_id) || job;
+      if (!dispatched || dispatched.success === false) return { ...(dispatched || {}), job: latest };
+      return {
+        success: true,
+        replay: !!created.replay && !!dispatched.replay,
+        dispatched: !!dispatched.dispatched,
+        job: latest,
+        bridge_payload: dispatched.bridge_payload,
+      };
+    },
+
     async handleLv2AssistantJobCreate_(payload) {
       if ((auth.permission || 0) < 2) {
         return { success: false, message: '權限不足' };
@@ -174,7 +205,9 @@ export function loadLv2Sandbox(opts = {}) {
         idempotency_key: payload.idempotency_key,
         instruction_text: payload.instruction_text,
         task_type: payload.task_type,
-        project_id: payload.project_id || TEST_PROJECT,
+        project_id: payload.project_id,
+        shortcut_id: payload.shortcut_id,
+        parent_job_id: payload.parent_job_id,
       });
       if (!r.ok) return { success: false, code: r.code, message: r.message };
       syncJobFromFlow(r.job.job_id);
