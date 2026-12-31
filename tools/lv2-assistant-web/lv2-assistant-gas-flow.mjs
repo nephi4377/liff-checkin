@@ -49,6 +49,8 @@ export function createLv2GasFlow(deps) {
       shortcut_id,
       parent_job_id,
       url,
+      urls,
+      files,
     }) {
       const res = await callAction('lv2_assistant_job_submit', {
         idempotency_key,
@@ -58,6 +60,8 @@ export function createLv2GasFlow(deps) {
         shortcut_id,
         parent_job_id,
         url,
+        urls,
+        files,
       });
       if (res.success === false) return { ...fail(res), job: res.job, dispatched: false };
       return {
@@ -127,6 +131,18 @@ export function createLv2GasFlow(deps) {
       const res = await callAction('lv2_assistant_upload_prepare', { upload_kind });
       if (res.success === false) return fail(res);
       return { ok: true, ...res };
+    },
+
+    async uploadCompanyFile({ job_id, filename, mime, size_bytes, content_base64 }) {
+      const res = await callAction('lv2_assistant_file_upload', {
+        job_id,
+        filename,
+        mime,
+        size_bytes,
+        content_base64,
+      });
+      if (res.success === false) return fail(res);
+      return { ok: true, file_id: res.file_id, job: res.job };
     },
   };
 }

@@ -19,7 +19,14 @@ export function fingerprintSubmitIntent(input = {}) {
     shortcut_id: String(input.shortcut_id || '').trim(),
     parent_job_id: String(input.parent_job_id || '').trim(),
     url: String(input.url || '').trim(),
+    urls: Array.isArray(input.urls) ? input.urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
     file_id: String(input.file_id || '').trim(),
+    files: Array.isArray(input.files)
+      ? input.files.map((file) => ({
+        filename: String(file?.filename || file?.name || ''),
+        size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+      }))
+      : [],
   });
 }
 
@@ -61,7 +68,14 @@ function snapshotPayload(input = {}) {
     shortcut_id: String(input.shortcut_id || '').trim(),
     parent_job_id: String(input.parent_job_id || '').trim(),
     url: String(input.url || '').trim(),
+    urls: Array.isArray(input.urls) ? input.urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
     file_id: String(input.file_id || '').trim(),
+    files: Array.isArray(input.files)
+      ? input.files.map((file) => ({
+        filename: String(file?.filename || file?.name || ''),
+        size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+      }))
+      : [],
   };
 }
 

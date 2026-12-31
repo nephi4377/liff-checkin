@@ -170,13 +170,19 @@ export function loadLv2Sandbox(opts = {}) {
       if (!created || created.success === false) return created;
       let job = created.job;
       let fileId = '';
-      if (payload.url) {
+      const urls = [];
+      if (payload.url) urls.push(payload.url);
+      for (const extra of Array.isArray(payload.urls) ? payload.urls : []) {
+        if (extra && !urls.includes(extra)) urls.push(extra);
+      }
+      for (const attachUrl of urls) {
         const attached = await context.handleLv2AssistantJobAttachInput_({
           ...payload,
+          url: attachUrl,
           job_id: job.job_id,
         });
         if (!attached || attached.success === false) return { ...(attached || {}), job };
-        fileId = attached.file_id || '';
+        fileId = attached.file_id || fileId;
         job = attached.job || job;
       }
       const dispatched = await context.handleLv2AssistantJobRequestDispatch_({

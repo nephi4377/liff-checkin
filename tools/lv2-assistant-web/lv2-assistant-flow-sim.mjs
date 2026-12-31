@@ -368,8 +368,15 @@ export function createInMemoryLv2Flow(options = {}) {
           return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
         }
         const links = [];
-        if (file_id) {
-          const file = files.get(file_id);
+        const fileIds = [];
+        for (const stored of job.input_file_ids || []) {
+          const id = String(stored || '').trim();
+          if (id && !fileIds.includes(id)) fileIds.push(id);
+        }
+        if (!fileIds.length && file_id) fileIds.push(String(file_id).trim());
+        else if (file_id && !fileIds.includes(String(file_id).trim())) fileIds.push(String(file_id).trim());
+        for (const currentFileId of fileIds) {
+          const file = files.get(currentFileId);
           if (!file) return { ok: false, code: 'FILE_NOT_FOUND' };
           const dotAccess = assertDotFileAccess({
             employeeUserId: auth.user_id,
@@ -379,11 +386,11 @@ export function createInMemoryLv2Flow(options = {}) {
           if (!dotAccess.ok) return dotAccess;
           const gate = validateUploadVerificationGate({
             job_id,
-            file_id,
+            file_id: currentFileId,
             project_id: job.project_id,
             authorized_project_ids: authorizedProjectIds(auth.user_id),
             allow_unspecified: isLv2UnspecifiedProjectId(job.project_id),
-            expected_size_bytes,
+            expected_size_bytes: expected_size_bytes || file.size_bytes,
             verified_size_bytes: file.size_bytes,
             upload_status: 'complete',
             owner_user_id: auth.user_id,
@@ -395,7 +402,7 @@ export function createInMemoryLv2Flow(options = {}) {
             folder_members: ['company_service'],
           });
           if (!gate.ok) return { ok: false, gate, dispatched: false };
-          links.push({ kind: 'dropbox', file_id });
+          links.push({ kind: 'dropbox', file_id: currentFileId });
         }
         const built = buildBridgeJobSubmitPayload({
           job_id,
@@ -453,7 +460,7 @@ export function createInMemoryLv2Flow(options = {}) {
             });
             job.status = 'done';
             job.updated_at_ms = Date.now();
-            job.worker_summary_text = job.worker_summary_text || '（合成成果摘要）已完成 Dot 模擬處理。';
+            job.worker_summary_text = job.worker_summary_text || '（合成成果摘要）已完成模擬處理。';
             const outFolder = `${job.job_folder_path}/out`;
             job.result_file_ids = [resultFileId];
             job.output_dropbox_path = outFolder;
@@ -576,15 +583,52 @@ export function createInMemoryLv2Flow(options = {}) {
         elevated,
       }),
   };
+  api.uploadCompanyFile = async (input) => {
+    const jobId = String(input.job_id || '').trim();
+    const fid = String(input.file_id || `id:SIM-UP-${jobId}-${Date.now()}`);
+    const uploaded = api.registerDropboxFile({
+      token: input.token,
+      job_id: jobId,
+      file_id: fid,
+      size_bytes: Number(input.size_bytes || input.size || 64) || 64,
+      sim_server_side: true,
+    });
+    if (!uploaded.ok) return uploaded;
+    const live = jobs.get(jobId);
+    if (live) {
+      live.input_file_ids = [...(live.input_file_ids || [])];
+      if (!live.input_file_ids.includes(fid)) live.input_file_ids.push(fid);
+      live.status = 'awaiting_upload';
+      live.updated_at_ms = Date.now();
+      jobs.set(jobId, live);
+      notifyStateChange();
+    }
+    const viewed = api.getJobView(input.token?.user_id, jobId);
+    return { ok: true, file_id: fid, job: viewed.ok ? viewed.job : live };
+  };
   api.submitChat = async (input) => {
     const created = await api.createJob(input);
     if (!created.ok) return created;
     const jobId = created.job.job_id;
     const auth = created.job?.requester_user_id || input.token?.user_id;
     const attachKey = `${input.idempotency_key}:submit-attach`;
+    const urls = [];
+    const addUrl = (value) => {
+      const url = String(value || '').trim();
+      if (url && !urls.includes(url)) urls.push(url);
+    };
+    addUrl(input.url);
+    for (const extra of Array.isArray(input.urls) ? input.urls : []) addUrl(extra);
     const attachHash = sha256(JSON.stringify({
       url: String(input.url || '').trim(),
+      urls,
       file_id: String(input.file_id || '').trim(),
+      files: Array.isArray(input.files)
+        ? input.files.map((file) => ({
+          filename: String(file?.filename || file?.name || ''),
+          size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+        }))
+        : [],
     }));
     const attachIdem = evaluateIdempotencySubmit({
       idempotencyKey: attachKey,
@@ -608,20 +652,43 @@ export function createInMemoryLv2Flow(options = {}) {
       String(current.status || '').toLowerCase(),
     );
     let fileId = '';
-    if (input.url && !alreadySent) {
-      const attached = await api.attachAuthorizedCompanyLink({
-        token: input.token,
-        job_id: jobId,
-        url: input.url,
-        metadata: input.metadata,
-        file_id: input.file_id,
-        size_bytes: input.size_bytes,
-      });
-      if (!attached.ok) {
-        const viewed = api.getJobView(input.token?.user_id, jobId);
-        return { ...attached, job: viewed.ok ? viewed.job : current };
+    if (!alreadySent && Array.isArray(input.files)) {
+      for (let i = 0; i < input.files.length; i++) {
+        const file = input.files[i] || {};
+        const fid = String(file.file_id || `id:SIM-UP-${jobId}-${i + 1}`);
+        const uploaded = api.registerDropboxFile({
+          token: input.token,
+          job_id: jobId,
+          file_id: fid,
+          size_bytes: Number(file.size_bytes || file.size || 64) || 64,
+          sim_server_side: true,
+        });
+        if (!uploaded.ok) {
+          const viewed = api.getJobView(input.token?.user_id, jobId);
+          return { ...uploaded, job: viewed.ok ? viewed.job : current };
+        }
+        const live = jobs.get(jobId);
+        live.input_file_ids = [...(live.input_file_ids || []), fid];
+        jobs.set(jobId, live);
+        fileId = fid;
       }
-      fileId = attached.file_id || '';
+    }
+    if (!alreadySent) {
+      for (let i = 0; i < urls.length; i++) {
+        const attached = await api.attachAuthorizedCompanyLink({
+          token: input.token,
+          job_id: jobId,
+          url: urls[i],
+          metadata: input.metadata,
+          file_id: i === 0 ? input.file_id : (input.file_ids && input.file_ids[i]) || `${input.file_id || 'id:SIM'}-${i + 1}`,
+          size_bytes: input.size_bytes,
+        });
+        if (!attached.ok) {
+          const viewed = api.getJobView(input.token?.user_id, jobId);
+          return { ...attached, job: viewed.ok ? viewed.job : current };
+        }
+        fileId = attached.file_id || fileId;
+      }
     }
     const dispatched = await api.requestDispatch({
       token: input.token,

@@ -48,7 +48,7 @@ export class Lv2AssistantPageController {
   bootstrapFromHubProfile(profile) {
     const perm = normalizeEmployeePermission(profile?.permission);
     if (!perm.ok || perm.permission < 2) {
-      return { ok: false, code: 'PERMISSION_TOO_LOW', message: '權限須 ≥ 2' };
+      return { ok: false, code: 'PERMISSION_TOO_LOW', message: '這個功能目前不能使用' };
     }
     const userId = String(profile?.user_id || profile?.userId || '').trim();
     if (!userId) {
@@ -179,15 +179,23 @@ export class Lv2AssistantPageController {
         submitted = created;
       } else {
         const jobId = created.job.job_id;
-        if (payload.url) {
+        const urls = [];
+        if (payload.url) urls.push(payload.url);
+        for (const extra of Array.isArray(payload.urls) ? payload.urls : []) {
+          if (extra && !urls.includes(extra)) urls.push(extra);
+        }
+        for (const attachUrl of urls) {
           const attached = await this.attachCompanyLink({
             job_id: jobId,
-            url: payload.url,
+            url: attachUrl,
             metadata: payload.metadata,
             file_id: payload.file_id,
             size_bytes: payload.size_bytes,
           });
-          if (!attached.ok) submitted = { ...attached, job: created.job };
+          if (!attached.ok) {
+            submitted = { ...attached, job: created.job };
+            break;
+          }
         }
         if (!submitted) {
           const viewed = await this.getJobView(jobId);
@@ -277,7 +285,7 @@ export class Lv2AssistantPageController {
     });
   }
 
-  async retryPendingChat({ job_id, url, metadata, file_id, size_bytes } = {}) {
+  async retryPendingChat({ job_id, url, urls, files, metadata, file_id, size_bytes } = {}) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const jobId = String(job_id || '').trim();
@@ -291,15 +299,35 @@ export class Lv2AssistantPageController {
       this._rememberJob(viewed.job);
       return { ok: true, replay: true, dispatched: false, job: viewed.job };
     }
-    if (url) {
+    const attachUrls = [];
+    const addUrl = (value) => {
+      const next = String(value || '').trim();
+      if (next && !attachUrls.includes(next)) attachUrls.push(next);
+    };
+    addUrl(url);
+    for (const extra of Array.isArray(urls) ? urls : []) addUrl(extra);
+    for (let i = 0; i < attachUrls.length; i++) {
       const attached = await this.attachCompanyLink({
         job_id: jobId,
-        url,
+        url: attachUrls[i],
         metadata,
-        file_id,
+        file_id: i === 0 ? file_id : undefined,
         size_bytes,
       });
       if (!attached.ok) return { ...attached, job: (await this.getJobView(jobId)).job };
+    }
+    if (Array.isArray(files) && files.length && typeof this.flow.uploadCompanyFile === 'function') {
+      for (const file of files) {
+        const uploaded = await this.flow.uploadCompanyFile({
+          token,
+          job_id: jobId,
+          filename: file.filename || file.name,
+          mime: file.mime,
+          size_bytes: file.size_bytes || file.size,
+          content_base64: file.content_base64,
+        });
+        if (!uploaded.ok) return { ...uploaded, job: (await this.getJobView(jobId)).job };
+      }
     }
     const latestView = await this.getJobView(jobId);
     if (!latestView.ok) return latestView;

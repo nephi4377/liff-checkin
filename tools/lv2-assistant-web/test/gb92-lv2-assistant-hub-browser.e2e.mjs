@@ -90,6 +90,9 @@ async function simFrame(page) {
 }
 
 async function submitChat(frame, { text, projectId, attach, shortcut } = {}) {
+  if (shortcut || projectId) {
+    await frame.locator('#more-options').evaluate((el) => { el.open = true; });
+  }
   if (shortcut) {
     await frame.locator(`[data-shortcut-id="${shortcut}"]`).click();
   }
@@ -99,12 +102,15 @@ async function submitChat(frame, { text, projectId, attach, shortcut } = {}) {
   await frame.fill('#instruction', text);
   if (attach) {
     await frame.locator('#btn-attach').click();
+    await frame.locator('#attach-row').evaluate((el) => el.classList.remove('hidden'));
     await frame.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await frame.locator('#btn-add-link').click();
   }
   await frame.locator('#btn-submit').click();
   await frame.waitForFunction(() => {
     const s = document.getElementById('status')?.textContent || '';
-    return s.includes('已送出') || s.includes('失敗') || s.includes('擋') || s.includes('還不確定');
+    return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+      || s.includes('失敗') || s.includes('逾時') || s.includes('撤銷') || s.includes('擋') || s.includes('還不確定');
   }, null, { timeout: 8000 });
 }
 
@@ -151,8 +157,9 @@ test('瀏覽器：聊天一次送出（含附檔）到完成', async () => {
     assert.equal(view.job.project_id, GB92_SYNTH_PROJECT_A);
     assert.equal(view.job.status, 'done');
     const threadText = await child.locator('#chat-thread').innerText();
-    assert.ok(threadText.includes('Dot'));
+    assert.ok(threadText.includes('助理'));
     assert.ok(!threadText.includes('建立工作'));
+    assert.ok(!threadText.includes('Dot'));
   } finally {
     await browser.close();
     server.close();
@@ -340,7 +347,9 @@ test('瀏覽器：附檔被拒後顯示待送出並可取消', async () => {
     });
     await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A}`);
     await child.locator('#btn-attach').click();
+    await child.locator('#attach-row').evaluate((el) => el.classList.remove('hidden'));
     await child.fill('#dropbox_url', 'https://www.dropbox.com/s/public/file.pdf');
+    await child.locator('#btn-add-link').click();
     await child.locator('#btn-submit').click();
     await child.waitForFunction(() => {
       const row = document.querySelector('#chat-thread [data-ui-bucket="awaiting_link"]');
@@ -403,7 +412,8 @@ test('瀏覽器：回應遺失後重試只建立一筆工作', async () => {
       await child.locator('#btn-submit').click();
       await child.waitForFunction(() => {
         const s = document.getElementById('status')?.textContent || '';
-        return s.includes('已送出') || s.includes('失敗');
+        return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+          || s.includes('失敗') || s.includes('逾時') || s.includes('撤銷');
       }, null, { timeout: 8000 });
     }
     const items = await child.locator('#chat-thread [data-job-id]').count();
@@ -427,6 +437,33 @@ test('瀏覽器：回應遺失後重試只建立一筆工作', async () => {
     assert.equal(await child.evaluate(() => window.__gb92Harness.getDispatchCount()), 1);
     assert.equal(await child.locator('#chat-thread [data-job-id]').count(), 1);
     await assertNoHorizontalOverflow(child);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：重新整理可還原輸入草稿', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.fill('#instruction', '幫我整理今天的會議重點');
+    await child.locator('#btn-attach').click();
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-add-link').click();
+    await page.reload({ waitUntil: 'networkidle' });
+    const restored = await simFrame(page);
+    assert.equal(await restored.locator('#instruction').inputValue(), '幫我整理今天的會議重點');
+    const listText = await restored.locator('#attach-list').innerText();
+    assert.ok(listText.includes('dropbox.com'), '重新整理後應還原已加入的連結');
+    await assertNoHorizontalOverflow(restored);
   } finally {
     await browser.close();
     server.close();

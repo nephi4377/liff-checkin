@@ -574,10 +574,13 @@ export function assertPhase1AttachmentPolicy(ctx) {
   if (kind === 'authorized_link' || kind === 'authorized_company_link') {
     return { ok: true, mode: PHASE1_ATTACHMENT_POLICY };
   }
+  if (kind === 'company_staging') {
+    return { ok: true, mode: 'company_staging' };
+  }
   return {
     ok: false,
     code: 'PHASE1_DIRECT_UPLOAD_DISABLED',
-    message: '第一期僅接受已授權公司 Dropbox 連結，不開直傳',
+    message: '請改用迴紋針附檔，或貼公司 Dropbox 連結',
   };
 }
 
