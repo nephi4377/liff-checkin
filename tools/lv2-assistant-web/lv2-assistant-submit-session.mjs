@@ -1,6 +1,7 @@
 /**
  * GB-92 送出識別：結果不明時沿用同一把 key，改內容才換新意圖。
  */
+import { fileContentSha256 } from './lv2-assistant-file-hash.mjs';
 
 const STORAGE_PREFIX = 'gb92-lv2-submit-session:';
 const AMBIGUOUS_CODES = new Set([
@@ -25,6 +26,7 @@ export function fingerprintSubmitIntent(input = {}) {
       ? input.files.map((file) => ({
         filename: String(file?.filename || file?.name || ''),
         size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+        content_sha256: fileContentSha256(file),
       }))
       : [],
   });
@@ -74,6 +76,7 @@ function snapshotPayload(input = {}) {
       ? input.files.map((file) => ({
         filename: String(file?.filename || file?.name || ''),
         size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+        content_sha256: fileContentSha256(file),
       }))
       : [],
   };
@@ -183,17 +186,34 @@ export function pendingRetryDispatchKey(job) {
 }
 
 function fileFingerprint(file = {}) {
-  return `${String(file?.filename || file?.name || '')}\0${Number(file?.size_bytes || file?.size || 0) || 0}`;
+  return [
+    String(file?.filename || file?.name || ''),
+    String(Number(file?.size_bytes || file?.size || 0) || 0),
+    fileContentSha256(file),
+  ].join('\0');
 }
 
 export function pendingSubmitFilesNeedReselect(pending, input = {}) {
   const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
   if (!wanted.length) return false;
   const got = Array.isArray(input.files) ? input.files : [];
-  if (got.length !== wanted.length) return true;
+  return got.length < wanted.length;
+}
+
+export function pendingSubmitFilesMatch(pending, input = {}) {
+  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
+  const got = Array.isArray(input.files) ? input.files : [];
+  if (!wanted.length) return !got.length;
+  if (got.length !== wanted.length) return false;
   const a = wanted.map(fileFingerprint).sort();
   const b = got.map(fileFingerprint).sort();
-  return a.some((value, idx) => value !== b[idx]);
+  if (a.some((value) => !String(value).split('\0')[2])) return false;
+  if (b.some((value) => !String(value).split('\0')[2])) return false;
+  return a.every((value, idx) => value === b[idx]);
+}
+
+export function fingerprintSubmitIntentWithoutFiles(input = {}) {
+  return fingerprintSubmitIntent({ ...input, files: [] });
 }
 
 export const FILES_NEED_RESELECT_MESSAGE = '剛才選的檔案重新整理後要再選一次。再按送出仍是同一筆，不會另外開一筆。';

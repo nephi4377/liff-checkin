@@ -302,6 +302,9 @@ export function createInMemoryLv2Flow(options = {}) {
       if (job.revoked_at_ms != null || job.status === 'revoked') {
         return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
       }
+      if (['processing', 'done', 'failed', 'timed_out'].includes(String(job.status || '').toLowerCase())) {
+        return { ok: false, code: 'JOB_BUSY', message: '這則已經送出，不能再改附檔' };
+      }
       const metaCheck = evaluateSharedLinkMetadata(metadata);
       if (!metaCheck.ok) return metaCheck;
       const fid = String(file_id || metadata?.id || '').trim();
@@ -320,6 +323,9 @@ export function createInMemoryLv2Flow(options = {}) {
         source: 'authorized_link',
       });
       job.input_file_ids = [...(job.input_file_ids || [])];
+      if (!job.input_file_ids.includes(fid) && job.input_file_ids.length >= 5) {
+        return { ok: false, code: 'TOO_MANY_ATTACHMENTS', message: '一次最多附 5 個檔案或連結' };
+      }
       if (!job.input_file_ids.includes(fid)) job.input_file_ids.push(fid);
       job.status = 'awaiting_upload';
       job.last_input_url = url;
@@ -589,6 +595,9 @@ export function createInMemoryLv2Flow(options = {}) {
     const jobId = String(input.job_id || '').trim();
     const liveBefore = jobs.get(jobId);
     const contentSha = sha256(String(input.content_base64 || ''));
+    if (liveBefore && ['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(String(liveBefore.status || '').toLowerCase())) {
+      return { ok: false, code: 'JOB_BUSY', message: '這則已經送出，不能再改附檔' };
+    }
     if (liveBefore) {
       for (const existingId of liveBefore.input_file_ids || []) {
         const rec = files.get(existingId);
@@ -601,6 +610,9 @@ export function createInMemoryLv2Flow(options = {}) {
           const viewed = api.getJobView(input.token?.user_id, jobId);
           return { ok: true, reused: true, file_id: existingId, job: viewed.ok ? viewed.job : liveBefore };
         }
+      }
+      if ((liveBefore.input_file_ids || []).length >= 5) {
+        return { ok: false, code: 'TOO_MANY_ATTACHMENTS', message: '一次最多附 5 個檔案或連結' };
       }
     }
     const fid = String(input.file_id || `id:SIM-UP-${jobId}-${Date.now()}`);

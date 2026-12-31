@@ -238,7 +238,7 @@ gasIt('整合：processing 逾時 → timed_out（list 持久化）', async () =
   assert.equal(row.status, 'timed_out');
 });
 
-gasIt('整合：processing 再貼連結不改回 awaiting_upload', async () => {
+gasIt('整合：processing 再貼連結會擋下且不改狀態', async () => {
   const { context } = loadLv2Sandbox();
   const call = gasClient(context);
   const job = (await call('lv2_assistant_job_create', {
@@ -258,7 +258,8 @@ gasIt('整合：processing 再貼連結不改回 awaiting_upload', async () => {
   assert.equal(mid.status, 'processing');
   bindDropboxForJob(context, job, 'id:GB92F1', 100);
   const again = await attachForJob(context, token, job, 'id:GB92F1', 100);
-  assert.equal(again.success, true);
+  assert.equal(again.success, false);
+  assert.equal(again.code, 'JOB_BUSY');
   const after = (await call('lv2_assistant_job_get', { job_id: job.job_id })).job;
   assert.equal(after.status, 'processing');
 });

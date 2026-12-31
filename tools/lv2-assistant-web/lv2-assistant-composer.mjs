@@ -129,14 +129,17 @@ export function hasUnrestoredAttachFiles(items = []) {
 }
 
 export async function fileToUploadPayload(file) {
+  const { sha256Hex } = await import('./lv2-assistant-file-hash.mjs');
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   let binary = '';
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  const content_base64 = btoa(binary);
   return {
     filename: file.name,
     mime: file.type || 'application/octet-stream',
     size_bytes: file.size,
-    content_base64: btoa(binary),
+    content_base64,
+    content_sha256: sha256Hex(content_base64),
   };
 }

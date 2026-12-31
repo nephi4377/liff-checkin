@@ -231,8 +231,11 @@ export function loadLv2Sandbox(opts = {}) {
       if (linkVisibility === 'public') {
         return { success: false, code: 'PUBLIC_LINK_FORBIDDEN' };
       }
-      if (job.status === 'processing') {
-        return { success: true, file_id: payload.file_id || context._bindFileId || 'id:GB92F1', job };
+      if (['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(String(job.status || '').toLowerCase())) {
+        return { success: false, code: 'JOB_BUSY', message: '這則已經送出，不能再改附檔' };
+      }
+      if ((job.input_file_ids || []).length >= 5 && !(job.input_file_ids || []).includes(payload.file_id || context._bindFileId || sharingFileId)) {
+        return { success: false, code: 'TOO_MANY_ATTACHMENTS', message: '一次最多附 5 個檔案或連結' };
       }
       const fid = payload.file_id || context._bindFileId || sharingFileId;
       if (sharingFileId === 'id:GB92F2' && String(job.project_id) === TEST_PROJECT) {
