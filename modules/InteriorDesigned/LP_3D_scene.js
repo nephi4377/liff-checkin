@@ -5,6 +5,7 @@
 import {
     resolveFixtureDisplayCategory,
     resolveFixtureDisplayHeightCm,
+    resolveFixtureDisplayBaseYCm,
 } from './LP_3D_furniture.js';
 
 export const LP_3D_DEFAULTS = {
@@ -405,6 +406,7 @@ export function buildLayout3DDescriptor(layout, options = {}) {
         let { baseYCm, heightCm } = fixtureVerticalExtents(kind, defaults, cab);
         if (kind === 'cabinet') {
             heightCm = resolveFixtureDisplayHeightCm(displayCategory, cab, defaults.CABINET_HEIGHT_CM);
+            baseYCm = resolveFixtureDisplayBaseYCm(displayCategory);
         }
         const cx = cab.x + w / 2;
         const cy = cab.y + d / 2;

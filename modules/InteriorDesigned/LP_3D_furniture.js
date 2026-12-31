@@ -2,7 +2,7 @@
  * 櫃體／家具類別與簡化 3D 造型（Three.js mesh group）
  */
 
-/** @typedef {'wardrobe'|'tvCabinet'|'kitchen'|'bed'|'sofa'|'desk'|'bathroom'|'appliance'|'cabinet'|'door'|'window'|'wallSegment'} FixtureDisplayCategory */
+/** @typedef {'wardrobe'|'tvCabinet'|'kitchen'|'bed'|'sofa'|'desk'|'bathroom'|'appliance'|'cabinet'|'shoeCabinet'|'tallCabinet'|'wallCabinet'|'door'|'window'|'wallSegment'} FixtureDisplayCategory */
 
 export const LP_3D_CATEGORY_COLORS = {
     wardrobe: 0x7c3aed,
@@ -14,10 +14,21 @@ export const LP_3D_CATEGORY_COLORS = {
     bathroom: 0x06b6d4,
     appliance: 0x71717a,
     cabinet: 0xb45309,
+    shoeCabinet: 0x9a3412,
+    tallCabinet: 0x92400e,
+    wallCabinet: 0xc2410c,
     door: 0x78350f,
     window: 0x38bdf8,
     wallSegment: 0x475569,
 };
+
+const SYSTEM_CABINET_CATEGORIES = new Set([
+    'cabinet',
+    'wardrobe',
+    'shoeCabinet',
+    'tallCabinet',
+    'wallCabinet',
+]);
 
 /**
  * @param {{ data?: { name?: string, group?: string } }} cab
@@ -39,6 +50,9 @@ export function resolveFixtureDisplayCategory(cab, kind) {
     if (/廚|中島|流理|爐台|水槽|廚具|廚房/.test(hay)) return 'kitchen';
     if (/馬桶|浴缸|淋浴|洗手台|洗手臺/.test(hay)) return 'bathroom';
     if (/冰箱|洗衣|烘衣|洗碗|微波/.test(hay)) return 'appliance';
+    if (/吊櫃/.test(hay)) return 'wallCabinet';
+    if (/鞋櫃/.test(hay)) return 'shoeCabinet';
+    if (/高櫃/.test(hay)) return 'tallCabinet';
     if (/系統櫃|收納|矮櫃|高櫃|櫃/.test(hay)) return 'cabinet';
     return 'cabinet';
 }
@@ -51,8 +65,12 @@ export function resolveFixtureDisplayCategory(cab, kind) {
 export function resolveFixtureDisplayHeightCm(category, cab, defaultCabinetH) {
     const custom = cab?.data?.height;
     if (custom > 0) return custom;
+    const name = String(cab?.data?.name || '');
     switch (category) {
         case 'wardrobe': return 240;
+        case 'tallCabinet': return 240;
+        case 'shoeCabinet': return /高鞋櫃/.test(name) ? 180 : 110;
+        case 'wallCabinet': return 70;
         case 'kitchen': return 90;
         case 'bed': return 45;
         case 'sofa': return 85;
@@ -62,6 +80,15 @@ export function resolveFixtureDisplayHeightCm(category, cab, defaultCabinetH) {
         case 'appliance': return 90;
         default: return defaultCabinetH;
     }
+}
+
+/**
+ * 吊櫃離地；其餘落地櫃從地板起算。
+ * @param {FixtureDisplayCategory} category
+ */
+export function resolveFixtureDisplayBaseYCm(category) {
+    if (category === 'wallCabinet') return 145;
+    return 0;
 }
 
 function mat(THREE, color, opts = {}) {
@@ -188,17 +215,8 @@ export function buildFixtureMeshGroup(THREE, fix) {
         return group;
     }
 
-    if (cat === 'wardrobe') {
-        const body = mat(THREE, LP_3D_CATEGORY_COLORS.wardrobe);
-        addBox(group, THREE, w, h, d, body, base);
-        const door = mat(THREE, 0x5b21b6, { roughness: 0.5 });
-        const gap = Math.max(2, w * 0.02);
-        const doorW = (w - gap * 3) / 2;
-        const leftDoor = addBox(group, THREE, doorW, h * 0.92, 1.5, door, base + h * 0.04, d / 2 - 1);
-        leftDoor.position.x = -(doorW / 2 + gap);
-        const rightDoor = addBox(group, THREE, doorW, h * 0.92, 1.5, door, base + h * 0.04, d / 2 - 1);
-        rightDoor.position.x = doorW / 2 + gap;
-        return group;
+    if (SYSTEM_CABINET_CATEGORIES.has(cat)) {
+        return buildSystemCabinetMesh(THREE, group, fix, cat);
     }
 
     if (cat === 'kitchen') {
@@ -254,6 +272,170 @@ export function buildFixtureMeshGroup(THREE, fix) {
     edges.renderOrder = 6;
     group.add(edges);
     mesh.userData.lp3dCabinetBody = true;
+    return group;
+}
+
+function doorColumnCount(widthCm) {
+    if (widthCm < 70) return 1;
+    if (widthCm >= 200) return 3;
+    return 2;
+}
+
+function doorRowCount(cat, heightCm, label) {
+    if (cat === 'shoeCabinet') return /高鞋櫃/.test(String(label || '')) || heightCm >= 160 ? 3 : 2;
+    if (cat === 'wardrobe' || cat === 'tallCabinet') return 2;
+    return 1;
+}
+
+function cabinetPalette(cat) {
+    if (cat === 'wardrobe') {
+        return {
+            carcass: 0x6d28d9,
+            door: 0x5b21b6,
+            side: 0x4c1d95,
+            kick: 0x3b0764,
+            top: LP_3D_CATEGORY_COLORS.wardrobe,
+            handle: 0xe9d5ff,
+            edge: 0x2e1065,
+            hanging: false,
+            topUnlit: false,
+        };
+    }
+    if (cat === 'shoeCabinet') {
+        return {
+            carcass: 0x7c2d12,
+            door: 0x9a3412,
+            side: 0x6c2a12,
+            kick: 0x431407,
+            top: LP_3D_CATEGORY_COLORS.shoeCabinet,
+            handle: 0xfed7aa,
+            edge: 0x431407,
+            hanging: false,
+            topUnlit: true,
+        };
+    }
+    if (cat === 'tallCabinet') {
+        return {
+            carcass: 0x78350f,
+            door: 0x92400e,
+            side: 0x6b2f0c,
+            kick: 0x451a03,
+            top: LP_3D_CATEGORY_COLORS.tallCabinet,
+            handle: 0xfde68a,
+            edge: 0x451a03,
+            hanging: false,
+            topUnlit: true,
+        };
+    }
+    if (cat === 'wallCabinet') {
+        return {
+            carcass: 0x9a3412,
+            door: 0xc2410c,
+            side: 0x7c2d12,
+            kick: 0x7c2d12,
+            top: LP_3D_CATEGORY_COLORS.wallCabinet,
+            handle: 0xffedd5,
+            edge: 0x7c2d12,
+            hanging: true,
+            topUnlit: true,
+        };
+    }
+    return {
+        carcass: 0x9a4a0a,
+        door: 0xb45309,
+        side: 0x8a3f08,
+        kick: 0x5b2a08,
+        top: LP_3D_CATEGORY_COLORS.cabinet,
+        handle: 0xfde68a,
+        edge: 0x3f1f08,
+        hanging: false,
+        topUnlit: true,
+    };
+}
+
+/**
+ * 系統櫃：踢腳、側板、門片、把手，避免只剩一整塊方塊。
+ * 矮櫃頂面維持原本櫃體色，俯視取樣測試才不會誤判。
+ */
+function buildSystemCabinetMesh(THREE, group, fix, cat) {
+    const w = fix.widthCm;
+    const d = fix.depthCm;
+    const h = fix.heightCm;
+    const base = fix.baseYCm;
+    const pal = cabinetPalette(cat);
+    const hanging = pal.hanging;
+    const kickH = hanging ? 0 : Math.min(8, Math.max(5, h * 0.08));
+    const topH = Math.min(4, Math.max(2.4, h * 0.03));
+    const bodyH = Math.max(8, h - kickH - topH);
+    const carcassD = Math.max(4, d - 1.8);
+    const sideT = Math.max(1.6, Math.min(2.6, w * 0.035));
+
+    const carcassMat = mat(THREE, pal.carcass, { roughness: 0.62 });
+    const doorMat = mat(THREE, pal.door, { roughness: 0.48 });
+    const sideMat = mat(THREE, pal.side, { roughness: 0.58 });
+    const kickMat = mat(THREE, pal.kick, { roughness: 0.8 });
+    const handleMat = mat(THREE, pal.handle, { roughness: 0.28, metalness: 0.45 });
+    const topMat = pal.topUnlit
+        ? new THREE.MeshBasicMaterial({ color: pal.top })
+        : mat(THREE, pal.top, { roughness: 0.5 });
+
+    if (kickH > 0) {
+        addBox(group, THREE, w * 0.9, kickH, Math.max(4, d * 0.82), kickMat, base, -d * 0.04);
+    }
+
+    const body = addBoxAt(group, THREE, w - 0.4, bodyH, carcassD, carcassMat, 0, base + kickH, -0.7);
+    body.userData.lp3dCabinetBody = true;
+    body.renderOrder = 3;
+
+    addBoxAt(group, THREE, sideT, bodyH, d, sideMat, -w / 2 + sideT / 2, base + kickH, 0);
+    addBoxAt(group, THREE, sideT, bodyH, d, sideMat, w / 2 - sideT / 2, base + kickH, 0);
+
+    const topCap = addBox(group, THREE, w, topH, d, topMat, base + h - topH);
+    topCap.renderOrder = 8;
+    topCap.userData.lp3dCabinetTop = true;
+
+    const cols = doorColumnCount(w);
+    const rows = doorRowCount(cat, h, fix.label);
+    const gap = Math.max(1.1, Math.min(2.2, w * 0.018));
+    const innerW = Math.max(8, w - sideT * 2);
+    const doorBandH = Math.max(6, bodyH - gap * 2);
+    const doorW = (innerW - gap * (cols + 1)) / cols;
+    const doorH = (doorBandH - gap * (rows - 1)) / rows;
+    const doorZ = d / 2 - 0.7;
+    const doorStartX = -innerW / 2 + gap + doorW / 2;
+    const doorStartY = base + kickH + gap;
+
+    for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+            const dx = doorStartX + c * (doorW + gap);
+            const dy = doorStartY + r * (doorH + gap);
+            addBoxAt(group, THREE, Math.max(4, doorW), Math.max(4, doorH), 1.6, doorMat, dx, dy, doorZ);
+            const handleH = Math.min(12, Math.max(5, doorH * 0.18));
+            const handleX = dx + (c === 0 && cols > 1 ? doorW * 0.32 : -doorW * 0.32);
+            addBoxAt(
+                group,
+                THREE,
+                1.3,
+                handleH,
+                1.4,
+                handleMat,
+                handleX,
+                dy + doorH * 0.42,
+                doorZ + 1.1,
+            );
+        }
+    }
+
+    if (cat === 'shoeCabinet' || cat === 'tallCabinet' || cat === 'wardrobe') {
+        const rail = mat(THREE, pal.side, { roughness: 0.55 });
+        addBoxAt(group, THREE, innerW, 1.4, 1.8, rail, 0, base + kickH + bodyH * (rows === 2 ? 0.28 : 0.5), doorZ - 0.2);
+    }
+
+    const edgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d));
+    const edges = new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: pal.edge }));
+    edges.position.set(0, base + h / 2, 0);
+    edges.renderOrder = 6;
+    group.add(edges);
     return group;
 }
 
