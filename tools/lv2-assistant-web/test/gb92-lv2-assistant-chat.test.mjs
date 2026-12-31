@@ -181,6 +181,31 @@ test('聊天畫面：未派出的工作顯示待送出並可重試或取消', ()
   assert.doesNotMatch(container.innerHTML, /處理中/);
 });
 
+test('聊天泡泡文字獨立換行，整句可讀', () => {
+  const container = { innerHTML: '' };
+  renderChatThreads(container, [{
+    job_id: 'gb92-wrap-1',
+    status: 'failed',
+    instruction_text: '幫我整理今天的會議重點',
+    error_message: '處理失敗，請再送一次或換個說法。',
+    input_file_ids: [],
+    project_id: 'unspecified',
+    case_unspecified: true,
+  }]);
+  assert.match(container.innerHTML, /class="lv2-bubble-text">處理失敗，請再送一次或換個說法。<\/div>/);
+  assert.doesNotMatch(container.innerHTML, /lv2-chat-bubble[^"]*whitespace-pre-wrap/);
+  renderChatThreads(container, [{
+    job_id: 'gb92-wrap-2',
+    status: 'done',
+    instruction_text: '幫我整理今天的會議重點',
+    worker_summary_text: '已完成模擬處理。',
+    input_file_ids: [],
+    project_id: 'unspecified',
+    case_unspecified: true,
+  }]);
+  assert.match(container.innerHTML, /class="lv2-bubble-text">已完成模擬處理。<\/div>/);
+});
+
 test('正式頁與 harness：輪詢等當次刷新結束再排下一次', () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const formal = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');

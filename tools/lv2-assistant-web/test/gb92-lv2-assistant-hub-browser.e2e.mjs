@@ -606,3 +606,78 @@ test('瀏覽器：本機檔結果不明後重整不另開一筆', async () => {
     server.close();
   }
 });
+
+test('瀏覽器：375px 失敗與完成句在泡泡內整句可讀', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await submitChat(child, { text: '幫我整理今天的會議重點' });
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await waitJobDone(child, jobId);
+    const doneLayout = await child.evaluate(() => {
+      const text = [...document.querySelectorAll('.lv2-bubble-text')]
+        .find((el) => (el.textContent || '').includes('已完成模擬處理。') || (el.textContent || '').includes('已完成'));
+      const bubble = text?.closest('.lv2-chat-bubble');
+      const range = document.createRange();
+      if (text?.firstChild) range.selectNodeContents(text);
+      const rects = text?.firstChild ? [...range.getClientRects()] : [];
+      const box = bubble?.getBoundingClientRect();
+      return {
+        overflow: bubble ? bubble.scrollWidth > bubble.clientWidth + 1 : true,
+        lineLefts: rects.map((r) => Math.round(r.left)),
+        bubbleLeft: box ? Math.round(box.left) : -1,
+        bubbleRight: box ? Math.round(box.right) : -1,
+        text: text?.textContent || '',
+      };
+    });
+    assert.match(doneLayout.text, /已完成/);
+    assert.equal(doneLayout.overflow, false);
+    assert.ok(doneLayout.lineLefts.length >= 1);
+    const doneMin = Math.min(...doneLayout.lineLefts);
+    const doneMax = Math.max(...doneLayout.lineLefts);
+    assert.ok(doneMax - doneMin <= 4, '完成句各行應從同一側開始');
+    assert.ok(doneMin >= doneLayout.bubbleLeft - 1 && doneMax <= doneLayout.bubbleRight + 1);
+
+    await child.evaluate(async (jid) => {
+      window.__gb92Harness.simPatchJobStatus(jid, {
+        status: 'failed',
+        error_message: '處理失敗，請再送一次或換個說法。',
+      });
+      await window.__gb92Harness.renderJobs();
+    }, jobId);
+    const failLayout = await child.evaluate(() => {
+      const text = [...document.querySelectorAll('.lv2-bubble-text')]
+        .find((el) => (el.textContent || '').includes('處理失敗，請再送一次或換個說法。'));
+      const bubble = text?.closest('.lv2-chat-bubble');
+      const range = document.createRange();
+      if (text?.firstChild) range.selectNodeContents(text);
+      const rects = text?.firstChild ? [...range.getClientRects()] : [];
+      const box = bubble?.getBoundingClientRect();
+      return {
+        overflow: bubble ? bubble.scrollWidth > bubble.clientWidth + 1 : true,
+        lineLefts: rects.map((r) => Math.round(r.left)),
+        bubbleLeft: box ? Math.round(box.left) : -1,
+        bubbleRight: box ? Math.round(box.right) : -1,
+        text: text?.textContent || '',
+      };
+    });
+    assert.equal(failLayout.text, '處理失敗，請再送一次或換個說法。');
+    assert.equal(failLayout.overflow, false);
+    assert.ok(failLayout.lineLefts.length >= 1);
+    const failMin = Math.min(...failLayout.lineLefts);
+    const failMax = Math.max(...failLayout.lineLefts);
+    assert.ok(failMax - failMin <= 4, '失敗句各行應從同一側開始');
+    assert.ok(failMin >= failLayout.bubbleLeft - 1 && failMax <= failLayout.bubbleRight + 1);
+    await assertNoHorizontalOverflow(page);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

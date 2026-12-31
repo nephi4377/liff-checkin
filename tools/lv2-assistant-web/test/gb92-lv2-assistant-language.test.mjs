@@ -17,6 +17,13 @@ const FORBIDDEN = [
   /\brevoked\b/i,
   /權限\s*\d/,
   /\bLIFF\b/,
+  /隔離\s*HUB/,
+  /\bCI\b/,
+  /postMessage/,
+  /合成 harness/,
+  /in-memory/,
+  /#\/lv2-assistant/,
+  /合成員工甲/,
 ];
 
 function visibleText(html) {

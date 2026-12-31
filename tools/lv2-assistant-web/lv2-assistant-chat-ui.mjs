@@ -85,18 +85,18 @@ export function renderChatThreads(container, jobs, opts = {}) {
           return `
             <div class="space-y-2" data-job-id="${escHtml(job.job_id)}" data-status="${escHtml(ui.dataStatus)}" data-ui-bucket="${escHtml(ui.bucket)}" data-task-type="${escHtml(job.task_type || '')}">
               <div class="flex justify-end">
-                <div class="max-w-[85%] bg-violet-600 text-white rounded-2xl rounded-br-md px-3 py-2 text-sm whitespace-pre-wrap break-words">
-                  ${escHtml(userBubbleText(job))}
+                <div class="lv2-chat-bubble lv2-chat-bubble-user max-w-[85%] bg-violet-600 text-white rounded-2xl rounded-br-md px-3 py-2 text-sm">
+                  <div class="lv2-bubble-text">${escHtml(userBubbleText(job))}</div>
                   <div class="text-[11px] text-violet-100 mt-1">${escHtml(caseLabel)}</div>
                   ${attachNote}
                 </div>
               </div>
               <div class="flex justify-start">
-                <div class="max-w-[85%] bg-white border border-gray-200 rounded-2xl rounded-bl-md px-3 py-2 text-sm whitespace-pre-wrap break-words ${
+                <div class="lv2-chat-bubble lv2-chat-bubble-assistant max-w-[85%] bg-white border border-gray-200 rounded-2xl rounded-bl-md px-3 py-2 text-sm ${
                   ui.bucket === 'processing' ? 'text-amber-800' : 'text-gray-800'
                 }">
                   <div class="text-[11px] text-gray-400 mb-1">助理</div>
-                  ${escHtml(assistantText(job))}
+                  <div class="lv2-bubble-text">${escHtml(assistantText(job))}</div>
                   ${resultLinks}
                   ${pendingActionsHtml(job, ui)}
                 </div>
