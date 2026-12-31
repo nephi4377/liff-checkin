@@ -1,4 +1,4 @@
-import Dashboard from './Dashboard.js?v=26.12.23.4';
+import Dashboard from './Dashboard.js?v=26.12.27.1';
 import ProjectBoard from './ProjectBoard.js?v=26.08.30.1';
 import StaffTodaySidebar from './StaffTodaySidebar.js?v=26.07.24.1';
 import HubLeftSidebar from './HubLeftSidebar.js?v=26.08.31.2';
@@ -186,6 +186,8 @@ const App = {
         const canUseKnowledgeBase = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         /** 派工單／派工清單（#/employee-todo → 獨立頁）：顯示門檻對齊 employee-todo 寫入（權限 ≥ 2）；獨立網址與專用 LIFF 不變 */
         const canUseDispatchEntry = computed(() => Number(currentUser.value?.permission || 0) >= 2);
+        /** GB-92 內部公務助理（#/lv2-assistant）：權限 ≥ 2；授權由 API＋逐案清單驗證 */
+        const canUseLv2Assistant = computed(() => Number(currentUser.value?.permission || 0) >= 2);
         const isHelpActive = computed(() => {
             const hash = window.location.hash || '#';
             const path = hash.split('?')[0];
@@ -352,6 +354,11 @@ const App = {
                 title: '線上合約',
                 params: '&route=designer-customer-finance.html'
             },
+            '#/esign-form-staff': {
+                name: 'iframe',
+                src: 'modules/projects/esign-form-staff.html?v=gb95-1',
+                title: '線上簽署表格'
+            },
             '#/budget-audit': { name: 'iframe', src: 'tools/BudgetAuditor_Standalone_V2.html', title: '案場驗收表' },
             '#/accounting-ingest': { name: 'iframe', src: 'modules/accounting/index.html', title: '收支登錄', params: '&route=accounting_ingest.html' },
             '#/accounting': { name: 'iframe', src: 'modules/accounting/index.html', title: '會計系統' },
@@ -387,6 +394,7 @@ const App = {
         routes['#/employee-editor'] = { name: 'iframe', src: 'modules/attendance/employee_editor.html', title: '員工資料編輯' }; // [v515.0 修正] 改為絕對路徑
         // 公司知識庫（注意：#/knowledge 已被 index.html 轉去公開 FAQ 頁，故用 #/kb）
         routes['#/kb'] = { name: 'iframe', src: 'modules/kb/index.html', title: '公司知識庫' };
+        routes['#/lv2-assistant'] = { name: 'iframe', src: 'modules/lv2-assistant/index.html', title: '內部公務助理' };
         const handleRouteChange = () => {
             const hash = window.location.hash || '#';
             // [v425.0 架構優化] 處理帶有查詢參數的 hash 路由
@@ -415,6 +423,11 @@ const App = {
                 return;
             }
             if (path === '#/kb' && Number(currentUser.value?.permission || 0) > 0
+                && Number(currentUser.value?.permission || 0) < 2) {
+                window.location.replace('#/dashboard');
+                return;
+            }
+            if (path === '#/lv2-assistant' && Number(currentUser.value?.permission || 0) > 0
                 && Number(currentUser.value?.permission || 0) < 2) {
                 window.location.replace('#/dashboard');
                 return;
@@ -1251,6 +1264,30 @@ const App = {
                 refreshShopNewOrders();
                 return;
             }
+            if (type === 'request_hub_profile') {
+                if (event.origin !== window.location.origin) return;
+                const cu = currentUser.value;
+                const up = userProfile.value;
+                const projectIds = (allProjects.value || [])
+                    .map((p) => String(p.id || p['案號'] || '').trim())
+                    .filter(Boolean);
+                const profile = {
+                    user_id: String(cu?.userId || up?.userId || '').trim(),
+                    permission: Number(cu?.permission || 0),
+                    display_name: String(
+                        cu?.userName || cu?.displayName || up?.displayName || '員工',
+                    ).trim(),
+                    authorized_project_ids: projectIds,
+                    storage_snapshot: {},
+                };
+                if (event.source && typeof event.source.postMessage === 'function') {
+                    event.source.postMessage(
+                        { type: 'hub_profile', profile },
+                        event.origin,
+                    );
+                }
+                return;
+            }
             if (type === 'request_hub_liff_token') {
                 let tok = '';
                 try {
@@ -1359,6 +1396,7 @@ const App = {
             hasAdminRights,
             canViewStaffStatusBoard,
             canUseKnowledgeBase,
+            canUseLv2Assistant,
             canUseDispatchEntry,
             handleNotificationAction,
             clearAllNotifications,

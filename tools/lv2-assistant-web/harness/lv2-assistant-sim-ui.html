@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>GB-92 合成 UI | harness only</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
+        body { min-height: 100dvh; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+<div class="max-w-3xl mx-auto min-h-dvh flex flex-col p-3 sm:p-4">
+    <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+      合成 harness（in-memory）；正式入口為 HUB <code>#/lv2-assistant</code>。
+    </p>
+    <div id="status" class="mb-3 text-sm rounded-lg border px-3 py-2 bg-white border-gray-200 text-gray-600">
+        <span class="inline-block align-middle w-4 h-4 mr-2 border-2 border-gray-200 rounded-full spinner"></span>正在確認身分…
+    </div>
+    <div id="main" class="hidden flex-1 flex flex-col min-h-0">
+        <div id="chat-thread" class="flex-1 overflow-y-auto space-y-3 pb-3 min-h-[40vh]"></div>
+        <section class="sticky bottom-0 bg-gray-50 pt-2 pb-1 border-t border-gray-200">
+            <div id="shortcut-row" class="flex flex-wrap gap-2 mb-2"></div>
+            <div class="flex items-center gap-2 mb-2">
+                <label class="text-xs text-gray-500 shrink-0" for="project_id">案件（可略過）</label>
+                <select id="project_id" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]"></select>
+            </div>
+            <p id="follow-hint" class="hidden text-xs text-violet-700 mb-2">正在接續上一則。寫好後按「送出」。<button type="button" id="btn-cancel-follow" class="ml-2 underline">取消</button></p>
+            <div id="attach-row" class="hidden mb-2">
+                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司 Dropbox 連結（可略過）</label>
+                <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]" placeholder="https://www.dropbox.com/scl/fi/…" />
+            </div>
+            <div class="flex items-end gap-2">
+                <button id="btn-attach" type="button" class="min-h-[44px] min-w-[44px] rounded-lg border border-gray-300 bg-white text-lg" title="附檔" aria-label="附檔">📎</button>
+                <textarea id="instruction" rows="3" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm" placeholder="寫下需求…"></textarea>
+                <button id="btn-submit" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">送出</button>
+            </div>
+        </section>
+    </div>
+</div>
+<script type="module">
+import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+import { createIsolatedSharedLv2Flow } from '../lv2-assistant-isolated-store.mjs';
+import { resolveShortcutTaskType } from '../lv2-assistant-chat-logic.mjs';
+import {
+  shortcutButtonsHtml,
+  caseSelectHtml,
+  renderChatThreads,
+  bindFollowUpButtons,
+  bindPendingJobActions,
+} from '../lv2-assistant-chat-ui.mjs';
+import {
+  GB92_SYNTH_CONTROLLED_LINK,
+  teamLinkMeta,
+} from './synthetic-personas.mjs';
+
+try {
+    if (new URLSearchParams(location.search).get('gb92_reset') === '1' && typeof localStorage !== 'undefined') {
+        localStorage.removeItem('gb92-lv2-assistant-isolated-v1');
+    }
+} catch (e) { /* ignore */ }
+
+const $ = (id) => document.getElementById(id);
+let selectedShortcut = '';
+let followParentId = '';
+let uiBusy = false;
+let actionCooldownUntil = 0;
+let pollTimer = null;
+let pollStopped = true;
+let refreshSeq = 0;
+let renderChain = Promise.resolve();
+const BUSY_LABEL = '處理中…';
+const COOLDOWN_MS = 800;
+const POLL_MS = 400;
+
+const flow = createIsolatedSharedLv2Flow({ listenStorage: true });
+let dropNextSubmitResponse = false;
+const origSubmitChat = flow.submitChat.bind(flow);
+flow.submitChat = async (input) => {
+    const submitted = await origSubmitChat(input);
+    if (dropNextSubmitResponse) {
+        dropNextSubmitResponse = false;
+        return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+};
+const controller = new Lv2AssistantPageController({ flow, backendMode: 'sim' });
+
+const gb92HarnessDetailOpts = {
+    buildInputPreviewUrl(job) {
+        const ids = job?.input_file_ids;
+        if (!Array.isArray(ids) || !ids.length) return '';
+        return `/tools/lv2-assistant-web/harness/synth-dropbox-preview.html?job_id=${encodeURIComponent(job.job_id)}&kind=input`;
+    },
+};
+
+function hubTarget() {
+    try {
+        if (window.parent && window.parent !== window) return window.parent;
+    } catch (e) { /* cross-origin */ }
+    return null;
+}
+
+function requestHubProfile() {
+    return new Promise((resolve) => {
+        const target = hubTarget();
+        if (!target) {
+            resolve(null);
+            return;
+        }
+        const timeout = setTimeout(() => resolve(null), 8000);
+        function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev?.data || ev.data.type !== 'hub_profile') return;
+            clearTimeout(timeout);
+            window.removeEventListener('message', onMsg);
+            resolve(ev.data.profile || null);
+        }
+        window.addEventListener('message', onMsg);
+        target.postMessage({ type: 'request_hub_profile' }, window.location.origin);
+    });
+}
+
+function setStatus(html, tone = 'info') {
+    const tones = {
+        info: 'bg-white border-gray-200 text-gray-600',
+        ok: 'bg-green-50 border-green-200 text-green-800',
+        warn: 'bg-amber-50 border-amber-200 text-amber-800',
+        err: 'bg-red-50 border-red-200 text-red-700',
+    };
+    $('status').className = 'mb-3 text-sm rounded-lg border px-3 py-2 ' + (tones[tone] || tones.info);
+    $('status').innerHTML = html;
+}
+
+function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function setSubmitBusy(busy) {
+    const btn = $('btn-submit');
+    if (!btn) return;
+    btn.disabled = busy;
+    if (busy) {
+        if (!btn.dataset.prevText) btn.dataset.prevText = btn.textContent;
+        btn.textContent = BUSY_LABEL;
+    } else if (btn.dataset.prevText) {
+        btn.textContent = btn.dataset.prevText;
+        delete btn.dataset.prevText;
+    }
+}
+
+function runWithUiLock(fn, { cooldown = true } = {}) {
+    const now = Date.now();
+    if (uiBusy || (cooldown && now < actionCooldownUntil)) return;
+    uiBusy = true;
+    if (cooldown) actionCooldownUntil = now + COOLDOWN_MS;
+    setSubmitBusy(true);
+    Promise.resolve()
+        .then(fn)
+        .finally(() => {
+            uiBusy = false;
+            setSubmitBusy(false);
+        });
+}
+
+function stopPoll() {
+    pollStopped = true;
+    if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+    }
+}
+
+function schedulePoll() {
+    if (pollStopped || document.hidden || pollTimer) return;
+    pollTimer = setTimeout(async () => {
+        pollTimer = null;
+        if (pollStopped || document.hidden) return;
+        try {
+            await renderJobs();
+        } catch (e) { /* 下次再刷 */ }
+        schedulePoll();
+    }, POLL_MS);
+}
+
+function startPoll() {
+    if (document.hidden) return;
+    pollStopped = false;
+    schedulePoll();
+}
+
+function renderShortcuts() {
+    $('shortcut-row').innerHTML = shortcutButtonsHtml(selectedShortcut);
+    $('shortcut-row').querySelectorAll('[data-shortcut-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-shortcut-id');
+            selectedShortcut = selectedShortcut === id ? '' : id;
+            renderShortcuts();
+        });
+    });
+}
+
+function setFollow(jobId) {
+    followParentId = jobId || '';
+    $('follow-hint').classList.toggle('hidden', !followParentId);
+}
+
+function restorePendingSubmitDraft() {
+    const pending = controller.pendingSubmitSession();
+    const payload = pending && pending.payload;
+    if (!payload) return;
+    if (payload.instruction_text) $('instruction').value = payload.instruction_text;
+    if (payload.project_id) $('project_id').value = payload.project_id;
+    if (payload.shortcut_id) {
+        selectedShortcut = payload.shortcut_id;
+        renderShortcuts();
+    }
+    if (payload.parent_job_id) setFollow(payload.parent_job_id);
+    if (payload.url) {
+        $('dropbox_url').value = payload.url;
+        $('attach-row').classList.remove('hidden');
+    }
+    setStatus('剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
+}
+
+function renderJobs() {
+    const seq = ++refreshSeq;
+    const run = renderChain.then(() => paintJobs(seq));
+    renderChain = run.then(() => {}, () => {});
+    return run;
+}
+
+async function paintJobs(seq) {
+    const result = await controller.refreshJobViews();
+    if (seq !== refreshSeq) return result;
+    if (!result.ok && result.error) {
+        if (!result.jobs.length) {
+            $('chat-thread').innerHTML = `<p class="text-sm text-red-600 py-4">${esc(result.error.message)}</p>`;
+            return result;
+        }
+        setStatus(`${esc(result.error.message)}（顯示上次載入的對話）`, 'warn');
+    }
+    renderChatThreads($('chat-thread'), result.jobs, gb92HarnessDetailOpts);
+    return result;
+}
+
+function completeBridgeWriteback(jobId, resultFileId, sizeBytes = 80) {
+    const token = controller.staffToken();
+    if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    flow.registerDropboxFile({
+        token,
+        job_id: jobId,
+        file_id: resultFileId,
+        size_bytes: sizeBytes,
+        sim_server_side: true,
+    });
+    return flow.completeJob({
+        token,
+        job_id: jobId,
+        result_file_id: resultFileId,
+        employee_user_id_for_acl: controller.viewer?.user_id,
+    });
+}
+
+window.__gb92Harness = {
+    controller,
+    flow,
+    get activeJobId() { return this._activeJobId || ''; },
+    set activeJobId(v) { this._activeJobId = v; },
+    set pendingFileId(v) { this._pendingFileId = v; },
+    get pendingFileId() { return this._pendingFileId; },
+    set pendingPublic(v) { this._pendingPublic = !!v; },
+    get pendingPublic() { return !!this._pendingPublic; },
+    set pendingFileSize(v) { this._pendingFileSize = v; },
+    get pendingFileSize() { return this._pendingFileSize; },
+    completeBridgeWriteback,
+    getDispatchCount: () => flow.getDispatchCount(),
+    set dropNextSubmitResponse(v) { dropNextSubmitResponse = !!v; },
+    get dropNextSubmitResponse() { return dropNextSubmitResponse; },
+    simPatchJobStatus: (jobId, patch) => flow.simPatchJobStatus({ job_id: jobId, ...patch }),
+    renderJobs,
+    get followParentId() { return followParentId; },
+    get selectedShortcut() { return selectedShortcut; },
+};
+
+async function submitOnce() {
+    const text = $('instruction').value.trim();
+    if (!text) {
+        setStatus('請先寫下你要交代的事。', 'warn');
+        return;
+    }
+    const attachUrl = $('dropbox_url').value.trim();
+    const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
+    const size = window.__gb92Harness.pendingFileSize || 128;
+    const shortcut = resolveShortcutTaskType(selectedShortcut);
+    const r = await controller.submitChat({
+        instruction_text: text,
+        task_type: shortcut.task_type,
+        project_id: $('project_id').value,
+        shortcut_id: selectedShortcut,
+        parent_job_id: followParentId || undefined,
+        url: attachUrl || undefined,
+        metadata: attachUrl
+            ? (window.__gb92Harness.pendingPublic
+                ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
+                : teamLinkMeta(pendingId))
+            : undefined,
+        file_id: attachUrl ? pendingId : undefined,
+        size_bytes: attachUrl ? size : undefined,
+    });
+    if (!r.ok) {
+        const hint = r.ambiguous
+            ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
+            : (r.message || r.code);
+        setStatus(esc(hint), 'err');
+        if (r.job?.job_id) window.__gb92Harness.activeJobId = r.job.job_id;
+        await renderJobs();
+        return;
+    }
+    window.__gb92Harness.activeJobId = r.job?.job_id || '';
+    $('instruction').value = '';
+    $('dropbox_url').value = '';
+    $('attach-row').classList.add('hidden');
+    setFollow('');
+    setStatus(r.dispatched ? '已送出處理。' : '已送出。', 'ok');
+    await renderJobs();
+}
+
+async function init() {
+    const profile = await requestHubProfile();
+    if (!profile) {
+        setStatus('無法取得 HUB 身分；請從 hub-shell 開啟此頁。', 'err');
+        return;
+    }
+    const boot = controller.bootstrapFromHubProfile(profile);
+    if (!boot.ok) {
+        setStatus(esc(boot.message || boot.code), 'err');
+        return;
+    }
+    $('main').classList.remove('hidden');
+    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· 合成 harness`, 'ok');
+    renderShortcuts();
+    const cases = (boot.viewer.authorized_project_ids || []).map((project_id) => ({ project_id, project_name: project_id }));
+    controller.applyAuthorizedCases(cases);
+    $('project_id').innerHTML = caseSelectHtml(controller.viewer.authorized_cases || [], '');
+    restorePendingSubmitDraft();
+    $('btn-attach').addEventListener('click', () => {
+        $('attach-row').classList.toggle('hidden');
+    });
+    $('btn-cancel-follow').addEventListener('click', () => setFollow(''));
+    bindFollowUpButtons($('chat-thread'), (jobId) => setFollow(jobId));
+    bindPendingJobActions($('chat-thread'), {
+        onRetry: (jobId) => runWithUiLock(async () => {
+            const attachUrl = $('dropbox_url').value.trim();
+            const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
+            const r = await controller.retryPendingChat({
+                job_id: jobId,
+                url: attachUrl || undefined,
+                metadata: attachUrl
+                    ? (window.__gb92Harness.pendingPublic
+                        ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
+                        : teamLinkMeta(pendingId))
+                    : undefined,
+                file_id: attachUrl ? pendingId : undefined,
+                size_bytes: attachUrl ? (window.__gb92Harness.pendingFileSize || 128) : undefined,
+            });
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                await renderJobs();
+                return;
+            }
+            setStatus(r.dispatched ? '已送出處理。' : '已送出。', 'ok');
+            await renderJobs();
+        }, { cooldown: false }),
+        onCancel: (jobId) => runWithUiLock(async () => {
+            const r = await controller.revokeJob(jobId);
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                await renderJobs();
+                return;
+            }
+            setStatus('已取消這則。', 'ok');
+            await renderJobs();
+        }, { cooldown: false }),
+    });
+    $('btn-submit').addEventListener('click', () => runWithUiLock(submitOnce));
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPoll();
+        else startPoll();
+    });
+    window.addEventListener('pagehide', stopPoll);
+    await renderJobs();
+    startPoll();
+}
+
+init();
+</script>
+</body>
+</html>

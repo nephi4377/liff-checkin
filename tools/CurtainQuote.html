@@ -384,6 +384,18 @@
     .cq-quote-brand-sub { font-size: 0.75rem; color: var(--cq-muted); margin: 0.15rem 0 0; }
     .cq-quote-title { font-size: 1.125rem; font-weight: 600; margin: 0 0 0.35rem; color: var(--cq-ink); }
     .cq-quote-meta { font-size: 0.8125rem; color: var(--cq-muted); margin: 0.15rem 0; }
+    .cq-quote-mode-error { font-size: 0.8125rem; color: #b91c1c; margin: 0.35rem 0 0; }
+    .cq-quote-warnings {
+      background: #fffbeb;
+      border: 1px solid #fcd34d;
+      border-radius: 0.5rem;
+      padding: 0.65rem 0.85rem;
+      margin-bottom: 1rem;
+      font-size: 0.8125rem;
+    }
+    .cq-quote-warnings-title { font-weight: 600; margin: 0 0 0.35rem; color: #92400e; }
+    .cq-quote-warnings ul { margin: 0; padding-left: 1.2rem; }
+    .cq-quote-error { color: #b91c1c; font-weight: 500; }
 
     .cq-quote-table { width: 100%; border-collapse: collapse; margin-bottom: 1rem; }
     .cq-quote-table th {
@@ -417,6 +429,42 @@
     .cq-disclaimer ul { margin: 0; padding-left: 1.1rem; font-size: 0.75rem; color: #57534e; }
     .cq-quote-footer { text-align: center; font-size: 0.6875rem; color: #a8a29e; margin: 1rem 0 0; }
 
+    .cq-pricing-banner {
+      border-radius: 0.875rem;
+      padding: 0.75rem 1rem;
+      margin-bottom: 1rem;
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+    .cq-pricing-banner.cq-pricing-v1 {
+      background: #fff7ed;
+      border: 1px solid #fdba74;
+      color: #9a3412;
+    }
+    .cq-pricing-banner.cq-pricing-v2 {
+      background: #f0fdfa;
+      border: 1px solid #5eead4;
+      color: #115e59;
+    }
+    .cq-pricing-banner strong { font-weight: 600; }
+    .cq-pricing-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+    .cq-btn-pricing-new {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      padding: 0.4rem 0.85rem;
+      border-radius: 0.625rem;
+      border: 1px solid #0d9488;
+      background: #fff;
+      color: #0f766e;
+      cursor: pointer;
+    }
+    .cq-btn-pricing-new:hover { background: #ccfbf1; }
+    .cq-draft-status.cq-draft-error {
+      color: #991b1b;
+      background: #fef2f2;
+      border-color: #fecaca;
+    }
+
     @media print {
       .no-print { display: none !important; }
       body { background: white !important; padding: 0 !important; }
@@ -434,7 +482,21 @@
       <p>輸入寬高、品牌型號與開法收法，系統推算才數與安裝費並產出估價單。開法收法不影響金額，但會印在單上供下單。</p>
     </header>
 
-    <p id="cqDraftStatus" class="hidden no-print text-sm text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mb-4" role="status"></p>
+    <p id="cqDraftStatus" class="hidden no-print text-sm text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 mb-4 cq-draft-status" role="status"></p>
+
+    <div id="cqPricingBanner" class="cq-pricing-banner cq-pricing-v2 no-print" role="status" aria-live="polite">
+      <p id="cqPricingBaselineLabel" class="m-0">定價：GB-89 八項定案（v2）</p>
+      <p class="text-xs opacity-90 m-0 mt-1">舊草稿未含定價欄時維持 v1，請用下方按鈕另開 v2 新報價（會備份現有草稿，不混算）。</p>
+      <div class="cq-pricing-actions flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+        <button type="button" id="cqStartNewV2Btn" class="cq-btn-pricing-new hidden">建立新報價（GB-89 八項定案 v2）</button>
+        <label id="cqArchiveSelectWrap" class="cq-field hidden min-w-[14rem] flex-1 m-0">
+          <span class="cq-label text-xs">選擇備份草稿</span>
+          <select id="cqArchiveSelect" class="cq-input text-sm" aria-label="選擇要還原或匯出的備份草稿"></select>
+        </label>
+        <button type="button" id="cqRestoreArchiveBtn" class="cq-btn-secondary hidden">還原選取的備份</button>
+        <button type="button" id="cqExportArchiveBtn" class="cq-btn-secondary hidden">匯出選取的備份（JSON）</button>
+      </div>
+    </div>
 
     <section class="cq-panel no-print mb-5 space-y-4">
       <div>
@@ -450,6 +512,14 @@
           <span class="cq-label">客戶姓名（選填）</span>
           <input id="cqCustomerName" type="text" class="cq-input" placeholder="例：王小明" />
         </label>
+        <label class="cq-field sm:col-span-2">
+          <span class="cq-label">安裝費試算</span>
+          <select id="cqInstallFeeMode" class="cq-input cq-select">
+            <option value="proposal" selected>GB-89 正式安裝費（預設；install-v2-proposal-pending）</option>
+            <option value="legacy">舊安裝基線（對照；install-v1-legacy-baseline）</option>
+          </select>
+          <p id="cqQuoteModeError" class="cq-quote-mode-error hidden" role="alert"></p>
+        </label>
       </div>
     </section>
 
@@ -458,7 +528,8 @@
       <div class="mt-4 space-y-4 text-sm text-stone-600 leading-relaxed">
         <ul class="m-0 pl-5 space-y-1">
           <li><strong>布料單價每窗必填</strong>：布簾類為元／碼；捲簾／調光為元／才。</li>
-          <li><strong>布簾類</strong>：幅數→布錢→軌道（40元／尺）→車工（200元／幅）→安裝；算法見 SPEC §3.3.1。</li>
+          <li><strong>布簾類</strong>：幅數→布錢→軌道（<span id="cqHelpTrackPricePerShaku">45</span>元／尺）→車工（200元／幅）→安裝；算法見 SPEC §3.3.1。</li>
+          <li id="cqHelpOldDraftPricing">舊草稿仍沿用舊價（一般軌道 40 元／尺）。要用新價請按「建立新報價（GB-89 八項定案 v2）」。</li>
           <li><strong>硬質簾</strong>：寬×高算才（基本 20 才），再乘每窗單價。</li>
         </ul>
         <div class="pt-2 border-t border-stone-100 max-w-xs">
@@ -511,7 +582,9 @@
     </div>
   </div>
 
+  <script src="curtain-quote/cq-pricing-params.js"></script>
   <script src="curtain-quote/cq-config-state.js"></script>
+  <script src="curtain-quote/cq-layout.js"></script>
   <script src="curtain-quote/cq-dim-calc.js"></script>
   <script src="curtain-quote/cq-persist.js"></script>
   <script src="curtain-quote/cq-quote-render.js"></script>

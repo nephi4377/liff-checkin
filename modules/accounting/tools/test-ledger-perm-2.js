@@ -5,6 +5,7 @@
 var fs = require('fs');
 var path = require('path');
 var assert = require('assert');
+var cacheBust = require('./lib/read-cache-bust');
 
 var root = path.join(__dirname, '..');
 var html = fs.readFileSync(path.join(root, 'ledger_history.html'), 'utf8');
@@ -84,8 +85,14 @@ assert.strictEqual(voidReq.void_reason, 'test reason');
 assert.strictEqual(voidReq.sheet, '2026-01');
 assert.strictEqual(voidReq.row, 12);
 
-assert(html.indexOf('ledger_entry_map.js?v=6') >= 0, 'ledger map script');
-assert(html.indexOf('accounting_api.js?v=112') >= 0, 'api cache bust');
+var mapVer = cacheBust.readCacheBustVersion(html, 'ledger_entry_map.js');
+assert(mapVer, 'ledger map cache bust present');
+assert(cacheBust.isPureNumericVersion(mapVer), 'ledger map pure digits (got v=' + mapVer + ')');
+assert(cacheBust.parseNumericVersion(mapVer) >= 6, 'ledger map >= v6 (got v=' + mapVer + ')');
+var apiVer = cacheBust.readCacheBustVersion(html, 'accounting_api.js');
+assert(apiVer, 'api cache bust present');
+assert(cacheBust.isPureNumericVersion(apiVer), 'api cache bust pure digits (got v=' + apiVer + ')');
+assert(cacheBust.parseNumericVersion(apiVer) >= 112, 'api cache bust >= v112 (got v=' + apiVer + ')');
 assert(html.indexOf('HISTORY_READ_ONLY') < 0, 'no read-only gate');
 assert(html.indexOf('void-ledger') >= 0, 'void button role');
 assert(html.indexOf('btn-edit') >= 0, 'edit button role');
@@ -112,7 +119,10 @@ assert(api.indexOf("action: 'accounting_ledger_void'") >= 0, 'void action');
 assert(api.indexOf("action: 'accounting_ledger_dup_review_clear'") >= 0, 'dup clear action');
 
 var sr = fs.readFileSync(path.join(root, 'submit_records.html'), 'utf8');
-assert(sr.indexOf('accounting_api.js?v=112') >= 0, 'submit_records api v=111');
+var srApiVer = cacheBust.readCacheBustVersion(sr, 'accounting_api.js');
+assert(srApiVer, 'submit_records api cache bust present');
+assert(cacheBust.isPureNumericVersion(srApiVer), 'submit_records api pure digits (got v=' + srApiVer + ')');
+assert(cacheBust.parseNumericVersion(srApiVer) >= 112, 'submit_records api >= v112 (got v=' + srApiVer + ')');
 
 assert.strictEqual(LedgerEntryMap.recorderDisplay({ recorder_name: 'A' }), 'A');
 assert.strictEqual(LedgerEntryMap.recorderDisplay({ recorderUserId: 'U' + 'a'.repeat(32) }), '—');

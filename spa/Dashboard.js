@@ -76,6 +76,15 @@ export default {
             return !(p < 2);
         });
 
+        const openEsignForm = () => {
+            window.location.hash = '#/esign-form-staff';
+        };
+
+        const esignFormCardVisible = computed(() => {
+            const p = Number(props.currentUser?.permission || 0);
+            return !(p < 2);
+        });
+
         // [v426.0 SPA化] 統一所有內部連結為 hash 路由
         const addSiteUrl = computed(() => `#/new-site`);
         const approvalDashboardUrl = computed(() => `#/approval-dashboard`);
@@ -96,84 +105,6 @@ export default {
         /** 派工單／派工清單：hash 路由 → 獨立頁 ?role=paigong（專用 LIFF；權限 ≥ 2 顯示，對齊寫入門檻） */
         const employeeTodoUrl = computed(() => '#/employee-todo');
         const canShowDispatchEntry = computed(() => Number(props.currentUser?.permission || 0) >= 2);
-
-        /** 副本文字冒險：外部靜態站（非 iframe）；完整 URL 供開啟／複製 */
-        const storyAdventurePublicUrl = 'https://info.tanxin.space/tools/story-adventure/';
-        const storyAdventureUrlCopied = ref(false);
-        let storyAdventureCopyTimer = null;
-        const copyStoryAdventureUrl = () => {
-            const url = storyAdventurePublicUrl;
-            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-                window.prompt('請長按或全選複製以下網址：', url);
-                return;
-            }
-            navigator.clipboard.writeText(url).then(() => {
-                storyAdventureUrlCopied.value = true;
-                if (storyAdventureCopyTimer) clearTimeout(storyAdventureCopyTimer);
-                storyAdventureCopyTimer = setTimeout(() => { storyAdventureUrlCopied.value = false; }, 2500);
-            }).catch(() => {
-                window.prompt('複製失敗，請手動複製：', url);
-            });
-        };
-
-        /** FB 發文工作室：外部靜態工具（暫不顯示卡片；tools/ 與後端保留） */
-        const fbPostStudioPublicUrl = 'https://info.tanxin.space/tools/fb-post-studio/';
-        const fbPostStudioUrlCopied = ref(false);
-        let fbPostStudioCopyTimer = null;
-        const copyFbPostStudioUrl = () => {
-            const url = fbPostStudioPublicUrl;
-            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-                window.prompt('請長按或全選複製以下網址：', url);
-                return;
-            }
-            navigator.clipboard.writeText(url).then(() => {
-                fbPostStudioUrlCopied.value = true;
-                if (fbPostStudioCopyTimer) clearTimeout(fbPostStudioCopyTimer);
-                fbPostStudioCopyTimer = setTimeout(() => { fbPostStudioUrlCopied.value = false; }, 2500);
-            }).catch(() => {
-                window.prompt('複製失敗，請手動複製：', url);
-            });
-        };
-
-        /** SketchUp 渲染工作室：外部靜態工具（權限 ≥ 2） */
-        const sketchupRenderStudioPublicUrl = 'https://info.tanxin.space/tools/sketchup-render-studio/';
-        const sketchupRenderStudioUrlCopied = ref(false);
-        let sketchupRenderStudioCopyTimer = null;
-        /** LINE 內 target=_blank 常無反應；優先用 openWindow 開外部瀏覽器 */
-        const openSketchupRenderStudio = () => {
-            const uid = (props.currentUser && props.currentUser.userId)
-                || (props.userProfile && props.userProfile.userId)
-                || '';
-            const url = uid
-                ? (sketchupRenderStudioPublicUrl + '?uid=' + encodeURIComponent(uid))
-                : sketchupRenderStudioPublicUrl;
-            try {
-                if (typeof liff !== 'undefined' && typeof liff.openWindow === 'function') {
-                    liff.openWindow({ url: url, external: true });
-                    return;
-                }
-            } catch (e) { /* fall through */ }
-            window.open(url, '_blank', 'noopener,noreferrer');
-        };
-        const copySketchupRenderStudioUrl = () => {
-            const uid = (props.currentUser && props.currentUser.userId)
-                || (props.userProfile && props.userProfile.userId)
-                || '';
-            const url = uid
-                ? (sketchupRenderStudioPublicUrl + '?uid=' + encodeURIComponent(uid))
-                : sketchupRenderStudioPublicUrl;
-            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-                window.prompt('請長按或全選複製以下網址：', url);
-                return;
-            }
-            navigator.clipboard.writeText(url).then(() => {
-                sketchupRenderStudioUrlCopied.value = true;
-                if (sketchupRenderStudioCopyTimer) clearTimeout(sketchupRenderStudioCopyTimer);
-                sketchupRenderStudioCopyTimer = setTimeout(() => { sketchupRenderStudioUrlCopied.value = false; }, 2500);
-            }).catch(() => {
-                window.prompt('複製失敗，請手動複製：', url);
-            });
-        };
 
         const formatTimeAgo = (date) => {
             const seconds = Math.floor((new Date() - new Date(date)) / 1000);
@@ -480,6 +411,8 @@ export default {
             quoteEditorCardVisible,
             openEsignContract,
             esignContractCardVisible,
+            openEsignForm,
+            esignFormCardVisible,
             addSiteUrl,
             approvalDashboardUrl,
             leaveRequestUrl,
@@ -500,16 +433,6 @@ export default {
             budgetAuditUrl,
             accountingHubUrl,
             shopOrdersUrl,
-            storyAdventurePublicUrl,
-            storyAdventureUrlCopied,
-            copyStoryAdventureUrl,
-            fbPostStudioPublicUrl,
-            fbPostStudioUrlCopied,
-            copyFbPostStudioUrl,
-            sketchupRenderStudioPublicUrl,
-            sketchupRenderStudioUrlCopied,
-            openSketchupRenderStudio,
-            copySketchupRenderStudioUrl,
             formatTimeAgo,
             handleReply,
             emit,
@@ -728,6 +651,16 @@ export default {
                     </div>
                 </a>
 
+                <!-- 3c2. 內部公務助理（GB-92 第一期候選；權限 ≥ 2） -->
+                <a v-if="currentUser && currentUser.permission >= 2" href="#/lv2-assistant"
+                    class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-violet-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center text-xl">🤝</div>
+                    <div class="min-w-0 flex-1">
+                        <h2 class="text-base font-bold text-gray-800 leading-tight">內部公務助理</h2>
+                        <p class="text-xs text-gray-500 mt-1 leading-snug">填工作說明、貼公司 Dropbox 連結；暫存 30 天僅標記待清。</p>
+                    </div>
+                </a>
+
                 <!-- 3c. 公司知識庫（權限 ≥ 2；TX34 本機 AI，依公司資料回答；廠商報價需 ≥ 3 由 API 過濾） -->
                 <a v-if="currentUser && currentUser.permission >= 2" href="#/kb"
                     class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-sky-500 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
@@ -776,24 +709,15 @@ export default {
                             <p class="text-xs text-gray-500 mt-1 leading-snug">有填案號直接開簽約單；沒填則先選案件（與報價共用選案）。</p>
                         </div>
                     </a>
-                </div>
-
-                <!-- 4b. 副本文字冒險（實驗中：須權限 ≥ 5；外部網站：開啟＋複製連結，非 iframe） -->
-                <div v-if="currentUser && Number(currentUser.permission) >= 5"
-                    class="bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-violet-500 p-4 flex items-start gap-3">
-                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center text-xl">📖</div>
-                    <div class="min-w-0 flex-1">
-                        <h2 class="text-base font-bold text-gray-800 leading-tight">副本文字冒險</h2>
-                        <p class="text-xs text-gray-500 mt-1 leading-snug">實驗中 · 可選走向的短篇：選擇會改氣氛或埋鈎子，自由發展（獨立分頁）。</p>
-                        <div class="flex flex-wrap items-center gap-2 mt-2">
-                            <a :href="storyAdventurePublicUrl" target="_blank" rel="noopener noreferrer"
-                                class="inline-flex items-center text-xs font-semibold bg-white text-violet-800 border border-violet-300 py-1 px-2.5 rounded-md hover:bg-violet-50">開啟網站</a>
-                            <button type="button" @click="copyStoryAdventureUrl"
-                                class="inline-flex items-center text-xs font-semibold bg-violet-600 text-white py-1 px-2.5 rounded-md hover:bg-violet-700">
-                                {{ storyAdventureUrlCopied ? '已複製' : '複製連結' }}
-                            </button>
+                    <a v-if="esignFormCardVisible" href="#" data-testid="hub-esign-form-entry"
+                        @click.prevent="openEsignForm"
+                        class="group bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-teal-600 p-4 flex items-start gap-3 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+                        <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center text-xl">📝</div>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="text-base font-bold text-gray-800 leading-tight">線上簽署表格</h2>
+                            <p class="text-xs text-gray-500 mt-1 leading-snug">啟動委任書等通用表格：選範本、開連結、查已簽與列印。</p>
                         </div>
-                    </div>
+                    </a>
                 </div>
 
                 <!-- 4c. Messenger 真人客服（權限 ≥ 2；HUMAN_AGENT 手動回覆） -->
@@ -805,42 +729,6 @@ export default {
                         <p class="text-xs text-gray-500 mt-1 leading-snug">選對話、看最後來訊時間、親自回覆；逾 24 小時且未滿七天才帶 HUMAN_AGENT。</p>
                     </div>
                 </a>
-
-                <!-- 4c2. FB 發文工作室（暫不顯示；tools/fb-post-studio/ 與後端保留，勿刪） -->
-                <div v-if="false"
-                    class="bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-sky-500 p-4 flex items-start gap-3">
-                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-xl">📣</div>
-                    <div class="min-w-0 flex-1">
-                        <h2 class="text-base font-bold text-gray-800 leading-tight">FB 發文工作室</h2>
-                        <p class="text-xs text-gray-500 mt-1 leading-snug">上傳完工照 → AI 文案＋改圖 → 疊 LOGO 下載，人工貼粉專（獨立分頁）。</p>
-                        <div class="flex flex-wrap items-center gap-2 mt-2">
-                            <a :href="fbPostStudioPublicUrl" target="_blank" rel="noopener noreferrer"
-                                class="inline-flex items-center text-xs font-semibold bg-white text-sky-800 border border-sky-300 py-1 px-2.5 rounded-md hover:bg-sky-50">開啟網站</a>
-                            <button type="button" @click="copyFbPostStudioUrl"
-                                class="inline-flex items-center text-xs font-semibold bg-sky-600 text-white py-1 px-2.5 rounded-md hover:bg-sky-700">
-                                {{ fbPostStudioUrlCopied ? '已複製' : '複製連結' }}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 4d. SketchUp 渲染工作室（外部工具；權限 ≥ 2） -->
-                <div v-if="currentUser && currentUser.permission >= 2"
-                    class="bg-white rounded-xl shadow-sm border border-gray-200 border-l-4 border-l-amber-500 p-4 flex items-start gap-3">
-                    <div class="flex-shrink-0 w-10 h-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center text-xl">🏠</div>
-                    <div class="min-w-0 flex-1">
-                        <h2 class="text-base font-bold text-gray-800 leading-tight">SketchUp 渲染工作室</h2>
-                        <p class="text-xs text-gray-500 mt-1 leading-snug">上傳 SketchUp 截圖 → AI 寫實室內渲染，支援多圖批次與燈光標籤（獨立分頁）。</p>
-                        <div class="flex flex-wrap items-center gap-2 mt-2">
-                            <button type="button" @click="openSketchupRenderStudio"
-                                class="inline-flex items-center text-xs font-semibold bg-white text-amber-800 border border-amber-300 py-1 px-2.5 rounded-md hover:bg-amber-50">開啟網站</button>
-                            <button type="button" @click="copySketchupRenderStudioUrl"
-                                class="inline-flex items-center text-xs font-semibold bg-amber-600 text-white py-1 px-2.5 rounded-md hover:bg-amber-700">
-                                {{ sketchupRenderStudioUrlCopied ? '已複製' : '複製連結' }}
-                            </button>
-                        </div>
-                    </div>
-                </div>
 
                 <!-- 5. 新增／修改案場資料 -->
                 <a :href="addSiteUrl"

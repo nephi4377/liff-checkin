@@ -25,6 +25,7 @@ import {
   MAX_IMAGE_BYTES,
   loadStoredSettings,
   saveStoredSettings,
+  DEFAULT_API_BASE,
 } from './site-photo-watermark/watermark-client.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -191,6 +192,13 @@ test('parseApiErrorBody and mapErrorToPlainMessage cover PR #60 codes', () => {
     }),
     /打不開|損毀|JPG/
   );
+});
+
+test('default API base is watermark.tanxin.space when storage empty', () => {
+  const storage = { getItem: () => null, setItem: () => {} };
+  const loaded = loadStoredSettings(storage);
+  assert.equal(loaded.apiBase, DEFAULT_API_BASE);
+  assert.equal(DEFAULT_API_BASE, 'https://watermark.tanxin.space');
 });
 
 test('localStorage settings round-trip without printing token in URL helpers', () => {

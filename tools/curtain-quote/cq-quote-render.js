@@ -100,8 +100,19 @@
       customer +
       '<p class="cq-quote-meta">日期：' + formatDate(quote.generatedAt) + '</p>' +
       '<p class="cq-quote-meta">價本參考：' + esc(state.priceBookVersionDate || '—') + '</p>' +
+      '<p class="cq-quote-meta cq-quote-install-mode">安裝費模式：' +
+      esc(quote.installFeeModeLabel || quote.installFeeMode || '—') +
+      ' · ' + esc(quote.installFeeVersion || '') +
+      ' · ' + esc(quote.pricingBaselineVersion || '') + '</p>' +
       '</div>' +
       '</header>' +
+      (quote.quoteWarnings && quote.quoteWarnings.length
+        ? '<section class="cq-quote-warnings"><p class="cq-quote-warnings-title">試算提醒</p><ul>' +
+          quote.quoteWarnings.map(function (w) {
+            return '<li>' + esc(w) + '</li>';
+          }).join('') +
+          '</ul></section>'
+        : '') +
       renderSpecsTable(quote.windows) +
       '<table class="cq-quote-table">' +
       '<thead><tr>' +

@@ -59,9 +59,17 @@ var multiSum = multi.reduce(function (s, r) { return s + r.amount; }, 0);
 assert(multiSum === 8500 + 425, '兩正一負：淨 8500＋稅 425＝8925，得 ' + multiSum);
 assert(multi[2].amount === -500, '多案折讓維持 −500');
 
+var cacheBust = require('./lib/read-cache-bust');
 var pay = fs.readFileSync(path.join(root, 'modules/accounting/payment_request.html'), 'utf8');
 var rev = fs.readFileSync(path.join(root, 'modules/accounting/ledger_review.html'), 'utf8');
-assert(/accounting_tax_mode\.js\?v=14/.test(pay) && /accounting_tax_mode\.js\?v=14/.test(rev), 'cache bust v=14');
+function assertTaxModeVer(html, label) {
+  var v = cacheBust.readCacheBustVersion(html, 'accounting_tax_mode.js');
+  assert(v, label + ' tax_mode cache bust present');
+  assert(cacheBust.isPureNumericVersion(v), label + ' tax_mode pure digits (got v=' + v + ')');
+  assert(cacheBust.parseNumericVersion(v) >= 14, label + ' tax_mode >= v14 (got v=' + v + ')');
+}
+assertTaxModeVer(pay, 'payment_request');
+assertTaxModeVer(rev, 'ledger_review');
 assert(!/a\s*>\s*0\)\s*pretax\s*\+=/.test(pay), 'payment_request ×5% 不再只加正數');
 assert(!/a\s*>\s*0\)\s*pretax\s*\+=/.test(rev), 'ledger_review ×5% 不再只加正數');
 assert(/summarize\(readAllocRows\(\),\s*'prorate',\s*''\)/.test(pay), 'payment ×5% 走 summarize');

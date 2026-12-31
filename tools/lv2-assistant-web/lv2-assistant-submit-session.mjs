@@ -1,0 +1,169 @@
+/**
+ * GB-92 送出識別：結果不明時沿用同一把 key，改內容才換新意圖。
+ */
+
+const STORAGE_PREFIX = 'gb92-lv2-submit-session:';
+const AMBIGUOUS_CODES = new Set([
+  'TIMEOUT',
+  'NETWORK',
+  'GAS_HTML_ERROR',
+  'GAS_JSON_ERROR',
+]);
+const SETTLED_STATUSES = new Set(['processing', 'done', 'failed', 'timed_out', 'revoked']);
+
+export function fingerprintSubmitIntent(input = {}) {
+  return JSON.stringify({
+    instruction_text: String(input.instruction_text || '').trim(),
+    task_type: String(input.task_type || '').trim(),
+    project_id: String(input.project_id || '').trim(),
+    shortcut_id: String(input.shortcut_id || '').trim(),
+    parent_job_id: String(input.parent_job_id || '').trim(),
+    url: String(input.url || '').trim(),
+    file_id: String(input.file_id || '').trim(),
+  });
+}
+
+export function mintSubmitIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ui-submit-${crypto.randomUUID()}`;
+  }
+  return `ui-submit-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+export function isAmbiguousSubmitFailure(result) {
+  if (!result || result.ok) return false;
+  const code = String(result.code || '').trim();
+  if (AMBIGUOUS_CODES.has(code)) return true;
+  return !code;
+}
+
+export function isSettledSubmitJob(job) {
+  return SETTLED_STATUSES.has(String(job?.status || '').toLowerCase());
+}
+
+export function findJobBySubmitKey(jobs, key, jobId) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  const idem = String(key || '').trim();
+  const id = String(jobId || '').trim();
+  if (idem) {
+    const byKey = list.find((job) => String(job?.idempotency_key || '') === idem);
+    if (byKey) return byKey;
+  }
+  if (id) return list.find((job) => String(job?.job_id || '') === id) || null;
+  return null;
+}
+
+function snapshotPayload(input = {}) {
+  return {
+    instruction_text: String(input.instruction_text || '').trim(),
+    task_type: String(input.task_type || '').trim(),
+    project_id: String(input.project_id || '').trim(),
+    shortcut_id: String(input.shortcut_id || '').trim(),
+    parent_job_id: String(input.parent_job_id || '').trim(),
+    url: String(input.url || '').trim(),
+    file_id: String(input.file_id || '').trim(),
+  };
+}
+
+export function createMemorySubmitStore() {
+  const map = new Map();
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+    removeItem(key) {
+      map.delete(key);
+    },
+  };
+}
+
+export function resolveSubmitStore(explicit) {
+  if (explicit) return explicit;
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    /* node / blocked storage */
+  }
+  return createMemorySubmitStore();
+}
+
+export function submitSessionStorageKey(userId) {
+  return `${STORAGE_PREFIX}${String(userId || '').trim() || 'anon'}`;
+}
+
+export function readSubmitSession(store, userId) {
+  if (!store) return null;
+  try {
+    const raw = store.getItem(submitSessionStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.key || !parsed.fingerprint) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSubmitSession(store, userId, session) {
+  if (!store || !session) return;
+  store.setItem(submitSessionStorageKey(userId), JSON.stringify(session));
+}
+
+export function clearSubmitSession(store, userId) {
+  if (!store) return;
+  store.removeItem(submitSessionStorageKey(userId));
+}
+
+/**
+ * Same content reuses the pending key. Changed content is a new intent.
+ * An explicit caller key is kept when it matches the pending session.
+ */
+export function resolveSubmitIdentity({
+  store,
+  userId,
+  input = {},
+} = {}) {
+  const fingerprint = fingerprintSubmitIntent(input);
+  const explicitKey = String(input.idempotency_key || '').trim();
+  const pending = readSubmitSession(store, userId);
+  if (pending && pending.fingerprint === fingerprint) {
+    const key = pending.key;
+    const session = {
+      ...pending,
+      key,
+      fingerprint,
+      payload: snapshotPayload(input),
+      status: pending.status || 'unknown',
+    };
+    writeSubmitSession(store, userId, session);
+    return { key, fingerprint, reused: true, session };
+  }
+  const key = explicitKey || mintSubmitIdempotencyKey();
+  const session = {
+    key,
+    fingerprint,
+    payload: snapshotPayload(input),
+    job_id: '',
+    status: 'in_flight',
+  };
+  writeSubmitSession(store, userId, session);
+  return { key, fingerprint, reused: !!pending, session };
+}
+
+export function markSubmitSessionJob(store, userId, jobId) {
+  const pending = readSubmitSession(store, userId);
+  if (!pending) return null;
+  const next = { ...pending, job_id: String(jobId || '').trim(), status: pending.status || 'unknown' };
+  writeSubmitSession(store, userId, next);
+  return next;
+}
+
+export function pendingRetryDispatchKey(job) {
+  const jobId = String(job?.job_id || '').trim();
+  const submitKey = String(job?.idempotency_key || '').trim();
+  if (submitKey) return `${submitKey}:dispatch`;
+  return jobId ? `pending-retry-${jobId}` : '';
+}
