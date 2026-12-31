@@ -358,7 +358,8 @@ export class Lv2AssistantPageController {
           filename: file.filename || file.name,
           mime: file.mime,
           size_bytes: file.size_bytes || file.size,
-          content_base64: file.content_base64,
+          file: file.file || file.blob,
+          content_sha256: file.content_sha256,
         });
         if (!uploaded.ok) return { ...uploaded, job: (await this.getJobView(jobId)).job };
       }

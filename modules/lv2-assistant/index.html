@@ -89,8 +89,10 @@ import {
   canAddAttach,
   clearComposerDraft,
   collectSubmitAttachPayload,
+  FILE_TOO_LARGE_MESSAGE,
   fileToUploadPayload,
   hasUnrestoredAttachFiles,
+  isFileOverUploadLimit,
   includePendingDropboxLink,
   pendingPayloadAttachItems,
   readComposerDraft,
@@ -248,9 +250,13 @@ async function callLv2Action(action, body) {
     if (!token) {
         return { success: false, code: 'AUTH', message: '登入已過期，請重新整理主控台或重新登入。' };
     }
+    const timeoutMs = (action === 'lv2_assistant_file_upload' || action === 'lv2_assistant_upload_prepare')
+        ? 300000
+        : undefined;
     let res = await lv2AssistantCall(action, body, {
         apiUrl: CONFIG.GAS_WEB_APP_URL,
         liffToken: token,
+        timeoutMs,
     });
     if (isLv2AuthFailure(res)) {
         liffToken = '';
@@ -259,6 +265,7 @@ async function callLv2Action(action, body) {
             res = await lv2AssistantCall(action, body, {
                 apiUrl: CONFIG.GAS_WEB_APP_URL,
                 liffToken: retryToken,
+                timeoutMs,
             });
         }
         if (isLv2AuthFailure(res)) {
@@ -429,8 +436,8 @@ function takePendingDropboxLink() {
 function addFileAttaches(fileList) {
     const files = Array.from(fileList || []);
     for (const file of files) {
-        if (file.size > 3 * 1024 * 1024) {
-            setStatus(`「${file.name}」超過 3 MB，請改傳較小的檔，或貼公司連結。`, 'warn');
+        if (isFileOverUploadLimit(file.size)) {
+            setStatus(FILE_TOO_LARGE_MESSAGE, 'warn');
             continue;
         }
         const replaced = replaceMissingAttachFile(attachItems, file);
@@ -680,6 +687,9 @@ async function init() {
             }
             if (!takePendingDropboxLink()) return;
             const shortcut = resolveShortcutTaskType(selectedShortcut);
+            if (attachItems.some((item) => item.kind === 'file')) {
+                setStatus('正在附上檔案…', 'info');
+            }
             const attach = await buildSubmitAttachPayload();
             const r = await controller.submitChat({
                 instruction_text: text,

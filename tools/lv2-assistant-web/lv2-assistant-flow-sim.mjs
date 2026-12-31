@@ -594,7 +594,8 @@ export function createInMemoryLv2Flow(options = {}) {
   api.uploadCompanyFile = async (input) => {
     const jobId = String(input.job_id || '').trim();
     const liveBefore = jobs.get(jobId);
-    const contentSha = sha256(String(input.content_base64 || ''));
+    const contentSha = String(input.content_sha256 || '').trim()
+      || sha256(String(input.content_base64 || ''));
     if (liveBefore && ['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(String(liveBefore.status || '').toLowerCase())) {
       return { ok: false, code: 'JOB_BUSY', message: '這則已經送出，不能再改附檔' };
     }
@@ -602,8 +603,8 @@ export function createInMemoryLv2Flow(options = {}) {
       for (const existingId of liveBefore.input_file_ids || []) {
         const rec = files.get(existingId);
         const sameContent = rec && rec.source === 'company_staging' && (
-          (contentSha && rec.content_sha256 === contentSha && String(input.content_base64 || ''))
-          || (!String(input.content_base64 || '') && rec.filename === String(input.filename || input.name || '')
+          (contentSha && rec.content_sha256 === contentSha)
+          || (!contentSha && rec.filename === String(input.filename || input.name || '')
             && Number(rec.size_bytes || 0) === Number(input.size_bytes || input.size || 0))
         );
         if (sameContent) {
@@ -666,7 +667,8 @@ export function createInMemoryLv2Flow(options = {}) {
           filename: String(file?.filename || file?.name || ''),
           size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
           mime: String(file?.mime || file?.type || ''),
-          content_sha256: sha256(String(file?.content_base64 || file?.base64 || '')),
+          content_sha256: String(file?.content_sha256 || '').trim()
+            || sha256(String(file?.content_base64 || file?.base64 || '')),
         }))
         : [],
     }));
@@ -716,7 +718,8 @@ export function createInMemoryLv2Flow(options = {}) {
         if (rec) {
           rec.source = 'company_staging';
           rec.filename = String(file.filename || file.name || '');
-          rec.content_sha256 = sha256(String(file.content_base64 || file.base64 || ''));
+          rec.content_sha256 = String(file.content_sha256 || '').trim()
+            || sha256(String(file.content_base64 || file.base64 || ''));
           files.set(fid, rec);
         }
         const live = jobs.get(jobId);

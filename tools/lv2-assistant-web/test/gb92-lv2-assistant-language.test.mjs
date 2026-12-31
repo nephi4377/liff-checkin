@@ -69,6 +69,11 @@ test('員工頁可見文字不含內部用語', () => {
   assert.doesNotMatch(formal, /boot\.message \|\| boot\.code/);
   assert.doesNotMatch(formal, /r\.message \|\| r\.code/);
   assert.doesNotMatch(formal, /登入憑證/);
+  assert.match(formal, /FILE_TOO_LARGE_MESSAGE/);
+  assert.doesNotMatch(formal, /超過 3 MB/);
+  assert.doesNotMatch(formal, /content_base64/);
+  const uploadCopy = readFileSync(join(here, '../lv2-assistant-direct-upload.mjs'), 'utf8');
+  assert.match(uploadCopy, /這個檔案太大，請改貼 Dropbox 連結/);
 });
 
 test('員工畫面不顯示代碼或英文狀態', async () => {

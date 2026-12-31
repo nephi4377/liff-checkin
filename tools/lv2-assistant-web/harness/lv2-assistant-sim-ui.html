@@ -70,8 +70,10 @@ import {
   bindExampleButtons,
 } from '../lv2-assistant-chat-ui.mjs';
 import {
+  FILE_TOO_LARGE_MESSAGE,
   attachItemLabel,
   attachLimitHint,
+  isFileOverUploadLimit,
   canAddAttach,
   clearComposerDraft,
   collectSubmitAttachPayload,
@@ -299,8 +301,8 @@ function takePendingDropboxLink() {
 function addFileAttaches(fileList) {
     for (const file of Array.from(fileList || [])) {
         const size = file.size || 64;
-        if (size > 3 * 1024 * 1024) {
-            setStatus(`「${file.name}」超過 3 MB，請改傳較小的檔，或貼公司連結。`, 'warn');
+        if (isFileOverUploadLimit(size)) {
+            setStatus(FILE_TOO_LARGE_MESSAGE, 'warn');
             continue;
         }
         const replaced = replaceMissingAttachFile(attachItems, { name: file.name, size });

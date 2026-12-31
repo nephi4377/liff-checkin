@@ -607,6 +607,39 @@ test('瀏覽器：本機檔結果不明後重整不另開一筆', async () => {
   }
 });
 
+test('瀏覽器：檔案太大時請改貼連結', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.locator('#btn-attach').click();
+    await child.evaluate(() => {
+      const input = document.getElementById('file-input');
+      const file = new File(['x'], 'huge.bin', { type: 'application/octet-stream' });
+      Object.defineProperty(file, 'size', { value: 150 * 1024 * 1024 + 1 });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change'));
+    });
+    const status = await child.locator('#status').innerText();
+    assert.equal(status, '這個檔案太大，請改貼 Dropbox 連結');
+    assert.doesNotMatch(status, /FILE_TOO_LARGE|3 MB|error|code/i);
+    const listText = await child.locator('#attach-list').innerText();
+    assert.doesNotMatch(listText, /huge\.bin/);
+    await assertNoHorizontalOverflow(child);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('瀏覽器：375px 失敗與完成句在泡泡內整句可讀', async () => {
   const server = await startServer();
   const port = server.address().port;

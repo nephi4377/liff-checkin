@@ -29,6 +29,7 @@ function gasClient(context) {
     lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
     lv2_assistant_job_submit: 'handleLv2AssistantJobSubmit_',
     lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
+    lv2_assistant_file_upload: 'handleLv2AssistantFileUpload_',
     lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
     lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
     lv2_assistant_case_list: 'handleLv2AssistantCaseList_',

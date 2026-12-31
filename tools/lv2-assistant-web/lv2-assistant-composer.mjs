@@ -2,8 +2,20 @@
  * GB-92 輸入草稿與附檔清單（重新整理後可還原文字與連結）
  */
 
-export const LV2_MAX_ATTACH_COUNT = 5;
-export const LV2_MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
+import {
+  FILE_TOO_LARGE_MESSAGE,
+  LV2_MAX_ATTACH_COUNT,
+  LV2_MAX_UPLOAD_BYTES,
+  isFileOverUploadLimit,
+  sha256FileHex,
+} from './lv2-assistant-direct-upload.mjs';
+
+export {
+  FILE_TOO_LARGE_MESSAGE,
+  LV2_MAX_ATTACH_COUNT,
+  LV2_MAX_UPLOAD_BYTES,
+  isFileOverUploadLimit,
+};
 
 const DRAFT_PREFIX = 'gb92-lv2-composer-draft:';
 
@@ -43,7 +55,7 @@ export function formatFileSizeZh(bytes) {
 
 export function attachLimitHint(items = []) {
   const count = Array.isArray(items) ? items.length : 0;
-  return `最多 ${LV2_MAX_ATTACH_COUNT} 個，單一檔案不超過 3 MB。已選 ${count} 個。`;
+  return `最多 ${LV2_MAX_ATTACH_COUNT} 個，單一檔案不超過 150 MB。已選 ${count} 個。`;
 }
 
 export function canAddAttach(items, nextCount = 1) {
@@ -129,17 +141,12 @@ export function hasUnrestoredAttachFiles(items = []) {
 }
 
 export async function fileToUploadPayload(file) {
-  const { sha256Hex } = await import('./lv2-assistant-file-hash.mjs');
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  const content_base64 = btoa(binary);
+  const content_sha256 = await sha256FileHex(file);
   return {
     filename: file.name,
     mime: file.type || 'application/octet-stream',
     size_bytes: file.size,
-    content_base64,
-    content_sha256: sha256Hex(content_base64),
+    content_sha256,
+    file,
   };
 }

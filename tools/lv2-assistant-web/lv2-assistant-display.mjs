@@ -152,6 +152,7 @@ export function employeeFacingText(message, fallback = '這次沒有完成。請
   const text = String(message || '').trim();
   if (!text) return fallback;
   if (/^[A-Z][A-Z0-9_]+$/.test(text)) return fallback;
+  if (text === '這個檔案太大，請改貼 Dropbox 連結') return text;
   if (EMPLOYEE_TECHNICAL_RE.test(text)) {
     if (/登入|過期|身分|驗證/.test(text)) return '登入已過期，請重新整理主控台或重新登入。';
     return fallback;
