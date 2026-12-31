@@ -9,6 +9,10 @@ import {
 } from '../lv2-assistant-chat-logic.mjs';
 import { createInMemoryLv2Flow } from '../lv2-assistant-flow-sim.mjs';
 import { Lv2AssistantPageController } from '../lv2-assistant-page-controller.mjs';
+import { renderChatThreads } from '../lv2-assistant-chat-ui.mjs';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const CASES = [
   { project_id: '9997', project_name: '測試用 請勿傳客' },
@@ -159,4 +163,51 @@ test('頁面控制器：submitChat 一次送出', async () => {
   });
   assert.equal(r.ok, true);
   assert.equal(r.job.status, 'processing');
+});
+
+test('聊天畫面：未派出的工作顯示待送出並可重試或取消', () => {
+  const container = { innerHTML: '' };
+  renderChatThreads(container, [{
+    job_id: 'gb92-pending-1',
+    status: 'awaiting_upload',
+    instruction_text: '請整理會議重點',
+    input_file_ids: [],
+    project_id: 'unspecified',
+    case_unspecified: true,
+  }]);
+  assert.match(container.innerHTML, /還沒送出/);
+  assert.match(container.innerHTML, /再送一次/);
+  assert.match(container.innerHTML, /取消/);
+  assert.doesNotMatch(container.innerHTML, /處理中/);
+});
+
+test('正式頁與 harness：輪詢等當次刷新結束再排下一次', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const formal = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
+  const harness = readFileSync(join(here, '../harness/lv2-assistant-sim-ui.html'), 'utf8');
+  for (const html of [formal, harness]) {
+    assert.match(html, /setTimeout/);
+    assert.doesNotMatch(html, /setInterval/);
+    assert.match(html, /refreshSeq/);
+  }
+});
+
+test('聊天：完成後重送同一把 key 回目前工作', async () => {
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_REPLAY', ['9997'], CASES.slice(0, 1));
+  const payload = {
+    token: staffToken('U_REPLAY'),
+    idempotency_key: 'chat-replay-done',
+    instruction_text: '請摘要 9997',
+    shortcut_id: 'summarize',
+  };
+  const first = await flow.submitChat(payload);
+  assert.equal(first.ok, true);
+  const job = flow.getJob('U_REPLAY', first.job.job_id).job;
+  job.status = 'done';
+  job.worker_summary_text = '合成摘要完成';
+  const replay = await flow.submitChat(payload);
+  assert.equal(replay.ok, true);
+  assert.equal(replay.job.status, 'done');
+  assert.equal(replay.job.job_id, first.job.job_id);
 });

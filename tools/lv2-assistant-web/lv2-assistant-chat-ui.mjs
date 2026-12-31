@@ -36,7 +36,18 @@ function assistantText(job) {
   if (ui.bucket === 'failed') return String(job.error_message || '處理失敗，請再送一次或換個說法。');
   if (ui.bucket === 'timed_out') return String(job.error_message || '處理逾時，結果回來後仍會顯示。');
   if (ui.bucket === 'revoked') return '這則已撤銷。';
-  return '處理中';
+  if (ui.bucket === 'link_logged') return '檔案已登錄，還沒派出。可以再送一次，或取消這則。';
+  if (ui.bucket === 'awaiting_link') return '還沒送出。可以再送一次，或取消這則。';
+  return ui.labelZh || '還沒送出。可以再送一次，或取消這則。';
+}
+
+function pendingActionsHtml(job, ui) {
+  if (ui.bucket !== 'awaiting_link' && ui.bucket !== 'link_logged') return '';
+  const id = escHtml(job.job_id);
+  return `<div class="mt-2 flex flex-wrap gap-3">
+    <button type="button" class="lv2-retry min-h-[44px] text-sm text-violet-700 underline" data-retry-job-id="${id}">再送一次</button>
+    <button type="button" class="lv2-cancel min-h-[44px] text-sm text-gray-600 underline" data-cancel-job-id="${id}">取消</button>
+  </div>`;
 }
 
 export function renderChatThreads(container, jobs, opts = {}) {
@@ -75,6 +86,7 @@ export function renderChatThreads(container, jobs, opts = {}) {
                   <div class="text-[11px] text-gray-400 mb-1">Dot</div>
                   ${escHtml(assistantText(job))}
                   ${resultLinks}
+                  ${pendingActionsHtml(job, ui)}
                 </div>
               </div>
             </div>`;
@@ -94,5 +106,20 @@ export function bindFollowUpButtons(container, onFollow) {
     const btn = ev.target.closest('[data-follow-job-id]');
     if (!btn) return;
     onFollow(btn.getAttribute('data-follow-job-id'));
+  });
+}
+
+export function bindPendingJobActions(container, { onRetry, onCancel } = {}) {
+  if (!container) return;
+  container.addEventListener('click', (ev) => {
+    const retry = ev.target.closest('[data-retry-job-id]');
+    if (retry && typeof onRetry === 'function') {
+      onRetry(retry.getAttribute('data-retry-job-id'));
+      return;
+    }
+    const cancel = ev.target.closest('[data-cancel-job-id]');
+    if (cancel && typeof onCancel === 'function') {
+      onCancel(cancel.getAttribute('data-cancel-job-id'));
+    }
   });
 }

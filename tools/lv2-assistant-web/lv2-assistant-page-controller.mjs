@@ -191,6 +191,39 @@ export class Lv2AssistantPageController {
     });
   }
 
+  async retryPendingChat({ job_id, url, metadata, file_id, size_bytes } = {}) {
+    const token = this.staffToken();
+    if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    const jobId = String(job_id || '').trim();
+    if (!jobId) return { ok: false, code: 'MISSING_JOB', message: '找不到要重送的工作' };
+    if (url) {
+      const attached = await this.attachCompanyLink({
+        job_id: jobId,
+        url,
+        metadata,
+        file_id,
+        size_bytes,
+      });
+      if (!attached.ok) return { ...attached, job: (await this.getJobView(jobId)).job };
+    }
+    const viewed = await this.getJobView(jobId);
+    if (!viewed.ok) return viewed;
+    const approved = viewed.job.approved_input_file_id
+      || (Array.isArray(viewed.job.input_file_ids) ? viewed.job.input_file_ids[0] : '');
+    const dispatched = await this.requestDispatch({
+      job_id: jobId,
+      idempotency_key: `ui-retry-${jobId}-${Date.now()}`,
+      file_id: approved || undefined,
+      expected_size_bytes: size_bytes,
+    });
+    const latest = await this.getJobView(jobId);
+    if (latest.ok) this._rememberJob(latest.job);
+    return {
+      ...dispatched,
+      job: latest.ok ? latest.job : viewed.job,
+    };
+  }
+
   async revokeJob(job_id) {
     return this.flow.revokeJob({ token: this.staffToken(), job_id });
   }

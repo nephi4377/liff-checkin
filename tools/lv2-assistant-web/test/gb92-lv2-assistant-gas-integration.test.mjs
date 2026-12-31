@@ -60,6 +60,8 @@ test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
   assert.match(html, /btn-submit/);
   assert.doesNotMatch(html, /btn-create/);
   assert.doesNotMatch(html, /btn-dispatch/);
+  assert.match(html, /bindPendingJobActions/);
+  assert.doesNotMatch(html, /setInterval/);
 });
 
 gasIt('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async () => {

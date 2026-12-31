@@ -324,6 +324,46 @@ test('瀏覽器：同源雙分頁共享 localStorage — 乙 SCOPE_DENIED（非�
   }
 });
 
+test('瀏覽器：附檔被拒後顯示待送出並可取消', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate(() => {
+      window.__gb92Harness.pendingPublic = true;
+    });
+    await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A}`);
+    await child.locator('#btn-attach').click();
+    await child.fill('#dropbox_url', 'https://www.dropbox.com/s/public/file.pdf');
+    await child.locator('#btn-submit').click();
+    await child.waitForFunction(() => {
+      const row = document.querySelector('#chat-thread [data-ui-bucket="awaiting_link"]');
+      return !!row;
+    }, null, { timeout: 8000 });
+    const threadText = await child.locator('#chat-thread').innerText();
+    assert.ok(threadText.includes('還沒送出'), '被拒附檔後應顯示還沒送出');
+    assert.ok(!threadText.includes('處理中'), '未派出不應顯示處理中');
+    assert.equal(await child.locator('[data-retry-job-id]').count(), 1);
+    await child.locator('[data-cancel-job-id]').click();
+    await child.waitForFunction(() => {
+      const row = document.querySelector('#chat-thread [data-ui-bucket="revoked"]');
+      return !!row;
+    }, null, { timeout: 8000 });
+    const after = await child.locator('#chat-thread').innerText();
+    assert.ok(after.includes('已撤銷'));
+    assert.equal(await child.evaluate(() => window.__gb92Harness.getDispatchCount()), 0);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('瀏覽器：送出連點只計入一次', async () => {
   const server = await startServer();
   const port = server.address().port;

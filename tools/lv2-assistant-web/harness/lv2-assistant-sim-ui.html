@@ -51,6 +51,7 @@ import {
   caseSelectHtml,
   renderChatThreads,
   bindFollowUpButtons,
+  bindPendingJobActions,
 } from '../lv2-assistant-chat-ui.mjs';
 import {
   GB92_SYNTH_CONTROLLED_LINK,
@@ -69,6 +70,9 @@ let followParentId = '';
 let uiBusy = false;
 let actionCooldownUntil = 0;
 let pollTimer = null;
+let pollStopped = true;
+let refreshSeq = 0;
+let renderChain = Promise.resolve();
 const BUSY_LABEL = '處理中…';
 const COOLDOWN_MS = 800;
 const POLL_MS = 400;
@@ -139,11 +143,11 @@ function setSubmitBusy(busy) {
     }
 }
 
-function runWithUiLock(fn) {
+function runWithUiLock(fn, { cooldown = true } = {}) {
     const now = Date.now();
-    if (uiBusy || now < actionCooldownUntil) return;
+    if (uiBusy || (cooldown && now < actionCooldownUntil)) return;
     uiBusy = true;
-    actionCooldownUntil = now + COOLDOWN_MS;
+    if (cooldown) actionCooldownUntil = now + COOLDOWN_MS;
     setSubmitBusy(true);
     Promise.resolve()
         .then(fn)
@@ -154,17 +158,29 @@ function runWithUiLock(fn) {
 }
 
 function stopPoll() {
+    pollStopped = true;
     if (pollTimer) {
-        clearInterval(pollTimer);
+        clearTimeout(pollTimer);
         pollTimer = null;
     }
 }
 
-function startPoll() {
-    if (pollTimer || document.hidden) return;
-    pollTimer = setInterval(() => {
-        if (!uiBusy && !document.hidden) renderJobs();
+function schedulePoll() {
+    if (pollStopped || document.hidden || pollTimer) return;
+    pollTimer = setTimeout(async () => {
+        pollTimer = null;
+        if (pollStopped || document.hidden) return;
+        try {
+            await renderJobs();
+        } catch (e) { /* 下次再刷 */ }
+        schedulePoll();
     }, POLL_MS);
+}
+
+function startPoll() {
+    if (document.hidden) return;
+    pollStopped = false;
+    schedulePoll();
 }
 
 function renderShortcuts() {
@@ -183,8 +199,16 @@ function setFollow(jobId) {
     $('follow-hint').classList.toggle('hidden', !followParentId);
 }
 
-async function renderJobs() {
+function renderJobs() {
+    const seq = ++refreshSeq;
+    const run = renderChain.then(() => paintJobs(seq));
+    renderChain = run.then(() => {}, () => {});
+    return run;
+}
+
+async function paintJobs(seq) {
     const result = await controller.refreshJobViews();
+    if (seq !== refreshSeq) return result;
     if (!result.ok && result.error) {
         if (!result.jobs.length) {
             $('chat-thread').innerHTML = `<p class="text-sm text-red-600 py-4">${esc(result.error.message)}</p>`;
@@ -221,6 +245,8 @@ window.__gb92Harness = {
     set activeJobId(v) { this._activeJobId = v; },
     set pendingFileId(v) { this._pendingFileId = v; },
     get pendingFileId() { return this._pendingFileId; },
+    set pendingPublic(v) { this._pendingPublic = !!v; },
+    get pendingPublic() { return !!this._pendingPublic; },
     set pendingFileSize(v) { this._pendingFileSize = v; },
     get pendingFileSize() { return this._pendingFileSize; },
     completeBridgeWriteback,
@@ -249,7 +275,11 @@ async function submitOnce() {
         shortcut_id: selectedShortcut,
         parent_job_id: followParentId || undefined,
         url: attachUrl || undefined,
-        metadata: attachUrl ? teamLinkMeta(pendingId) : undefined,
+        metadata: attachUrl
+            ? (window.__gb92Harness.pendingPublic
+                ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
+                : teamLinkMeta(pendingId))
+            : undefined,
         file_id: attachUrl ? pendingId : undefined,
         size_bytes: attachUrl ? size : undefined,
     });
@@ -290,6 +320,40 @@ async function init() {
     });
     $('btn-cancel-follow').addEventListener('click', () => setFollow(''));
     bindFollowUpButtons($('chat-thread'), (jobId) => setFollow(jobId));
+    bindPendingJobActions($('chat-thread'), {
+        onRetry: (jobId) => runWithUiLock(async () => {
+            const attachUrl = $('dropbox_url').value.trim();
+            const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
+            const r = await controller.retryPendingChat({
+                job_id: jobId,
+                url: attachUrl || undefined,
+                metadata: attachUrl
+                    ? (window.__gb92Harness.pendingPublic
+                        ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
+                        : teamLinkMeta(pendingId))
+                    : undefined,
+                file_id: attachUrl ? pendingId : undefined,
+                size_bytes: attachUrl ? (window.__gb92Harness.pendingFileSize || 128) : undefined,
+            });
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                await renderJobs();
+                return;
+            }
+            setStatus(r.dispatched ? '已送出處理。' : '已送出。', 'ok');
+            await renderJobs();
+        }, { cooldown: false }),
+        onCancel: (jobId) => runWithUiLock(async () => {
+            const r = await controller.revokeJob(jobId);
+            if (!r.ok) {
+                setStatus(esc(r.message || r.code), 'err');
+                await renderJobs();
+                return;
+            }
+            setStatus('已取消這則。', 'ok');
+            await renderJobs();
+        }, { cooldown: false }),
+    });
     $('btn-submit').addEventListener('click', () => runWithUiLock(submitOnce));
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) stopPoll();

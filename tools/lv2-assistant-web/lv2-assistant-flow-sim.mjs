@@ -252,7 +252,8 @@ export function createInMemoryLv2Flow(options = {}) {
         });
         if (!idem.ok) return idem;
         if (idem.mode === 'replay' && idem.item) {
-          return { ok: true, job: idem.item, replay: true };
+          const live = jobs.get(idem.item.job_id) || idem.item;
+          return { ok: true, job: live, replay: true };
         }
         const createdAt = Date.now();
         const job = {
@@ -578,8 +579,35 @@ export function createInMemoryLv2Flow(options = {}) {
     const created = await api.createJob(input);
     if (!created.ok) return created;
     const jobId = created.job.job_id;
+    const auth = created.job?.requester_user_id || input.token?.user_id;
+    const attachKey = `${input.idempotency_key}:submit-attach`;
+    const attachHash = sha256(JSON.stringify({
+      url: String(input.url || '').trim(),
+      file_id: String(input.file_id || '').trim(),
+    }));
+    const attachIdem = evaluateIdempotencySubmit({
+      idempotencyKey: attachKey,
+      priorRecord: idemStore.get(attachKey),
+      payloadHash: attachHash,
+      actorId: auth,
+    });
+    if (!attachIdem.ok) {
+      const viewed = api.getJobView(input.token?.user_id, jobId);
+      return { ...attachIdem, job: viewed.ok ? viewed.job : created.job };
+    }
+    if (attachIdem.mode === 'create') {
+      idemStore.set(attachKey, {
+        payload_hash: attachHash,
+        actor_id: auth,
+        item: { job_id: jobId },
+      });
+    }
+    const current = jobs.get(jobId) || created.job;
+    const alreadySent = ['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(
+      String(current.status || '').toLowerCase(),
+    );
     let fileId = '';
-    if (input.url) {
+    if (input.url && !alreadySent) {
       const attached = await api.attachAuthorizedCompanyLink({
         token: input.token,
         job_id: jobId,
@@ -588,7 +616,10 @@ export function createInMemoryLv2Flow(options = {}) {
         file_id: input.file_id,
         size_bytes: input.size_bytes,
       });
-      if (!attached.ok) return { ...attached, job: created.job };
+      if (!attached.ok) {
+        const viewed = api.getJobView(input.token?.user_id, jobId);
+        return { ...attached, job: viewed.ok ? viewed.job : current };
+      }
       fileId = attached.file_id || '';
     }
     const dispatched = await api.requestDispatch({
@@ -599,6 +630,18 @@ export function createInMemoryLv2Flow(options = {}) {
       expected_size_bytes: input.size_bytes,
     });
     const viewed = api.getJobView(input.token?.user_id, jobId);
+    if (!dispatched.ok) {
+      return { ...dispatched, job: viewed.ok ? viewed.job : current };
+    }
+    if (alreadySent && viewed.ok) {
+      return {
+        ok: true,
+        replay: true,
+        dispatched: false,
+        job: viewed.job,
+        bridge_payload: dispatched.bridge_payload,
+      };
+    }
     return {
       ...dispatched,
       job: viewed.ok ? viewed.job : created.job,
