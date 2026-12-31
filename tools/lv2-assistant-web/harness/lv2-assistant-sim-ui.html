@@ -78,6 +78,16 @@ const COOLDOWN_MS = 800;
 const POLL_MS = 400;
 
 const flow = createIsolatedSharedLv2Flow({ listenStorage: true });
+let dropNextSubmitResponse = false;
+const origSubmitChat = flow.submitChat.bind(flow);
+flow.submitChat = async (input) => {
+    const submitted = await origSubmitChat(input);
+    if (dropNextSubmitResponse) {
+        dropNextSubmitResponse = false;
+        return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+};
 const controller = new Lv2AssistantPageController({ flow, backendMode: 'sim' });
 
 const gb92HarnessDetailOpts = {
@@ -199,6 +209,24 @@ function setFollow(jobId) {
     $('follow-hint').classList.toggle('hidden', !followParentId);
 }
 
+function restorePendingSubmitDraft() {
+    const pending = controller.pendingSubmitSession();
+    const payload = pending && pending.payload;
+    if (!payload) return;
+    if (payload.instruction_text) $('instruction').value = payload.instruction_text;
+    if (payload.project_id) $('project_id').value = payload.project_id;
+    if (payload.shortcut_id) {
+        selectedShortcut = payload.shortcut_id;
+        renderShortcuts();
+    }
+    if (payload.parent_job_id) setFollow(payload.parent_job_id);
+    if (payload.url) {
+        $('dropbox_url').value = payload.url;
+        $('attach-row').classList.remove('hidden');
+    }
+    setStatus('剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
+}
+
 function renderJobs() {
     const seq = ++refreshSeq;
     const run = renderChain.then(() => paintJobs(seq));
@@ -251,6 +279,8 @@ window.__gb92Harness = {
     get pendingFileSize() { return this._pendingFileSize; },
     completeBridgeWriteback,
     getDispatchCount: () => flow.getDispatchCount(),
+    set dropNextSubmitResponse(v) { dropNextSubmitResponse = !!v; },
+    get dropNextSubmitResponse() { return dropNextSubmitResponse; },
     simPatchJobStatus: (jobId, patch) => flow.simPatchJobStatus({ job_id: jobId, ...patch }),
     renderJobs,
     get followParentId() { return followParentId; },
@@ -268,7 +298,6 @@ async function submitOnce() {
     const size = window.__gb92Harness.pendingFileSize || 128;
     const shortcut = resolveShortcutTaskType(selectedShortcut);
     const r = await controller.submitChat({
-        idempotency_key: `ui-submit-${Date.now()}`,
         instruction_text: text,
         task_type: shortcut.task_type,
         project_id: $('project_id').value,
@@ -284,7 +313,10 @@ async function submitOnce() {
         size_bytes: attachUrl ? size : undefined,
     });
     if (!r.ok) {
-        setStatus(esc(r.message || r.code), 'err');
+        const hint = r.ambiguous
+            ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
+            : (r.message || r.code);
+        setStatus(esc(hint), 'err');
         if (r.job?.job_id) window.__gb92Harness.activeJobId = r.job.job_id;
         await renderJobs();
         return;
@@ -315,6 +347,7 @@ async function init() {
     const cases = (boot.viewer.authorized_project_ids || []).map((project_id) => ({ project_id, project_name: project_id }));
     controller.applyAuthorizedCases(cases);
     $('project_id').innerHTML = caseSelectHtml(controller.viewer.authorized_cases || [], '');
+    restorePendingSubmitDraft();
     $('btn-attach').addEventListener('click', () => {
         $('attach-row').classList.toggle('hidden');
     });

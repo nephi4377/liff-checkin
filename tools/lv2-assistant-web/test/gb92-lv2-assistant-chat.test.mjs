@@ -192,6 +192,117 @@ test('正式頁與 harness：輪詢等當次刷新結束再排下一次', () => 
   }
 });
 
+test('正式頁與 harness：結果不明時不重產送出識別', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const formal = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
+  const harness = readFileSync(join(here, '../harness/lv2-assistant-sim-ui.html'), 'utf8');
+  const controllerSrc = readFileSync(join(here, '../lv2-assistant-page-controller.mjs'), 'utf8');
+  for (const html of [formal, harness]) {
+    assert.doesNotMatch(html, /ui-submit-\$\{Date\.now\(\)\}/);
+    assert.match(html, /submitChat\(/);
+    assert.match(html, /剛才送出的結果還不確定/);
+  }
+  assert.doesNotMatch(controllerSrc, /ui-retry-\$\{jobId\}-\$\{Date\.now\(\)\}/);
+  assert.match(controllerSrc, /reconcilePendingSubmit/);
+  assert.match(controllerSrc, /pendingRetryDispatchKey/);
+});
+
+test('送出識別：結果不明沿用同一把 key，改內容才換新', async () => {
+  const { createMemorySubmitStore, fingerprintSubmitIntent, resolveSubmitIdentity } = await import(
+    '../lv2-assistant-submit-session.mjs'
+  );
+  const store = createMemorySubmitStore();
+  const first = resolveSubmitIdentity({
+    store,
+    userId: 'U_KEY',
+    input: { instruction_text: '請摘要 9997' },
+  });
+  const retry = resolveSubmitIdentity({
+    store,
+    userId: 'U_KEY',
+    input: { instruction_text: '請摘要 9997' },
+  });
+  assert.equal(retry.key, first.key);
+  assert.equal(retry.reused, true);
+  const changed = resolveSubmitIdentity({
+    store,
+    userId: 'U_KEY',
+    input: { instruction_text: '請改整理格式' },
+  });
+  assert.notEqual(changed.key, first.key);
+  assert.notEqual(fingerprintSubmitIntent({ instruction_text: '請摘要 9997' }), fingerprintSubmitIntent({ instruction_text: '請改整理格式' }));
+});
+
+test('頁面控制器：回應遺失後重試只建立一筆，完成後重送回原工作', async () => {
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_LOST', ['9997'], CASES.slice(0, 1));
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim' });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_LOST',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  c.applyAuthorizedCases([{ project_id: '9997', project_name: '測試用 請勿傳客' }]);
+
+  const payload = {
+    instruction_text: '請摘要 9997',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+  };
+  const lost = await c.submitChat(payload);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.ambiguous, true);
+  const pending = c.pendingSubmitSession();
+  assert.ok(pending?.key, '結果不明時應留下原送出識別');
+
+  const retry = await c.submitChat(payload);
+  assert.equal(retry.ok, true);
+  assert.ok(retry.job?.job_id);
+  const listed = await c.refreshJobViews();
+  assert.equal(listed.jobs.length, 1, '重試後只應有一筆工作');
+  assert.equal(flow.getDispatchCount(), 1, '重試後只應派工一次');
+  assert.equal(retry.job.idempotency_key, pending.key);
+
+  const live = flow.getJob('U_LOST', retry.job.job_id).job;
+  live.status = 'done';
+  live.worker_summary_text = '合成摘要完成';
+  const replay = await c.submitChat({
+    ...payload,
+    idempotency_key: pending.key,
+  });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.job.job_id, retry.job.job_id);
+  assert.equal(replay.job.status, 'done');
+  assert.equal(flow.getDispatchCount(), 1);
+
+  const pendingRetry = await c.retryPendingChat({ job_id: retry.job.job_id });
+  assert.equal(pendingRetry.ok, true);
+  assert.equal(pendingRetry.job.job_id, retry.job.job_id);
+  assert.equal(pendingRetry.job.status, 'done');
+  assert.equal(flow.getDispatchCount(), 1);
+});
+
 test('聊天：完成後重送同一把 key 回目前工作', async () => {
   const flow = createInMemoryLv2Flow();
   flow.seedCaseAuth('U_REPLAY', ['9997'], CASES.slice(0, 1));

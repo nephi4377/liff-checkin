@@ -104,8 +104,8 @@ async function submitChat(frame, { text, projectId, attach, shortcut } = {}) {
   await frame.locator('#btn-submit').click();
   await frame.waitForFunction(() => {
     const s = document.getElementById('status')?.textContent || '';
-    return s.includes('已送出') || s.includes('失敗') || s.includes('擋');
-  }, { timeout: 8000 });
+    return s.includes('已送出') || s.includes('失敗') || s.includes('擋') || s.includes('還不確定');
+  }, null, { timeout: 8000 });
 }
 
 async function waitJobDone(frame, jobId) {
@@ -358,6 +358,75 @@ test('瀏覽器：附檔被拒後顯示待送出並可取消', async () => {
     const after = await child.locator('#chat-thread').innerText();
     assert.ok(after.includes('已撤銷'));
     assert.equal(await child.evaluate(() => window.__gb92Harness.getDispatchCount()), 0);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：回應遺失後重試只建立一筆工作', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate(() => {
+      const harness = window.__gb92Harness;
+      harness.dropNextSubmitResponse = true;
+      const flow = harness.flow;
+      const origSubmit = flow.submitChat.bind(flow);
+      const origList = flow.listJobs.bind(flow);
+      let failListAfterDrop = false;
+      flow.submitChat = async (input) => {
+        const submitted = await origSubmit(input);
+        failListAfterDrop = true;
+        return submitted;
+      };
+      flow.listJobs = (viewerUserId, nowMs) => {
+        if (failListAfterDrop) {
+          failListAfterDrop = false;
+          return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+        }
+        return origList(viewerUserId, nowMs);
+      };
+    });
+    const text = `請整理 ${GB92_SYNTH_PROJECT_A} 會議重點`;
+    await submitChat(child, { text });
+    const statusAfterDrop = await child.locator('#status').innerText();
+    if (statusAfterDrop.includes('還不確定')) {
+      await child.waitForTimeout(COOLDOWN_MS + 80);
+      await child.locator('#btn-submit').click();
+      await child.waitForFunction(() => {
+        const s = document.getElementById('status')?.textContent || '';
+        return s.includes('已送出') || s.includes('失敗');
+      }, null, { timeout: 8000 });
+    }
+    const items = await child.locator('#chat-thread [data-job-id]').count();
+    assert.equal(items, 1, '回應遺失後重試只應產生一筆工作');
+    assert.equal(await child.evaluate(() => window.__gb92Harness.getDispatchCount()), 1);
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId
+      || document.querySelector('#chat-thread [data-job-id]')?.getAttribute('data-job-id'));
+    await waitJobDone(child, jobId);
+    const view = await child.evaluate((jid) => window.__gb92Harness.controller.getJobView(jid), jobId);
+    assert.equal(view.job.status, 'done');
+    const replay = await child.evaluate(async ({ jid, instruction }) => {
+      const current = await window.__gb92Harness.controller.getJobView(jid);
+      return window.__gb92Harness.controller.submitChat({
+        idempotency_key: current.job.idempotency_key,
+        instruction_text: instruction,
+      });
+    }, { jid: jobId, instruction: text });
+    assert.equal(replay.ok, true);
+    assert.equal(replay.job.job_id, jobId);
+    assert.equal(replay.job.status, 'done');
+    assert.equal(await child.evaluate(() => window.__gb92Harness.getDispatchCount()), 1);
+    assert.equal(await child.locator('#chat-thread [data-job-id]').count(), 1);
+    await assertNoHorizontalOverflow(child);
   } finally {
     await browser.close();
     server.close();

@@ -270,6 +270,7 @@ export function createInMemoryLv2Flow(options = {}) {
           thread_id: parent ? (parent.thread_id || parent.job_id) : jobId,
           job_folder_path: folder,
           created_at_ms: createdAt,
+          idempotency_key,
           status: 'awaiting_upload',
           result_links: [],
           input_file_ids: [],

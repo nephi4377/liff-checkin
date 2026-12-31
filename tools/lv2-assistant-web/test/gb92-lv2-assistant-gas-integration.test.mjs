@@ -320,6 +320,66 @@ gasIt('整合：未 await 的 getJobView 沒有 ok；await 後才拿得到已核
   assert.equal(disp.bridge_payload?.controlled_links?.[0]?.file_id, approved);
 });
 
+gasIt('整合：回應遺失後重試只建立一筆，完成後重送回原工作', async () => {
+  const { context } = loadLv2Sandbox();
+  const callAction = gasClient(context);
+  const flow = createLv2GasFlow({ callAction });
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = async (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  const page = new Lv2AssistantPageController({ flow, backendMode: 'gas' });
+  assert.equal(page.bootstrapFromHubProfile({
+    user_id: TEST_USER,
+    permission: 2,
+    authorized_project_ids: [TEST_PROJECT],
+  }).ok, true);
+  const payload = {
+    instruction_text: `請摘要 ${TEST_PROJECT}`,
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  };
+  const lost = await page.submitChat(payload);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.ambiguous, true);
+  const pending = page.pendingSubmitSession();
+  assert.ok(pending?.key);
+  const retry = await page.submitChat(payload);
+  assert.equal(retry.ok, true);
+  const listed = await callAction('lv2_assistant_job_list', {});
+  assert.equal((listed.jobs || []).length, 1);
+  const patched = await callAction('lv2_assistant_job_patch_from_bridge', {
+    job_id: retry.job.job_id,
+    status: 'done',
+    worker_summary_text: '合成摘要完成',
+    result_file_ids: ['id:OUT-GB92'],
+    lv2_assistant_bridge_key: BRIDGE_KEY,
+    bridge_agent: { agent_id: 'agt_dot' },
+  });
+  assert.equal(patched.success, true);
+  const replay = await page.submitChat({ ...payload, idempotency_key: pending.key });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.job.job_id, retry.job.job_id);
+  assert.equal(replay.job.status, 'done');
+});
+
 gasIt('整合：聊天一次送出可不選案件', async () => {
   const { context } = loadLv2Sandbox();
   const call = gasClient(context);

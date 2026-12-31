@@ -8,6 +8,17 @@ import {
   normalizeEmployeePermission,
   scanBrowserStorageForForbiddenCredentials,
 } from './lv2-assistant-contract.mjs';
+import {
+  clearSubmitSession,
+  findJobBySubmitKey,
+  isAmbiguousSubmitFailure,
+  isSettledSubmitJob,
+  markSubmitSessionJob,
+  pendingRetryDispatchKey,
+  readSubmitSession,
+  resolveSubmitIdentity,
+  resolveSubmitStore,
+} from './lv2-assistant-submit-session.mjs';
 
 const SYNTH_PROJECTS_BY_USER = {
   __default: ['PRJ-SYNTH-GB92'],
@@ -27,6 +38,7 @@ export class Lv2AssistantPageController {
     this.viewer = null;
     this.jobs = [];
     this.backendMode = options.backendMode || (options.flow ? 'custom' : 'sim');
+    this.submitStore = resolveSubmitStore(options.submitStore);
   }
 
   assertBrowserSafe(storageSnapshot = {}) {
@@ -112,42 +124,116 @@ export class Lv2AssistantPageController {
     return created;
   }
 
-  async submitChat(input) {
+  pendingSubmitSession() {
+    if (!this.viewer) return null;
+    return readSubmitSession(this.submitStore, this.viewer.user_id);
+  }
+
+  async reconcilePendingSubmit(session) {
+    if (!session) return { ok: true, job: null };
+    const listed = await this.refreshJobViews();
+    const fromList = listed.ok
+      ? findJobBySubmitKey(listed.jobs, session.key, session.job_id)
+      : findJobBySubmitKey(this.jobs, session.key, session.job_id);
+    if (fromList) return { ok: true, job: fromList, listed };
+    if (session.job_id) {
+      const viewed = await this.getJobView(session.job_id);
+      if (viewed.ok && viewed.job) return { ok: true, job: viewed.job, listed };
+    }
+    return { ok: listed.ok, job: null, listed, error: listed.ok ? null : listed.error };
+  }
+
+  async submitChat(input = {}) {
+    const token = this.staffToken();
+    if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    const identity = resolveSubmitIdentity({
+      store: this.submitStore,
+      userId: this.viewer.user_id,
+      input,
+    });
+    const payload = { ...input, idempotency_key: identity.key };
+    const reconciled = await this.reconcilePendingSubmit(identity.session);
+    if (reconciled.job) {
+      markSubmitSessionJob(this.submitStore, this.viewer.user_id, reconciled.job.job_id);
+      if (isSettledSubmitJob(reconciled.job)) {
+        this._rememberJob(reconciled.job);
+        clearSubmitSession(this.submitStore, this.viewer.user_id);
+        return {
+          ok: true,
+          replay: true,
+          dispatched: false,
+          job: reconciled.job,
+        };
+      }
+    }
+
+    let submitted;
     if (typeof this.flow.submitChat === 'function') {
-      const submitted = await this.flow.submitChat({
-        token: this.staffToken(),
-        ...input,
+      submitted = await this.flow.submitChat({
+        token,
+        ...payload,
       });
-      if (submitted.ok && submitted.job) this._rememberJob(submitted.job);
+    } else {
+      const created = await this.createJob(payload);
+      if (!created.ok) {
+        submitted = created;
+      } else {
+        const jobId = created.job.job_id;
+        if (payload.url) {
+          const attached = await this.attachCompanyLink({
+            job_id: jobId,
+            url: payload.url,
+            metadata: payload.metadata,
+            file_id: payload.file_id,
+            size_bytes: payload.size_bytes,
+          });
+          if (!attached.ok) submitted = { ...attached, job: created.job };
+        }
+        if (!submitted) {
+          const viewed = await this.getJobView(jobId);
+          const fileId = viewed.ok
+            ? viewed.job.approved_input_file_id || (viewed.job.input_file_ids || [])[0]
+            : '';
+          const dispatched = await this.requestDispatch({
+            job_id: jobId,
+            idempotency_key: `${payload.idempotency_key}:dispatch`,
+            file_id: fileId || undefined,
+            expected_size_bytes: payload.size_bytes,
+          });
+          const latest = await this.getJobView(jobId);
+          submitted = {
+            ...dispatched,
+            job: latest.ok ? latest.job : created.job,
+          };
+        }
+      }
+    }
+
+    if (submitted?.job?.job_id) {
+      this._rememberJob(submitted.job);
+      markSubmitSessionJob(this.submitStore, this.viewer.user_id, submitted.job.job_id);
+    }
+    if (submitted?.ok) {
+      clearSubmitSession(this.submitStore, this.viewer.user_id);
       return submitted;
     }
-    const created = await this.createJob(input);
-    if (!created.ok) return created;
-    const jobId = created.job.job_id;
-    if (input.url) {
-      const attached = await this.attachCompanyLink({
-        job_id: jobId,
-        url: input.url,
-        metadata: input.metadata,
-        file_id: input.file_id,
-        size_bytes: input.size_bytes,
+    if (isAmbiguousSubmitFailure(submitted)) {
+      const after = await this.reconcilePendingSubmit({
+        ...identity.session,
+        job_id: submitted?.job?.job_id || identity.session.job_id,
       });
-      if (!attached.ok) return { ...attached, job: created.job };
+      if (after.job && isSettledSubmitJob(after.job)) {
+        this._rememberJob(after.job);
+        clearSubmitSession(this.submitStore, this.viewer.user_id);
+        return { ok: true, replay: true, dispatched: false, job: after.job };
+      }
+      return {
+        ...(submitted || { ok: false, code: 'NETWORK', message: '送出結果不明' }),
+        ambiguous: true,
+        idempotency_key: identity.key,
+      };
     }
-    const viewed = await this.getJobView(jobId);
-    const fileId = viewed.ok ? (viewed.job.approved_input_file_id || (viewed.job.input_file_ids || [])[0]) : '';
-    const dispatched = await this.requestDispatch({
-      job_id: jobId,
-      idempotency_key: `${input.idempotency_key}:dispatch`,
-      file_id: fileId || undefined,
-      expected_size_bytes: input.size_bytes,
-    });
-    const latest = await this.getJobView(jobId);
-    if (latest.ok) this._rememberJob(latest.job);
-    return {
-      ...dispatched,
-      job: latest.ok ? latest.job : created.job,
-    };
+    return submitted;
   }
 
   async attachCompanyLink({ job_id, url, metadata, file_id, size_bytes = 128 }) {
@@ -196,6 +282,15 @@ export class Lv2AssistantPageController {
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const jobId = String(job_id || '').trim();
     if (!jobId) return { ok: false, code: 'MISSING_JOB', message: '找不到要重送的工作' };
+    const viewed = await this.getJobView(jobId);
+    if (!viewed.ok) return viewed;
+    if (String(viewed.job.status || '').toLowerCase() === 'revoked') {
+      return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷', job: viewed.job };
+    }
+    if (isSettledSubmitJob(viewed.job)) {
+      this._rememberJob(viewed.job);
+      return { ok: true, replay: true, dispatched: false, job: viewed.job };
+    }
     if (url) {
       const attached = await this.attachCompanyLink({
         job_id: jobId,
@@ -206,21 +301,30 @@ export class Lv2AssistantPageController {
       });
       if (!attached.ok) return { ...attached, job: (await this.getJobView(jobId)).job };
     }
-    const viewed = await this.getJobView(jobId);
-    if (!viewed.ok) return viewed;
-    const approved = viewed.job.approved_input_file_id
-      || (Array.isArray(viewed.job.input_file_ids) ? viewed.job.input_file_ids[0] : '');
+    const latestView = await this.getJobView(jobId);
+    if (!latestView.ok) return latestView;
+    if (isSettledSubmitJob(latestView.job)) {
+      this._rememberJob(latestView.job);
+      return { ok: true, replay: true, dispatched: false, job: latestView.job };
+    }
+    const approved = latestView.job.approved_input_file_id
+      || (Array.isArray(latestView.job.input_file_ids) ? latestView.job.input_file_ids[0] : '');
+    const dispatchKey = pendingRetryDispatchKey(latestView.job) || `pending-retry-${jobId}`;
     const dispatched = await this.requestDispatch({
       job_id: jobId,
-      idempotency_key: `ui-retry-${jobId}-${Date.now()}`,
+      idempotency_key: dispatchKey,
       file_id: approved || undefined,
       expected_size_bytes: size_bytes,
     });
     const latest = await this.getJobView(jobId);
     if (latest.ok) this._rememberJob(latest.job);
+    if (!dispatched.ok && latest.ok && isSettledSubmitJob(latest.job)
+      && ['JOB_ALREADY_DONE', 'JOB_BUSY'].includes(String(dispatched.code || ''))) {
+      return { ok: true, replay: true, dispatched: false, job: latest.job };
+    }
     return {
       ...dispatched,
-      job: latest.ok ? latest.job : viewed.job,
+      job: latest.ok ? latest.job : latestView.job,
     };
   }
 
