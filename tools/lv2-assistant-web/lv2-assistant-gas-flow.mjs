@@ -28,15 +28,45 @@ export function createLv2GasFlow(deps) {
       return { ok: true, cases: Array.isArray(res.cases) ? res.cases : [] };
     },
 
-    async createJob({ idempotency_key, instruction_text, task_type, project_id }) {
+    async createJob({ idempotency_key, instruction_text, task_type, project_id, shortcut_id, parent_job_id }) {
       const res = await callAction('lv2_assistant_job_create', {
         idempotency_key,
         instruction_text,
         task_type,
         project_id,
+        shortcut_id,
+        parent_job_id,
       });
       if (res.success === false) return fail(res);
       return { ok: true, job: res.job, replay: !!res.replay };
+    },
+
+    async submitChat({
+      idempotency_key,
+      instruction_text,
+      task_type,
+      project_id,
+      shortcut_id,
+      parent_job_id,
+      url,
+    }) {
+      const res = await callAction('lv2_assistant_job_submit', {
+        idempotency_key,
+        instruction_text,
+        task_type,
+        project_id,
+        shortcut_id,
+        parent_job_id,
+        url,
+      });
+      if (res.success === false) return { ...fail(res), job: res.job, dispatched: false };
+      return {
+        ok: true,
+        job: res.job,
+        replay: !!res.replay,
+        dispatched: !!res.dispatched,
+        bridge_payload: res.bridge_payload,
+      };
     },
 
     async attachAuthorizedCompanyLink({ job_id, url, size_bytes }) {

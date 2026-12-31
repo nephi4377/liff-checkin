@@ -14,6 +14,13 @@ export const JOB_PROCESSING_TIMEOUT_MS_DEFAULT = 24 * 60 * 60 * 1000;
 /** 正式案／工作授權來源：權限 ≥2 可選進行中案件 */
 export const FORMAL_CASE_AUTHORITY_SOURCE =
   'lv2_permission_ge_2_active_cases';
+export const LV2_UNSPECIFIED_PROJECT_ID = 'unspecified';
+export const LV2_UNSPECIFIED_PROJECT_NAME = '未指定案件';
+
+export function isLv2UnspecifiedProjectId(projectId) {
+  const id = String(projectId || '').trim();
+  return !id || id === LV2_UNSPECIFIED_PROJECT_ID;
+}
 const MS_PER_DAY = 86_400_000;
 
 const BROWSER_FORBIDDEN_CREDENTIAL_KEYS = [
@@ -72,6 +79,11 @@ const BRIDGE_INPUT_ALLOWED_KEYS = new Set([
   'project_id',
   'project_name',
   'requester_name',
+  'requester_user_id',
+  'case_auth_verified',
+  'case_authority_source',
+  'case_unspecified',
+  'parent_job_id',
 ]);
 
 export const GB92_TASK_TYPES = Object.freeze([
@@ -231,9 +243,15 @@ export function buildBridgeJobSubmitPayload(input) {
     idempotency_key: idempotencyKey,
     task_type: taskType,
     instruction_text: instruction,
-    project_id: String(input.project_id || '').trim(),
-    project_name: String(input.project_name || '').trim(),
+    project_id: String(input.project_id || '').trim() || LV2_UNSPECIFIED_PROJECT_ID,
+    project_name: String(input.project_name || '').trim()
+      || (isLv2UnspecifiedProjectId(input.project_id) ? LV2_UNSPECIFIED_PROJECT_NAME : ''),
     requester_name: String(input.requester_name || '').trim(),
+    requester_user_id: String(input.requester_user_id || '').trim(),
+    case_auth_verified: input.case_auth_verified === true,
+    case_authority_source: String(input.case_authority_source || '').trim(),
+    case_unspecified: isLv2UnspecifiedProjectId(input.project_id) || input.case_unspecified === true,
+    parent_job_id: input.parent_job_id ? String(input.parent_job_id).trim() : undefined,
     controlled_links: links.map((l) => ({
       kind: String(l.kind || 'dropbox'),
       file_id: l.file_id ? String(l.file_id) : undefined,
@@ -320,7 +338,10 @@ export function assertEmployeeCaseAuthorization(ctx) {
   if (!employeeUserId) {
     return { ok: false, code: 'MISSING_USER', message: '缺少員工身分' };
   }
-  if (!projectId) {
+  if (isLv2UnspecifiedProjectId(projectId)) {
+    if (ctx?.allow_unspecified === true) {
+      return { ok: true, project_id: LV2_UNSPECIFIED_PROJECT_ID, case_unspecified: true };
+    }
     return { ok: false, code: 'MISSING_PROJECT', message: '缺少案件編號' };
   }
   if (!list.includes(projectId)) {
@@ -430,6 +451,7 @@ export function validateUploadVerificationGate(ctx) {
     employee_user_id: ownerUserId,
     project_id: projectId,
     authorized_project_ids: ctx.authorized_project_ids,
+    allow_unspecified: isLv2UnspecifiedProjectId(projectId),
   });
   if (!caseAuth.ok) return gateFail(caseAuth.code, caseAuth.message);
   const isolation = validateCompanyStagingPath({

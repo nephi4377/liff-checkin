@@ -27,6 +27,7 @@ const gasIt = backendGasAvailable()
 function gasClient(context) {
   const map = {
     lv2_assistant_job_create: 'handleLv2AssistantJobCreate_',
+    lv2_assistant_job_submit: 'handleLv2AssistantJobSubmit_',
     lv2_assistant_upload_prepare: 'handleLv2AssistantUploadPrepare_',
     lv2_assistant_job_attach_input: 'handleLv2AssistantJobAttachInput_',
     lv2_assistant_job_request_dispatch: 'handleLv2AssistantJobRequestDispatch_',
@@ -55,14 +56,10 @@ test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
   assert.doesNotMatch(html, /forceSim/);
   assert.doesNotMatch(html, /127\.0\.0\.1/);
   assert.match(html, /lv2AssistantCall/);
-  assert.match(
-    html,
-    /runWithUiLock\('btn-dispatch'[\s\S]*await controller\.getJobView\(activeJobId\)[\s\S]*resolveApprovedInputFileId\(vPre\.job\)/,
-  );
-  assert.doesNotMatch(
-    html,
-    /btn-dispatch[\s\S]{0,180}const vPre = activeJobId \? controller\.getJobView\(activeJobId\)/,
-  );
+  assert.match(html, /lv2_assistant_job_submit|submitChat/);
+  assert.match(html, /btn-submit/);
+  assert.doesNotMatch(html, /btn-create/);
+  assert.doesNotMatch(html, /btn-dispatch/);
 });
 
 gasIt('整合：Bridge outbox → patch → 前端 gas flow 回讀 done', async () => {
@@ -319,6 +316,19 @@ gasIt('整合：未 await 的 getJobView 沒有 ok；await 後才拿得到已核
   });
   assert.equal(disp.dispatched, true);
   assert.equal(disp.bridge_payload?.controlled_links?.[0]?.file_id, approved);
+});
+
+gasIt('整合：聊天一次送出可不選案件', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const submitted = await call('lv2_assistant_job_submit', {
+    idempotency_key: 'gas-chat-unspec',
+    instruction_text: '幫我整理內部會議重點',
+  });
+  assert.equal(submitted.success, true);
+  assert.equal(submitted.job.project_id, 'unspecified');
+  assert.equal(submitted.dispatched, true);
+  assert.equal(submitted.bridge_payload.case_auth_verified, true);
 });
 
 gasIt('整合：公開分享連結被拒', async () => {

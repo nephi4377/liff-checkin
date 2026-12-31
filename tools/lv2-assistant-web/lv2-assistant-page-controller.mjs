@@ -80,7 +80,7 @@ export class Lv2AssistantPageController {
     this.viewer.authorized_cases = normalized;
     this.viewer.authorized_project_ids = normalized.map((c) => c.project_id);
     if (typeof this.flow.seedCaseAuth === 'function') {
-      this.flow.seedCaseAuth(this.viewer.user_id, this.viewer.authorized_project_ids);
+      this.flow.seedCaseAuth(this.viewer.user_id, this.viewer.authorized_project_ids, normalized);
     }
     return { ok: true, viewer: this.viewer };
   }
@@ -96,7 +96,7 @@ export class Lv2AssistantPageController {
     };
   }
 
-  async createJob({ idempotency_key, instruction_text, task_type, project_id }) {
+  async createJob({ idempotency_key, instruction_text, task_type, project_id, shortcut_id, parent_job_id }) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const created = await this.flow.createJob({
@@ -104,10 +104,50 @@ export class Lv2AssistantPageController {
       idempotency_key,
       instruction_text,
       task_type,
-      project_id: project_id || this.viewer.authorized_project_ids[0],
+      project_id: project_id || '',
+      shortcut_id,
+      parent_job_id,
     });
     if (created.ok && created.job) this._rememberJob(created.job);
     return created;
+  }
+
+  async submitChat(input) {
+    if (typeof this.flow.submitChat === 'function') {
+      const submitted = await this.flow.submitChat({
+        token: this.staffToken(),
+        ...input,
+      });
+      if (submitted.ok && submitted.job) this._rememberJob(submitted.job);
+      return submitted;
+    }
+    const created = await this.createJob(input);
+    if (!created.ok) return created;
+    const jobId = created.job.job_id;
+    if (input.url) {
+      const attached = await this.attachCompanyLink({
+        job_id: jobId,
+        url: input.url,
+        metadata: input.metadata,
+        file_id: input.file_id,
+        size_bytes: input.size_bytes,
+      });
+      if (!attached.ok) return { ...attached, job: created.job };
+    }
+    const viewed = await this.getJobView(jobId);
+    const fileId = viewed.ok ? (viewed.job.approved_input_file_id || (viewed.job.input_file_ids || [])[0]) : '';
+    const dispatched = await this.requestDispatch({
+      job_id: jobId,
+      idempotency_key: `${input.idempotency_key}:dispatch`,
+      file_id: fileId || undefined,
+      expected_size_bytes: input.size_bytes,
+    });
+    const latest = await this.getJobView(jobId);
+    if (latest.ok) this._rememberJob(latest.job);
+    return {
+      ...dispatched,
+      job: latest.ok ? latest.job : created.job,
+    };
   }
 
   async attachCompanyLink({ job_id, url, metadata, file_id, size_bytes = 128 }) {
