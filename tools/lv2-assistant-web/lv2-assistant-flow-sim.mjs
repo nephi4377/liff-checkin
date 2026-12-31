@@ -407,7 +407,7 @@ export function createInMemoryLv2Flow(options = {}) {
             file_parent_path: file.file_parent_path,
             permission_verified: true,
             staging_acl_isolated: true,
-            folder_members: ['company_service'],
+            folder_members: ['tanxintainan002@gmail.com'],
           });
           if (!gate.ok) return { ok: false, gate, dispatched: false };
           links.push({ kind: 'dropbox', file_id: currentFileId });

@@ -296,7 +296,7 @@ export function validateControlledDropboxReference(ref) {
   const isDropboxHost =
     host === 'dropbox.com' || host.endsWith('.dropbox.com') || host.endsWith('.dropboxusercontent.com');
   if (!isDropboxHost) {
-    return { ok: false, code: 'INVALID_LINK', message: '僅接受 Dropbox 連結' };
+    return { ok: false, code: 'INVALID_LINK', message: '請貼公司檔案連結' };
   }
   if (host.includes('dropboxusercontent.com') && parsed.searchParams.get('dl') === '1') {
     return { ok: false, code: 'PUBLIC_LINK_FORBIDDEN', message: '不可使用匿名公開下載連結' };
@@ -390,8 +390,22 @@ export function validateCompanyStagingPath(ctx) {
     return { ok: false, code: 'STAGING_NOT_ISOLATED', message: '暫存目錄未確認公司受控隔離' };
   }
   const members = Array.isArray(ctx?.folder_members) ? ctx.folder_members : [];
-  if (members.some((m) => m === 'public' || m === 'anonymous' || m === 'link_only')) {
-    return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存不可匿名或公開分享' };
+  if (!members.length) {
+    return { ok: false, code: 'STAGING_ACL_UNVERIFIED', message: '無法確認暫存成員' };
+  }
+  const allow = new Set([
+    'nephihuang@gmail.com',
+    'tanxintainan002@gmail.com',
+    'company_unshared',
+  ]);
+  for (const raw of members) {
+    const member = String(raw || '').trim().toLowerCase();
+    if (!member || member === 'public' || member === 'anonymous' || member === 'link_only' || member === 'anyone') {
+      return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存不可匿名或公開分享' };
+    }
+    if (!allow.has(member)) {
+      return { ok: false, code: 'STAGING_OVERSHARED', message: '暫存夾出現未授權的人或分享，不能使用' };
+    }
   }
   return { ok: true };
 }
@@ -580,7 +594,7 @@ export function assertPhase1AttachmentPolicy(ctx) {
   return {
     ok: false,
     code: 'PHASE1_DIRECT_UPLOAD_DISABLED',
-    message: '請改用迴紋針附檔，或貼公司 Dropbox 連結',
+    message: '請改用迴紋針附檔，或貼公司檔案連結',
   };
 }
 

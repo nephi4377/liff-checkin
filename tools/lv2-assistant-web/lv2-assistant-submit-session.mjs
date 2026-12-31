@@ -185,31 +185,48 @@ export function pendingRetryDispatchKey(job) {
   return jobId ? `pending-retry-${jobId}` : '';
 }
 
-function fileFingerprint(file = {}) {
-  return [
-    String(file?.filename || file?.name || ''),
-    String(Number(file?.size_bytes || file?.size || 0) || 0),
-    fileContentSha256(file),
-  ].join('\0');
+function fileContentDigest(file = {}) {
+  return String(fileContentSha256(file) || '').trim().toLowerCase();
+}
+
+function fileDigestList(files) {
+  return (Array.isArray(files) ? files : []).map((file) => fileContentDigest(file));
+}
+
+function sameDigestMultiset(left, right) {
+  if (left.some((value) => !value) || right.some((value) => !value)) return false;
+  if (left.length !== right.length) return false;
+  const a = left.slice().sort();
+  const b = right.slice().sort();
+  return a.every((value, idx) => value === b[idx]);
+}
+
+/**
+ * 三種附件狀態，一律比內容摘要，不看筆數：
+ * - unreselected：上次有檔，這次完全沒重選
+ * - restored：內容摘要完全相同
+ * - changed：有重選但內容不同、缺摘要、或多或少
+ * - none：兩邊都沒檔
+ */
+export function pendingSubmitFileRestoreState(pending, input = {}) {
+  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
+  const got = Array.isArray(input.files) ? input.files : [];
+  if (!wanted.length && !got.length) return 'none';
+  if (wanted.length && !got.length) return 'unreselected';
+  if (!wanted.length && got.length) return 'changed';
+  const wantedDigests = fileDigestList(wanted);
+  const gotDigests = fileDigestList(got);
+  if (sameDigestMultiset(wantedDigests, gotDigests)) return 'restored';
+  return 'changed';
 }
 
 export function pendingSubmitFilesNeedReselect(pending, input = {}) {
-  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
-  if (!wanted.length) return false;
-  const got = Array.isArray(input.files) ? input.files : [];
-  return got.length < wanted.length;
+  return pendingSubmitFileRestoreState(pending, input) === 'unreselected';
 }
 
 export function pendingSubmitFilesMatch(pending, input = {}) {
-  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
-  const got = Array.isArray(input.files) ? input.files : [];
-  if (!wanted.length) return !got.length;
-  if (got.length !== wanted.length) return false;
-  const a = wanted.map(fileFingerprint).sort();
-  const b = got.map(fileFingerprint).sort();
-  if (a.some((value) => !String(value).split('\0')[2])) return false;
-  if (b.some((value) => !String(value).split('\0')[2])) return false;
-  return a.every((value, idx) => value === b[idx]);
+  const state = pendingSubmitFileRestoreState(pending, input);
+  return state === 'restored' || state === 'none';
 }
 
 export function fingerprintSubmitIntentWithoutFiles(input = {}) {

@@ -143,7 +143,21 @@ export function resolveJobInputFileIds(job) {
 export { resolveApprovedInputFileId };
 
 const INPUT_DROPBOX_ACCESS_NOTE_ZH =
-  '正式開檔靠公司已授權路徑，頁面不保存也不回傳 rlkey。';
+  '開檔要靠公司已授權的位置。';
+
+const EMPLOYEE_TECHNICAL_RE =
+  /job_id|冪等|idempotency|payload_hash|task_type|file_id|metadata|LIFF|liff_id_token|\btoken\b|\bAPI\b|Dropbox|Bridge|Lv2|Dot|processing|timed_out|revoked|awaiting_upload|CLIENT_SIM|PERMISSION_|AUTH|NETWORK|TIMEOUT|GAS_|rlkey|憑證|模擬登入|伺服器查證|工作編號|≥\s*\d/i;
+
+export function employeeFacingText(message, fallback = '這次沒有完成。請再試一次。') {
+  const text = String(message || '').trim();
+  if (!text) return fallback;
+  if (/^[A-Z][A-Z0-9_]+$/.test(text)) return fallback;
+  if (EMPLOYEE_TECHNICAL_RE.test(text)) {
+    if (/登入|過期|身分|驗證/.test(text)) return '登入已過期，請重新整理主控台或重新登入。';
+    return fallback;
+  }
+  return text;
+}
 
 /**
  * @param {object} job

@@ -404,6 +404,34 @@ test('頁面控制器：本機檔結果不明後重整，缺檔不另開一筆',
   assert.equal(flow.getDispatchCount(), 1);
 });
 
+test('送出識別：三種附件狀態都比內容摘要，不看筆數', async () => {
+  const { pendingSubmitFileRestoreState } = await import('../lv2-assistant-submit-session.mjs');
+  const pending = {
+    payload: {
+      files: [
+        { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+        { filename: 'b.txt', size_bytes: 4, content_base64: 'YmJiYg==' },
+      ],
+    },
+  };
+  assert.equal(pendingSubmitFileRestoreState(pending, {}), 'unreselected');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [
+      { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, content_base64: 'YmJiYg==' },
+    ],
+  }), 'restored');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [{ filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' }],
+  }), 'changed');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [
+      { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, content_base64: 'Y2NjYw==' },
+    ],
+  }), 'changed');
+});
+
 test('送出識別：同名同大小但內容不同不算同一筆', async () => {
   const { fingerprintSubmitIntent, pendingSubmitFilesMatch } = await import(
     '../lv2-assistant-submit-session.mjs'
@@ -522,6 +550,63 @@ test('頁面控制器：已完成工作重選同名同大小不同內容不回�
   assert.notEqual(changed.replay, true);
   assert.notEqual(changed.job.job_id, listed2.jobs[0].job_id);
   assert.equal((await c2.refreshJobViews()).jobs.length, 2);
+});
+
+test('頁面控制器：附件部分不同不可回放舊工作', async () => {
+  const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_PART', ['9997'], CASES.slice(0, 1));
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '等候太久，請再試一次' };
+    }
+    return submitted;
+  };
+  const store = createMemorySubmitStore();
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim', submitStore: store });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_PART',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  const firstPayload = {
+    instruction_text: '請摘要這兩份文件',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    files: [
+      { filename: 'a.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YmJiYg==' },
+    ],
+  };
+  const lost = await c.submitChat(firstPayload);
+  assert.equal(lost.ok, false);
+  const listed = await c.refreshJobViews();
+  assert.equal(listed.jobs.length, 1);
+  const live = flow.getJob('U_PART', listed.jobs[0].job_id).job;
+  live.status = 'done';
+  live.worker_summary_text = '合成摘要完成';
+  const partial = await c.submitChat({
+    ...firstPayload,
+    files: [{ filename: 'a.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YWFhYQ==' }],
+  });
+  assert.equal(partial.ok, true);
+  assert.notEqual(partial.replay, true);
+  assert.notEqual(partial.job.job_id, listed.jobs[0].job_id);
+  assert.equal((await c.refreshJobViews()).jobs.length, 2);
 });
 
 test('頁面控制器：原送出未建成時缺檔要再選，重選後仍同一筆', async () => {

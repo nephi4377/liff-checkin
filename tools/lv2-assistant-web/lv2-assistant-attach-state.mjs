@@ -3,7 +3,7 @@
  */
 
 export const MSG_REATTACH_INPUT_ZH =
-  '此工作尚未登錄連結，請重新貼上公司 Dropbox 連結後再送出。';
+  '這則還沒附上檔案，請重新貼上公司檔案連結後再送出。';
 
 /**
  * @param {object|null|undefined} job

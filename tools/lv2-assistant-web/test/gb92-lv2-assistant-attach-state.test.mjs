@@ -49,5 +49,5 @@ test('成果連結：dropbox_path 組開啟成果 home 連結', () => {
   assert.equal(links.resultHrefs.length, 1);
   assert.equal(links.resultHrefs[0].label, '開啟成果');
   assert.ok(links.resultHrefs[0].href.includes('dropbox.com/home'));
-  assert.ok(links.resultAccessNoteZh.includes('公司授權 Dropbox'));
+  assert.ok(links.resultAccessNoteZh.includes('公司授權帳號'));
 });

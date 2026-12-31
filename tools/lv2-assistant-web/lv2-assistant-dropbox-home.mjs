@@ -3,7 +3,7 @@
  */
 
 export const DROPBOX_HOME_ACCESS_NOTE_ZH =
-  '需以公司授權 Dropbox 帳號開啟，若無權限請洽管理員確認案件／暫存區權限。';
+  '需用公司授權帳號開啟。若打不開，請洽管理員確認案件權限。';
 
 const STAGING_PATH_MARKERS = ['/Lv2公務暫存/', '/_work_staging/', '/工作暫存/'];
 

@@ -18,8 +18,7 @@ import {
   isSettledSubmitJob,
   markSubmitSessionJob,
   pendingRetryDispatchKey,
-  pendingSubmitFilesMatch,
-  pendingSubmitFilesNeedReselect,
+  pendingSubmitFileRestoreState,
   readSubmitSession,
   resolveSubmitIdentity,
   resolveSubmitStore,
@@ -152,15 +151,15 @@ export class Lv2AssistantPageController {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const pendingBefore = this.pendingSubmitSession();
-    const filesNeedReselect = pendingSubmitFilesNeedReselect(pendingBefore, input);
-    const filesMatch = pendingSubmitFilesMatch(pendingBefore, input);
+    const fileState = pendingSubmitFileRestoreState(pendingBefore, input);
+    const filesNeedReselect = fileState === 'unreselected';
     if (pendingBefore) {
       const prior = await this.reconcilePendingSubmit(pendingBefore);
       if (prior.job) {
         markSubmitSessionJob(this.submitStore, this.viewer.user_id, prior.job.job_id);
         const coreMatch = fingerprintSubmitIntentWithoutFiles(input)
           === fingerprintSubmitIntentWithoutFiles(pendingBefore.payload || {});
-        const samePendingIntent = coreMatch && (filesMatch || filesNeedReselect);
+        const samePendingIntent = coreMatch && (fileState === 'restored' || fileState === 'none' || filesNeedReselect);
         if (isSettledSubmitJob(prior.job) && samePendingIntent) {
           this._rememberJob(prior.job);
           clearSubmitSession(this.submitStore, this.viewer.user_id);

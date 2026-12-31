@@ -41,7 +41,7 @@ function gateCtx(overrides = {}) {
     file_parent_path: '/添心內部/Lv2公務暫存/2026/PRJ-SYNTH-A/gb92-j1/in',
     permission_verified: true,
     staging_acl_isolated: true,
-    folder_members: ['company_service'],
+    folder_members: ['tanxintainan002@gmail.com'],
     ...overrides,
   };
 }

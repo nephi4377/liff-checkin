@@ -11,13 +11,13 @@ export function parseLv2AssistantGasResponse(res, text) {
     return {
       success: false,
       code: 'GAS_HTML_ERROR',
-      message: `主控台 API 異常（HTTP ${res && res.status})`,
+      message: '主控台暫時無法回應，請稍後再試',
     };
   }
   try {
     return JSON.parse(trimmed);
   } catch {
-    return { success: false, code: 'GAS_JSON_ERROR', message: '主控台 API JSON 解析失敗' };
+    return { success: false, code: 'GAS_JSON_ERROR', message: '主控台回傳內容讀不到，請稍後再試' };
   }
 }
 
@@ -44,9 +44,9 @@ export async function lv2AssistantCall(action, payload, opts = {}) {
   } catch (e) {
     const name = e && e.name;
     if (name === 'AbortError') {
-      return { success: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+      return { success: false, code: 'TIMEOUT', message: '等候太久，請再試一次' };
     }
-    return { success: false, code: 'NETWORK', message: (e && e.message) || '網路錯誤' };
+    return { success: false, code: 'NETWORK', message: '連線失敗，請稍後再試' };
   } finally {
     clearTimeout(timer);
   }

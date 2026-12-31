@@ -24,6 +24,10 @@ const FORBIDDEN = [
   /in-memory/,
   /#\/lv2-assistant/,
   /合成員工甲/,
+  /Dropbox/i,
+  /憑證/,
+  /\bAPI\b/,
+  /\btoken\b/i,
 ];
 
 function visibleText(html) {
@@ -61,6 +65,18 @@ test('員工頁可見文字不含內部用語', () => {
     assert.doesNotMatch(failed, re, `失敗對話不應出現 ${re}`);
   }
   assert.match(failed, /處理失敗/);
+  assert.match(text, /公司檔案連結/);
+  assert.doesNotMatch(formal, /boot\.message \|\| boot\.code/);
+  assert.doesNotMatch(formal, /r\.message \|\| r\.code/);
+  assert.doesNotMatch(formal, /登入憑證/);
+});
+
+test('員工畫面不顯示代碼或英文狀態', async () => {
+  const { employeeFacingText } = await import('../lv2-assistant-display.mjs');
+  assert.equal(employeeFacingText('PERMISSION_TOO_LOW'), '這次沒有完成。請再試一次。');
+  assert.equal(employeeFacingText('須以 liff_id_token 驗證'), '登入已過期，請重新整理主控台或重新登入。');
+  assert.equal(employeeFacingText('主控台 API 逾時'), '這次沒有完成。請再試一次。');
+  assert.equal(employeeFacingText('這則已經完成。'), '這則已經完成。');
 });
 
 test('正式頁與模擬頁都會帶上尚未加入的連結', () => {

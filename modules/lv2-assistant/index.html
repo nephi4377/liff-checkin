@@ -50,7 +50,7 @@
             </details>
             <p id="follow-hint" class="hidden text-xs text-violet-700 mb-2">正在接續上一則。寫好後按「送出」。<button type="button" id="btn-cancel-follow" class="ml-2 underline">取消</button></p>
             <div id="attach-row" class="hidden mb-2">
-                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司 Dropbox 連結（可略過）</label>
+                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司檔案連結（可略過）</label>
                 <div class="flex gap-2">
                     <input id="dropbox_url" type="url" class="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]" placeholder="貼上公司檔案連結" />
                     <button id="btn-add-link" type="button" class="min-h-[44px] px-3 rounded-lg border border-gray-300 bg-white text-sm">加入</button>
@@ -98,7 +98,7 @@ import {
   writeComposerDraft,
 } from '../../tools/lv2-assistant-web/lv2-assistant-composer.mjs';
 import { FILES_NEED_RESELECT_MESSAGE } from '../../tools/lv2-assistant-web/lv2-assistant-submit-session.mjs';
-import { resolveLv2JobUiStatus } from '../../tools/lv2-assistant-web/lv2-assistant-display.mjs';
+import { employeeFacingText, resolveLv2JobUiStatus } from '../../tools/lv2-assistant-web/lv2-assistant-display.mjs';
 
 const $ = (id) => document.getElementById(id);
 let liffToken = '';
@@ -246,7 +246,7 @@ function isLv2AuthFailure(res) {
 async function callLv2Action(action, body) {
     const token = await getFreshToken();
     if (!token) {
-        return { success: false, code: 'AUTH', message: '登入憑證已過期，請重新整理主控台或重新登入 LINE' };
+        return { success: false, code: 'AUTH', message: '登入已過期，請重新整理主控台或重新登入。' };
     }
     let res = await lv2AssistantCall(action, body, {
         apiUrl: CONFIG.GAS_WEB_APP_URL,
@@ -534,10 +534,10 @@ async function paintJobs(seq) {
     if (seq !== refreshSeq) return result;
     if (!result.ok && result.error) {
         if (!result.jobs.length) {
-            $('chat-thread').innerHTML = `<p class="text-sm text-red-600 py-4">${esc(result.error.message)}</p>`;
+            $('chat-thread').innerHTML = `<p class="text-sm text-red-600 py-4">${esc(employeeFacingText(result.error.message, '對話載入失敗，請稍後再試。'))}</p>`;
             return result;
         }
-        setStatus(`${esc(result.error.message)}（顯示上次載入的對話）`, 'warn');
+        setStatus(`${esc(employeeFacingText(result.error.message, '對話載入失敗'))}（顯示上次載入的對話）`, 'warn');
     }
     renderChatThreads($('chat-thread'), result.jobs);
     syncStatusFromJobs(result.jobs);
@@ -570,7 +570,7 @@ async function init() {
     }
     const boot = controller.bootstrapFromHubProfile(profile);
     if (!boot.ok) {
-        setStatus(esc(boot.message || boot.code), 'err');
+        setStatus(esc(employeeFacingText(boot.message, '這個功能目前不能使用')), 'err');
         return;
     }
     $('main').classList.remove('hidden');
@@ -578,7 +578,7 @@ async function init() {
     renderShortcuts();
     const casesRes = await callLv2Action('lv2_assistant_case_list', {});
     if (casesRes.success === false) {
-        setStatus(esc(casesRes.message || casesRes.code || '無法載入案件清單'), 'err');
+        setStatus(esc(employeeFacingText(casesRes.message, '無法載入案件清單')), 'err');
         return;
     }
     controller.applyAuthorizedCases(casesRes.cases || []);
@@ -647,7 +647,7 @@ async function init() {
                     files: attach.files,
                 });
                 if (!r.ok) {
-                    setStatus(esc(r.message || r.code), 'err');
+                    setStatus(esc(employeeFacingText(r.message, '這次沒有送出成功，請再試一次。')), 'err');
                     await renderJobs();
                     return;
                 }
@@ -662,7 +662,7 @@ async function init() {
             runWithUiLock(async () => {
                 const r = await controller.revokeJob(jobId);
                 if (!r.ok) {
-                    setStatus(esc(r.message || r.code), 'err');
+                    setStatus(esc(employeeFacingText(r.message, '這次沒有取消成功，請再試一次。')), 'err');
                     await renderJobs();
                     return;
                 }
@@ -694,7 +694,7 @@ async function init() {
                     ? (r.message || FILES_NEED_RESELECT_MESSAGE)
                     : r.ambiguous
                     ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
-                    : (r.message || r.code);
+                    : employeeFacingText(r.message, '這次沒有送出成功，請再試一次。');
                 setStatus(esc(hint), 'err');
                 await renderJobs();
                 return;
