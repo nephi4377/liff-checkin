@@ -26,6 +26,7 @@ import {
   resolveShortcutTaskType,
 } from './lv2-assistant-chat-logic.mjs';
 import { resolveApprovedInputFileId } from './lv2-assistant-attach-state.mjs';
+import { attachManifestHasIdentity, buildAttachManifest } from './lv2-assistant-attach-manifest.mjs';
 
 /** 瀏覽器 harness 可載入；Node 整合測試用相同確定性雜湊 */
 function sha256(text) {
@@ -37,6 +38,14 @@ function sha256(text) {
   }
   const hex = (h >>> 0).toString(16).padStart(8, '0');
   return (hex + hex + hex + hex).slice(0, 64);
+}
+
+function attachIdentityHash(input = {}) {
+  return sha256(JSON.stringify(buildAttachManifest(input)));
+}
+
+function submitAttachKey(idemKey) {
+  return `${String(idemKey || '').trim()}:submit-attach`;
 }
 
 function serializeFlowState(jobs, files, idemStore, caseAuthByEmployee, dispatchCount) {
@@ -147,10 +156,13 @@ export function createInMemoryLv2Flow(options = {}) {
         filename: rec.filename || '',
         size_bytes: Number(rec.size_bytes || 0) || 0,
         content_sha256: rec.content_sha256 || '',
+        content_hash: rec.content_hash || '',
         write_verified: rec.write_verified !== false,
+        status: rec.write_verified === false ? 'pending' : 'registered',
         uploader_user_id: rec.uploader_user_id || view.requester_user_id || '',
       };
     });
+    view.input_file_records = view.input_files;
     const inFile = approved ? files.get(approved) : null;
     const inPath = inFile?.dropbox_path_display || inFile?.file_parent_path;
     if (inPath && String(inPath).includes('/Lv2公務暫存/')) {
@@ -209,6 +221,11 @@ export function createInMemoryLv2Flow(options = {}) {
       project_id,
       shortcut_id,
       parent_job_id,
+      url,
+      urls,
+      files,
+      file_id,
+      file_ids,
     }) =>
       withLock(async () => {
         const auth = verifyToken(token);
@@ -264,6 +281,25 @@ export function createInMemoryLv2Flow(options = {}) {
           actorId: auth.user_id,
         });
         if (!idem.ok) return idem;
+        const attachInput = { url, urls, files, file_id, file_ids };
+        const attachKey = submitAttachKey(idempotency_key);
+        if (attachManifestHasIdentity(buildAttachManifest(attachInput)) || idemStore.get(attachKey)) {
+          const attachHash = attachIdentityHash(attachInput);
+          const attachIdem = evaluateIdempotencySubmit({
+            idempotencyKey: attachKey,
+            priorRecord: idemStore.get(attachKey),
+            payloadHash: attachHash,
+            actorId: auth.user_id,
+          });
+          if (!attachIdem.ok) return attachIdem;
+          if (attachIdem.mode === 'create') {
+            idemStore.set(attachKey, {
+              payload_hash: attachHash,
+              actor_id: auth.user_id,
+              item: { job_id: '' },
+            });
+          }
+        }
         if (idem.mode === 'replay' && idem.item) {
           const live = jobs.get(idem.item.job_id) || idem.item;
           return { ok: true, job: live, replay: true };
@@ -302,6 +338,11 @@ export function createInMemoryLv2Flow(options = {}) {
           item: job,
           dispatched: false,
         });
+        const storedAttach = idemStore.get(attachKey);
+        if (storedAttach) {
+          storedAttach.item = { job_id: jobId };
+          idemStore.set(attachKey, storedAttach);
+        }
         return { ok: true, job, replay: false };
       }),
     attachAuthorizedCompanyLink: async ({ token, job_id, url, metadata, file_id, size_bytes = 1 }) => {
@@ -378,7 +419,7 @@ export function createInMemoryLv2Flow(options = {}) {
       });
       return { ok: true };
     },
-    requestDispatch: ({ token, job_id, idempotency_key, file_id, expected_size_bytes }) =>
+    requestDispatch: ({ token, job_id, idempotency_key, file_id, file_ids, expected_size_bytes, url, urls, files: attachFiles }) =>
       withLock(async () => {
         const auth = verifyToken(token);
         if (!auth.ok) return auth;
@@ -387,6 +428,19 @@ export function createInMemoryLv2Flow(options = {}) {
         if (!scope.ok) return scope;
         if (job.revoked_at_ms != null || job.status === 'revoked') {
           return { ok: false, code: 'JOB_REVOKED', message: '工作已撤銷' };
+        }
+        const submitKey = String(job.idempotency_key || '').trim();
+        if (submitKey) {
+          const attachKey = submitAttachKey(submitKey);
+          const priorAttach = idemStore.get(attachKey);
+          const dispatchAttach = { url, urls, files: attachFiles, file_id, file_ids };
+          if (priorAttach && attachManifestHasIdentity(buildAttachManifest(dispatchAttach))) {
+            if (priorAttach.payload_hash !== attachIdentityHash(dispatchAttach)) {
+              return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: '這次內容和剛才不同，請重新送出' };
+            }
+          } else if (priorAttach && !attachManifestHasIdentity(buildAttachManifest(dispatchAttach))) {
+            return { ok: false, code: 'IDEMPOTENCY_CONFLICT', message: '這次內容和剛才不同，請重新送出' };
+          }
         }
         const links = [];
         const fileIds = [];
@@ -644,6 +698,7 @@ export function createInMemoryLv2Flow(options = {}) {
       rec.source = 'company_staging';
       rec.filename = String(input.filename || input.name || '');
       rec.content_sha256 = contentSha;
+      rec.content_hash = String(input.content_hash || '').trim().toLowerCase();
       rec.size_bytes = Number(input.size_bytes || input.size || rec.size_bytes || 64) || 64;
       rec.write_verified = true;
       rec.uploader_user_id = liveBefore?.requester_user_id || '';
@@ -665,7 +720,7 @@ export function createInMemoryLv2Flow(options = {}) {
     if (!created.ok) return created;
     const jobId = created.job.job_id;
     const auth = created.job?.requester_user_id || input.token?.user_id;
-    const attachKey = `${input.idempotency_key}:submit-attach`;
+    const attachKey = submitAttachKey(input.idempotency_key);
     const urls = [];
     const addUrl = (value) => {
       const url = String(value || '').trim();
@@ -673,36 +728,25 @@ export function createInMemoryLv2Flow(options = {}) {
     };
     addUrl(input.url);
     for (const extra of Array.isArray(input.urls) ? input.urls : []) addUrl(extra);
-    const attachHash = sha256(JSON.stringify({
-      url: String(input.url || '').trim(),
-      urls,
-      file_id: String(input.file_id || '').trim(),
-      files: Array.isArray(input.files)
-        ? input.files.map((file) => ({
-          filename: String(file?.filename || file?.name || ''),
-          size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
-          mime: String(file?.mime || file?.type || ''),
-          content_sha256: String(file?.content_sha256 || '').trim()
-            || sha256(String(file?.content_base64 || file?.base64 || '')),
-        }))
-        : [],
-    }));
-    const attachIdem = evaluateIdempotencySubmit({
-      idempotencyKey: attachKey,
-      priorRecord: idemStore.get(attachKey),
-      payloadHash: attachHash,
-      actorId: auth,
-    });
-    if (!attachIdem.ok) {
-      const viewed = api.getJobView(input.token?.user_id, jobId);
-      return { ...attachIdem, job: viewed.ok ? viewed.job : created.job };
-    }
-    if (attachIdem.mode === 'create') {
-      idemStore.set(attachKey, {
-        payload_hash: attachHash,
-        actor_id: auth,
-        item: { job_id: jobId },
+    const attachHash = attachIdentityHash(input);
+    if (attachManifestHasIdentity(buildAttachManifest(input)) || idemStore.get(attachKey)) {
+      const attachIdem = evaluateIdempotencySubmit({
+        idempotencyKey: attachKey,
+        priorRecord: idemStore.get(attachKey),
+        payloadHash: attachHash,
+        actorId: auth,
       });
+      if (!attachIdem.ok) {
+        const viewed = api.getJobView(input.token?.user_id, jobId);
+        return { ...attachIdem, job: viewed.ok ? viewed.job : created.job };
+      }
+      if (attachIdem.mode === 'create') {
+        idemStore.set(attachKey, {
+          payload_hash: attachHash,
+          actor_id: auth,
+          item: { job_id: jobId },
+        });
+      }
     }
     const current = jobs.get(jobId) || created.job;
     const alreadySent = ['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(
@@ -735,6 +779,7 @@ export function createInMemoryLv2Flow(options = {}) {
           rec.filename = String(file.filename || file.name || '');
           rec.content_sha256 = String(file.content_sha256 || '').trim()
             || sha256(String(file.content_base64 || file.base64 || ''));
+          rec.content_hash = String(file.content_hash || '').trim().toLowerCase();
           files.set(fid, rec);
         }
         const live = jobs.get(jobId);
@@ -765,8 +810,12 @@ export function createInMemoryLv2Flow(options = {}) {
       token: input.token,
       job_id: jobId,
       idempotency_key: `${input.idempotency_key}:dispatch`,
-      file_id: fileId || undefined,
+      file_id: input.file_id || (attachManifestHasIdentity(buildAttachManifest(input)) ? undefined : (fileId || undefined)),
       expected_size_bytes: input.size_bytes,
+      url: input.url,
+      urls: input.urls,
+      files: input.files,
+      file_ids: input.file_ids,
     });
     const viewed = api.getJobView(input.token?.user_id, jobId);
     if (!dispatched.ok) {

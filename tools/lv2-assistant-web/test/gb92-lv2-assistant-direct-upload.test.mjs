@@ -8,10 +8,12 @@ import {
   assertPrepareHasNoSecrets,
   isFileOverUploadLimit,
   redactIssuedUploadUrl,
+  dropboxContentHashFile,
   sha256FileHex,
   storageContainsIssuedUploadUrl,
   uploadFileToIssuedLink,
 } from '../lv2-assistant-direct-upload.mjs';
+import { dropboxContentHashFromBytes } from '../lv2-assistant-file-hash.mjs';
 import { findRegisteredLocalFile } from '../lv2-assistant-gas-flow.mjs';
 import { scanBrowserStorageForForbiddenCredentials } from '../lv2-assistant-contract.mjs';
 import {
@@ -52,6 +54,12 @@ test('本機檔只算內容摘要，不把檔案內容轉成文字送出', async
     createHash('sha256').update('hello-note').digest('hex'),
   );
   assert.equal(await sha256FileHex(file), payload.content_sha256);
+  assert.equal(payload.content_hash, await dropboxContentHashFile(file));
+  assert.equal(
+    payload.content_hash,
+    await dropboxContentHashFromBytes(new TextEncoder().encode('hello-note')),
+  );
+  assert.notEqual(payload.content_hash, payload.content_sha256);
 });
 
 test('後端回傳不可帶公司金鑰，上傳網址只接受 Dropbox 直傳位置', () => {
@@ -159,7 +167,7 @@ test('有本機檔時先建工作、直傳、再派工，不送檔案內容給�
   const flow = createLv2GasFlow({
     fetchImpl: async () => ({
       ok: true,
-      text: async () => JSON.stringify({ id: 'id:UP1', content_hash: 'hash-1', size: file.size }),
+      text: async () => JSON.stringify({ id: 'id:UP1', content_hash: payload.content_hash, size: file.size }),
     }),
     callAction: async (action, body) => {
       actions.push({ action, body });
@@ -210,16 +218,56 @@ test('有本機檔時先建工作、直傳、再派工，不送檔案內容給�
     'lv2_assistant_job_request_dispatch',
     'lv2_assistant_job_get',
   ]);
+  const created = actions.find((row) => row.action === 'lv2_assistant_job_create');
+  assert.equal(created.body.files[0].filename, 'note.txt');
+  assert.equal(created.body.files[0].content_hash, payload.content_hash);
+  assert.equal(created.body.files[0].file, undefined);
+  assert.equal(created.body.files[0].content_base64, undefined);
   const prepare = actions.find((row) => row.action === 'lv2_assistant_upload_prepare');
   assert.equal(prepare.body.job_id, 'gb92-direct-1');
   assert.equal(prepare.body.size_bytes, file.size);
   assert.equal(prepare.body.content_sha256, payload.content_sha256);
+  assert.equal(prepare.body.content_hash, payload.content_hash);
   const confirm = actions.find((row) => row.action === 'lv2_assistant_file_upload');
   assert.equal(confirm.body.content_base64, undefined);
   assert.equal(confirm.body.ticket_id, 'ticket-1');
   assert.equal(confirm.body.content_sha256, payload.content_sha256);
+  assert.equal(confirm.body.content_hash, payload.content_hash);
   assert.equal(confirm.body.file_id, 'id:UP1');
+  const dispatch = actions.find((row) => row.action === 'lv2_assistant_job_request_dispatch');
+  assert.equal(dispatch.body.files[0].content_hash, payload.content_hash);
+  assert.equal(dispatch.body.file_id, undefined);
   assert.equal(actions.some((row) => row.action === 'lv2_assistant_job_submit'), false);
+});
+
+test('派出時若建立已帶附件清單，不可另外塞檔案編號', async () => {
+  const actions = [];
+  const file = blobFile('note.txt', 'hello-note');
+  const payload = await fileToUploadPayload(file);
+  const flow = createLv2GasFlow({
+    callAction: async (action, body) => {
+      actions.push({ action, body });
+      return { success: true, dispatched: true, job: { job_id: 'gb92-direct-1', status: 'processing' } };
+    },
+  });
+  const dispatched = await flow.requestDispatch({
+    job_id: 'gb92-direct-1',
+    idempotency_key: 'ui-dispatch-manifest',
+    files: [payload],
+  });
+  assert.equal(dispatched.ok, true);
+  assert.equal(actions[0].body.files[0].content_hash, payload.content_hash);
+  assert.equal(actions[0].body.file_id, undefined);
+
+  const withOriginalId = await flow.requestDispatch({
+    job_id: 'gb92-direct-1',
+    idempotency_key: 'ui-dispatch-manifest-id',
+    file_id: 'id:ORIG1',
+    url: 'https://www.dropbox.com/scl/fi/synth/company.pdf',
+  });
+  assert.equal(withOriginalId.ok, true);
+  assert.equal(actions[1].body.file_id, 'id:ORIG1');
+  assert.equal(actions[1].body.url, 'https://www.dropbox.com/scl/fi/synth/company.pdf');
 });
 
 function registeredLocal(filePayload, fileId = 'id:UP1') {
@@ -230,7 +278,9 @@ function registeredLocal(filePayload, fileId = 'id:UP1') {
     filename: filePayload.filename,
     size_bytes: filePayload.size_bytes,
     content_sha256: filePayload.content_sha256,
+    content_hash: filePayload.content_hash,
     write_verified: true,
+    status: 'registered',
     uploader_user_id: 'U1',
   };
 }
@@ -249,7 +299,7 @@ test('檔案已附上後再送一次，不會重複向後端要上傳網址', as
   const flow = createLv2GasFlow({
     fetchImpl: async () => ({
       ok: true,
-      text: async () => JSON.stringify({ id: 'id:UP1', content_hash: 'hash-1', size: file.size }),
+      text: async () => JSON.stringify({ id: 'id:UP1', content_hash: payload.content_hash, size: file.size }),
     }),
     callAction: async (action, body) => {
       actions.push({ action, body });
@@ -298,6 +348,7 @@ test('不可只因已有附檔筆數就跳過本機檔', async () => {
       filename: payload.filename,
       size_bytes: payload.size_bytes,
       content_sha256: payload.content_sha256,
+      content_hash: payload.content_hash,
       write_verified: true,
     }],
   }, payload), null);
@@ -443,4 +494,89 @@ test('超過上限的本機檔不會向後端要上傳網址', async () => {
   assert.equal(uploaded.ok, false);
   assert.equal(uploaded.message, FILE_TOO_LARGE_MESSAGE);
   assert.deepEqual(actions, []);
+});
+
+test('後端沒回完整逐檔清單時，不可假裝本機檔已登錄', async () => {
+  const file = blobFile('note.txt', 'hello-note');
+  const payload = await fileToUploadPayload(file);
+  assert.equal(findRegisteredLocalFile({
+    job_id: 'gb92-direct-1',
+    requester_user_id: 'U1',
+    input_file_ids: ['id:UP1'],
+  }, payload), null);
+  assert.equal(findRegisteredLocalFile({
+    job_id: 'gb92-direct-1',
+    requester_user_id: 'U1',
+    input_file_ids: ['id:UP1'],
+    input_files: [{
+      file_id: 'id:UP1',
+      job_id: 'gb92-direct-1',
+      source: 'company_staging',
+      filename: payload.filename,
+      size_bytes: payload.size_bytes,
+      content_sha256: payload.content_sha256,
+      write_verified: true,
+    }],
+  }, payload), null);
+  assert.equal(findRegisteredLocalFile({
+    job_id: 'gb92-direct-1',
+    requester_user_id: 'U1',
+    input_file_ids: ['id:UP1'],
+    input_file_records: [{
+      ...registeredLocal(payload),
+      write_verified: false,
+      status: 'pending',
+    }],
+  }, payload), null);
+});
+
+test('內容指紋不符或直傳回應雜湊不同就不登錄', async () => {
+  const file = blobFile('note.txt', 'hello-note');
+  const payload = await fileToUploadPayload(file);
+  const other = await fileToUploadPayload(blobFile('note.txt', 'other-note'));
+  assert.equal(findRegisteredLocalFile({
+    job_id: 'gb92-direct-1',
+    requester_user_id: 'U1',
+    input_file_ids: ['id:UP1'],
+    input_files: [registeredLocal(other)],
+  }, payload), null);
+
+  const flow = createLv2GasFlow({
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () => JSON.stringify({
+        id: 'id:UP1',
+        content_hash: other.content_hash,
+        size: file.size,
+      }),
+    }),
+    callAction: async (action) => {
+      if (action === 'lv2_assistant_upload_prepare') {
+        return {
+          success: true,
+          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket',
+          ticket_id: 'ticket-1',
+        };
+      }
+      return { success: false, message: `unexpected ${action}` };
+    },
+  });
+  const uploaded = await flow.uploadCompanyFile({
+    job_id: 'gb92-direct-1',
+    filename: payload.filename,
+    mime: payload.mime,
+    size_bytes: payload.size_bytes,
+    file,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  assert.equal(uploaded.ok, false);
+  assert.equal(uploaded.code, 'HASH_MISMATCH');
+  assert.equal(employeeFacingText(uploaded.message), '檔案內容與送出前不一致，請再選一次。');
+});
+
+test('超過 5 項與超過 150 MB 都用白話擋下', () => {
+  assert.equal(FILE_TOO_LARGE_MESSAGE, '這個檔案太大，請改貼 Dropbox 連結');
+  assert.match(attachLimitHint([]), /最多 5 個/);
+  assert.equal(employeeFacingText('一次最多附 5 個檔案或連結'), '一次最多附 5 個檔案或連結');
 });

@@ -1,13 +1,16 @@
 /**
  * GB-92 檔案內容指紋：同一檔名與大小仍要比對內容。
+ * Dropbox 官方 content_hash：每 4 MiB 一塊 SHA-256，串接後再 SHA-256。
  */
+
+export const DROPBOX_CONTENT_HASH_BLOCK = 4 * 1024 * 1024;
 
 function rotr(n, x) {
   return (x >>> n) | (x << (32 - n));
 }
 
-export function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(String(text || ''));
+function sha256Bytes(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || []);
   const bitLen = bytes.length * 8;
   const withPad = bytes.length + 1 + 8;
   const paddedLen = Math.ceil(withPad / 64) * 64;
@@ -78,7 +81,75 @@ export function sha256Hex(text) {
     h6 = (h6 + g) >>> 0;
     h7 = (h7 + h) >>> 0;
   }
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((n) => n.toString(16).padStart(8, '0')).join('');
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((n, i) => outView.setUint32(i * 4, n, false));
+  return out;
+}
+
+function hexFromBytes(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256DigestBytes(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (globalThis.crypto?.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', view);
+    return new Uint8Array(digest);
+  }
+  return sha256Bytes(view);
+}
+
+export function sha256Hex(text) {
+  return hexFromBytes(sha256Bytes(new TextEncoder().encode(String(text || ''))));
+}
+
+export function sha256BytesHex(bytes) {
+  return hexFromBytes(sha256Bytes(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || [])));
+}
+
+export async function sha256FileBytesHex(file) {
+  const bytes = await readFileBytes(file);
+  if (!bytes) return '';
+  return hexFromBytes(await sha256DigestBytes(bytes));
+}
+
+export async function readFileBytes(file) {
+  if (!file) return null;
+  if (file instanceof Uint8Array) return file;
+  if (file instanceof ArrayBuffer) return new Uint8Array(file);
+  if (typeof file.arrayBuffer === 'function') {
+    return new Uint8Array(await file.arrayBuffer());
+  }
+  if (file.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(file.buffer, file.byteOffset || 0, file.byteLength || file.buffer.byteLength);
+  }
+  return null;
+}
+
+export async function dropboxContentHashFromBytes(bytes) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (!raw.length) {
+    return hexFromBytes(await sha256DigestBytes(new Uint8Array(0)));
+  }
+  const parts = [];
+  for (let offset = 0; offset < raw.length; offset += DROPBOX_CONTENT_HASH_BLOCK) {
+    const chunk = raw.subarray(offset, Math.min(raw.length, offset + DROPBOX_CONTENT_HASH_BLOCK));
+    parts.push(await sha256DigestBytes(chunk));
+  }
+  const joined = new Uint8Array(parts.length * 32);
+  parts.forEach((part, i) => joined.set(part, i * 32));
+  return hexFromBytes(await sha256DigestBytes(joined));
+}
+
+export async function dropboxContentHashFile(file) {
+  const bytes = await readFileBytes(file);
+  if (!bytes) return '';
+  return dropboxContentHashFromBytes(bytes);
+}
+
+export function looksLikeSha256Hex(value) {
+  return /^[0-9a-f]{64}$/.test(String(value || '').trim().toLowerCase());
 }
 
 export function fileContentSha256(file = {}) {
@@ -87,4 +158,9 @@ export function fileContentSha256(file = {}) {
   const b64 = String(file?.content_base64 || file?.base64 || '');
   if (b64) return sha256Hex(b64);
   return '';
+}
+
+export function fileContentHash(file = {}) {
+  const given = String(file?.content_hash || file?.dropbox_content_hash || '').trim().toLowerCase();
+  return looksLikeSha256Hex(given) ? given : '';
 }

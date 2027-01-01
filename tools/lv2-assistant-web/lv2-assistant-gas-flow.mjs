@@ -2,11 +2,14 @@
  * GB-92 頁面控制器用 GAS 後端適配（與 in-memory flow 相同呼叫面）
  */
 import { enrichJobWithRetentionView } from './lv2-assistant-contract.mjs';
+import { attachManifestPayload, hashesMatch } from './lv2-assistant-attach-manifest.mjs';
+import { looksLikeSha256Hex } from './lv2-assistant-file-hash.mjs';
 import {
   FILE_TOO_LARGE_MESSAGE,
   UPLOAD_PREPARE_FAILED_MESSAGE,
   assertIssuedUploadUrl,
   assertPrepareHasNoSecrets,
+  dropboxContentHashFile,
   filesNeedDirectUpload,
   isFileOverUploadLimit,
   localFileBlob,
@@ -18,8 +21,14 @@ import { isSettledSubmitJob } from './lv2-assistant-submit-session.mjs';
 
 function registeredInputFiles(job) {
   const rows = [];
+  const seen = new Set();
   const push = (row) => {
-    if (row && typeof row === 'object') rows.push(row);
+    if (!row || typeof row !== 'object') return;
+    const fileId = String(row.file_id || row.id || '').trim();
+    const key = fileId || JSON.stringify(row);
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(row);
   };
   if (Array.isArray(job?.input_files)) job.input_files.forEach(push);
   if (Array.isArray(job?.input_file_records)) job.input_file_records.forEach(push);
@@ -34,10 +43,23 @@ function registeredFileIdSet(job) {
   );
 }
 
+function recordLooksRegistered(rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (rec.write_verified === false) return false;
+  const status = String(rec.status || rec.state || '').trim().toLowerCase();
+  if (status && ['pending', 'failed', 'rejected', 'unverified', 'missing'].includes(status)) {
+    return false;
+  }
+  return true;
+}
+
 export function findRegisteredLocalFile(job, local = {}, usedIds = new Set()) {
   const jobId = String(job?.job_id || local.job_id || '').trim();
+  const dropboxHash = String(local.content_hash || '').trim().toLowerCase();
   const digest = String(local.content_sha256 || '').trim().toLowerCase();
-  if (!jobId || !/^[0-9a-f]{64}$/.test(digest)) return null;
+  const hasDropboxHash = looksLikeSha256Hex(dropboxHash);
+  const hasDigest = looksLikeSha256Hex(digest);
+  if (!jobId || (!hasDropboxHash && !hasDigest)) return null;
   const registeredIds = registeredFileIdSet(job);
   const size = Number(local.size_bytes || local.size || 0) || 0;
   const filename = String(local.filename || local.name || '').trim();
@@ -47,9 +69,15 @@ export function findRegisteredLocalFile(job, local = {}, usedIds = new Set()) {
     if (!fileId || usedIds.has(fileId) || !registeredIds.has(fileId)) continue;
     if (String(rec.job_id || jobId).trim() !== jobId) continue;
     if (String(rec.source || '').trim() !== 'company_staging') continue;
-    if (rec.write_verified === false) continue;
+    if (!recordLooksRegistered(rec)) continue;
+    const recHash = String(rec.content_hash || rec.dropbox_content_hash || '').trim().toLowerCase();
     const recSha = String(rec.content_sha256 || rec.sha256 || '').trim().toLowerCase();
-    if (recSha !== digest) continue;
+    if (hasDropboxHash) {
+      if (!hashesMatch(recHash, dropboxHash)) continue;
+    } else if (!hashesMatch(recSha, digest)) {
+      continue;
+    }
+    if (hasDigest && recSha && !hashesMatch(recSha, digest)) continue;
     const recSize = Number(rec.size_bytes || rec.size || 0) || 0;
     if (size && recSize && recSize !== size) continue;
     const recName = String(rec.filename || rec.name || '').trim();
@@ -59,6 +87,15 @@ export function findRegisteredLocalFile(job, local = {}, usedIds = new Set()) {
     return rec;
   }
   return null;
+}
+
+async function fileDigests(file = {}) {
+  const blob = localFileBlob(file);
+  const content_sha256 = String(file.content_sha256 || '').trim().toLowerCase()
+    || (blob ? await sha256FileHex(blob) : '');
+  const content_hash = String(file.content_hash || '').trim().toLowerCase()
+    || (blob ? await dropboxContentHashFile(blob) : '');
+  return { blob, content_sha256, content_hash };
 }
 
 function fail(res) {
@@ -86,7 +123,31 @@ export function createLv2GasFlow(deps) {
       return { ok: true, cases: Array.isArray(res.cases) ? res.cases : [] };
     },
 
-    async createJob({ idempotency_key, instruction_text, task_type, project_id, shortcut_id, parent_job_id }) {
+    async createJob({
+      idempotency_key,
+      instruction_text,
+      task_type,
+      project_id,
+      shortcut_id,
+      parent_job_id,
+      url,
+      urls,
+      files,
+      file_id,
+      file_ids,
+    }) {
+      const preparedFiles = [];
+      for (const file of Array.isArray(files) ? files : []) {
+        const digests = await fileDigests(file);
+        preparedFiles.push({
+          ...file,
+          filename: file.filename || file.name,
+          mime: file.mime || file.type,
+          size_bytes: file.size_bytes || file.size,
+          content_sha256: digests.content_sha256,
+          content_hash: digests.content_hash,
+        });
+      }
       const res = await callAction('lv2_assistant_job_create', {
         idempotency_key,
         instruction_text,
@@ -94,6 +155,13 @@ export function createLv2GasFlow(deps) {
         project_id,
         shortcut_id,
         parent_job_id,
+        ...attachManifestPayload({
+          url,
+          urls,
+          files: preparedFiles.length ? preparedFiles : files,
+          file_id,
+          file_ids,
+        }),
       });
       if (res.success === false) return fail(res);
       return { ok: true, job: res.job, replay: !!res.replay };
@@ -130,8 +198,7 @@ export function createLv2GasFlow(deps) {
         project_id,
         shortcut_id,
         parent_job_id,
-        url,
-        urls,
+        ...attachManifestPayload({ url, urls, files }),
       });
       if (res.success === false) return { ...fail(res), job: res.job, dispatched: false };
       return {
@@ -154,6 +221,20 @@ export function createLv2GasFlow(deps) {
       urls,
       files,
     }) {
+      const preparedFiles = [];
+      for (const file of files || []) {
+        const digests = await fileDigests(file);
+        preparedFiles.push({
+          ...file,
+          filename: file.filename || file.name,
+          mime: file.mime || file.type,
+          size_bytes: file.size_bytes || file.size,
+          content_sha256: digests.content_sha256,
+          content_hash: digests.content_hash,
+          file: digests.blob,
+        });
+      }
+      const manifestInput = { url, urls, files: preparedFiles };
       const created = await this.createJob({
         idempotency_key,
         instruction_text,
@@ -161,6 +242,7 @@ export function createLv2GasFlow(deps) {
         project_id,
         shortcut_id,
         parent_job_id,
+        ...manifestInput,
       });
       if (!created.ok) return { ...created, dispatched: false };
       const jobId = created.job?.job_id;
@@ -187,15 +269,13 @@ export function createLv2GasFlow(deps) {
       }
       let currentJob = liveJob || created.job;
       const usedRegisteredIds = new Set();
-      for (const file of files || []) {
-        const blob = localFileBlob(file);
-        const digest = String(file.content_sha256 || '').trim().toLowerCase()
-          || (blob ? await sha256FileHex(blob) : '');
+      for (const file of preparedFiles) {
         const matched = findRegisteredLocalFile(currentJob, {
           job_id: jobId,
           filename: file.filename || file.name,
           size_bytes: file.size_bytes || file.size,
-          content_sha256: digest,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
           requester_user_id: currentJob?.requester_user_id,
         }, usedRegisteredIds);
         if (matched) {
@@ -207,8 +287,9 @@ export function createLv2GasFlow(deps) {
           filename: file.filename || file.name,
           mime: file.mime,
           size_bytes: file.size_bytes || file.size,
-          file: blob,
-          content_sha256: digest,
+          file: file.file,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
         });
         if (!uploaded.ok) return { ...uploaded, job: uploaded.job || currentJob || created.job, dispatched: false };
         const refreshed = await callAction('lv2_assistant_job_get', { job_id: jobId });
@@ -233,6 +314,7 @@ export function createLv2GasFlow(deps) {
       const dispatched = await this.requestDispatch({
         job_id: jobId,
         idempotency_key: `${idempotency_key}:dispatch`,
+        ...manifestInput,
       });
       const viewed = await callAction('lv2_assistant_job_get', { job_id: jobId });
       const job = viewed.success === false ? (dispatched.job || created.job) : viewed.job;
@@ -260,12 +342,22 @@ export function createLv2GasFlow(deps) {
       };
     },
 
-    async requestDispatch({ job_id, idempotency_key, file_id, expected_size_bytes }) {
+    async requestDispatch({
+      job_id,
+      idempotency_key,
+      file_id,
+      file_ids,
+      expected_size_bytes,
+      url,
+      urls,
+      files,
+    }) {
+      const manifest = attachManifestPayload({ url, urls, files, file_id, file_ids });
       const res = await callAction('lv2_assistant_job_request_dispatch', {
         job_id,
         idempotency_key,
-        file_id,
         expected_size_bytes,
+        ...manifest,
       });
       if (res.success === false) return { ...fail(res), dispatched: false };
       return {
@@ -308,6 +400,7 @@ export function createLv2GasFlow(deps) {
         mime: input.mime,
         size_bytes: input.size_bytes,
         content_sha256: input.content_sha256,
+        content_hash: input.content_hash,
       });
       if (res.success === false) return fail(res);
       const secretCheck = assertPrepareHasNoSecrets(res);
@@ -324,7 +417,7 @@ export function createLv2GasFlow(deps) {
       return { ok: true, ...safe, upload_url: urlCheck.url, ticket_id: ticketId };
     },
 
-    async uploadCompanyFile({ job_id, filename, mime, size_bytes, file, content_sha256 }) {
+    async uploadCompanyFile({ job_id, filename, mime, size_bytes, file, content_sha256, content_hash }) {
       const blob = localFileBlob({ file }) || file;
       const size = Number(size_bytes || blob?.size || 0) || 0;
       if (isFileOverUploadLimit(size)) {
@@ -334,6 +427,10 @@ export function createLv2GasFlow(deps) {
         return { ok: false, code: 'MISSING_FILE', message: '剛才選的檔案要再選一次。' };
       }
       const digest = String(content_sha256 || '').trim().toLowerCase() || await sha256FileHex(blob);
+      const dropboxHash = String(content_hash || '').trim().toLowerCase() || await dropboxContentHashFile(blob);
+      if (!looksLikeSha256Hex(dropboxHash)) {
+        return { ok: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
+      }
       const prepared = await this.uploadPrepare({
         job_id,
         filename,
@@ -341,6 +438,7 @@ export function createLv2GasFlow(deps) {
         size_bytes: size,
         upload_kind: 'temporary_upload_link',
         content_sha256: digest,
+        content_hash: dropboxHash,
       });
       if (!prepared.ok) {
         return {
@@ -355,6 +453,10 @@ export function createLv2GasFlow(deps) {
         fetchImpl: deps.fetchImpl,
       });
       if (!uploaded.ok) return uploaded;
+      const remoteHash = String(uploaded.content_hash || '').trim().toLowerCase();
+      if (remoteHash && remoteHash !== dropboxHash) {
+        return { ok: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，請再選一次。' };
+      }
       const res = await callAction('lv2_assistant_file_upload', {
         job_id,
         filename,
@@ -363,6 +465,7 @@ export function createLv2GasFlow(deps) {
         ticket_id: prepared.ticket_id,
         file_id: uploaded.file_id || undefined,
         content_sha256: digest,
+        content_hash: dropboxHash,
       });
       if (res.success === false) return fail(res);
       return { ok: true, file_id: res.file_id, job: res.job };

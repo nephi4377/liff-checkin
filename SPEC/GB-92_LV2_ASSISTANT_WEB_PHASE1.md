@@ -116,35 +116,62 @@ sequenceDiagram
   participant B as Bridge
   participant Dot as Dot
 
-  E->>G: job_create（LIFF token、案號、task_type、說明）
-  G->>G: 驗員工表≥2；查逐案授權清單
-  alt 無案號授權
-    G-->>E: 拒絕；不建上傳
+  E->>G: 建立工作（登入票、案號、要做的事、說明、這次附件清單）
+  G->>G: 確認員工可用；核對這次附件清單
+  alt 沒有這案授權
+    G-->>E: 拒絕；不準備上傳
   else 通過
-    G->>D: 建 job 工作暫存目錄（公司權杖）
-    G-->>E: job_id、上傳方式
+    G->>D: 建這則工作的暫存夾
+    G-->>E: 工作編號、上傳方式
   end
 
-  alt 小檔／大檔上傳
-    G->>D: get_temporary_upload_link 或 upload_session（公司權杖；路徑鎖在暫存）
-    G-->>E: 一次性 URL 或 session 參數
+  E->>E: 依官方算法算出每檔內容指紋
+  E->>G: 讀回這則工作已登錄的每一檔
+  G-->>E: 逐檔來源、內容指紋、是否已登錄
+
+  alt 本機檔還沒登錄
+    G->>D: 簽發一次性上傳網址（路徑鎖在暫存）
+    G-->>E: 一次性網址
     E->>D: 直傳位元組
-    D-->>E: content-hash／完成
+    D-->>E: 檔案編號、內容指紋、完成
+    E->>G: 請後端核對這一檔（帶內容指紋，不送檔案內容）
+    G->>D: 只查檔案資料，不下載整檔
   else 既有公司連結
-    E->>G: 公司 Dropbox URL
-    G->>D: sharing metadata → file_id
+    E->>G: 公司檔案連結
+    G->>D: 查分享資料 → 檔案編號
   end
 
-  E->>G: request_dispatch
-  G->>D: get_metadata、路徑在暫存區、分享不可公開
-  G->>G: 驗證閘門 fail-closed
-  G->>B: 文字＋task_type＋file_id
-  B->>Dot: agt_dot
+  E->>G: 派出（再帶同一批附件清單）
+  G->>D: 查檔案資料、路徑在暫存區、分享不可公開
+  G->>G: 核對清單與已登錄檔，對不上就停
+  G->>B: 文字＋要做的事＋檔案編號
+  B->>Dot: 交給助理
   Dot->>D: 讀寫（不升權）
-  Dot-->>B: 結果 file_id
-  B-->>G: job_patch
-  G-->>E: job_get（再驗 token）
+  Dot-->>B: 結果檔案編號
+  B-->>G: 回寫狀態
+  G-->>E: 讀回工作（再驗登入）
 ```
+
+**程式對照表**
+
+| 白話（圖上寫的） | 程式對照（開發用） |
+|---|---|
+| 建立工作（登入票、案號、要做的事、說明、這次附件清單） | `lv2_assistant_job_create`，帶 `url`／`urls`／`files` 清單（不含檔案內容） |
+| 確認員工可用；核對這次附件清單 | 後端驗 LIFF＋員工表；同一把識別核對整批附件 |
+| 沒有這案授權 | `CASE_AUTH_DENIED` |
+| 建這則工作的暫存夾 | 後端用公司權杖建 `/in` |
+| 工作編號、上傳方式 | 回傳 `job_id` |
+| 依官方算法算出每檔內容指紋 | 前端 `dropboxContentHash`（Dropbox `content_hash`） |
+| 讀回這則工作已登錄的每一檔 | `lv2_assistant_job_get` |
+| 逐檔來源、內容指紋、是否已登錄 | `input_files`／`input_file_records` |
+| 簽發一次性上傳網址 | `lv2_assistant_upload_prepare` |
+| 直傳位元組 | 瀏覽器 POST 官方上傳網址 |
+| 請後端核對這一檔 | `lv2_assistant_file_upload`，帶 `ticket_id`、`content_hash` |
+| 只查檔案資料，不下載整檔 | 後端 `files/get_metadata` 的 `content_hash` |
+| 公司檔案連結 | `lv2_assistant_job_attach_input` |
+| 派出（再帶同一批附件清單） | `lv2_assistant_job_request_dispatch` |
+| 核對清單與已登錄檔，對不上就停 | 後端整批附件清單比對 |
+| 讀回工作（再驗登入） | `lv2_assistant_job_get` |
 
 ---
 
@@ -158,7 +185,9 @@ sequenceDiagram
 |------|------|
 | 簽發者 | **GAS** 用公司權杖呼叫 `get_temporary_upload_link`；`commit_info.path` **鎖在該 job_id 目錄** |
 | 瀏覽器 | 只拿 **link**；POST、`Content-Type: application/octet-stream` |
-| 成功回應 | JSON **`content-hash`**（官方 consumption 回應） |
+| 成功回應 | JSON **`content_hash`**（官方直傳完成回應） |
+| 前端先算 | 員工頁依 Dropbox 官方算法算出 `content_hash`，放進這次附件清單。算法：每 4 MiB 一塊做 SHA-256，把各塊結果串起來再做一次 SHA-256，輸出小寫十六進位。空檔沒有分塊，結果等於對空內容做一次 SHA-256 |
+| 後端核對 | 後端只查 Dropbox 檔案資料裡的 `content_hash`，與清單／確認請求帶來的指紋比對。缺指紋或不符就不登錄。後端不再把整檔分段下載回來重算 |
 | 有效期限 | 參數 `duration`：**60–14400 秒**（預設 14400）；本公司簽發 **600 秒** |
 | 大小 | 單檔上限 **150 MB**。超過時畫面寫「這個檔案太大，請改貼 Dropbox 連結」。最多 5 項 |
 | 上傳位置 | 只接受官方直傳主機 `content.dropboxapi.com` 或 `content.dropbox.com`，且路徑必須是 `/apitul/` 開頭。其他主機、其他路徑、非 https 一律拒絕 |
@@ -290,12 +319,12 @@ sequenceDiagram
 
 | action | 說明 |
 |--------|------|
-| `lv2_assistant_job_create` | token、`idempotency_key`、`task_type`、`instruction_text` |
-| `lv2_assistant_upload_prepare` | 回傳一次性上傳網址與 `ticket_id`；須帶 `job_id`、檔名、大小、`content_sha256`；**無**公司金鑰、**無**後端串流 |
-| `lv2_assistant_file_upload` | 本機檔直傳後用 `ticket_id` 請後端重核；不送檔案內容 |
-| `lv2_assistant_job_get` / 工作回讀 | 除了 `input_file_ids`，應對齊回傳已登錄附件清單。每筆至少含檔案編號、來源（本機直傳或公司連結）、內容摘要、大小、是否已核實登錄。前端重送時用這份清單逐檔比對 |
+| `lv2_assistant_job_create` | token、`idempotency_key`、`task_type`、`instruction_text`。有附檔時同時帶整批附件清單：`url`／`urls`，以及每檔檔名、大小、類型、`content_hash`（可另帶 `content_sha256`）。不送檔案內容 |
+| `lv2_assistant_upload_prepare` | 回傳一次性上傳網址與 `ticket_id`；須帶 `job_id`、檔名、大小、`content_hash`（可另帶 `content_sha256`）；**無**公司金鑰、**無**後端串流 |
+| `lv2_assistant_file_upload` | 本機檔直傳後用 `ticket_id` 請後端重核；帶 `content_hash`；不送檔案內容 |
+| `lv2_assistant_job_get` / 工作回讀 | 除了 `input_file_ids`，回傳完整已登錄附件清單 `input_files` 與 `input_file_records`。每筆至少含檔案編號、來源（本機直傳或公司連結）、內容指紋 `content_hash`、大小、狀態（是否已核實登錄）。前端重送時用這份清單逐檔比對，只補傳缺的，不整批重傳 |
 | `lv2_assistant_job_attach_input` | 登錄 **file_id**（含 sharing metadata 查核結果） |
-| `lv2_assistant_job_request_dispatch` | 驗證閘門通過後代送 Bridge |
+| `lv2_assistant_job_request_dispatch` | 驗證閘門通過後代送 Bridge。有附檔時再帶與建立工作相同的整批附件清單；不可另外塞建立時沒有的檔案編號，否則後端會當成內容不同而停 |
 | `lv2_assistant_job_list` / `job_get` | 僅本人 |
 | `lv2_assistant_job_patch_from_bridge` | Dot 狀態／結果回寫 |
 
@@ -353,6 +382,7 @@ sequenceDiagram
 | 2026-12-31 | 對話泡泡在窄螢幕整句換行，不橫向溢位 |
 | 2026-12-31 | 取消每檔 3 MB；本機檔改直傳，單檔上限 150 MB |
 | 2027-01-01 | 重送本機檔改逐檔比對已登錄紀錄，不可只看已附檔筆數。直傳網址鎖官方主機與路徑，禁止轉址，短效網址不留存不外送 |
+| 2027-01-01 | 建立工作與派出都帶整批附件清單。前端依 Dropbox 官方算法算出內容指紋放進清單。重送只補傳還沒登錄的檔。單檔仍 150 MB、最多 5 項 |
 
 ---
 
@@ -366,7 +396,9 @@ sequenceDiagram
 - 同一次送出在逾時或斷線時，頁面保留原識別；再送前先向後端核對既有工作。改了內容才算新的一筆。
 - 員工頁只顯示人話。方向與案件收在「需要時再選」。可一次附多個檔或連結，最多 5 個。
 - 本機檔由後端簽發一次性上傳網址後，瀏覽器直接傳到公司資料夾；公司金鑰不下到員工頁。單一檔不超過 150 MB。超過時顯示「這個檔案太大，請改貼 Dropbox 連結」。
-- 重送時不可用「已附檔筆數」跳過本機檔。每一個本機檔都要對上：同一則工作、來源是本機直傳、內容摘要相同、而且後端已真正登錄。已貼上的公司連結不算本機檔。只成功一部分時，只跳過已對上的檔，其餘繼續傳。後端若還沒回傳逐檔清單，前端不得假裝已附上。後端同一檔重送不重複登錄，由後端另線處理；前端依上述清單對齊。
+- 重送時不可用「已附檔筆數」跳過本機檔。每一個本機檔都要對上：同一則工作、來源是本機直傳、內容指紋相同、而且後端已真正登錄。已貼上的公司連結不算本機檔。只成功一部分時，只跳過已對上的檔，其餘繼續傳。後端若還沒回傳逐檔清單，前端不得假裝已附上。後端同一檔重送不重複登錄，由後端另線處理；前端依上述清單對齊。
+- 有本機檔時，建立工作與派出都要帶同一批附件清單。清單含公司連結，以及每檔檔名、大小、Dropbox 官方內容指紋。不把檔案內容交給後端。
+- 前端依 Dropbox 官方算法算出 `content_hash` 放進清單。後端用檔案資料核對這枚指紋，不再下載整檔。
 - 一次性上傳網址只接受官方直傳主機與 `/apitul/` 路徑。禁止跟隨轉址。短效網址不寫入草稿、送出紀錄、瀏覽器儲存或日誌。
 - 輸入框桌機約 4 到 5 行，會跟著內容變高。重新整理會還原尚未送出的文字與連結。
 - 輸入框裡還沒按「加入」的公司連結，按送出或待送重試時會一併帶上；若已滿 5 個則擋下並說明。

@@ -7,6 +7,7 @@ import {
   LV2_MAX_ATTACH_COUNT,
   LV2_MAX_UPLOAD_BYTES,
   isFileOverUploadLimit,
+  dropboxContentHashFile,
   sha256FileHex,
 } from './lv2-assistant-direct-upload.mjs';
 
@@ -142,11 +143,13 @@ export function hasUnrestoredAttachFiles(items = []) {
 
 export async function fileToUploadPayload(file) {
   const content_sha256 = await sha256FileHex(file);
+  const content_hash = await dropboxContentHashFile(file);
   return {
     filename: file.name,
     mime: file.type || 'application/octet-stream',
     size_bytes: file.size,
     content_sha256,
+    content_hash,
     file,
   };
 }

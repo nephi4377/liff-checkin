@@ -2,6 +2,7 @@
  * GB-92 公開 CI 整合 fixture：契約對齊 Backend #542 vm，但不含 Backend_GAS 原始碼。
  * 本機完整 vm 仍用 BACKEND_GAS_ROOT + Backend 匯出的 gb92-gas-vm-sandbox。
  */
+import { createHash } from 'node:crypto';
 import { createInMemoryLv2Flow } from '../lv2-assistant-flow-sim.mjs';
 import { evaluateJobProcessingTimeout } from '../lv2-assistant-contract.mjs';
 import {
@@ -10,6 +11,23 @@ import {
   BRIDGE_KEY,
   GB92_SYNTH_PROJECT_B,
 } from './gb92-synth-fixtures.mjs';
+
+export function dropboxContentHashFromBytes(bytes) {
+  const raw = Buffer.from(
+    Array.from(bytes || [], (b) => (Number(b) < 0 ? Number(b) + 256 : Number(b))),
+  );
+  const block = 4 * 1024 * 1024;
+  if (!raw.length) return createHash('sha256').update(Buffer.alloc(0)).digest('hex');
+  const parts = [];
+  for (let i = 0; i < raw.length; i += block) {
+    parts.push(createHash('sha256').update(raw.subarray(i, i + block)).digest());
+  }
+  return createHash('sha256').update(Buffer.concat(parts)).digest('hex');
+}
+
+function looksLikeSha256Hex(value) {
+  return /^[0-9a-f]{64}$/.test(String(value || '').trim().toLowerCase());
+}
 
 function makeSheet(headers) {
   return {
@@ -122,9 +140,37 @@ export function loadLv2Sandbox(opts = {}) {
   const linkVisibility = opts.linkVisibility || 'team_only';
   const sharingFileId = opts.sharingFileId || 'id:GB92F1';
 
+  const dropboxFiles = {};
+  const tickets = new Map();
+  const mergeClientJob = (jobId) => {
+    const stored = context._jobs.get(jobId);
+    const viewed = typeof flow.getJobView === 'function'
+      ? flow.getJobView(auth.user_id, jobId)
+      : flow.getJob(auth.user_id, jobId);
+    if (!stored && !(viewed && viewed.ok)) return null;
+    const base = viewed && viewed.ok ? { ...viewed.job } : { ...stored };
+    if (stored) {
+      if (stored.processing_started_at_ms) {
+        base.processing_started_at_ms = stored.processing_started_at_ms;
+      }
+      if (['done', 'failed', 'timed_out', 'revoked'].includes(String(stored.status || ''))) {
+        base.status = stored.status;
+        if (stored.result_links) base.result_links = stored.result_links;
+        if (stored.result_file_ids) base.result_file_ids = stored.result_file_ids;
+        if (stored.worker_summary_text) base.worker_summary_text = stored.worker_summary_text;
+      }
+    }
+    if (viewed && viewed.ok) {
+      base.input_files = Array.isArray(viewed.job.input_files) ? viewed.job.input_files : [];
+      base.input_file_records = Array.isArray(viewed.job.input_file_records)
+        ? viewed.job.input_file_records
+        : base.input_files;
+    }
+    context._jobs.set(jobId, base);
+    return { ...base };
+  };
   const syncJobFromFlow = (jobId) => {
-    const v = flow.getJob(auth.user_id, jobId);
-    if (v.ok) context._jobs.set(jobId, { ...v.job });
+    mergeClientJob(jobId);
   };
 
   const staff = () => ({
@@ -155,10 +201,7 @@ export function loadLv2Sandbox(opts = {}) {
     },
 
     lv2LoadJob_(_ss, jobId) {
-      const stored = context._jobs.get(jobId);
-      if (stored) return { ...stored };
-      const v = flow.getJob(auth.user_id, jobId);
-      return v.ok ? { ...v.job } : null;
+      return mergeClientJob(jobId);
     },
 
     lv2SaveJob_(_ss, job) {
@@ -214,6 +257,9 @@ export function loadLv2Sandbox(opts = {}) {
         project_id: payload.project_id,
         shortcut_id: payload.shortcut_id,
         parent_job_id: payload.parent_job_id,
+        url: payload.url,
+        urls: payload.urls,
+        files: payload.files,
       });
       if (!r.ok) return { success: false, code: r.code, message: r.message };
       syncJobFromFlow(r.job.job_id);
@@ -221,8 +267,95 @@ export function loadLv2Sandbox(opts = {}) {
       return { success: true, job, replay: !!r.replay };
     },
 
-    handleLv2AssistantUploadPrepare_() {
-      return { success: false, code: 'PHASE1_DIRECT_UPLOAD_DISABLED' };
+    handleLv2AssistantUploadPrepare_(payload = {}) {
+      const kind = String(payload.upload_kind || '').trim().toLowerCase() || 'direct_bytes';
+      if (kind !== 'temporary_upload_link') {
+        return { success: false, code: 'PHASE1_DIRECT_UPLOAD_DISABLED' };
+      }
+      const job = context.lv2LoadJob_(ss, payload.job_id);
+      if (!job) return { success: false, code: 'NOT_FOUND' };
+      const sizeBytes = Number(payload.size_bytes || payload.size || 0) || 0;
+      if (sizeBytes > 150 * 1024 * 1024) {
+        return { success: false, code: 'FILE_TOO_LARGE', message: '這個檔案太大，請改貼 Dropbox 連結' };
+      }
+      const contentHash = String(payload.content_hash || '').trim().toLowerCase();
+      const contentSha = String(payload.content_sha256 || '').trim().toLowerCase();
+      if (!looksLikeSha256Hex(contentHash) && !looksLikeSha256Hex(contentSha)) {
+        return { success: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
+      }
+      const used = (job.input_file_ids || []).length + [...tickets.values()].filter((t) => t.job_id === job.job_id && !t.used).length;
+      if (used >= 5) {
+        return { success: false, code: 'TOO_MANY_ATTACHMENTS', message: '一次最多附 5 個檔案或連結' };
+      }
+      const ticketId = `ticket-${tickets.size + 1}`;
+      const dest = `${job.job_folder_path || jobFolder(job.project_id, job.job_id)}/in/${payload.filename || 'file'}`;
+      tickets.set(ticketId, {
+        ticket_id: ticketId,
+        job_id: job.job_id,
+        dest,
+        size_bytes: sizeBytes,
+        content_hash: contentHash,
+        content_sha256: contentSha,
+        used: false,
+      });
+      return {
+        success: true,
+        upload_url: `https://content.dropboxapi.com/apitul/1/${ticketId}`,
+        ticket_id: ticketId,
+        dest_path: dest,
+      };
+    },
+
+    simulateDirectPutForTests_(destPath, bytes, fileId) {
+      const stored = Array.from(bytes || []);
+      const id = fileId || `id:DIR${Object.keys(dropboxFiles).length + 1}`;
+      dropboxFiles[id] = {
+        id,
+        path_display: destPath,
+        size: stored.length,
+        bytes: stored,
+        content_hash: dropboxContentHashFromBytes(stored),
+      };
+      dropboxFiles[destPath] = dropboxFiles[id];
+      return {
+        ok: true,
+        id,
+        path_display: destPath,
+        size: stored.length,
+        content_hash: dropboxFiles[id].content_hash,
+      };
+    },
+
+    async handleLv2AssistantFileUpload_(payload = {}) {
+      const ticket = tickets.get(String(payload.ticket_id || '').trim());
+      if (!ticket || ticket.job_id !== payload.job_id) {
+        return { success: false, code: 'TICKET_INVALID', message: '這次上傳準備已失效，請重新選擇檔案' };
+      }
+      const meta = dropboxFiles[payload.file_id] || dropboxFiles[ticket.dest];
+      if (!meta) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
+      const remoteHash = String(meta.content_hash || '').trim().toLowerCase();
+      if (!looksLikeSha256Hex(remoteHash)) {
+        return { success: false, code: 'HASH_MISMATCH', message: '無法確認檔案內容' };
+      }
+      const wantHash = String(payload.content_hash || '').trim().toLowerCase();
+      if (!looksLikeSha256Hex(wantHash) || wantHash !== remoteHash) {
+        return { success: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，不能登錄' };
+      }
+      const uploaded = await flow.uploadCompanyFile({
+        token: staff(),
+        job_id: payload.job_id,
+        filename: payload.filename,
+        mime: payload.mime,
+        size_bytes: payload.size_bytes || meta.size,
+        file_id: meta.id,
+        content_sha256: payload.content_sha256 || ticket.content_sha256,
+        content_hash: remoteHash,
+      });
+      if (!uploaded.ok) return { success: false, code: uploaded.code, message: uploaded.message };
+      ticket.used = true;
+      ticket.file_id = meta.id;
+      syncJobFromFlow(payload.job_id);
+      return { success: true, file_id: meta.id, job: context._jobs.get(payload.job_id) };
     },
 
     async handleLv2AssistantJobAttachInput_(payload) {
@@ -270,15 +403,26 @@ export function loadLv2Sandbox(opts = {}) {
         return { success: false, code: 'JOB_REVOKED' };
       }
       const expectedSize =
-        payload.expected_size_bytes != null ? payload.expected_size_bytes : (context._bindSize ?? 1);
+        payload.expected_size_bytes != null
+          ? payload.expected_size_bytes
+          : (context._bindSize ?? undefined);
       const disp = await flow.requestDispatch({
         token: staff(),
         job_id: payload.job_id,
         idempotency_key: payload.idempotency_key,
         file_id: payload.file_id,
         expected_size_bytes: expectedSize,
+        url: payload.url,
+        urls: payload.urls,
+        files: payload.files,
       });
-      if (!disp.ok) return { success: false, code: disp.code, message: disp.message };
+      if (!disp.ok) {
+        return {
+          success: false,
+          code: disp.code || disp.gate?.code,
+          message: disp.message || disp.gate?.message,
+        };
+      }
       syncJobFromFlow(payload.job_id);
       if (disp.dispatched && disp.bridge_payload) {
         metaSet(tabs, `lv2_bridge_outbox:${payload.job_id}`, {
@@ -302,8 +446,9 @@ export function loadLv2Sandbox(opts = {}) {
 
     handleLv2AssistantJobList_() {
       const jobs = [];
-      for (const [id, j] of context._jobs.entries()) {
-        if (j.requester_user_id !== auth.user_id) continue;
+      for (const id of [...context._jobs.keys()]) {
+        const j = context.lv2LoadJob_(ss, id) || context._jobs.get(id);
+        if (!j || j.requester_user_id !== auth.user_id) continue;
         let status = j.status;
         if (status === 'processing') {
           const to = evaluateJobProcessingTimeout({
@@ -323,7 +468,7 @@ export function loadLv2Sandbox(opts = {}) {
     },
 
     handleLv2AssistantJobGet_(payload) {
-      const owner = context._jobs.get(payload.job_id);
+      const owner = context.lv2LoadJob_(ss, payload.job_id);
       if (!owner) return { success: false, code: 'NOT_FOUND' };
       if (owner.requester_user_id !== auth.user_id) {
         return { success: false, code: 'SCOPE_DENIED' };

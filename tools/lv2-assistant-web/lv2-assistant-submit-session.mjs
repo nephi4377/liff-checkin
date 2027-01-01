@@ -1,7 +1,7 @@
 /**
  * GB-92 送出識別：結果不明時沿用同一把 key，改內容才換新意圖。
  */
-import { fileContentSha256 } from './lv2-assistant-file-hash.mjs';
+import { fileContentHash, fileContentSha256 } from './lv2-assistant-file-hash.mjs';
 
 const STORAGE_PREFIX = 'gb92-lv2-submit-session:';
 const AMBIGUOUS_CODES = new Set([
@@ -27,6 +27,7 @@ export function fingerprintSubmitIntent(input = {}) {
         filename: String(file?.filename || file?.name || ''),
         size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
         content_sha256: fileContentSha256(file),
+        content_hash: fileContentHash(file),
       }))
       : [],
   });
@@ -77,6 +78,7 @@ function snapshotPayload(input = {}) {
         filename: String(file?.filename || file?.name || ''),
         size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
         content_sha256: fileContentSha256(file),
+        content_hash: fileContentHash(file),
       }))
       : [],
   };

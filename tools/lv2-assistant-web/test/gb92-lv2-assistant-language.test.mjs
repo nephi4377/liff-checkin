@@ -28,6 +28,9 @@ const FORBIDDEN = [
   /憑證/,
   /\bAPI\b/,
   /\btoken\b/i,
+  /content_hash/i,
+  /content_sha256/i,
+  /manifest/i,
 ];
 
 function visibleText(html) {
@@ -74,6 +77,8 @@ test('員工頁可見文字不含內部用語', () => {
   assert.doesNotMatch(formal, /content_base64/);
   const uploadCopy = readFileSync(join(here, '../lv2-assistant-direct-upload.mjs'), 'utf8');
   assert.match(uploadCopy, /這個檔案太大，請改貼 Dropbox 連結/);
+  assert.doesNotMatch(text, /content_hash/);
+  assert.doesNotMatch(text, /附件清單/);
 });
 
 test('員工畫面不顯示代碼或英文狀態', async () => {

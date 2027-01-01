@@ -23,6 +23,7 @@ import {
   resolveSubmitIdentity,
   resolveSubmitStore,
 } from './lv2-assistant-submit-session.mjs';
+import { findRegisteredLocalFile } from './lv2-assistant-gas-flow.mjs';
 
 const SYNTH_PROJECTS_BY_USER = {
   __default: ['PRJ-SYNTH-GB92'],
@@ -112,7 +113,19 @@ export class Lv2AssistantPageController {
     };
   }
 
-  async createJob({ idempotency_key, instruction_text, task_type, project_id, shortcut_id, parent_job_id }) {
+  async createJob({
+    idempotency_key,
+    instruction_text,
+    task_type,
+    project_id,
+    shortcut_id,
+    parent_job_id,
+    url,
+    urls,
+    files,
+    file_id,
+    file_ids,
+  }) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const created = await this.flow.createJob({
@@ -123,6 +136,11 @@ export class Lv2AssistantPageController {
       project_id: project_id || '',
       shortcut_id,
       parent_job_id,
+      url,
+      urls,
+      files,
+      file_id,
+      file_ids,
     });
     if (created.ok && created.job) this._rememberJob(created.job);
     return created;
@@ -232,15 +250,15 @@ export class Lv2AssistantPageController {
           }
         }
         if (!submitted) {
-          const viewed = await this.getJobView(jobId);
-          const fileId = viewed.ok
-            ? viewed.job.approved_input_file_id || (viewed.job.input_file_ids || [])[0]
-            : '';
           const dispatched = await this.requestDispatch({
             job_id: jobId,
             idempotency_key: `${payload.idempotency_key}:dispatch`,
-            file_id: fileId || undefined,
+            file_id: payload.file_id || undefined,
+            file_ids: payload.file_ids,
             expected_size_bytes: payload.size_bytes,
+            url: payload.url,
+            urls: payload.urls,
+            files: payload.files,
           });
           const latest = await this.getJobView(jobId);
           submitted = {
@@ -306,12 +324,25 @@ export class Lv2AssistantPageController {
     return attached;
   }
 
-  async requestDispatch({ job_id, idempotency_key, file_id, expected_size_bytes }) {
+  async requestDispatch({
+    job_id,
+    idempotency_key,
+    file_id,
+    file_ids,
+    expected_size_bytes,
+    url,
+    urls,
+    files,
+  }) {
     return this.flow.requestDispatch({
       token: this.staffToken(),
       job_id,
       idempotency_key,
       file_id,
+      file_ids,
+      url,
+      urls,
+      files,
       expected_size_bytes:
         this.backendMode === 'gas' && expected_size_bytes === undefined
           ? undefined
@@ -351,7 +382,21 @@ export class Lv2AssistantPageController {
       if (!attached.ok) return { ...attached, job: (await this.getJobView(jobId)).job };
     }
     if (Array.isArray(files) && files.length && typeof this.flow.uploadCompanyFile === 'function') {
+      const usedRegisteredIds = new Set();
+      let currentJob = viewed.job;
       for (const file of files) {
+        const matched = findRegisteredLocalFile(currentJob, {
+          job_id: jobId,
+          filename: file.filename || file.name,
+          size_bytes: file.size_bytes || file.size,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
+          requester_user_id: currentJob?.requester_user_id,
+        }, usedRegisteredIds);
+        if (matched) {
+          usedRegisteredIds.add(String(matched.file_id || matched.id || '').trim());
+          continue;
+        }
         const uploaded = await this.flow.uploadCompanyFile({
           token,
           job_id: jobId,
@@ -360,8 +405,11 @@ export class Lv2AssistantPageController {
           size_bytes: file.size_bytes || file.size,
           file: file.file || file.blob,
           content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
         });
         if (!uploaded.ok) return { ...uploaded, job: (await this.getJobView(jobId)).job };
+        const refreshed = await this.getJobView(jobId);
+        if (refreshed.ok) currentJob = refreshed.job;
       }
     }
     const latestView = await this.getJobView(jobId);
@@ -376,8 +424,13 @@ export class Lv2AssistantPageController {
     const dispatched = await this.requestDispatch({
       job_id: jobId,
       idempotency_key: dispatchKey,
-      file_id: approved || undefined,
+      file_id: file_id || (!url && !(Array.isArray(urls) && urls.length) && !(Array.isArray(files) && files.length)
+        ? (approved || undefined)
+        : undefined),
       expected_size_bytes: size_bytes,
+      url,
+      urls,
+      files,
     });
     const latest = await this.getJobView(jobId);
     if (latest.ok) this._rememberJob(latest.job);

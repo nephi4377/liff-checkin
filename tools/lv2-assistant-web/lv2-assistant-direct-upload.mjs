@@ -103,21 +103,13 @@ export function assertPrepareHasNoSecrets(prepare = {}) {
 }
 
 export async function sha256FileHex(file) {
-  if (!file) return '';
-  const buf = typeof file.arrayBuffer === 'function'
-    ? await file.arrayBuffer()
-    : file;
-  const bytes = buf instanceof ArrayBuffer ? buf : buf?.buffer;
-  if (!bytes) return '';
-  if (globalThis.crypto?.subtle) {
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  const { sha256Hex } = await import('./lv2-assistant-file-hash.mjs');
-  const view = new Uint8Array(bytes);
-  let binary = '';
-  for (let i = 0; i < view.length; i++) binary += String.fromCharCode(view[i]);
-  return sha256Hex(binary);
+  const { sha256FileBytesHex } = await import('./lv2-assistant-file-hash.mjs');
+  return sha256FileBytesHex(file);
+}
+
+export async function dropboxContentHashFile(file) {
+  const { dropboxContentHashFile: hashFile } = await import('./lv2-assistant-file-hash.mjs');
+  return hashFile(file);
 }
 
 export async function uploadFileToIssuedLink({

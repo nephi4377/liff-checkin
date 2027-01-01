@@ -17,6 +17,9 @@ import {
   BRIDGE_KEY,
 } from './gb92-gas-vm-sandbox.mjs';
 import { resolveApprovedInputFileId } from '../lv2-assistant-attach-state.mjs';
+import { sha256FileHex } from '../lv2-assistant-direct-upload.mjs';
+import { fileToUploadPayload } from '../lv2-assistant-composer.mjs';
+import { integrationUsesPublicFixture } from './gb92-gas-vm-sandbox.mjs';
 
 const token = { liff_id_token: 'good' };
 const here = dirname(fileURLToPath(import.meta.url));
@@ -393,6 +396,205 @@ gasIt('整合：聊天一次送出可不選案件', async () => {
   assert.equal(submitted.job.project_id, 'unspecified');
   assert.equal(submitted.dispatched, true);
   assert.equal(submitted.bridge_payload.case_auth_verified, true);
+});
+
+function bytesOf(text) {
+  return Array.from(new TextEncoder().encode(text));
+}
+
+function simulatePut(context, dest, bytes, fileId) {
+  if (typeof context.simulateDirectPutForTests_ === 'function') {
+    return context.simulateDirectPutForTests_(dest, bytes, fileId);
+  }
+  if (typeof context.lv2SimulateDirectDropboxPutForTests_ === 'function') {
+    return context.lv2SimulateDirectDropboxPutForTests_(dest, bytes, fileId);
+  }
+  return null;
+}
+
+gasIt('整合：工作回讀帶逐檔來源、內容指紋與登錄狀態', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'manifest-view-1',
+    instruction_text: '請摘要',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+    files: [{
+      filename: 'note.txt',
+      size_bytes: 10,
+      mime: 'text/plain',
+      content_hash: 'a'.repeat(64),
+      content_sha256: 'b'.repeat(64),
+    }],
+  });
+  assert.equal(created.success, true);
+  bindDropboxForJob(context, created.job, 'id:GB92F1', 100);
+  const attach = await attachForJob(context, token, created.job, 'id:GB92F1', 100);
+  assert.equal(attach.success, true);
+  const view = await call('lv2_assistant_job_get', { job_id: created.job.job_id });
+  assert.equal(view.success, true);
+  const records = view.job.input_file_records || view.job.input_files || [];
+  if (integrationUsesPublicFixture()) {
+    assert.ok(Array.isArray(view.job.input_files));
+    assert.ok(Array.isArray(view.job.input_file_records));
+    assert.equal(records.length, 1);
+    assert.equal(records[0].file_id, 'id:GB92F1');
+    assert.ok(records[0].source);
+    assert.equal(records[0].write_verified, true);
+    assert.equal(records[0].status, 'registered');
+  } else if (records.length) {
+    assert.ok(records[0].file_id);
+    assert.ok(records[0].source);
+  }
+});
+
+gasIt('整合：確認直傳以 Dropbox content_hash 為準，缺雜湊或前端不符都拒絕', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'content-hash-1',
+    instruction_text: '請摘要這份文件',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+  });
+  assert.equal(created.success, true);
+  const text = 'hello-direct';
+  const bytes = bytesOf(text);
+  const file = new Blob([text], { type: 'text/plain' });
+  file.name = 'note.txt';
+  const payload = await fileToUploadPayload(file);
+  const prepared = await call('lv2_assistant_upload_prepare', {
+    upload_kind: 'temporary_upload_link',
+    job_id: created.job.job_id,
+    filename: 'note.txt',
+    size_bytes: bytes.length,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  if (prepared.code === 'ISO_UPLOAD_LINK_BLOCKED' || prepared.code === 'PHASE1_DIRECT_UPLOAD_DISABLED') {
+    if (integrationUsesPublicFixture()) {
+      assert.fail(`公開 fixture 應能簽發上傳連結，實際 ${prepared.code}`);
+    }
+    return;
+  }
+  assert.equal(prepared.success, true);
+  const dest = prepared.dest_path || `${created.job.job_folder_path}/in/note.txt`;
+  const put = simulatePut(context, dest, bytes, 'id:HASH1');
+  assert.ok(put?.ok);
+  assert.equal(put.content_hash, payload.content_hash);
+
+  if (integrationUsesPublicFixture()) {
+    const missing = await call('lv2_assistant_file_upload', {
+      job_id: created.job.job_id,
+      ticket_id: prepared.ticket_id,
+      file_id: put.id,
+      size_bytes: bytes.length,
+      content_sha256: payload.content_sha256,
+    });
+    assert.equal(missing.success, false);
+    assert.equal(missing.code, 'HASH_MISMATCH');
+
+    const liar = await call('lv2_assistant_file_upload', {
+      job_id: created.job.job_id,
+      ticket_id: prepared.ticket_id,
+      file_id: put.id,
+      size_bytes: bytes.length,
+      filename: 'note.txt',
+      content_sha256: payload.content_sha256,
+      content_hash: 'c'.repeat(64),
+    });
+    assert.equal(liar.success, false);
+    assert.equal(liar.code, 'HASH_MISMATCH');
+  }
+
+  const confirmed = await call('lv2_assistant_file_upload', {
+    job_id: created.job.job_id,
+    ticket_id: prepared.ticket_id,
+    file_id: put.id,
+    size_bytes: bytes.length,
+    filename: 'note.txt',
+    content_sha256: payload.content_sha256 || await sha256FileHex(file),
+    content_hash: payload.content_hash,
+  });
+  if (integrationUsesPublicFixture()) {
+    assert.equal(confirmed.success, true);
+    const view = await call('lv2_assistant_job_get', { job_id: created.job.job_id });
+    const rec = (view.job.input_file_records || view.job.input_files || [])[0];
+    assert.equal(rec.content_hash, payload.content_hash);
+    assert.equal(rec.source, 'company_staging');
+    assert.equal(rec.status, 'registered');
+  }
+});
+
+gasIt('整合：建立工作帶附件清單後，派出須帶同一批清單', async () => {
+  const { context } = loadLv2Sandbox();
+  const call = gasClient(context);
+  const text = 'hello-direct';
+  const bytes = bytesOf(text);
+  const file = new Blob([text], { type: 'text/plain' });
+  file.name = 'note.txt';
+  const payload = await fileToUploadPayload(file);
+  const files = [{
+    filename: payload.filename,
+    size_bytes: payload.size_bytes,
+    mime: payload.mime,
+    content_hash: payload.content_hash,
+    content_sha256: payload.content_sha256,
+  }];
+  const created = await call('lv2_assistant_job_create', {
+    idempotency_key: 'manifest-dispatch-1',
+    instruction_text: '請摘要這份文件',
+    task_type: 'doc_summarize',
+    project_id: TEST_PROJECT,
+    files,
+  });
+  assert.equal(created.success, true);
+  const prepared = await call('lv2_assistant_upload_prepare', {
+    upload_kind: 'temporary_upload_link',
+    job_id: created.job.job_id,
+    filename: 'note.txt',
+    size_bytes: bytes.length,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  if (prepared.code === 'ISO_UPLOAD_LINK_BLOCKED' || prepared.code === 'PHASE1_DIRECT_UPLOAD_DISABLED') {
+    if (integrationUsesPublicFixture()) {
+      assert.fail(`公開 fixture 應能簽發上傳連結，實際 ${prepared.code}`);
+    }
+    return;
+  }
+  assert.equal(prepared.success, true);
+  const dest = prepared.dest_path || `${created.job.job_folder_path}/in/note.txt`;
+  const put = simulatePut(context, dest, bytes, 'id:MANIFEST1');
+  assert.ok(put?.ok);
+  const confirmed = await call('lv2_assistant_file_upload', {
+    job_id: created.job.job_id,
+    ticket_id: prepared.ticket_id,
+    file_id: put.id,
+    size_bytes: bytes.length,
+    filename: 'note.txt',
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  assert.equal(confirmed.success, true);
+
+  const mismatched = await call('lv2_assistant_job_request_dispatch', {
+    job_id: created.job.job_id,
+    idempotency_key: 'manifest-dispatch-1:dispatch-bad',
+    file_id: put.id,
+    files,
+  });
+  assert.equal(mismatched.success, false);
+  assert.equal(mismatched.code, 'IDEMPOTENCY_CONFLICT');
+
+  const dispatched = await call('lv2_assistant_job_request_dispatch', {
+    job_id: created.job.job_id,
+    idempotency_key: 'manifest-dispatch-1:dispatch',
+    files,
+  });
+  assert.equal(dispatched.success, true);
+  assert.equal(dispatched.dispatched, true);
 });
 
 gasIt('整合：公開分享連結被拒', async () => {
