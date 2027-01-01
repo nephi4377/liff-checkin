@@ -3,19 +3,16 @@
  */
 import { enrichJobWithRetentionView } from './lv2-assistant-contract.mjs';
 import { attachManifestPayload, hashesMatch } from './lv2-assistant-attach-manifest.mjs';
-import { looksLikeSha256Hex } from './lv2-assistant-file-hash.mjs';
+import { bytesToBase64, looksLikeSha256Hex, readFileBytes } from './lv2-assistant-file-hash.mjs';
 import {
+  DIRECT_UPLOAD_CLOSED_MESSAGE,
   FILE_TOO_LARGE_MESSAGE,
   UPLOAD_PREPARE_FAILED_MESSAGE,
-  assertIssuedUploadUrl,
-  assertPrepareHasNoSecrets,
   dropboxContentHashFile,
-  filesNeedDirectUpload,
   isFileOverUploadLimit,
   localFileBlob,
   resolveIssuedUploadUrl,
   sha256FileHex,
-  uploadFileToIssuedLink,
 } from './lv2-assistant-direct-upload.mjs';
 import { isSettledSubmitJob } from './lv2-assistant-submit-session.mjs';
 
@@ -96,6 +93,53 @@ async function fileDigests(file = {}) {
   const content_hash = String(file.content_hash || '').trim().toLowerCase()
     || (blob ? await dropboxContentHashFile(blob) : '');
   return { blob, content_sha256, content_hash };
+}
+
+function closedDirectUpload() {
+  return { ok: false, code: 'DIRECT_UPLOAD_CLOSED', message: DIRECT_UPLOAD_CLOSED_MESSAGE };
+}
+
+function fileSizeOf(file = {}) {
+  return Number(file.size_bytes || file.size || localFileBlob(file)?.size || 0) || 0;
+}
+
+async function toGasRelayFile(file = {}) {
+  const size = fileSizeOf(file);
+  if (isFileOverUploadLimit(size)) {
+    return { ok: false, code: 'FILE_TOO_LARGE', message: FILE_TOO_LARGE_MESSAGE };
+  }
+  let content_base64 = String(file.content_base64 || file.base64 || '').trim();
+  const blob = localFileBlob(file);
+  if (!content_base64 && blob) {
+    const bytes = await readFileBytes(blob);
+    content_base64 = bytes ? bytesToBase64(bytes) : '';
+  }
+  if (!content_base64) {
+    return { ok: false, code: 'MISSING_FILE', message: '剛才選的檔案要再選一次。' };
+  }
+  const digests = await fileDigests(file);
+  return {
+    ok: true,
+    file: {
+      filename: String(file.filename || file.name || '').trim(),
+      mime: String(file.mime || file.type || 'application/octet-stream'),
+      size_bytes: size,
+      content_sha256: digests.content_sha256,
+      content_hash: digests.content_hash,
+      content_base64,
+    },
+  };
+}
+
+function jobSubmitFilesPayload(files = []) {
+  const rows = [];
+  for (const file of files) {
+    const row = { ...file };
+    delete row.file;
+    delete row.blob;
+    rows.push(row);
+  }
+  return rows;
 }
 
 function fail(res) {
@@ -246,18 +290,11 @@ export function createLv2GasFlow(deps) {
       urls,
       files,
     }) {
-      if (filesNeedDirectUpload(files)) {
-        return this.submitChatWithDirectUploads({
-          idempotency_key,
-          instruction_text,
-          task_type,
-          project_id,
-          shortcut_id,
-          parent_job_id,
-          url,
-          urls,
-          files,
-        });
+      const relayFiles = [];
+      for (const file of Array.isArray(files) ? files : []) {
+        const prepared = await toGasRelayFile(file);
+        if (!prepared.ok) return { ...prepared, dispatched: false };
+        relayFiles.push(prepared.file);
       }
       const res = await callAction('lv2_assistant_job_submit', {
         idempotency_key,
@@ -266,9 +303,16 @@ export function createLv2GasFlow(deps) {
         project_id,
         shortcut_id,
         parent_job_id,
-        ...attachManifestPayload({ url, urls, files }),
+        ...attachManifestPayload({ url, urls, files: relayFiles }),
+        ...(relayFiles.length ? { files: jobSubmitFilesPayload(relayFiles) } : {}),
       });
-      if (res.success === false) return { ...fail(res), job: res.job, dispatched: false };
+      if (res.success === false) {
+        const failed = fail(res);
+        if (failed.code === 'FILE_TOO_LARGE' || /太大/.test(String(failed.message || ''))) {
+          return { ok: false, code: 'FILE_TOO_LARGE', message: FILE_TOO_LARGE_MESSAGE, job: res.job, dispatched: false };
+        }
+        return { ...failed, job: res.job, dispatched: false };
+      }
       return {
         ok: true,
         job: res.job,
@@ -460,169 +504,46 @@ export function createLv2GasFlow(deps) {
       return { ok: true, jobs };
     },
 
-    async uploadPrepare(input = {}) {
-      const res = await callAction('lv2_assistant_upload_prepare', {
-        upload_kind: input.upload_kind || 'temporary_upload_link',
-        job_id: input.job_id,
-        filename: input.filename,
-        mime: input.mime,
-        size_bytes: input.size_bytes,
-        content_sha256: input.content_sha256,
-        content_hash: input.content_hash,
-      });
-      if (res.success === false) return fail(res);
-      const secretCheck = assertPrepareHasNoSecrets(res);
-      if (!secretCheck.ok) return secretCheck;
-      if (prepareLooksRecoveredWithoutUrl(res)) {
-        const verified = await verifyPrepareRecoveredSuccess(callAction, res, input);
-        if (!verified.ok) return verified;
-        const safe = { ...res };
-        delete safe.link;
-        delete safe.temporary_upload_link;
-        delete safe.upload_url;
-        return {
-          ok: true,
-          ...safe,
-          recovered: true,
-          file_id: verified.file_id,
-          job: verified.job,
-        };
-      }
-      const urlCheck = assertIssuedUploadUrl(resolveIssuedUploadUrl(res));
-      if (!urlCheck.ok) return urlCheck;
-      const ticketId = String(res.ticket_id || res.upload_id || '').trim();
-      if (!ticketId) {
-        return { ok: false, code: 'UPLOAD_PREPARE_FAILED', message: UPLOAD_PREPARE_FAILED_MESSAGE };
-      }
-      const safe = { ...res };
-      delete safe.link;
-      delete safe.temporary_upload_link;
-      return { ok: true, ...safe, upload_url: urlCheck.url, ticket_id: ticketId };
+    async uploadPrepare(_input = {}) {
+      return closedDirectUpload();
     },
 
-    async uploadCompanyFile({ job_id, filename, mime, size_bytes, file, content_sha256, content_hash }) {
-      const blob = localFileBlob({ file }) || file;
-      const size = Number(size_bytes || blob?.size || 0) || 0;
-      if (isFileOverUploadLimit(size)) {
-        return { ok: false, code: 'FILE_TOO_LARGE', message: FILE_TOO_LARGE_MESSAGE };
-      }
-      if (!blob) {
-        return { ok: false, code: 'MISSING_FILE', message: '剛才選的檔案要再選一次。' };
-      }
-      const digest = String(content_sha256 || '').trim().toLowerCase() || await sha256FileHex(blob);
-      const dropboxHash = String(content_hash || '').trim().toLowerCase() || await dropboxContentHashFile(blob);
-      if (!looksLikeSha256Hex(dropboxHash)) {
-        return { ok: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
-      }
-      const prepared = await this.uploadPrepare({
-        job_id,
+    async uploadCompanyFile({
+      job_id,
+      filename,
+      mime,
+      size_bytes,
+      file,
+      content_sha256,
+      content_hash,
+      content_base64,
+    }) {
+      const prepared = await toGasRelayFile({
         filename,
         mime,
-        size_bytes: size,
-        upload_kind: 'temporary_upload_link',
-        content_sha256: digest,
-        content_hash: dropboxHash,
+        size_bytes,
+        file,
+        content_sha256,
+        content_hash,
+        content_base64,
       });
-      if (!prepared.ok) {
-        return {
-          ok: false,
-          code: prepared.code || 'UPLOAD_PREPARE_FAILED',
-          message: prepared.message || UPLOAD_PREPARE_FAILED_MESSAGE,
-        };
-      }
-      if (prepared.recovered === true) {
-        const matched = findRegisteredLocalFile(prepared.job || {}, {
-          job_id,
-          filename,
-          size_bytes: size,
-          content_sha256: digest,
-          content_hash: dropboxHash,
-          requester_user_id: prepared.job?.requester_user_id,
-        });
-        if (!matched || !hashesMatch(matched.content_hash || matched.dropbox_content_hash, dropboxHash)) {
-          return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
-        }
-        return {
-          ok: true,
-          file_id: prepared.file_id || matched.file_id || matched.id,
-          job: prepared.job,
-          recovered: true,
-        };
-      }
-      const confirmBody = {
+      if (!prepared.ok) return prepared;
+      const res = await callAction('lv2_assistant_file_upload', {
         job_id,
-        filename,
-        mime,
-        size_bytes: size,
-        ticket_id: prepared.ticket_id,
-        content_sha256: digest,
-        content_hash: dropboxHash,
-      };
-      const recoveredBeforePut = await recoverRegisteredUpload(callAction, confirmBody, {
-        filename,
-        size_bytes: size,
-        content_sha256: digest,
-        content_hash: dropboxHash,
+        filename: prepared.file.filename || filename,
+        mime: prepared.file.mime || mime,
+        size_bytes: prepared.file.size_bytes,
+        content_base64: prepared.file.content_base64,
+        content_sha256: prepared.file.content_sha256,
+        content_hash: prepared.file.content_hash,
       });
-      if (recoveredBeforePut.ok) return recoveredBeforePut;
-      if (isHardConfirmFailure(recoveredBeforePut)) return recoveredBeforePut;
-      const preparedFileId = String(prepared.file_id || '').trim();
-      if (prepared.recovered === true || prepared.already_present === true) {
-        const recoveredPrepared = await recoverRegisteredUpload(callAction, {
-          ...confirmBody,
-          file_id: preparedFileId || undefined,
-        }, {
-          filename,
-          size_bytes: size,
-          content_sha256: digest,
-          content_hash: dropboxHash,
-        });
-        if (recoveredPrepared.ok) return recoveredPrepared;
-        if (isHardConfirmFailure(recoveredPrepared)) return recoveredPrepared;
-      }
-      const uploaded = await uploadFileToIssuedLink({
-        uploadUrl: prepared.upload_url,
-        file: blob,
-        fetchImpl: deps.fetchImpl,
-      });
-      if (!uploaded.ok) {
-        if (isLostOrConflictUpload(uploaded)) {
-          const recoveredAfterLost = await recoverRegisteredUpload(callAction, confirmBody, {
-            filename,
-            size_bytes: size,
-            content_sha256: digest,
-            content_hash: dropboxHash,
-          });
-          if (recoveredAfterLost.ok) return recoveredAfterLost;
-          if (isHardConfirmFailure(recoveredAfterLost)) return recoveredAfterLost;
+      if (res.success === false) {
+        if (res.code === 'FILE_TOO_LARGE' || isFileOverUploadLimit(prepared.file.size_bytes)) {
+          return { ok: false, code: 'FILE_TOO_LARGE', message: FILE_TOO_LARGE_MESSAGE };
         }
-        return uploaded;
+        return fail(res);
       }
-      const remoteHash = String(uploaded.content_hash || '').trim().toLowerCase();
-      if (remoteHash && remoteHash !== dropboxHash) {
-        return { ok: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，請再選一次。' };
-      }
-      const confirmed = await recoverRegisteredUpload(callAction, {
-        ...confirmBody,
-        file_id: uploaded.file_id || undefined,
-      }, {
-        filename,
-        size_bytes: size,
-        content_sha256: digest,
-        content_hash: dropboxHash,
-      });
-      if (confirmed.ok) return confirmed;
-      if (isLostOrConflictUpload(confirmed) || confirmed.code === 'FILE_UNKNOWN') {
-        const recoveredAfterConfirmLost = await recoverRegisteredUpload(callAction, confirmBody, {
-          filename,
-          size_bytes: size,
-          content_sha256: digest,
-          content_hash: dropboxHash,
-        });
-        if (recoveredAfterConfirmLost.ok) return recoveredAfterConfirmLost;
-        if (isHardConfirmFailure(recoveredAfterConfirmLost)) return recoveredAfterConfirmLost;
-      }
-      return confirmed;
+      return { ok: true, file_id: res.file_id, job: res.job, reused: !!res.reused };
     },
   };
 }

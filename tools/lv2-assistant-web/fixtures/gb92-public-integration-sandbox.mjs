@@ -220,6 +220,27 @@ export function loadLv2Sandbox(opts = {}) {
       for (const extra of Array.isArray(payload.urls) ? payload.urls : []) {
         if (extra && !urls.includes(extra)) urls.push(extra);
       }
+      for (const file of Array.isArray(payload.files) ? payload.files : []) {
+        const sizeBytes = Number(file.size_bytes || file.size || 0) || 0;
+        if (sizeBytes > 3 * 1024 * 1024) {
+          return { success: false, code: 'FILE_TOO_LARGE', message: '這個檔案太大，請改貼 Dropbox 連結', job };
+        }
+        const b64 = String(file.content_base64 || file.base64 || '').trim();
+        if (!b64) continue;
+        const uploaded = await flow.uploadCompanyFile({
+          token: staff(),
+          job_id: job.job_id,
+          filename: file.filename || file.name,
+          mime: file.mime,
+          size_bytes: sizeBytes,
+          content_base64: b64,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
+        });
+        if (!uploaded.ok) return { success: false, code: uploaded.code, message: uploaded.message, job };
+        fileId = uploaded.file_id || fileId;
+        job = uploaded.job || job;
+      }
       for (const attachUrl of urls) {
         const attached = await context.handleLv2AssistantJobAttachInput_({
           ...payload,
@@ -372,6 +393,26 @@ export function loadLv2Sandbox(opts = {}) {
     },
 
     async handleLv2AssistantFileUpload_(payload = {}) {
+      const b64 = String(payload.content_base64 || payload.base64 || '').trim();
+      if (b64 && !String(payload.ticket_id || '').trim()) {
+        const bytes = Buffer.from(b64, 'base64');
+        if (bytes.length > 3 * 1024 * 1024) {
+          return { success: false, code: 'FILE_TOO_LARGE', message: '這個檔案太大，請改貼 Dropbox 連結' };
+        }
+        const uploaded = await flow.uploadCompanyFile({
+          token: staff(),
+          job_id: payload.job_id,
+          filename: payload.filename,
+          mime: payload.mime,
+          size_bytes: bytes.length,
+          content_base64: b64,
+          content_sha256: payload.content_sha256,
+          content_hash: payload.content_hash,
+        });
+        if (!uploaded.ok) return { success: false, code: uploaded.code, message: uploaded.message };
+        syncJobFromFlow(payload.job_id);
+        return { success: true, file_id: uploaded.file_id, job: context._jobs.get(payload.job_id) };
+      }
       const ticket = tickets.get(String(payload.ticket_id || '').trim());
       if (!ticket || ticket.job_id !== payload.job_id) {
         return { success: false, code: 'TICKET_INVALID', message: '這次上傳準備已失效，請重新選擇檔案' };

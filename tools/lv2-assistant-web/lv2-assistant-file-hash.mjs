@@ -152,6 +152,17 @@ export function looksLikeSha256Hex(value) {
   return /^[0-9a-f]{64}$/.test(String(value || '').trim().toLowerCase());
 }
 
+export function bytesToBase64(bytes) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (typeof Buffer !== 'undefined') return Buffer.from(raw).toString('base64');
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < raw.length; i += chunk) {
+    binary += String.fromCharCode(...raw.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export function fileContentSha256(file = {}) {
   const given = String(file?.content_sha256 || '').trim().toLowerCase();
   if (given) return given;

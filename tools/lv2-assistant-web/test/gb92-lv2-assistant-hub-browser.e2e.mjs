@@ -622,7 +622,7 @@ test('瀏覽器：檔案太大時請改貼連結', async () => {
     await child.evaluate(() => {
       const input = document.getElementById('file-input');
       const file = new File(['x'], 'huge.bin', { type: 'application/octet-stream' });
-      Object.defineProperty(file, 'size', { value: 150 * 1024 * 1024 + 1 });
+      Object.defineProperty(file, 'size', { value: 3 * 1024 * 1024 + 1 });
       const transfer = new DataTransfer();
       transfer.items.add(file);
       input.files = transfer.files;

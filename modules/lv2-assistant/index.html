@@ -250,9 +250,7 @@ async function callLv2Action(action, body) {
     if (!token) {
         return { success: false, code: 'AUTH', message: '登入已過期，請重新整理主控台或重新登入。' };
     }
-    const timeoutMs = (action === 'lv2_assistant_file_upload' || action === 'lv2_assistant_upload_prepare')
-        ? 300000
-        : undefined;
+    const timeoutMs = action === 'lv2_assistant_file_upload' ? 300000 : undefined;
     let res = await lv2AssistantCall(action, body, {
         apiUrl: CONFIG.GAS_WEB_APP_URL,
         liffToken: token,
@@ -520,6 +518,11 @@ async function buildSubmitAttachPayload() {
     const collected = collectSubmitAttachPayload(attachItems);
     const files = [];
     for (const item of collected.files || []) {
+        if (isFileOverUploadLimit(item.file?.size || item.size)) {
+            const err = new Error(FILE_TOO_LARGE_MESSAGE);
+            err.code = 'FILE_TOO_LARGE';
+            throw err;
+        }
         files.push(await fileToUploadPayload(item.file));
     }
     return {
@@ -646,7 +649,13 @@ async function init() {
                     setStatus(FILES_NEED_RESELECT_MESSAGE, 'warn');
                     return;
                 }
-                const attach = await buildSubmitAttachPayload();
+                let attach;
+                try {
+                    attach = await buildSubmitAttachPayload();
+                } catch (e) {
+                    setStatus(employeeFacingText(e && e.message, FILE_TOO_LARGE_MESSAGE), 'warn');
+                    return;
+                }
                 const r = await controller.retryPendingChat({
                     job_id: jobId,
                     url: attach.url,
@@ -690,7 +699,13 @@ async function init() {
             if (attachItems.some((item) => item.kind === 'file')) {
                 setStatus('正在附上檔案…', 'info');
             }
-            const attach = await buildSubmitAttachPayload();
+            let attach;
+            try {
+                attach = await buildSubmitAttachPayload();
+            } catch (e) {
+                setStatus(employeeFacingText(e && e.message, FILE_TOO_LARGE_MESSAGE), 'warn');
+                return;
+            }
             const r = await controller.submitChat({
                 instruction_text: text,
                 task_type: shortcut.task_type,

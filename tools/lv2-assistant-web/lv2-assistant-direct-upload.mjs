@@ -4,8 +4,9 @@
  */
 
 export const LV2_MAX_ATTACH_COUNT = 5;
-export const LV2_MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
+export const LV2_MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 export const FILE_TOO_LARGE_MESSAGE = '這個檔案太大，請改貼 Dropbox 連結';
+export const DIRECT_UPLOAD_CLOSED_MESSAGE = '現在無法附上這個檔案，請改貼 Dropbox 連結';
 export const UPLOAD_FAILED_MESSAGE = '檔案沒有傳成功，請再試一次。';
 export const UPLOAD_PREPARE_FAILED_MESSAGE = '現在無法附上這個檔案，請稍後再試。';
 
@@ -185,6 +186,6 @@ export function localFileBlob(file = {}) {
   return file.file || file.blob || null;
 }
 
-export function filesNeedDirectUpload(files = []) {
-  return (Array.isArray(files) ? files : []).some((file) => !!localFileBlob(file));
+export function filesNeedDirectUpload(_files = []) {
+  return false;
 }

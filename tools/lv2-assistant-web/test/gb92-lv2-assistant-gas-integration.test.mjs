@@ -824,7 +824,7 @@ gasIt('整合：重新整理後重試，準備上傳直接找回已在的檔且�
   assert.equal(recovered.ticket_id, undefined);
 });
 
-gasIt('整合：重新整理後重試走前端流程，找回已在的檔且不再重傳', async () => {
+gasIt('整合：重新整理後重試走前端流程，小檔轉傳且不向後端要上傳網址', async () => {
   const { context } = loadLv2Sandbox();
   const call = gasClient(context);
   const created = await call('lv2_assistant_job_create', {
@@ -835,34 +835,17 @@ gasIt('整合：重新整理後重試走前端流程，找回已在的檔且不�
   });
   assert.equal(created.success, true);
   const text = 'hello-direct';
-  const bytes = bytesOf(text);
   const file = new Blob([text], { type: 'text/plain' });
   file.name = 'note.txt';
   const payload = await fileToUploadPayload(file);
-  const prepared = await call('lv2_assistant_upload_prepare', {
-    upload_kind: 'temporary_upload_link',
-    job_id: created.job.job_id,
-    filename: 'note.txt',
-    size_bytes: bytes.length,
-    content_sha256: payload.content_sha256,
-    content_hash: payload.content_hash,
-  });
-  if (prepared.code === 'ISO_UPLOAD_LINK_BLOCKED' || prepared.code === 'PHASE1_DIRECT_UPLOAD_DISABLED') {
-    if (integrationUsesPublicFixture()) {
-      assert.fail(`公開 fixture 應能簽發上傳連結，實際 ${prepared.code}`);
-    }
-    return;
-  }
-  assert.equal(prepared.success, true);
-  const dest = prepared.dest_path || `${created.job.job_folder_path}/in/note.txt`;
-  const put = simulatePut(context, dest, bytes, 'id:LOST1');
-  assert.ok(put?.ok);
-  let putCount = 0;
+  const actions = [];
   const flow = createLv2GasFlow({
-    callAction: gasFlowClient(context),
+    callAction: async (action, body) => {
+      actions.push({ action, body });
+      return gasFlowClient(context)(action, body);
+    },
     fetchImpl: async () => {
-      putCount += 1;
-      throw new Error('should not re-upload');
+      throw new Error('should not upload to issued link');
     },
   });
   const uploaded = await flow.uploadCompanyFile({
@@ -875,13 +858,13 @@ gasIt('整合：重新整理後重試走前端流程，找回已在的檔且不�
     content_hash: payload.content_hash,
   });
   assert.equal(uploaded.ok, true, uploaded.message || uploaded.code);
-  assert.equal(uploaded.file_id, 'id:LOST1');
-  assert.equal(putCount, 0);
+  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_upload_prepare').length, 0);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), true);
   const view = await call('lv2_assistant_job_get', { job_id: created.job.job_id });
-  assert.equal((view.job.input_file_ids || []).includes('id:LOST1'), true);
+  assert.ok((view.job.input_file_ids || []).length >= 1);
 });
 
-gasIt('整合：準備上傳找回時指紋與原始清單不符就拒絕', async () => {
+gasIt('整合：前端準備上傳入口關閉，呼叫次數為零', async () => {
   const { context } = loadLv2Sandbox();
   const call = gasClient(context);
   const created = await call('lv2_assistant_job_create', {
@@ -892,55 +875,29 @@ gasIt('整合：準備上傳找回時指紋與原始清單不符就拒絕', asyn
   });
   assert.equal(created.success, true);
   const text = 'hello-direct';
-  const bytes = bytesOf(text);
   const file = new Blob([text], { type: 'text/plain' });
   file.name = 'note.txt';
   const payload = await fileToUploadPayload(file);
-  const prepared = await call('lv2_assistant_upload_prepare', {
-    upload_kind: 'temporary_upload_link',
-    job_id: created.job.job_id,
-    filename: 'note.txt',
-    size_bytes: bytes.length,
-    content_sha256: payload.content_sha256,
-    content_hash: payload.content_hash,
-  });
-  if (prepared.code === 'ISO_UPLOAD_LINK_BLOCKED' || prepared.code === 'PHASE1_DIRECT_UPLOAD_DISABLED') {
-    if (integrationUsesPublicFixture()) {
-      assert.fail(`公開 fixture 應能簽發上傳連結，實際 ${prepared.code}`);
-    }
-    return;
-  }
-  assert.equal(prepared.success, true);
-  const dest = prepared.dest_path || `${created.job.job_folder_path}/in/note.txt`;
-  const put = simulatePut(context, dest, bytesOf('xxxxx-direct'), 'id:TAMPER1');
-  assert.ok(put?.ok);
-  const recovered = await call('lv2_assistant_upload_prepare', {
-    upload_kind: 'temporary_upload_link',
-    job_id: created.job.job_id,
-    filename: 'note.txt',
-    size_bytes: bytes.length,
-    content_sha256: payload.content_sha256,
-    content_hash: payload.content_hash,
-  });
-  assert.equal(recovered.success, false);
-  assert.equal(recovered.code, 'HASH_MISMATCH');
+  const actions = [];
   const flow = createLv2GasFlow({
-    callAction: gasFlowClient(context),
+    callAction: async (action, body) => {
+      actions.push({ action, body });
+      return gasFlowClient(context)(action, body);
+    },
     fetchImpl: async () => {
       throw new Error('should not upload mismatched file');
     },
   });
-  const uploaded = await flow.uploadCompanyFile({
+  const prepared = await flow.uploadPrepare({
     job_id: created.job.job_id,
     filename: payload.filename,
     mime: payload.mime,
     size_bytes: payload.size_bytes,
-    file,
     content_sha256: payload.content_sha256,
     content_hash: payload.content_hash,
   });
-  assert.equal(uploaded.ok, false);
-  assert.equal(uploaded.code, 'HASH_MISMATCH');
+  assert.equal(prepared.ok, false);
+  assert.equal(actions.length, 0);
 });
 
 gasIt('整合：公開分享連結被拒', async () => {

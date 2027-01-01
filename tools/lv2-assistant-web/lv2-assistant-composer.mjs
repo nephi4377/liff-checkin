@@ -10,6 +10,7 @@ import {
   dropboxContentHashFile,
   sha256FileHex,
 } from './lv2-assistant-direct-upload.mjs';
+import { bytesToBase64, readFileBytes } from './lv2-assistant-file-hash.mjs';
 
 export {
   FILE_TOO_LARGE_MESSAGE,
@@ -56,7 +57,7 @@ export function formatFileSizeZh(bytes) {
 
 export function attachLimitHint(items = []) {
   const count = Array.isArray(items) ? items.length : 0;
-  return `最多 ${LV2_MAX_ATTACH_COUNT} 個，單一檔案不超過 150 MB。已選 ${count} 個。`;
+  return `最多 ${LV2_MAX_ATTACH_COUNT} 個，單一檔案不超過 3 MB。已選 ${count} 個。`;
 }
 
 export function canAddAttach(items, nextCount = 1) {
@@ -142,14 +143,22 @@ export function hasUnrestoredAttachFiles(items = []) {
 }
 
 export async function fileToUploadPayload(file) {
+  const size = Number(file?.size || 0) || 0;
+  if (isFileOverUploadLimit(size)) {
+    const err = new Error(FILE_TOO_LARGE_MESSAGE);
+    err.code = 'FILE_TOO_LARGE';
+    throw err;
+  }
+  const bytes = await readFileBytes(file);
   const content_sha256 = await sha256FileHex(file);
   const content_hash = await dropboxContentHashFile(file);
   return {
     filename: file.name,
     mime: file.type || 'application/octet-stream',
-    size_bytes: file.size,
+    size_bytes: size,
     content_sha256,
     content_hash,
+    content_base64: bytes ? bytesToBase64(bytes) : '',
     file,
   };
 }

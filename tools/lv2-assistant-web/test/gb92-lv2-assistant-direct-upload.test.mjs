@@ -31,24 +31,24 @@ function blobFile(name, bytes, type = 'text/plain') {
   return file;
 }
 
-test('單檔上限是 150 MB，超過就用白話提示', () => {
-  assert.equal(LV2_MAX_UPLOAD_BYTES, 150 * 1024 * 1024);
+test('單檔上限是 3 MB，超過就用白話提示', () => {
+  assert.equal(LV2_MAX_UPLOAD_BYTES, 3 * 1024 * 1024);
   assert.equal(isFileOverUploadLimit(LV2_MAX_UPLOAD_BYTES), false);
   assert.equal(isFileOverUploadLimit(LV2_MAX_UPLOAD_BYTES + 1), true);
   assert.equal(FILE_TOO_LARGE_MESSAGE, '這個檔案太大，請改貼 Dropbox 連結');
   assert.match(attachLimitHint([]), /最多 5 個/);
-  assert.match(attachLimitHint([]), /150 MB/);
-  assert.doesNotMatch(attachLimitHint([]), /3 MB/);
+  assert.match(attachLimitHint([]), /3 MB/);
+  assert.doesNotMatch(attachLimitHint([]), /150 MB/);
   assert.equal(employeeFacingText(FILE_TOO_LARGE_MESSAGE), FILE_TOO_LARGE_MESSAGE);
 });
 
-test('本機檔只算內容摘要，不把檔案內容轉成文字送出', async () => {
+test('3 MB 以內小檔會帶上檔案內容供後端轉傳', async () => {
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
   assert.equal(payload.filename, 'note.txt');
   assert.equal(payload.size_bytes, file.size);
   assert.equal(payload.file, file);
-  assert.equal(payload.content_base64, undefined);
+  assert.equal(payload.content_base64, Buffer.from('hello-note').toString('base64'));
   assert.equal(
     payload.content_sha256,
     createHash('sha256').update('hello-note').digest('hex'),
@@ -160,49 +160,15 @@ test('短效上傳網址不留在草稿或送出紀錄，日誌也要遮掉', ()
   );
 });
 
-test('有本機檔時先建工作、直傳、再派工，不送檔案內容給後端', async () => {
+test('有本機小檔時一次送出，不向後端要上傳網址', async () => {
   const actions = [];
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
-  let destReady = false;
   const flow = createLv2GasFlow({
-    fetchImpl: async () => {
-      destReady = true;
-      return {
-        ok: true,
-        text: async () => JSON.stringify({ id: 'id:UP1', content_hash: payload.content_hash, size: file.size }),
-      };
-    },
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_job_create') {
-        return { success: true, job: { job_id: 'gb92-direct-1', status: 'awaiting_upload', requester_user_id: 'U1' } };
-      }
-      if (action === 'lv2_assistant_upload_prepare') {
-        return {
-          success: true,
-          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket',
-          ticket_id: 'ticket-1',
-        };
-      }
-      if (action === 'lv2_assistant_file_upload') {
-        if (!destReady) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-        return { success: true, file_id: 'id:UP1', job: { job_id: 'gb92-direct-1', status: 'awaiting_upload', input_file_ids: ['id:UP1'] } };
-      }
-      if (action === 'lv2_assistant_job_request_dispatch') {
+      if (action === 'lv2_assistant_job_submit') {
         return { success: true, dispatched: true, job: { job_id: 'gb92-direct-1', status: 'processing' } };
-      }
-      if (action === 'lv2_assistant_job_get') {
-        const dispatched = actions.some((row) => row.action === 'lv2_assistant_job_request_dispatch');
-        return {
-          success: true,
-          job: {
-            job_id: 'gb92-direct-1',
-            status: dispatched ? 'processing' : 'awaiting_upload',
-            requester_user_id: 'U1',
-            input_file_ids: actions.some((row) => row.action === 'lv2_assistant_file_upload') ? ['id:UP1'] : [],
-          },
-        };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -214,37 +180,11 @@ test('有本機檔時先建工作、直傳、再派工，不送檔案內容給�
   });
   assert.equal(submitted.ok, true);
   assert.equal(submitted.job.status, 'processing');
-  assert.deepEqual(actions.map((row) => row.action), [
-    'lv2_assistant_job_create',
-    'lv2_assistant_job_get',
-    'lv2_assistant_upload_prepare',
-    'lv2_assistant_file_upload',
-    'lv2_assistant_file_upload',
-    'lv2_assistant_job_get',
-    'lv2_assistant_job_request_dispatch',
-    'lv2_assistant_job_get',
-  ]);
-  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_file_upload')[0].body.file_id, undefined);
-  const created = actions.find((row) => row.action === 'lv2_assistant_job_create');
-  assert.equal(created.body.files[0].filename, 'note.txt');
-  assert.equal(created.body.files[0].content_hash, payload.content_hash);
-  assert.equal(created.body.files[0].file, undefined);
-  assert.equal(created.body.files[0].content_base64, undefined);
-  const prepare = actions.find((row) => row.action === 'lv2_assistant_upload_prepare');
-  assert.equal(prepare.body.job_id, 'gb92-direct-1');
-  assert.equal(prepare.body.size_bytes, file.size);
-  assert.equal(prepare.body.content_sha256, payload.content_sha256);
-  assert.equal(prepare.body.content_hash, payload.content_hash);
-  const confirm = actions.filter((row) => row.action === 'lv2_assistant_file_upload').at(-1);
-  assert.equal(confirm.body.content_base64, undefined);
-  assert.equal(confirm.body.ticket_id, 'ticket-1');
-  assert.equal(confirm.body.content_sha256, payload.content_sha256);
-  assert.equal(confirm.body.content_hash, payload.content_hash);
-  assert.equal(confirm.body.file_id, 'id:UP1');
-  const dispatch = actions.find((row) => row.action === 'lv2_assistant_job_request_dispatch');
-  assert.equal(dispatch.body.files[0].content_hash, payload.content_hash);
-  assert.equal(dispatch.body.file_id, undefined);
-  assert.equal(actions.some((row) => row.action === 'lv2_assistant_job_submit'), false);
+  assert.deepEqual(actions.map((row) => row.action), ['lv2_assistant_job_submit']);
+  assert.equal(actions[0].body.files[0].filename, 'note.txt');
+  assert.equal(actions[0].body.files[0].content_base64, payload.content_base64);
+  assert.equal(actions[0].body.files[0].file, undefined);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
 });
 
 test('派出時若建立已帶附件清單，不可另外塞檔案編號', async () => {
@@ -292,7 +232,7 @@ function registeredLocal(filePayload, fileId = 'id:UP1') {
   };
 }
 
-test('檔案已附上後再送一次，不會重複向後端要上傳網址', async () => {
+test('檔案已附上後再送一次，仍不向後端要上傳網址', async () => {
   const actions = [];
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
@@ -304,20 +244,10 @@ test('檔案已附上後再送一次，不會重複向後端要上傳網址', as
     input_files: [registeredLocal(payload)],
   };
   const flow = createLv2GasFlow({
-    fetchImpl: async () => ({
-      ok: true,
-      text: async () => JSON.stringify({ id: 'id:UP1', content_hash: payload.content_hash, size: file.size }),
-    }),
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_job_create') {
-        return { success: true, replay: true, job: liveJob };
-      }
-      if (action === 'lv2_assistant_job_get') {
-        return { success: true, job: liveJob };
-      }
-      if (action === 'lv2_assistant_job_request_dispatch') {
-        return { success: true, dispatched: true, job: { job_id: 'gb92-direct-1', status: 'processing' } };
+      if (action === 'lv2_assistant_job_submit') {
+        return { success: true, replay: true, dispatched: true, job: { ...liveJob, status: 'processing' } };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -328,12 +258,8 @@ test('檔案已附上後再送一次，不會重複向後端要上傳網址', as
     files: [payload],
   });
   assert.equal(submitted.ok, true);
-  assert.deepEqual(actions.map((row) => row.action), [
-    'lv2_assistant_job_create',
-    'lv2_assistant_job_get',
-    'lv2_assistant_job_request_dispatch',
-    'lv2_assistant_job_get',
-  ]);
+  assert.deepEqual(actions.map((row) => row.action), ['lv2_assistant_job_submit']);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
 });
 
 test('不可只因已有附檔筆數就跳過本機檔', async () => {
@@ -361,50 +287,16 @@ test('不可只因已有附檔筆數就跳過本機檔', async () => {
   }, payload), null);
 });
 
-test('已有公司連結時，本機檔仍要直傳', async () => {
+test('已有公司連結時，本機小檔仍一次送出且不向後端要上傳網址', async () => {
   const actions = [];
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
-  let destReady = false;
   const flow = createLv2GasFlow({
-    fetchImpl: async () => {
-      destReady = true;
-      return {
-        ok: true,
-        text: async () => JSON.stringify({ id: 'id:UP1', size: file.size }),
-      };
-    },
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_job_create' || action === 'lv2_assistant_job_get') {
-        const uploaded = destReady && actions.some((row) => row.action === 'lv2_assistant_file_upload' && row.body.file_id);
-        return {
-          success: true,
-          job: {
-            job_id: 'gb92-direct-1',
-            status: actions.some((row) => row.action === 'lv2_assistant_job_request_dispatch') ? 'processing' : 'awaiting_upload',
-            requester_user_id: 'U1',
-            input_file_ids: uploaded ? ['id:LINK1', 'id:UP1'] : ['id:LINK1'],
-            input_files: uploaded
-              ? [
-                { file_id: 'id:LINK1', job_id: 'gb92-direct-1', source: 'authorized_link', write_verified: true },
-                registeredLocal(payload),
-              ]
-              : [{ file_id: 'id:LINK1', job_id: 'gb92-direct-1', source: 'authorized_link', write_verified: true }],
-          },
-        };
-      }
-      if (action === 'lv2_assistant_upload_prepare') {
-        return { success: true, upload_url: 'https://content.dropboxapi.com/apitul/1/ticket', ticket_id: 'ticket-1' };
-      }
-      if (action === 'lv2_assistant_file_upload') {
-        if (!destReady) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-        return { success: true, file_id: 'id:UP1', job: { job_id: 'gb92-direct-1', input_file_ids: ['id:LINK1', 'id:UP1'] } };
-      }
-      if (action === 'lv2_assistant_job_attach_input') {
-        return { success: true, file_id: 'id:LINK1' };
-      }
-      if (action === 'lv2_assistant_job_request_dispatch') {
+      if (action === 'lv2_assistant_job_submit') {
+        assert.equal(body.url, 'https://www.dropbox.com/scl/fi/synth/company.pdf');
+        assert.equal(body.files[0].content_base64, payload.content_base64);
         return { success: true, dispatched: true, job: { job_id: 'gb92-direct-1', status: 'processing' } };
       }
       return { success: false, message: `unexpected ${action}` };
@@ -417,51 +309,19 @@ test('已有公司連結時，本機檔仍要直傳', async () => {
     files: [payload],
   });
   assert.equal(submitted.ok, true);
-  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), true);
-  assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), true);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
+  assert.deepEqual(actions.map((row) => row.action), ['lv2_assistant_job_submit']);
 });
 
-test('部分成功時只跳過已對上的本機檔', async () => {
+test('部分成功時一次送出仍不向後端要上傳網址', async () => {
   const actions = [];
-  const fileA = blobFile('a.txt', 'aaa');
-  const fileB = blobFile('b.txt', 'bbb');
-  const payloadA = await fileToUploadPayload(fileA);
-  const payloadB = await fileToUploadPayload(fileB);
-  let destReadyB = false;
+  const payloadA = await fileToUploadPayload(blobFile('a.txt', 'aaa'));
+  const payloadB = await fileToUploadPayload(blobFile('b.txt', 'bbb'));
   const flow = createLv2GasFlow({
-    fetchImpl: async () => {
-      destReadyB = true;
-      return {
-        ok: true,
-        text: async () => JSON.stringify({ id: 'id:UPB', size: fileB.size }),
-      };
-    },
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_job_create' || action === 'lv2_assistant_job_get') {
-        const uploadedB = destReadyB && actions.some((row) => row.action === 'lv2_assistant_file_upload' && row.body.file_id);
-        return {
-          success: true,
-          job: {
-            job_id: 'gb92-direct-1',
-            status: actions.some((row) => row.action === 'lv2_assistant_job_request_dispatch') ? 'processing' : 'awaiting_upload',
-            requester_user_id: 'U1',
-            input_file_ids: uploadedB ? ['id:UPA', 'id:UPB'] : ['id:UPA'],
-            input_files: uploadedB
-              ? [registeredLocal(payloadA, 'id:UPA'), registeredLocal(payloadB, 'id:UPB')]
-              : [registeredLocal(payloadA, 'id:UPA')],
-          },
-        };
-      }
-      if (action === 'lv2_assistant_upload_prepare') {
-        assert.equal(body.filename, 'b.txt');
-        return { success: true, upload_url: 'https://content.dropboxapi.com/apitul/1/ticket-b', ticket_id: 'ticket-b' };
-      }
-      if (action === 'lv2_assistant_file_upload') {
-        if (!destReadyB) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-        return { success: true, file_id: 'id:UPB' };
-      }
-      if (action === 'lv2_assistant_job_request_dispatch') {
+      if (action === 'lv2_assistant_job_submit') {
+        assert.equal(body.files.length, 2);
         return { success: true, dispatched: true, job: { job_id: 'gb92-direct-1', status: 'processing' } };
       }
       return { success: false, message: `unexpected ${action}` };
@@ -473,7 +333,7 @@ test('部分成功時只跳過已對上的本機檔', async () => {
     files: [payloadA, payloadB],
   });
   assert.equal(submitted.ok, true);
-  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_upload_prepare').length, 1);
+  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_upload_prepare').length, 0);
 });
 
 test('合成隔離：不同工作或不同員工的登錄紀錄不能拿來跳過', async () => {
@@ -547,7 +407,7 @@ test('後端沒回完整逐檔清單時，不可假裝本機檔已登錄', async
   }, payload), null);
 });
 
-test('內容指紋不符或直傳回應雜湊不同就不登錄', async () => {
+test('內容指紋不符就不把舊登錄當成同一檔', async () => {
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
   const other = await fileToUploadPayload(blobFile('note.txt', 'other-note'));
@@ -557,101 +417,23 @@ test('內容指紋不符或直傳回應雜湊不同就不登錄', async () => {
     input_file_ids: ['id:UP1'],
     input_files: [registeredLocal(other)],
   }, payload), null);
-
-  const flow = createLv2GasFlow({
-    fetchImpl: async () => ({
-      ok: true,
-      text: async () => JSON.stringify({
-        id: 'id:UP1',
-        content_hash: other.content_hash,
-        size: file.size,
-      }),
-    }),
-    callAction: async (action) => {
-      if (action === 'lv2_assistant_upload_prepare') {
-        return {
-          success: true,
-          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket',
-          ticket_id: 'ticket-1',
-        };
-      }
-      if (action === 'lv2_assistant_file_upload') {
-        return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-      }
-      return { success: false, message: `unexpected ${action}` };
-    },
-  });
-  const uploaded = await flow.uploadCompanyFile({
-    job_id: 'gb92-direct-1',
-    filename: payload.filename,
-    mime: payload.mime,
-    size_bytes: payload.size_bytes,
-    file,
-    content_sha256: payload.content_sha256,
-    content_hash: payload.content_hash,
-  });
-  assert.equal(uploaded.ok, false);
-  assert.equal(uploaded.code, 'HASH_MISMATCH');
-  assert.equal(employeeFacingText(uploaded.message), '檔案內容與送出前不一致，請再選一次。');
 });
 
-test('直傳回應遺失時先核對暫存，相符就登錄且不再重傳', async () => {
+test('小檔重送走後端轉傳，不向後端要上傳網址', async () => {
   const actions = [];
-  let putCount = 0;
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
-  let destReady = false;
   const flow = createLv2GasFlow({
     fetchImpl: async () => {
-      putCount += 1;
-      destReady = true;
-      throw new TypeError('Failed to fetch');
+      throw new Error('should not upload to issued link');
     },
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_upload_prepare') {
-        return {
-          success: true,
-          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket',
-          ticket_id: 'ticket-1',
-        };
-      }
       if (action === 'lv2_assistant_file_upload') {
-        if (!destReady) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
-        assert.equal(body.ticket_id, 'ticket-1');
+        assert.equal(body.ticket_id, undefined);
+        assert.equal(body.content_base64, payload.content_base64);
         assert.equal(body.content_hash, payload.content_hash);
-        return {
-          success: true,
-          file_id: 'id:UP1',
-          recovered: true,
-          job: {
-            job_id: 'gb92-direct-1',
-            requester_user_id: 'U1',
-            input_file_ids: ['id:UP1'],
-            input_files: [{
-              file_id: 'id:UP1',
-              job_id: 'gb92-direct-1',
-              source: 'company_staging',
-              filename: payload.filename,
-              size_bytes: payload.size_bytes,
-              content_hash: payload.content_hash,
-              content_sha256: payload.content_sha256,
-              write_verified: true,
-              status: 'registered',
-            }],
-            input_file_records: [{
-              file_id: 'id:UP1',
-              job_id: 'gb92-direct-1',
-              source: 'company_staging',
-              filename: payload.filename,
-              size_bytes: payload.size_bytes,
-              content_hash: payload.content_hash,
-              content_sha256: payload.content_sha256,
-              write_verified: true,
-              status: 'registered',
-            }],
-          },
-        };
+        return { success: true, file_id: 'id:UP1', job: { job_id: 'gb92-direct-1', input_file_ids: ['id:UP1'] } };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -667,65 +449,24 @@ test('直傳回應遺失時先核對暫存，相符就登錄且不再重傳', as
   });
   assert.equal(uploaded.ok, true);
   assert.equal(uploaded.file_id, 'id:UP1');
-  assert.equal(putCount, 1);
-  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_upload_prepare').length, 1);
-  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_file_upload').length, 2);
+  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_upload_prepare').length, 0);
+  assert.equal(actions.filter((row) => row.action === 'lv2_assistant_file_upload').length, 1);
 });
 
-test('重試時若暫存已有同一檔且指紋相符，不再重傳', async () => {
+test('重試時小檔仍走後端轉傳，不向後端要上傳網址', async () => {
   const actions = [];
-  let putCount = 0;
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
   const flow = createLv2GasFlow({
     fetchImpl: async () => {
-      putCount += 1;
-      return { ok: false, status: 409, text: async () => 'conflict' };
+      throw new Error('should not upload to issued link');
     },
     callAction: async (action, body) => {
       actions.push({ action, body });
-      if (action === 'lv2_assistant_upload_prepare') {
-        return {
-          success: true,
-          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket-retry',
-          ticket_id: 'ticket-1',
-        };
-      }
       if (action === 'lv2_assistant_file_upload') {
-        assert.equal(body.file_id, undefined);
-        assert.equal(body.content_hash, payload.content_hash);
-        return {
-          success: true,
-          file_id: 'id:UP1',
-          recovered: true,
-          job: {
-            job_id: 'gb92-direct-1',
-            requester_user_id: 'U1',
-            input_file_ids: ['id:UP1'],
-            input_files: [{
-              file_id: 'id:UP1',
-              job_id: 'gb92-direct-1',
-              source: 'company_staging',
-              filename: payload.filename,
-              size_bytes: payload.size_bytes,
-              content_hash: payload.content_hash,
-              content_sha256: payload.content_sha256,
-              write_verified: true,
-              status: 'registered',
-            }],
-            input_file_records: [{
-              file_id: 'id:UP1',
-              job_id: 'gb92-direct-1',
-              source: 'company_staging',
-              filename: payload.filename,
-              size_bytes: payload.size_bytes,
-              content_hash: payload.content_hash,
-              content_sha256: payload.content_sha256,
-              write_verified: true,
-              status: 'registered',
-            }],
-          },
-        };
+        assert.equal(body.ticket_id, undefined);
+        assert.equal(body.content_base64, payload.content_base64);
+        return { success: true, file_id: 'id:UP1', reused: true, job: { job_id: 'gb92-direct-1', input_file_ids: ['id:UP1'] } };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -740,31 +481,22 @@ test('重試時若暫存已有同一檔且指紋相符，不再重傳', async ()
     content_hash: payload.content_hash,
   });
   assert.equal(uploaded.ok, true);
-  assert.equal(putCount, 0);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
   assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), true);
 });
 
-test('暫存目標檔指紋被改過就不登錄，也不覆寫重傳', async () => {
-  let putCount = 0;
+test('後端回指紋不符時不登錄，也不向後端要上傳網址', async () => {
+  const actions = [];
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
-  const other = await fileToUploadPayload(blobFile('note.txt', 'tampered-note'));
   const flow = createLv2GasFlow({
     fetchImpl: async () => {
-      putCount += 1;
-      return { ok: false, status: 409, text: async () => 'conflict' };
+      throw new Error('should not upload to issued link');
     },
     callAction: async (action, body) => {
-      if (action === 'lv2_assistant_upload_prepare') {
-        return {
-          success: true,
-          upload_url: 'https://content.dropboxapi.com/apitul/1/ticket',
-          ticket_id: 'ticket-1',
-        };
-      }
+      actions.push({ action, body });
       if (action === 'lv2_assistant_file_upload') {
         assert.equal(body.content_hash, payload.content_hash);
-        assert.notEqual(body.content_hash, other.content_hash);
         return { success: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，不能登錄' };
       }
       return { success: false, message: `unexpected ${action}` };
@@ -781,7 +513,7 @@ test('暫存目標檔指紋被改過就不登錄，也不覆寫重傳', async ()
   });
   assert.equal(uploaded.ok, false);
   assert.equal(uploaded.code, 'HASH_MISMATCH');
-  assert.equal(putCount, 0);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
   assert.equal(employeeFacingText(uploaded.message), '檔案內容與送出前不一致，不能登錄');
 });
 
@@ -827,21 +559,22 @@ function recoveredPrepareResponse(payload, fileId = 'id:UP1') {
   };
 }
 
-test('重新整理後重試若準備上傳已找回同一檔且沒有網址，核對指紋後當成功', async () => {
+test('準備上傳入口關閉，即使後端仍可能簽發也不呼叫', async () => {
   const actions = [];
-  let putCount = 0;
   const file = blobFile('note.txt', 'hello-note');
   const payload = await fileToUploadPayload(file);
   const flow = createLv2GasFlow({
     fetchImpl: async () => {
-      putCount += 1;
-      return { ok: true, text: async () => '{}' };
+      throw new Error('should not upload to issued link');
     },
     callAction: async (action, body) => {
       actions.push({ action, body });
       if (action === 'lv2_assistant_upload_prepare') {
-        assert.equal(body.content_hash, payload.content_hash);
         return recoveredPrepareResponse(payload);
+      }
+      if (action === 'lv2_assistant_file_upload') {
+        assert.equal(body.content_base64, payload.content_base64);
+        return { success: true, file_id: 'id:UP1' };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -854,10 +587,8 @@ test('重新整理後重試若準備上傳已找回同一檔且沒有網址，�
     content_sha256: payload.content_sha256,
     content_hash: payload.content_hash,
   });
-  assert.equal(prepared.ok, true);
-  assert.equal(prepared.recovered, true);
-  assert.equal(prepared.file_id, 'id:UP1');
-  assert.equal(prepared.upload_url, undefined);
+  assert.equal(prepared.ok, false);
+  assert.equal(actions.length, 0);
   const uploaded = await flow.uploadCompanyFile({
     job_id: 'gb92-direct-1',
     filename: payload.filename,
@@ -868,47 +599,11 @@ test('重新整理後重試若準備上傳已找回同一檔且沒有網址，�
     content_hash: payload.content_hash,
   });
   assert.equal(uploaded.ok, true);
-  assert.equal(uploaded.file_id, 'id:UP1');
-  assert.equal(putCount, 0);
-  assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), false);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_upload_prepare'), false);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), true);
 });
 
-test('準備上傳找回檔但指紋與原始清單不符就拒絕', async () => {
-  let putCount = 0;
-  const file = blobFile('note.txt', 'hello-note');
-  const payload = await fileToUploadPayload(file);
-  const other = await fileToUploadPayload(blobFile('note.txt', 'tampered-note'));
-  const flow = createLv2GasFlow({
-    fetchImpl: async () => {
-      putCount += 1;
-      return { ok: true, text: async () => '{}' };
-    },
-    callAction: async (action) => {
-      if (action === 'lv2_assistant_upload_prepare') {
-        const bad = recoveredPrepareResponse(payload);
-        bad.job.input_files[0].content_hash = other.content_hash;
-        bad.job.input_file_records[0].content_hash = other.content_hash;
-        return bad;
-      }
-      return { success: false, message: `unexpected ${action}` };
-    },
-  });
-  const uploaded = await flow.uploadCompanyFile({
-    job_id: 'gb92-direct-1',
-    filename: payload.filename,
-    mime: payload.mime,
-    size_bytes: payload.size_bytes,
-    file,
-    content_sha256: payload.content_sha256,
-    content_hash: payload.content_hash,
-  });
-  assert.equal(uploaded.ok, false);
-  assert.equal(uploaded.code, 'HASH_MISMATCH');
-  assert.equal(putCount, 0);
-  assert.equal(employeeFacingText(uploaded.message), '檔案內容與送出前不一致，不能登錄');
-});
-
-test('超過 5 項與超過 150 MB 都用白話擋下', () => {
+test('超過 5 項與超過 3 MB 都用白話擋下', () => {
   assert.equal(FILE_TOO_LARGE_MESSAGE, '這個檔案太大，請改貼 Dropbox 連結');
   assert.match(attachLimitHint([]), /最多 5 個/);
   assert.equal(employeeFacingText('一次最多附 5 個檔案或連結'), '一次最多附 5 個檔案或連結');
