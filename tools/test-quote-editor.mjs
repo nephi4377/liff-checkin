@@ -295,8 +295,10 @@ test('other staff _blank links in the finance page are unchanged', () => {
   assert.match(designer, /customer-richmenu-preview\.html" target="_blank" rel="noopener">Rich Menu 預覽/);
   assert.match(designer, /target="_blank" rel="noopener">以客戶畫面預覽此案/);
   assert.match(designer, /esign-notice\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff_preview=1" target="_blank" rel="noopener"/);
-  assert.match(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff_preview=1" target="_blank" rel="noopener"/);
-  assert.match(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff=1" target="_blank" rel="noopener"[^>]*>簽乙方/);
+  assert.match(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff_preview=1"/);
+  assert.match(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff=1"[^>]*>公司簽名/);
+  assert.doesNotMatch(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff_preview=1" target="_blank"/);
+  assert.doesNotMatch(designer, /esign-contract\.html\?project_no=' \+ encodeURIComponent\(pno\) \+ '&staff=1" target="_blank"/);
   assert.match(designer, /target="_blank" rel="noopener" style="display:inline-block;text-decoration:none">預覽客戶選材畫面/);
 });
 
