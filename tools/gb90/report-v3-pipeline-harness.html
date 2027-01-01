@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>GB-90 reportV3 pipeline harness</title>
+</head>
+<body>
+  <script src="../../modules/projects/js/vendor/piexif.js"></script>
+  <script type="module">
+    import {
+      prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
+      encodeConstructionReportPhotoViaImageElement,
+    } from '../../modules/projects/js/constructionReportPhotoQuality.js';
+    import {
+      processSingleConstructionReportPhoto,
+      createSafeErrorListItem,
+      buildProcessedPhotoGasPayload,
+      buildReportsStoragePath,
+    } from '../../modules/projects/js/reportV3PhotoPipeline.js';
+    import { readFileAsBase64 } from '../../shared/js/utils.js';
+
+    window.__gb90PipelineHarness = {
+      prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
+      encodeConstructionReportPhotoViaImageElement,
+      processSingleConstructionReportPhoto,
+      createSafeErrorListItem,
+      buildProcessedPhotoGasPayload,
+      buildReportsStoragePath,
+      readFileAsBase64,
+      async fileMeta(file) {
+        const buf = await file.arrayBuffer();
+        const url = URL.createObjectURL(file);
+        try {
+          const bmp = await createImageBitmap(file);
+          const meta = { bytes: buf.byteLength, type: file.type, name: file.name, width: bmp.width, height: bmp.height };
+          bmp.close();
+          return meta;
+        } catch {
+          return { bytes: buf.byteLength, type: file.type, name: file.name, width: 0, height: 0 };
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      },
+      async runPipelineBatch({
+        files,
+        shouldCompress,
+        firebaseMode,
+        base64FailOnIndex,
+        projectId,
+        batchId,
+      }) {
+        const uploads = [];
+        const compress = (f, sc) => prepareConstructionReportPhoto(f, { shouldCompress: sc });
+        const uploadFirebase = async (storagePath, processedFile) => {
+          uploads.push({ storagePath, name: processedFile.name, type: processedFile.type, size: processedFile.size });
+          if (firebaseMode === 'fail') throw Object.assign(new Error('mock firebase fail'), { code: 'storage/unauthorized' });
+          return { firebaseURL: `https://mock.firebase/${encodeURIComponent(storagePath)}` };
+        };
+        const readBase64 = async (file) => {
+          if (typeof base64FailOnIndex === 'number' && uploads.length - 1 === base64FailOnIndex) {
+            throw new Error('mock FileReader fail');
+          }
+          return readFileAsBase64(file);
+        };
+        try {
+          const out = [];
+          for (let i = 0; i < files.length; i += 1) {
+            const info = files[i];
+            out.push(
+              await processSingleConstructionReportPhoto(info, i, {
+                shouldCompress,
+                projectId,
+                batchId,
+                compress,
+                uploadFirebase,
+                readBase64,
+              }),
+            );
+          }
+          return { ok: true, uploads, photos: out };
+        } catch (e) {
+          return { ok: false, uploads, error: e.message, code: e.code };
+        }
+      },
+      async mockGasAcceptsPayload(photos) {
+        return photos.every(
+          (p) =>
+            p.name &&
+            p.type &&
+            (p.firebaseURL || (p.data && p.data.startsWith('data:'))) &&
+            typeof p.isProblem === 'boolean',
+        );
+      },
+    };
+  </script>
+</body>
+</html>

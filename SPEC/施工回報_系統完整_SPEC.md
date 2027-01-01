@@ -119,7 +119,7 @@ flowchart LR
 
 1. 驗證案號（純數字，如 9999 表非案場）、`workType` 必填、內容至少一項（照片／施工說明／問題說明擇一）。
 2. 送出開始：寫入 IndexedDB 暫存＋ debounce 的 `sessionTraceDraft`。
-3. `processPhotosStable`：有界併發上傳（`mapWithConcurrency`）→ 每張：`compressWithFallback`（**預設** `maxSizeMB: 0.4`, `maxWidthOrHeight: 1280`；可勾選關閉壓縮）→ `uploadFirebaseWithRetry` 失敗則 `readFileAsBase64` 降級。
+3. `processPhotosStable`：有界併發上傳（`mapWithConcurrency`）→ 每張：`prepareConstructionReportPhoto`（GB-90：**canvas 單次 JPEG 0.82**、長邊 ≤1920、不放大、**不**為對齊原檔大小降質；達標 JPEG 不重壓；PNG/HEIC 等解碼後編碼；可勾選關閉優化）→ `uploadFirebaseWithRetry` 失敗則 `readFileAsBase64` 降級。
 4. 送出 GAS：`buildGasFormData` → `postToGasWithRetry`（可重试之 HTTP/網路錯誤；**業務** `success: false` 不重试）。
 5. 成功則清 IDB、關窗計時等（同原 `REPORT_SYSTEM_SPEC` 描述）。
 
@@ -153,7 +153,7 @@ flowchart LR
 
 | 主題 | 計劃書方向 | 現況（2026-04） |
 |------|------------|-----------------|
-| 減小傳輸體積 | `browser-image-compression` 約 1280 / 0.4MB | **已**：`compressWithFallback` 同參數；可選不壓縮 |
+| 減小傳輸體積 | `browser-image-compression` 約 1280 / 0.4MB | **GB-90 起**：`encodeConstructionReportPhotoToJpeg`（canvas 0.82）；**不再**用 bic 上傳（避免輸出大於原檔時 quality 迴圈）；舊參數僅測試對照 |
 | 減少 GAS 413、長時間佇在同步 I/O | Base64 改走 Firebase 再搬運；後台非同步 | **已**：`submitFastReport` 秒寫佇列 + 背景 `processFirebaseToDrive_` / `processUploadQueue` |
 | 分批 ACK | 多批遞迴等後端 ACK | 舊路徑如此；V3 **單包** 送 GAS，後端再佇列內 4 張一列**拆行**；若需更細 ACK 屬**未實作增強** |
 | Offline / IndexedDB | 離線全存待重送 | **已**：失敗暫存、一鍵帶入；**未**作背景自動上傳 Service Worker 級全自動 |

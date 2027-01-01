@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>GB-90 browser harness</title>
+  <script src="/modules/projects/js/vendor/piexif.js"></script>
+  <script src="/tools/gb90/vendor/browser-image-compression.js"></script>
+</head>
+<body>
+  <script type="module">
+    import {
+      prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
+      buildConstructionReportCompressionOptions,
+      LEGACY_REPORT_V3_COMPRESS_OPTIONS,
+      ConstructionReportPhotoError,
+      readShootingExifFromJpegFile,
+    } from '../../modules/projects/js/constructionReportPhotoQuality.js';
+
+    async function fileMeta(file) {
+      const bmp = await createImageBitmap(file);
+      const meta = { width: bmp.width, height: bmp.height, bytes: file.size, type: file.type, name: file.name };
+      bmp.close();
+      return meta;
+    }
+
+    async function compressLegacyReportV3(file) {
+      const base = { ...LEGACY_REPORT_V3_COMPRESS_OPTIONS };
+      try {
+        return await imageCompression(file, { ...base, useWebWorker: true });
+      } catch (e) {
+        return await imageCompression(file, { ...base, useWebWorker: false });
+      }
+    }
+
+    async function compressGb90(file) {
+      return prepareConstructionReportPhoto(file, { shouldCompress: true });
+    }
+
+  /**
+   * @param {{ name: string, buffer: ArrayBuffer, type: string, lastModified?: number }} spec
+   */
+    async function runOne(spec) {
+      const file = new File([spec.buffer], spec.name, {
+        type: spec.type,
+        lastModified: spec.lastModified ?? 1700000000000,
+      });
+      const original = await fileMeta(file);
+      const oldBlob = await compressLegacyReportV3(file);
+      const oldFile = oldBlob instanceof File ? oldBlob : new File([oldBlob], 'old.jpg', { type: oldBlob.type || 'image/jpeg' });
+      const oldOut = await fileMeta(oldFile);
+      const newBlob = await compressGb90(file);
+      const newFile = newBlob instanceof File ? newBlob : new File([newBlob], 'new.jpg', { type: newBlob.type || 'image/jpeg' });
+      const newOut = await fileMeta(newFile);
+
+      const sameRef = newBlob === file || (newOut.bytes === original.bytes && newOut.width === original.width && newOut.height === original.height);
+
+      return { original, old: oldOut, new: newOut, passthrough: sameRef };
+    }
+
+    /** 大檔僅測 maxSizeMB Infinity 是否不再為容量縮邊 */
+    async function runInfinityEdgeCase(spec) {
+      const file = new File([spec.buffer], spec.name, { type: spec.type });
+      const inflated = await imageCompression(file, {
+        maxWidthOrHeight: 1920,
+        initialQuality: 0.82,
+        maxSizeMB: Number.POSITIVE_INFINITY,
+        useWebWorker: false,
+        fileType: 'image/jpeg',
+      });
+      return fileMeta(inflated);
+    }
+
+    window.__gb90Harness = {
+      runOne,
+      runInfinityEdgeCase,
+      buildConstructionReportCompressionOptions,
+      ConstructionReportPhotoError,
+      prepareConstructionReportPhoto,
+      encodeConstructionReportPhotoToJpeg,
+      readShootingExifFromJpegFile,
+      compressLegacyReportV3,
+      compressGb90,
+      fileMeta,
+      imageCompression,
+    };
+  </script>
+</body>
+</html>

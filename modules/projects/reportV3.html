@@ -31,7 +31,7 @@
       PHOTO_UNIT_MAX_RETRIES: 3,  // 單張相片重試次數
       PHOTO_UNIT_RETRY_BASE_MS: 400,  // 單張相片重試間隔
       GAS_FETCH_TIMEOUT_MS: 120000,  // GAS 連線逾時  
-      CLIENT_VER: '2026.08.29-V3.16',  // 版本號
+      CLIENT_VER: '2026.12.27-V3.19-gb90-exif',  // 版本號
       LIFF_INIT_TIMEOUT_MS: 15000,  // LIFF 初始化逾時（逾時仍保留表單 UI）
       FAILURE_REPORT_PREFIX: 'failure-report',  // 失敗報告前綴
       MAX_FAILURE_REPORT_JSON_BYTES: 480000,  // 失敗報告 JSON 大小上限
@@ -45,10 +45,13 @@
       MAX_LOG_LINES: 220  // 最大記錄行數
     };
   </script>
+  <script type="module">
+    import { applyReportV3Gb90E2EConfigPatch } from './js/reportV3Gb90E2E.js?v=20261227-gb90-e2e';
+    applyReportV3Gb90E2EConfigPatch();
+  </script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.1/dist/browser-image-compression.js"></script>
 
   <script>
     // 頁面載入時，顯示頁面版本號
@@ -211,7 +214,7 @@
         <div class="flex items-center mb-4">
           <input id="compressImages" type="checkbox" checked
             class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-          <label for="compressImages" class="ml-2 block text-sm text-gray-900">壓縮相片以加快上傳</label>
+          <label for="compressImages" class="ml-2 block text-sm text-gray-900">優化相片（長邊最長 1920、畫質 82%，加快上傳）</label>
         </div>
 
         <div id="progress-container" class="w-full bg-gray-200 rounded-full h-6 mb-2 hidden">
@@ -269,8 +272,17 @@
     </div>
   </div>
 
+  <script src="./js/vendor/piexif.js"></script>
   <script type="module">
     import { readFileAsBase64 } from '../../shared/js/utils.js?v=20260318';
+    import {
+      prepareConstructionReportPhoto,
+      ConstructionReportPhotoError,
+    } from './js/constructionReportPhotoQuality.js?v=20261227-gb90-p1';
+    import {
+      processSingleConstructionReportPhoto,
+      createSafeErrorListItem,
+    } from './js/reportV3PhotoPipeline.js?v=20261227-gb90-p1';
     import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
     import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-storage.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-auth.js";
@@ -298,6 +310,8 @@
       IDB_KEY,
       MAX_LOG_LINES,
       LIFF_INIT_TIMEOUT_MS,
+      GB90_E2E,
+      GB90_E2E_SCENARIO,
     } = window.__REPORT_V3_CONFIG__;
 
     let v3FirebaseStorage = null;
@@ -526,6 +540,10 @@
     }
 
     async function uploadFailureReportToFirebase(projectId, failureRecord) {
+      if (GB90_E2E) {
+        reportTrace('[GB90 E2E] 略過失敗報告上傳 Firebase');
+        return;
+      }
       if (!v3FirebaseStorage || !v3FirebaseAuth || !v3FirebaseAuth.currentUser) {
         reportTrace('[Firebase] 失敗記錄略過雲端（Storage／Auth 未就緒）');
         return;
@@ -684,6 +702,7 @@
     /** 整張相片管線失敗時，是否值得在同一輪送出內再試（與「本輪放棄、稍後整批重傳」區隔） */
     function isTransientPhotoPipelineError(err) {
       if (!err) return false;
+      if (err instanceof ConstructionReportPhotoError && err.transient === true) return true;
       if (err._simPhotoTransient === true) return true;
       const code = err.code;
       if (typeof code === 'string') {
@@ -747,17 +766,42 @@
     }
 
     async function compressWithFallback(file, shouldCompress) {
-      if (!shouldCompress) return file;
-      const base = { maxSizeMB: 0.4, maxWidthOrHeight: 1280 };
-      try {
-        return await imageCompression(file, { ...base, useWebWorker: true });
-      } catch (e) {
-        console.warn('[V3] 壓縮(WebWorker)失敗，改主執行緒重試', e);
-        return await imageCompression(file, { ...base, useWebWorker: false });
+      return prepareConstructionReportPhoto(file, { shouldCompress });
+    }
+
+    function readBase64ForUpload(processedFile) {
+      if (GB90_E2E && GB90_E2E_SCENARIO === 'base64_fail') {
+        return Promise.reject(new Error('GB90 mock FileReader fail'));
       }
+      return readFileAsBase64(processedFile);
+    }
+
+    async function gb90DigestProcessedFile(processedFile) {
+      const ab = await processedFile.arrayBuffer();
+      const u8 = new Uint8Array(ab);
+      const magic = [u8[0], u8[1], u8[2], u8[3]].map((b) => (b === undefined ? null : b));
+      return { byteLength: u8.byteLength, magic };
     }
 
     async function uploadFirebaseWithRetry(storageRef, processedFile) {
+      if (GB90_E2E) {
+        if (GB90_E2E_SCENARIO === 'firebase_fail' || GB90_E2E_SCENARIO === 'base64_fail') {
+          throw Object.assign(new Error('GB90 mock Firebase fail'), { code: 'storage/unauthorized' });
+        }
+        const path = storageRef.fullPath || storageRef?._location?.path_ || 'reports/mock/photo.jpg';
+        const firebaseURL = `https://gb90.mock.firebase/${encodeURIComponent(path)}`;
+        const digest = await gb90DigestProcessedFile(processedFile);
+        window.__gb90LastFirebaseUploads = window.__gb90LastFirebaseUploads || [];
+        window.__gb90LastFirebaseUploads.push({
+          path,
+          name: processedFile.name,
+          type: processedFile.type,
+          size: processedFile.size,
+          byteLength: digest.byteLength,
+          magic: digest.magic,
+        });
+        return { uploadResult: { ref: storageRef }, firebaseURL };
+      }
       let lastErr;
       for (let attempt = 1; attempt <= FIREBASE_UPLOAD_MAX_RETRIES; attempt++) {
         try {
@@ -806,6 +850,31 @@
             const ab = new Error('The user aborted a request.');
             ab.name = 'AbortError';
             throw ab;
+          }
+
+          if (GB90_E2E) {
+            window.__gb90LastGasPhotos = processedPhotos;
+            window.__gb90LastGasFormMeta = {
+              action: finalFormData.action,
+              projectId: finalFormData.projectId,
+              photoCount: processedPhotos.length,
+            };
+            window.__gb90LastGasPhotoByteChecks = processedPhotos.map((p) => {
+              if (!p.data) {
+                return { name: p.name, type: p.type, via: 'firebaseURL' };
+              }
+              const raw = String(p.data).replace(/^data:[^;]+;base64,/, '');
+              const bin = atob(raw);
+              const u8 = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i += 1) u8[i] = bin.charCodeAt(i);
+              return {
+                name: p.name,
+                type: p.type,
+                via: 'base64',
+                byteLength: u8.length,
+                magic: [u8[0], u8[1], u8[2], u8[3]],
+              };
+            });
           }
 
           const response = await fetch(GAS_WEB_APP_URL, {
@@ -894,24 +963,26 @@
         const errorList = document.getElementById('error-list');
         if (errorListContainer && errorList) {
           errorListContainer.classList.remove('hidden');
-          const listItem = document.createElement('li');
-          listItem.innerHTML = `<strong>[${source}]</strong> ${msg}`;
-          errorList.appendChild(listItem);
+          errorList.appendChild(createSafeErrorListItem(source, msg));
         } else {
           console.error(`無法渲染 UI 錯誤: [${source}] ${msg}`);
         }
       };
 
       // Firebase 匿名登入改背景執行，避免弱網／LINE WebView 卡住時整頁無法綁定 UI
-      void signInAnonymously(auth)
-        .then(() => {
-          reportTrace('Firebase 匿名登入成功');
-          console.log('[V3] Firebase 匿名登入成功');
-        })
-        .catch((authError) => {
-          console.error('[V3] Firebase 匿名登入失敗', authError);
-          window.logGlobalError('Firebase Auth', `匿名登入失敗 (${authError.code})，請確認 Firebase 已啟用匿名登入。`);
-        });
+      if (!GB90_E2E) {
+        void signInAnonymously(auth)
+          .then(() => {
+            reportTrace('Firebase 匿名登入成功');
+            console.log('[V3] Firebase 匿名登入成功');
+          })
+          .catch((authError) => {
+            console.error('[V3] Firebase 匿名登入失敗', authError);
+            window.logGlobalError('Firebase Auth', `匿名登入失敗 (${authError.code})，請確認 Firebase 已啟用匿名登入。`);
+          });
+      } else {
+        reportTrace('[GB90 E2E] 略過 Firebase 匿名登入（mock 模式）');
+      }
 
       const form = document.getElementById('report-form');
       const submitButton = document.getElementById('submit-button');
@@ -970,6 +1041,7 @@
       }
 
       async function ensureAuthBeforeSubmit() {
+        if (GB90_E2E) return;
         if (auth.currentUser) return;
         try {
           await signInAnonymously(auth);
@@ -1568,38 +1640,32 @@
         const devSimMode = isDevSimAllowed() ? getDevSimMode() : 'none';
 
         async function processSinglePhotoOnce(photoInfo, idx) {
-          let processedFile = photoInfo.file;
-          let firebaseURL = '';
-          let base64 = null;
-
-          processedFile = await compressWithFallback(photoInfo.file, shouldCompress);
-
-          const safeName = photoInfo.file.name.replace(/[^a-zA-Z0-9.\-_]/g, '') || 'photo.jpg';
-          const fileName = `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 8)}_${safeName}`;
-          const storagePath = `reports/${projectId}/${batchId}/${fileName}`;
-          const storageRef = ref(storageInst, storagePath);
-
-          try {
-            const { firebaseURL: url } = await uploadFirebaseWithRetry(storageRef, processedFile);
-            firebaseURL = url;
-            uploadedChunksBytes += processedFile.size;
-            console.log(`[V3] Firebase OK: ${photoInfo.file.name}`);
-          } catch (fbError) {
-            const debugMsg = fbError.code || fbError.message || '未知錯誤';
-            reportTrace(`[主流程 Firebase] ${photoInfo.file.name} 失敗 code=${fbError.code || '無'} msg=${debugMsg}`);
-            console.error(`[V3] Firebase 仍失敗: ${photoInfo.file.name}`, fbError);
-            appendErrorToList(`${photoInfo.file.name} (Firebase)`, debugMsg);
-            base64 = await readFileAsBase64(processedFile);
-            uploadedChunksBytes += base64.length;
+          const payload = await processSingleConstructionReportPhoto(photoInfo, idx, {
+            shouldCompress,
+            projectId,
+            batchId,
+            compress: compressWithFallback,
+            uploadFirebase: async (storagePath, processedFile) => {
+              const storageRef = ref(storageInst, storagePath);
+              return uploadFirebaseWithRetry(storageRef, processedFile);
+            },
+            readBase64: readBase64ForUpload,
+            onFirebaseOk: (processedFile) => {
+              uploadedChunksBytes += processedFile.size;
+              console.log(`[V3] Firebase OK: ${photoInfo.file.name}`);
+            },
+            onFirebaseFail: (pi, fbError) => {
+              const debugMsg = fbError.code || fbError.message || '未知錯誤';
+              reportTrace(`[主流程 Firebase] ${pi.file.name} 失敗 code=${fbError.code || '無'} msg=${debugMsg}`);
+              console.error(`[V3] Firebase 仍失敗: ${pi.file.name}`, fbError);
+              appendErrorToList(`${pi.file.name} (Firebase)`, debugMsg);
+            },
+          });
+          if (payload.data && !payload.firebaseURL) {
+            const rawLen = payload.data.replace(/^data:[^;]+;base64,/, '').length;
+            uploadedChunksBytes += rawLen;
           }
-
-          return {
-            name: photoInfo.file.name,
-            type: processedFile.type,
-            data: base64,
-            isProblem: photoInfo.isProblem,
-            firebaseURL,
-          };
+          return payload;
         }
 
         return mapWithConcurrency(photoInfoList, PHOTO_UPLOAD_CONCURRENCY, async (photoInfo, idx) => {

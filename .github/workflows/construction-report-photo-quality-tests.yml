@@ -1,0 +1,47 @@
+name: Construction report photo quality (GB-90)
+
+on:
+  pull_request:
+    paths:
+      - 'modules/projects/reportV3.html'
+      - 'modules/projects/js/constructionReportPhotoQuality.js'
+      - 'tools/test-construction-report-photo-quality.mjs'
+      - 'tools/gb90/**'
+      - 'SPEC/施工回報_系統完整_SPEC.md'
+      - '.github/workflows/construction-report-photo-quality-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-test:
+    # Playwright 1.60 + Chromium 尚未支援 ubuntu-26 runner image；固定 24.04 與其他 e2e workflow 一致。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify local test vendors (no CDN in harness)
+        run: test -f tools/gb90/vendor/browser-image-compression.js && test -f modules/projects/js/vendor/piexif.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Playwright (temp dir, no repo lockfile)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gb90-pw" && cd "$RUNNER_TEMP/gb90-pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.60.0
+          npx playwright install --with-deps chromium webkit
+      - name: GB-90 photo quality tests (Chromium + WebKit + real compression)
+        env:
+          NODE_PATH: ${{ runner.temp }}/gb90-pw/node_modules
+          GB90_REQUIRE_WEBKIT: '1'
+          GB90_CI_META_PATH: ${{ runner.temp }}/gb90-ci-run-meta.json
+        run: node --test tools/test-construction-report-photo-quality.mjs
+      - name: Upload GB-90 CI meta artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb90-ci-run-meta
+          path: ${{ runner.temp }}/gb90-ci-run-meta.json
+          if-no-files-found: error
