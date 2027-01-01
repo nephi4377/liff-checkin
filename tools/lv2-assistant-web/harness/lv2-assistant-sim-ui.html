@@ -10,7 +10,12 @@
         .spinner { border-top-color: #0284c7; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
         button:disabled { opacity: 0.55; cursor: not-allowed; }
-        body { min-height: 100dvh; }
+        body { min-height: 100dvh; overflow-x: hidden; }
+        #instruction { min-height: 7.5rem; max-height: 14rem; resize: none; overflow-y: auto; }
+        #attach-list span { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+        #chat-thread { min-width: 0; overflow-x: hidden; }
+        .lv2-chat-bubble { min-width: 0; max-width: 85%; box-sizing: border-box; }
+        .lv2-bubble-text { display: block; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
     </style>
 </head>
 <body class="bg-gray-50 text-gray-800">
@@ -24,19 +29,29 @@
     <div id="main" class="hidden flex-1 flex flex-col min-h-0">
         <div id="chat-thread" class="flex-1 overflow-y-auto space-y-3 pb-3 min-h-[40vh]"></div>
         <section class="sticky bottom-0 bg-gray-50 pt-2 pb-1 border-t border-gray-200">
-            <div id="shortcut-row" class="flex flex-wrap gap-2 mb-2"></div>
-            <div class="flex items-center gap-2 mb-2">
-                <label class="text-xs text-gray-500 shrink-0" for="project_id">案件（可略過）</label>
-                <select id="project_id" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]"></select>
-            </div>
+            <details id="more-options" class="mb-2">
+                <summary class="text-xs text-gray-500 cursor-pointer min-h-[44px] flex items-center">需要時再選方向或案件</summary>
+                <div id="shortcut-row" class="flex flex-wrap gap-2 mb-2 mt-2"></div>
+                <div class="flex items-center gap-2 mb-2">
+                    <label class="text-xs text-gray-500 shrink-0" for="project_id">案件（可略過）</label>
+                    <select id="project_id" class="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]"></select>
+                </div>
+            </details>
             <p id="follow-hint" class="hidden text-xs text-violet-700 mb-2">正在接續上一則。寫好後按「送出」。<button type="button" id="btn-cancel-follow" class="ml-2 underline">取消</button></p>
             <div id="attach-row" class="hidden mb-2">
-                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司 Dropbox 連結（可略過）</label>
-                <input id="dropbox_url" type="url" class="w-full border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]" placeholder="https://www.dropbox.com/scl/fi/…" />
+                <label class="block text-xs text-gray-600 mb-1" for="dropbox_url">公司檔案連結（可略過）</label>
+                <div class="flex gap-2">
+                    <input id="dropbox_url" type="url" class="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 text-sm min-h-[44px]" placeholder="貼上公司檔案連結" />
+                    <button id="btn-add-link" type="button" class="min-h-[44px] px-3 rounded-lg border border-gray-300 bg-white text-sm">加入</button>
+                    <button id="btn-pick-file" type="button" class="min-h-[44px] px-3 rounded-lg border border-gray-300 bg-white text-sm">選檔案</button>
+                </div>
+                <p id="attach-hint" class="text-xs text-amber-700 mt-1">可一次附多個檔案或連結。公開連結不能用。沒有檔案也可以送出。</p>
+                <ul id="attach-list" class="mt-2 space-y-1"></ul>
             </div>
+            <input id="file-input" type="file" class="hidden" multiple />
             <div class="flex items-end gap-2">
                 <button id="btn-attach" type="button" class="min-h-[44px] min-w-[44px] rounded-lg border border-gray-300 bg-white text-lg" title="附檔" aria-label="附檔">📎</button>
-                <textarea id="instruction" rows="3" class="flex-1 border border-gray-300 rounded-lg p-2 text-sm" placeholder="寫下需求…"></textarea>
+                <textarea id="instruction" rows="5" class="flex-1 min-w-0 border border-gray-300 rounded-lg p-2 text-sm" placeholder="例如：幫我整理今天的會議重點…"></textarea>
                 <button id="btn-submit" type="button" class="bg-violet-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-violet-700 min-h-[44px]">送出</button>
             </div>
         </section>
@@ -52,7 +67,25 @@ import {
   renderChatThreads,
   bindFollowUpButtons,
   bindPendingJobActions,
+  bindExampleButtons,
 } from '../lv2-assistant-chat-ui.mjs';
+import {
+  FILE_TOO_LARGE_MESSAGE,
+  attachItemLabel,
+  attachLimitHint,
+  isFileOverUploadLimit,
+  canAddAttach,
+  clearComposerDraft,
+  collectSubmitAttachPayload,
+  hasUnrestoredAttachFiles,
+  includePendingDropboxLink,
+  pendingPayloadAttachItems,
+  readComposerDraft,
+  replaceMissingAttachFile,
+  writeComposerDraft,
+} from '../lv2-assistant-composer.mjs';
+import { FILES_NEED_RESELECT_MESSAGE } from '../lv2-assistant-submit-session.mjs';
+import { resolveLv2JobUiStatus } from '../lv2-assistant-display.mjs';
 import {
   GB92_SYNTH_CONTROLLED_LINK,
   teamLinkMeta,
@@ -67,6 +100,7 @@ try {
 const $ = (id) => document.getElementById(id);
 let selectedShortcut = '';
 let followParentId = '';
+let attachItems = [];
 let uiBusy = false;
 let actionCooldownUntil = 0;
 let pollTimer = null;
@@ -209,10 +243,130 @@ function setFollow(jobId) {
     $('follow-hint').classList.toggle('hidden', !followParentId);
 }
 
+function draftStore() {
+    try { return sessionStorage; } catch (e) { return null; }
+}
+
+function saveComposerDraft() {
+    if (!controller.viewer) return;
+    writeComposerDraft(draftStore(), controller.viewer.user_id, {
+        instruction_text: $('instruction').value,
+        project_id: $('project_id').value,
+        shortcut_id: selectedShortcut,
+        parent_job_id: followParentId,
+        urls: attachItems.filter((item) => item.kind === 'link').map((item) => item.url),
+    });
+}
+
+function renderAttachList() {
+    const list = $('attach-list');
+    if (!list) return;
+    list.innerHTML = attachItems.map((item, idx) => {
+        const label = attachItemLabel(item);
+        return `<li class="flex items-center justify-between gap-2 text-xs bg-white border border-gray-200 rounded-lg px-2 py-2"><span class="break-all min-w-0 flex-1">${esc(label)}</span><button type="button" class="underline shrink-0" data-attach-index="${idx}">移除</button></li>`;
+    }).join('');
+    if ($('attach-hint')) $('attach-hint').textContent = `${attachLimitHint(attachItems)} 公開連結不能用。沒有檔案也可以送出。`;
+}
+
+function addLinkAttach(url) {
+    const value = String(url || '').trim();
+    if (!value) return;
+    if (!canAddAttach(attachItems)) {
+        setStatus('一次最多附 5 個檔案或連結。', 'warn');
+        return;
+    }
+    attachItems.push({ kind: 'link', url: value });
+    $('dropbox_url').value = '';
+    $('attach-row').classList.remove('hidden');
+    renderAttachList();
+    saveComposerDraft();
+}
+
+function takePendingDropboxLink() {
+    const result = includePendingDropboxLink(attachItems, $('dropbox_url').value);
+    if (!result.ok) {
+        setStatus(result.message, 'warn');
+        return false;
+    }
+    attachItems = result.items;
+    if (result.consumed) $('dropbox_url').value = '';
+    if (attachItems.length) {
+        $('attach-row').classList.remove('hidden');
+        renderAttachList();
+        saveComposerDraft();
+    }
+    return true;
+}
+
+function addFileAttaches(fileList) {
+    for (const file of Array.from(fileList || [])) {
+        const size = file.size || 64;
+        if (isFileOverUploadLimit(size)) {
+            setStatus(FILE_TOO_LARGE_MESSAGE, 'warn');
+            continue;
+        }
+        const replaced = replaceMissingAttachFile(attachItems, { name: file.name, size });
+        if (replaced.replaced) {
+            attachItems = replaced.items.map((item) => (
+                item.kind === 'file' && item.name === file.name && Number(item.size) === Number(size)
+                    ? { kind: 'file', file, name: file.name, size }
+                    : item
+            ));
+            continue;
+        }
+        if (!canAddAttach(attachItems)) {
+            setStatus('一次最多附 5 個檔案或連結。', 'warn');
+            break;
+        }
+        attachItems.push({ kind: 'file', file, name: file.name, size });
+    }
+    $('attach-row').classList.remove('hidden');
+    renderAttachList();
+    saveComposerDraft();
+}
+
+function autoGrowInstruction() {
+    const el = $('instruction');
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 224)}px`;
+}
+
+function statusForJob(job, fallback) {
+    const ui = resolveLv2JobUiStatus(job || {});
+    if (ui.bucket === 'processing') return '已送出，正在處理。這頁會自動更新。';
+    if (ui.bucket === 'done') return '這則已經完成。';
+    if (ui.bucket === 'failed') return '這則處理失敗。可以改寫後再送一次。';
+    if (ui.bucket === 'timed_out') return '這則處理逾時。結果回來後仍會顯示。';
+    if (ui.bucket === 'revoked') return '這則已撤銷。';
+    return fallback || '已送出。';
+}
+
+function restoreComposerDraft() {
+    const draft = controller.viewer ? readComposerDraft(draftStore(), controller.viewer.user_id) : null;
+    if (!draft) return;
+    if (draft.instruction_text) $('instruction').value = draft.instruction_text;
+    if (draft.project_id) $('project_id').value = draft.project_id;
+    if (draft.shortcut_id) {
+        selectedShortcut = draft.shortcut_id;
+        renderShortcuts();
+    }
+    if (draft.parent_job_id) setFollow(draft.parent_job_id);
+    if (Array.isArray(draft.urls) && draft.urls.length) {
+        attachItems = draft.urls.map((url) => ({ kind: 'link', url }));
+        $('attach-row').classList.remove('hidden');
+        renderAttachList();
+    }
+    autoGrowInstruction();
+}
+
 function restorePendingSubmitDraft() {
     const pending = controller.pendingSubmitSession();
     const payload = pending && pending.payload;
-    if (!payload) return;
+    if (!payload) {
+        restoreComposerDraft();
+        return;
+    }
     if (payload.instruction_text) $('instruction').value = payload.instruction_text;
     if (payload.project_id) $('project_id').value = payload.project_id;
     if (payload.shortcut_id) {
@@ -220,11 +374,15 @@ function restorePendingSubmitDraft() {
         renderShortcuts();
     }
     if (payload.parent_job_id) setFollow(payload.parent_job_id);
-    if (payload.url) {
-        $('dropbox_url').value = payload.url;
+    attachItems = pendingPayloadAttachItems(payload);
+    if (attachItems.length) {
         $('attach-row').classList.remove('hidden');
+        renderAttachList();
     }
-    setStatus('剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
+    autoGrowInstruction();
+    setStatus(hasUnrestoredAttachFiles(attachItems)
+        ? FILES_NEED_RESELECT_MESSAGE
+        : '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。', 'warn');
 }
 
 function renderJobs() {
@@ -245,7 +403,21 @@ async function paintJobs(seq) {
         setStatus(`${esc(result.error.message)}（顯示上次載入的對話）`, 'warn');
     }
     renderChatThreads($('chat-thread'), result.jobs, gb92HarnessDetailOpts);
+    syncStatusFromJobs(result.jobs);
     return result;
+}
+
+function syncStatusFromJobs(jobs) {
+    const current = ($('status') && $('status').textContent) || '';
+    if (current.includes('還不確定') || current.includes('再選一次') || current.includes('請先') || current.includes('過期') || current.includes('無法')) return;
+    const list = Array.isArray(jobs) ? jobs.slice() : [];
+    if (!list.length) return;
+    list.sort((a, b) => Number(b.updated_at_ms || 0) - Number(a.updated_at_ms || 0));
+    const latest = list[0];
+    const ui = resolveLv2JobUiStatus(latest);
+    if (!['processing', 'done', 'failed', 'timed_out', 'revoked'].includes(ui.bucket)) return;
+    const tone = ui.bucket === 'done' || ui.bucket === 'processing' ? 'ok' : 'warn';
+    setStatus(statusForJob(latest), tone);
 }
 
 function completeBridgeWriteback(jobId, resultFileId, sizeBytes = 80) {
@@ -293,7 +465,9 @@ async function submitOnce() {
         setStatus('請先寫下你要交代的事。', 'warn');
         return;
     }
-    const attachUrl = $('dropbox_url').value.trim();
+    if (!takePendingDropboxLink()) return;
+    const collected = collectSubmitAttachPayload(attachItems);
+    const attachUrl = collected.url || '';
     const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
     const size = window.__gb92Harness.pendingFileSize || 128;
     const shortcut = resolveShortcutTaskType(selectedShortcut);
@@ -304,6 +478,8 @@ async function submitOnce() {
         shortcut_id: selectedShortcut,
         parent_job_id: followParentId || undefined,
         url: attachUrl || undefined,
+        urls: collected.urls,
+        files: (collected.files || []).map((item) => ({ filename: item.name, size_bytes: item.size })),
         metadata: attachUrl
             ? (window.__gb92Harness.pendingPublic
                 ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
@@ -313,7 +489,9 @@ async function submitOnce() {
         size_bytes: attachUrl ? size : undefined,
     });
     if (!r.ok) {
-        const hint = r.ambiguous
+        const hint = r.code === 'FILES_NEED_RESELECT'
+            ? (r.message || FILES_NEED_RESELECT_MESSAGE)
+            : r.ambiguous
             ? '剛才送出的結果還不確定。再按一次會用同一筆重送，不會另外開一筆。'
             : (r.message || r.code);
         setStatus(esc(hint), 'err');
@@ -323,10 +501,14 @@ async function submitOnce() {
     }
     window.__gb92Harness.activeJobId = r.job?.job_id || '';
     $('instruction').value = '';
+    autoGrowInstruction();
+    attachItems = [];
+    renderAttachList();
     $('dropbox_url').value = '';
     $('attach-row').classList.add('hidden');
     setFollow('');
-    setStatus(r.dispatched ? '已送出處理。' : '已送出。', 'ok');
+    clearComposerDraft(draftStore(), controller.viewer.user_id);
+    setStatus(statusForJob(r.job, '已送出，正在處理。這頁會自動更新。'), 'ok');
     await renderJobs();
 }
 
@@ -342,7 +524,7 @@ async function init() {
         return;
     }
     $('main').classList.remove('hidden');
-    setStatus(`已登入：${esc(boot.viewer.display_name)}（權限 ${boot.viewer.permission}）· 合成 harness`, 'ok');
+    setStatus(`已登入：${esc(boot.viewer.display_name)}`, 'ok');
     renderShortcuts();
     const cases = (boot.viewer.authorized_project_ids || []).map((project_id) => ({ project_id, project_name: project_id }));
     controller.applyAuthorizedCases(cases);
@@ -351,15 +533,59 @@ async function init() {
     $('btn-attach').addEventListener('click', () => {
         $('attach-row').classList.toggle('hidden');
     });
+    $('file-input').addEventListener('change', () => {
+        addFileAttaches($('file-input').files);
+        $('file-input').value = '';
+    });
+    $('btn-add-link').addEventListener('click', () => addLinkAttach($('dropbox_url').value));
+    $('btn-pick-file').addEventListener('click', () => $('file-input').click());
+    $('attach-list').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-attach-index]');
+        if (!btn) return;
+        attachItems.splice(Number(btn.getAttribute('data-attach-index')), 1);
+        renderAttachList();
+        saveComposerDraft();
+    });
+    $('instruction').addEventListener('input', () => {
+        autoGrowInstruction();
+        saveComposerDraft();
+    });
+    const composer = document.querySelector('section.sticky');
+    ['dragenter', 'dragover'].forEach((name) => composer.addEventListener(name, (ev) => ev.preventDefault()));
+    composer.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer?.files?.length) addFileAttaches(ev.dataTransfer.files);
+    });
+    $('instruction').addEventListener('paste', (ev) => {
+        const files = ev.clipboardData && ev.clipboardData.files;
+        if (files && files.length) {
+            ev.preventDefault();
+            addFileAttaches(files);
+        }
+    });
     $('btn-cancel-follow').addEventListener('click', () => setFollow(''));
+    bindExampleButtons($('chat-thread'), (text) => {
+        $('instruction').value = text;
+        autoGrowInstruction();
+        saveComposerDraft();
+        $('instruction').focus();
+    });
     bindFollowUpButtons($('chat-thread'), (jobId) => setFollow(jobId));
     bindPendingJobActions($('chat-thread'), {
         onRetry: (jobId) => runWithUiLock(async () => {
-            const attachUrl = $('dropbox_url').value.trim();
+            if (!takePendingDropboxLink()) return;
+            if (hasUnrestoredAttachFiles(attachItems)) {
+                setStatus(FILES_NEED_RESELECT_MESSAGE, 'warn');
+                return;
+            }
+            const collected = collectSubmitAttachPayload(attachItems);
+            const attachUrl = collected.url || '';
             const pendingId = window.__gb92Harness.pendingFileId || 'id:GB92-SIM-IN';
             const r = await controller.retryPendingChat({
                 job_id: jobId,
                 url: attachUrl || undefined,
+                urls: collected.urls,
+                files: (collected.files || []).map((item) => ({ filename: item.name, size_bytes: item.size })),
                 metadata: attachUrl
                     ? (window.__gb92Harness.pendingPublic
                         ? { resolved: true, id: pendingId, link_permissions: { requested_visibility: { '.tag': 'public' } } }
@@ -373,7 +599,7 @@ async function init() {
                 await renderJobs();
                 return;
             }
-            setStatus(r.dispatched ? '已送出處理。' : '已送出。', 'ok');
+            setStatus(statusForJob(r.job, '已送出。'), ['failed', 'timed_out', 'revoked'].includes(String(r.job?.status || '')) ? 'warn' : 'ok');
             await renderJobs();
         }, { cooldown: false }),
         onCancel: (jobId) => runWithUiLock(async () => {

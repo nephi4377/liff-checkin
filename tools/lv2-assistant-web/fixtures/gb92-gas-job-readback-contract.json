@@ -1,0 +1,17 @@
+{
+  "generated_from": "lv2_assistant_job_get",
+  "contract": {
+    "source": "authorized_link",
+    "status": "registered",
+    "write_verified": true,
+    "file_id": "id:GB92F1",
+    "filename": "doc.pdf",
+    "size_bytes": 100,
+    "content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "content_sha256": "",
+    "uploader_user_id": "Utest00000000000000000000000001",
+    "records": 1,
+    "files": 1,
+    "has_url": false
+  }
+}

@@ -10,15 +10,20 @@ import {
 } from './lv2-assistant-contract.mjs';
 import {
   clearSubmitSession,
+  FILES_NEED_RESELECT_MESSAGE,
   findJobBySubmitKey,
+  fingerprintSubmitIntent,
+  fingerprintSubmitIntentWithoutFiles,
   isAmbiguousSubmitFailure,
   isSettledSubmitJob,
   markSubmitSessionJob,
   pendingRetryDispatchKey,
+  pendingSubmitFileRestoreState,
   readSubmitSession,
   resolveSubmitIdentity,
   resolveSubmitStore,
 } from './lv2-assistant-submit-session.mjs';
+import { findRegisteredLocalFile } from './lv2-assistant-gas-flow.mjs';
 
 const SYNTH_PROJECTS_BY_USER = {
   __default: ['PRJ-SYNTH-GB92'],
@@ -48,7 +53,7 @@ export class Lv2AssistantPageController {
   bootstrapFromHubProfile(profile) {
     const perm = normalizeEmployeePermission(profile?.permission);
     if (!perm.ok || perm.permission < 2) {
-      return { ok: false, code: 'PERMISSION_TOO_LOW', message: '權限須 ≥ 2' };
+      return { ok: false, code: 'PERMISSION_TOO_LOW', message: '這個功能目前不能使用' };
     }
     const userId = String(profile?.user_id || profile?.userId || '').trim();
     if (!userId) {
@@ -108,7 +113,19 @@ export class Lv2AssistantPageController {
     };
   }
 
-  async createJob({ idempotency_key, instruction_text, task_type, project_id, shortcut_id, parent_job_id }) {
+  async createJob({
+    idempotency_key,
+    instruction_text,
+    task_type,
+    project_id,
+    shortcut_id,
+    parent_job_id,
+    url,
+    urls,
+    files,
+    file_id,
+    file_ids,
+  }) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const created = await this.flow.createJob({
@@ -119,6 +136,11 @@ export class Lv2AssistantPageController {
       project_id: project_id || '',
       shortcut_id,
       parent_job_id,
+      url,
+      urls,
+      files,
+      file_id,
+      file_ids,
     });
     if (created.ok && created.job) this._rememberJob(created.job);
     return created;
@@ -146,6 +168,36 @@ export class Lv2AssistantPageController {
   async submitChat(input = {}) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
+    const pendingBefore = this.pendingSubmitSession();
+    const fileState = pendingSubmitFileRestoreState(pendingBefore, input);
+    const filesNeedReselect = fileState === 'unreselected';
+    if (pendingBefore) {
+      const prior = await this.reconcilePendingSubmit(pendingBefore);
+      if (prior.job) {
+        markSubmitSessionJob(this.submitStore, this.viewer.user_id, prior.job.job_id);
+        const coreMatch = fingerprintSubmitIntentWithoutFiles(input)
+          === fingerprintSubmitIntentWithoutFiles(pendingBefore.payload || {});
+        const samePendingIntent = coreMatch && (fileState === 'restored' || fileState === 'none' || filesNeedReselect);
+        if (isSettledSubmitJob(prior.job) && samePendingIntent) {
+          this._rememberJob(prior.job);
+          clearSubmitSession(this.submitStore, this.viewer.user_id);
+          return {
+            ok: true,
+            replay: true,
+            dispatched: false,
+            job: prior.job,
+          };
+        }
+      }
+      if (filesNeedReselect) {
+        return {
+          ok: false,
+          code: 'FILES_NEED_RESELECT',
+          message: FILES_NEED_RESELECT_MESSAGE,
+          ambiguous: true,
+        };
+      }
+    }
     const identity = resolveSubmitIdentity({
       store: this.submitStore,
       userId: this.viewer.user_id,
@@ -179,26 +231,34 @@ export class Lv2AssistantPageController {
         submitted = created;
       } else {
         const jobId = created.job.job_id;
-        if (payload.url) {
+        const urls = [];
+        if (payload.url) urls.push(payload.url);
+        for (const extra of Array.isArray(payload.urls) ? payload.urls : []) {
+          if (extra && !urls.includes(extra)) urls.push(extra);
+        }
+        for (const attachUrl of urls) {
           const attached = await this.attachCompanyLink({
             job_id: jobId,
-            url: payload.url,
+            url: attachUrl,
             metadata: payload.metadata,
             file_id: payload.file_id,
             size_bytes: payload.size_bytes,
           });
-          if (!attached.ok) submitted = { ...attached, job: created.job };
+          if (!attached.ok) {
+            submitted = { ...attached, job: created.job };
+            break;
+          }
         }
         if (!submitted) {
-          const viewed = await this.getJobView(jobId);
-          const fileId = viewed.ok
-            ? viewed.job.approved_input_file_id || (viewed.job.input_file_ids || [])[0]
-            : '';
           const dispatched = await this.requestDispatch({
             job_id: jobId,
             idempotency_key: `${payload.idempotency_key}:dispatch`,
-            file_id: fileId || undefined,
+            file_id: payload.file_id || undefined,
+            file_ids: payload.file_ids,
             expected_size_bytes: payload.size_bytes,
+            url: payload.url,
+            urls: payload.urls,
+            files: payload.files,
           });
           const latest = await this.getJobView(jobId);
           submitted = {
@@ -264,12 +324,25 @@ export class Lv2AssistantPageController {
     return attached;
   }
 
-  async requestDispatch({ job_id, idempotency_key, file_id, expected_size_bytes }) {
+  async requestDispatch({
+    job_id,
+    idempotency_key,
+    file_id,
+    file_ids,
+    expected_size_bytes,
+    url,
+    urls,
+    files,
+  }) {
     return this.flow.requestDispatch({
       token: this.staffToken(),
       job_id,
       idempotency_key,
       file_id,
+      file_ids,
+      url,
+      urls,
+      files,
       expected_size_bytes:
         this.backendMode === 'gas' && expected_size_bytes === undefined
           ? undefined
@@ -277,7 +350,7 @@ export class Lv2AssistantPageController {
     });
   }
 
-  async retryPendingChat({ job_id, url, metadata, file_id, size_bytes } = {}) {
+  async retryPendingChat({ job_id, url, urls, files, metadata, file_id, size_bytes } = {}) {
     const token = this.staffToken();
     if (!token) return { ok: false, code: 'NOT_BOOTSTRAPPED' };
     const jobId = String(job_id || '').trim();
@@ -291,15 +364,53 @@ export class Lv2AssistantPageController {
       this._rememberJob(viewed.job);
       return { ok: true, replay: true, dispatched: false, job: viewed.job };
     }
-    if (url) {
+    const attachUrls = [];
+    const addUrl = (value) => {
+      const next = String(value || '').trim();
+      if (next && !attachUrls.includes(next)) attachUrls.push(next);
+    };
+    addUrl(url);
+    for (const extra of Array.isArray(urls) ? urls : []) addUrl(extra);
+    for (let i = 0; i < attachUrls.length; i++) {
       const attached = await this.attachCompanyLink({
         job_id: jobId,
-        url,
+        url: attachUrls[i],
         metadata,
-        file_id,
+        file_id: i === 0 ? file_id : undefined,
         size_bytes,
       });
       if (!attached.ok) return { ...attached, job: (await this.getJobView(jobId)).job };
+    }
+    if (Array.isArray(files) && files.length && typeof this.flow.uploadCompanyFile === 'function') {
+      const usedRegisteredIds = new Set();
+      let currentJob = viewed.job;
+      for (const file of files) {
+        const matched = findRegisteredLocalFile(currentJob, {
+          job_id: jobId,
+          filename: file.filename || file.name,
+          size_bytes: file.size_bytes || file.size,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
+          requester_user_id: currentJob?.requester_user_id,
+        }, usedRegisteredIds);
+        if (matched) {
+          usedRegisteredIds.add(String(matched.file_id || matched.id || '').trim());
+          continue;
+        }
+        const uploaded = await this.flow.uploadCompanyFile({
+          token,
+          job_id: jobId,
+          filename: file.filename || file.name,
+          mime: file.mime,
+          size_bytes: file.size_bytes || file.size,
+          file: file.file || file.blob,
+          content_sha256: file.content_sha256,
+          content_hash: file.content_hash,
+        });
+        if (!uploaded.ok) return { ...uploaded, job: (await this.getJobView(jobId)).job };
+        const refreshed = await this.getJobView(jobId);
+        if (refreshed.ok) currentJob = refreshed.job;
+      }
     }
     const latestView = await this.getJobView(jobId);
     if (!latestView.ok) return latestView;
@@ -313,8 +424,13 @@ export class Lv2AssistantPageController {
     const dispatched = await this.requestDispatch({
       job_id: jobId,
       idempotency_key: dispatchKey,
-      file_id: approved || undefined,
+      file_id: file_id || (!url && !(Array.isArray(urls) && urls.length) && !(Array.isArray(files) && files.length)
+        ? (approved || undefined)
+        : undefined),
       expected_size_bytes: size_bytes,
+      url,
+      urls,
+      files,
     });
     const latest = await this.getJobView(jobId);
     if (latest.ok) this._rememberJob(latest.job);

@@ -1,6 +1,7 @@
 /**
  * GB-92 送出識別：結果不明時沿用同一把 key，改內容才換新意圖。
  */
+import { fileContentHash, fileContentSha256 } from './lv2-assistant-file-hash.mjs';
 
 const STORAGE_PREFIX = 'gb92-lv2-submit-session:';
 const AMBIGUOUS_CODES = new Set([
@@ -19,7 +20,16 @@ export function fingerprintSubmitIntent(input = {}) {
     shortcut_id: String(input.shortcut_id || '').trim(),
     parent_job_id: String(input.parent_job_id || '').trim(),
     url: String(input.url || '').trim(),
+    urls: Array.isArray(input.urls) ? input.urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
     file_id: String(input.file_id || '').trim(),
+    files: Array.isArray(input.files)
+      ? input.files.map((file) => ({
+        filename: String(file?.filename || file?.name || ''),
+        size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+        content_sha256: fileContentSha256(file),
+        content_hash: fileContentHash(file),
+      }))
+      : [],
   });
 }
 
@@ -61,7 +71,16 @@ function snapshotPayload(input = {}) {
     shortcut_id: String(input.shortcut_id || '').trim(),
     parent_job_id: String(input.parent_job_id || '').trim(),
     url: String(input.url || '').trim(),
+    urls: Array.isArray(input.urls) ? input.urls.map((u) => String(u || '').trim()).filter(Boolean) : [],
     file_id: String(input.file_id || '').trim(),
+    files: Array.isArray(input.files)
+      ? input.files.map((file) => ({
+        filename: String(file?.filename || file?.name || ''),
+        size_bytes: Number(file?.size_bytes || file?.size || 0) || 0,
+        content_sha256: fileContentSha256(file),
+        content_hash: fileContentHash(file),
+      }))
+      : [],
   };
 }
 
@@ -167,3 +186,53 @@ export function pendingRetryDispatchKey(job) {
   if (submitKey) return `${submitKey}:dispatch`;
   return jobId ? `pending-retry-${jobId}` : '';
 }
+
+function fileContentDigest(file = {}) {
+  return String(fileContentSha256(file) || '').trim().toLowerCase();
+}
+
+function fileDigestList(files) {
+  return (Array.isArray(files) ? files : []).map((file) => fileContentDigest(file));
+}
+
+function sameDigestMultiset(left, right) {
+  if (left.some((value) => !value) || right.some((value) => !value)) return false;
+  if (left.length !== right.length) return false;
+  const a = left.slice().sort();
+  const b = right.slice().sort();
+  return a.every((value, idx) => value === b[idx]);
+}
+
+/**
+ * 三種附件狀態，一律比內容摘要，不看筆數：
+ * - unreselected：上次有檔，這次完全沒重選
+ * - restored：內容摘要完全相同
+ * - changed：有重選但內容不同、缺摘要、或多或少
+ * - none：兩邊都沒檔
+ */
+export function pendingSubmitFileRestoreState(pending, input = {}) {
+  const wanted = Array.isArray(pending?.payload?.files) ? pending.payload.files : [];
+  const got = Array.isArray(input.files) ? input.files : [];
+  if (!wanted.length && !got.length) return 'none';
+  if (wanted.length && !got.length) return 'unreselected';
+  if (!wanted.length && got.length) return 'changed';
+  const wantedDigests = fileDigestList(wanted);
+  const gotDigests = fileDigestList(got);
+  if (sameDigestMultiset(wantedDigests, gotDigests)) return 'restored';
+  return 'changed';
+}
+
+export function pendingSubmitFilesNeedReselect(pending, input = {}) {
+  return pendingSubmitFileRestoreState(pending, input) === 'unreselected';
+}
+
+export function pendingSubmitFilesMatch(pending, input = {}) {
+  const state = pendingSubmitFileRestoreState(pending, input);
+  return state === 'restored' || state === 'none';
+}
+
+export function fingerprintSubmitIntentWithoutFiles(input = {}) {
+  return fingerprintSubmitIntent({ ...input, files: [] });
+}
+
+export const FILES_NEED_RESELECT_MESSAGE = '剛才選的檔案重新整理後要再選一次。再按送出仍是同一筆，不會另外開一筆。';

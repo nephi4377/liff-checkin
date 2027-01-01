@@ -90,6 +90,9 @@ async function simFrame(page) {
 }
 
 async function submitChat(frame, { text, projectId, attach, shortcut } = {}) {
+  if (shortcut || projectId) {
+    await frame.locator('#more-options').evaluate((el) => { el.open = true; });
+  }
   if (shortcut) {
     await frame.locator(`[data-shortcut-id="${shortcut}"]`).click();
   }
@@ -99,12 +102,15 @@ async function submitChat(frame, { text, projectId, attach, shortcut } = {}) {
   await frame.fill('#instruction', text);
   if (attach) {
     await frame.locator('#btn-attach').click();
+    await frame.locator('#attach-row').evaluate((el) => el.classList.remove('hidden'));
     await frame.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await frame.locator('#btn-add-link').click();
   }
   await frame.locator('#btn-submit').click();
   await frame.waitForFunction(() => {
     const s = document.getElementById('status')?.textContent || '';
-    return s.includes('已送出') || s.includes('失敗') || s.includes('擋') || s.includes('還不確定');
+    return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+      || s.includes('失敗') || s.includes('逾時') || s.includes('撤銷') || s.includes('擋') || s.includes('還不確定');
   }, null, { timeout: 8000 });
 }
 
@@ -151,8 +157,9 @@ test('瀏覽器：聊天一次送出（含附檔）到完成', async () => {
     assert.equal(view.job.project_id, GB92_SYNTH_PROJECT_A);
     assert.equal(view.job.status, 'done');
     const threadText = await child.locator('#chat-thread').innerText();
-    assert.ok(threadText.includes('Dot'));
+    assert.ok(threadText.includes('助理'));
     assert.ok(!threadText.includes('建立工作'));
+    assert.ok(!threadText.includes('Dot'));
   } finally {
     await browser.close();
     server.close();
@@ -340,7 +347,9 @@ test('瀏覽器：附檔被拒後顯示待送出並可取消', async () => {
     });
     await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A}`);
     await child.locator('#btn-attach').click();
+    await child.locator('#attach-row').evaluate((el) => el.classList.remove('hidden'));
     await child.fill('#dropbox_url', 'https://www.dropbox.com/s/public/file.pdf');
+    await child.locator('#btn-add-link').click();
     await child.locator('#btn-submit').click();
     await child.waitForFunction(() => {
       const row = document.querySelector('#chat-thread [data-ui-bucket="awaiting_link"]');
@@ -403,7 +412,8 @@ test('瀏覽器：回應遺失後重試只建立一筆工作', async () => {
       await child.locator('#btn-submit').click();
       await child.waitForFunction(() => {
         const s = document.getElementById('status')?.textContent || '';
-        return s.includes('已送出') || s.includes('失敗');
+        return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+          || s.includes('失敗') || s.includes('逾時') || s.includes('撤銷');
       }, null, { timeout: 8000 });
     }
     const items = await child.locator('#chat-thread [data-job-id]').count();
@@ -433,6 +443,33 @@ test('瀏覽器：回應遺失後重試只建立一筆工作', async () => {
   }
 });
 
+test('瀏覽器：重新整理可還原輸入草稿', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.fill('#instruction', '幫我整理今天的會議重點');
+    await child.locator('#btn-attach').click();
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-add-link').click();
+    await page.reload({ waitUntil: 'networkidle' });
+    const restored = await simFrame(page);
+    assert.equal(await restored.locator('#instruction').inputValue(), '幫我整理今天的會議重點');
+    const listText = await restored.locator('#attach-list').innerText();
+    assert.ok(listText.includes('dropbox.com'), '重新整理後應還原已加入的連結');
+    await assertNoHorizontalOverflow(restored);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('瀏覽器：送出連點只計入一次', async () => {
   const server = await startServer();
   const port = server.address().port;
@@ -454,6 +491,224 @@ test('瀏覽器：送出連點只計入一次', async () => {
     assert.equal(after, 1, '連點送出只應派工一次');
     const btnText = await child.locator('#btn-submit').innerText();
     assert.notEqual(btnText, '處理中…', '完成後按鈕應恢復原文');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：貼上連結未按加入仍會附上', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate((p) => {
+      window.__gb92Harness.pendingFileId = p.input_file_id;
+      window.__gb92Harness.pendingFileSize = p.input_size_bytes;
+    }, PERSONA_A);
+    await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A} 的會議重點`);
+    await child.locator('#btn-attach').click();
+    await child.fill('#dropbox_url', GB92_SYNTH_CONTROLLED_LINK);
+    await child.locator('#btn-submit').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成');
+    }, null, { timeout: 8000 });
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    const view = await child.evaluate((jid) => window.__gb92Harness.controller.getJobView(jid), jobId);
+    assert.ok((view.job.input_file_ids || []).length >= 1, '未按加入的連結仍應附上');
+    assert.equal(await child.locator('#dropbox_url').inputValue(), '');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：本機檔結果不明後重整不另開一筆', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.evaluate(() => {
+      const harness = window.__gb92Harness;
+      harness.dropNextSubmitResponse = true;
+      const flow = harness.flow;
+      const origList = flow.listJobs.bind(flow);
+      let failListAfterDrop = false;
+      const origSubmit = flow.submitChat.bind(flow);
+      flow.submitChat = async (input) => {
+        const submitted = await origSubmit(input);
+        failListAfterDrop = true;
+        return submitted;
+      };
+      flow.listJobs = (viewerUserId, nowMs) => {
+        if (failListAfterDrop) {
+          failListAfterDrop = false;
+          return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+        }
+        return origList(viewerUserId, nowMs);
+      };
+    });
+    await child.fill('#instruction', `請整理 ${GB92_SYNTH_PROJECT_A} 附件`);
+    await child.locator('#btn-attach').click();
+    await child.locator('#file-input').setInputFiles({
+      name: 'note.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('hello-note'),
+    });
+    await child.locator('#btn-submit').click();
+    await child.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('還不確定') || s.includes('再選一次');
+    }, null, { timeout: 8000 });
+    await page.goto(shellUrl(base, PERSONA_A), { waitUntil: 'networkidle' });
+    const restored = await simFrame(page);
+    const status = await restored.locator('#status').innerText();
+    assert.match(status, /再選一次|還不確定/);
+    const listText = await restored.locator('#attach-list').innerText();
+    assert.match(listText, /note\.txt/);
+    await restored.locator('#btn-submit').click();
+    await restored.waitForFunction(() => {
+      const s = document.getElementById('status')?.textContent || '';
+      return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成')
+        || s.includes('再選一次') || s.includes('還不確定');
+    }, null, { timeout: 8000 });
+    const afterMissing = await restored.locator('#status').innerText();
+    if (afterMissing.includes('再選一次')) {
+      await restored.locator('#file-input').setInputFiles({
+        name: 'note.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('hello-note'),
+      });
+      await restored.locator('#btn-submit').click();
+      await restored.waitForFunction(() => {
+        const s = document.getElementById('status')?.textContent || '';
+        return s.includes('已送出') || s.includes('正在處理') || s.includes('已經完成');
+      }, null, { timeout: 8000 });
+    }
+    const count = await restored.locator('#chat-thread [data-job-id]').count();
+    assert.equal(count, 1, '重整後再送不應另開一筆');
+    assert.equal(await restored.evaluate(() => window.__gb92Harness.getDispatchCount()), 1);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：檔案太大時請改貼連結', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await child.locator('#btn-attach').click();
+    await child.evaluate(() => {
+      const input = document.getElementById('file-input');
+      const file = new File(['x'], 'huge.bin', { type: 'application/octet-stream' });
+      Object.defineProperty(file, 'size', { value: 3 * 1024 * 1024 + 1 });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change'));
+    });
+    const status = await child.locator('#status').innerText();
+    assert.equal(status, '這個檔案太大，請改貼 Dropbox 連結');
+    assert.doesNotMatch(status, /FILE_TOO_LARGE|3 MB|error|code/i);
+    const listText = await child.locator('#attach-list').innerText();
+    assert.doesNotMatch(listText, /huge\.bin/);
+    await assertNoHorizontalOverflow(child);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('瀏覽器：375px 失敗與完成句在泡泡內整句可讀', async () => {
+  const server = await startServer();
+  const port = server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    await stubTailwind(context);
+    const page = await context.newPage();
+    await page.goto(shellUrl(base, PERSONA_A, { reset: true }), { waitUntil: 'networkidle' });
+    const child = await simFrame(page);
+    await submitChat(child, { text: '幫我整理今天的會議重點' });
+    const jobId = await child.evaluate(() => window.__gb92Harness.activeJobId);
+    await waitJobDone(child, jobId);
+    const doneLayout = await child.evaluate(() => {
+      const text = [...document.querySelectorAll('.lv2-bubble-text')]
+        .find((el) => (el.textContent || '').includes('已完成模擬處理。') || (el.textContent || '').includes('已完成'));
+      const bubble = text?.closest('.lv2-chat-bubble');
+      const range = document.createRange();
+      if (text?.firstChild) range.selectNodeContents(text);
+      const rects = text?.firstChild ? [...range.getClientRects()] : [];
+      const box = bubble?.getBoundingClientRect();
+      return {
+        overflow: bubble ? bubble.scrollWidth > bubble.clientWidth + 1 : true,
+        lineLefts: rects.map((r) => Math.round(r.left)),
+        bubbleLeft: box ? Math.round(box.left) : -1,
+        bubbleRight: box ? Math.round(box.right) : -1,
+        text: text?.textContent || '',
+      };
+    });
+    assert.match(doneLayout.text, /已完成/);
+    assert.equal(doneLayout.overflow, false);
+    assert.ok(doneLayout.lineLefts.length >= 1);
+    const doneMin = Math.min(...doneLayout.lineLefts);
+    const doneMax = Math.max(...doneLayout.lineLefts);
+    assert.ok(doneMax - doneMin <= 4, '完成句各行應從同一側開始');
+    assert.ok(doneMin >= doneLayout.bubbleLeft - 1 && doneMax <= doneLayout.bubbleRight + 1);
+
+    await child.evaluate(async (jid) => {
+      window.__gb92Harness.simPatchJobStatus(jid, {
+        status: 'failed',
+        error_message: '處理失敗，請再送一次或換個說法。',
+      });
+      await window.__gb92Harness.renderJobs();
+    }, jobId);
+    const failLayout = await child.evaluate(() => {
+      const text = [...document.querySelectorAll('.lv2-bubble-text')]
+        .find((el) => (el.textContent || '').includes('處理失敗，請再送一次或換個說法。'));
+      const bubble = text?.closest('.lv2-chat-bubble');
+      const range = document.createRange();
+      if (text?.firstChild) range.selectNodeContents(text);
+      const rects = text?.firstChild ? [...range.getClientRects()] : [];
+      const box = bubble?.getBoundingClientRect();
+      return {
+        overflow: bubble ? bubble.scrollWidth > bubble.clientWidth + 1 : true,
+        lineLefts: rects.map((r) => Math.round(r.left)),
+        bubbleLeft: box ? Math.round(box.left) : -1,
+        bubbleRight: box ? Math.round(box.right) : -1,
+        text: text?.textContent || '',
+      };
+    });
+    assert.equal(failLayout.text, '處理失敗，請再送一次或換個說法。');
+    assert.equal(failLayout.overflow, false);
+    assert.ok(failLayout.lineLefts.length >= 1);
+    const failMin = Math.min(...failLayout.lineLefts);
+    const failMax = Math.max(...failLayout.lineLefts);
+    assert.ok(failMax - failMin <= 4, '失敗句各行應從同一側開始');
+    assert.ok(failMin >= failLayout.bubbleLeft - 1 && failMax <= failLayout.bubbleRight + 1);
+    await assertNoHorizontalOverflow(page);
   } finally {
     await browser.close();
     server.close();

@@ -54,7 +54,14 @@ export function renderChatThreads(container, jobs, opts = {}) {
   if (!container) return;
   const threads = groupJobsIntoThreads(jobs);
   if (!threads.length) {
-    container.innerHTML = '<p class="text-sm text-gray-400 text-center py-8">還沒有對話。在下面寫需求後按「送出」。</p>';
+    container.innerHTML = `<div class="text-center py-8 space-y-3">
+      <p class="text-sm text-gray-500">還沒有對話。直接在下面寫要交代的事，或先點一個例子。</p>
+      <div class="flex flex-col gap-2 items-stretch">
+        <button type="button" class="lv2-example min-h-[44px] px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-700" data-example="幫我整理今天的會議重點">幫我整理今天的會議重點</button>
+        <button type="button" class="lv2-example min-h-[44px] px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-700" data-example="幫我摘要這份文件">幫我摘要這份文件</button>
+        <button type="button" class="lv2-example min-h-[44px] px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-700" data-example="幫我核對還有哪些待確認">幫我核對還有哪些待確認</button>
+      </div>
+    </div>`;
     return;
   }
   container.innerHTML = threads
@@ -68,23 +75,28 @@ export function renderChatThreads(container, jobs, opts = {}) {
             ? '未指定案件'
             : `${job.project_id || ''}${job.project_name && job.project_name !== job.project_id ? ` ${job.project_name}` : ''}`;
           const links = resolveJobLinkHrefs(job, opts);
-          const resultLinks = links.resultHrefs
-            .map((l) => `<a class="text-emerald-700 underline break-all block mt-1" href="${escHtml(l.href)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)}</a>`)
-            .join('');
+          const resultLinks = ui.bucket === 'done'
+            ? links.resultHrefs
+              .map((l) => `<a class="text-emerald-700 underline break-all block mt-1" href="${escHtml(l.href)}" target="_blank" rel="noopener noreferrer">${escHtml(l.label)}</a>`)
+              .join('')
+            : '';
+          const attachCount = Array.isArray(job.input_file_ids) ? job.input_file_ids.length : 0;
+          const attachNote = attachCount ? `<div class="text-[11px] text-violet-100 mt-1">已附 ${attachCount} 個檔案</div>` : '';
           return `
             <div class="space-y-2" data-job-id="${escHtml(job.job_id)}" data-status="${escHtml(ui.dataStatus)}" data-ui-bucket="${escHtml(ui.bucket)}" data-task-type="${escHtml(job.task_type || '')}">
               <div class="flex justify-end">
-                <div class="max-w-[85%] bg-violet-600 text-white rounded-2xl rounded-br-md px-3 py-2 text-sm whitespace-pre-wrap break-words">
-                  ${escHtml(userBubbleText(job))}
+                <div class="lv2-chat-bubble lv2-chat-bubble-user max-w-[85%] bg-violet-600 text-white rounded-2xl rounded-br-md px-3 py-2 text-sm">
+                  <div class="lv2-bubble-text">${escHtml(userBubbleText(job))}</div>
                   <div class="text-[11px] text-violet-100 mt-1">${escHtml(caseLabel)}</div>
+                  ${attachNote}
                 </div>
               </div>
               <div class="flex justify-start">
-                <div class="max-w-[85%] bg-white border border-gray-200 rounded-2xl rounded-bl-md px-3 py-2 text-sm whitespace-pre-wrap break-words ${
+                <div class="lv2-chat-bubble lv2-chat-bubble-assistant max-w-[85%] bg-white border border-gray-200 rounded-2xl rounded-bl-md px-3 py-2 text-sm ${
                   ui.bucket === 'processing' ? 'text-amber-800' : 'text-gray-800'
                 }">
-                  <div class="text-[11px] text-gray-400 mb-1">Dot</div>
-                  ${escHtml(assistantText(job))}
+                  <div class="text-[11px] text-gray-400 mb-1">助理</div>
+                  <div class="lv2-bubble-text">${escHtml(assistantText(job))}</div>
                   ${resultLinks}
                   ${pendingActionsHtml(job, ui)}
                 </div>
@@ -98,6 +110,15 @@ export function renderChatThreads(container, jobs, opts = {}) {
       return `<section class="bg-gray-50 rounded-xl border border-gray-200 p-3 space-y-3" data-thread-id="${escHtml(thread.thread_id)}">${bubbles}${follow}</section>`;
     })
     .join('');
+}
+
+export function bindExampleButtons(container, onPick) {
+  if (!container) return;
+  container.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-example]');
+    if (!btn || typeof onPick !== 'function') return;
+    onPick(btn.getAttribute('data-example') || '');
+  });
 }
 
 export function bindFollowUpButtons(container, onFollow) {

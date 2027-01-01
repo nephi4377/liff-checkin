@@ -84,3 +84,8 @@ export const metaSet = delegate('metaSet');
 export const bindDropboxForJob = delegate('bindDropboxForJob');
 export const attachForJob = delegate('attachForJob');
 export const loadLv2Sandbox = delegate('loadLv2Sandbox');
+export const dropboxContentHashFromBytes = (...args) => {
+  if (publicMod?.dropboxContentHashFromBytes) return publicMod.dropboxContentHashFromBytes(...args);
+  if (backendMod?.dropboxContentHashFromBytes) return backendMod.dropboxContentHashFromBytes(...args);
+  throw new Error('dropboxContentHashFromBytes unavailable');
+};

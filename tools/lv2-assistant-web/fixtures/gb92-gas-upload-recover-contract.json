@@ -1,0 +1,21 @@
+{
+  "generated_from": "lv2_assistant_upload_prepare",
+  "contract": {
+    "success": true,
+    "recovered": true,
+    "file_id": "id:LOST1",
+    "filename": "note.txt",
+    "size_bytes": 12,
+    "content_hash": "499340837e2f86282a4b65bdcbb4c4e71d9d7e1b543aa1fe3b59542a0689437e",
+    "content_sha256": "4ec30304dd6c795991a7e45453501543078766435a2cfff7240fd6e82344b571",
+    "source": "company_staging",
+    "status": "registered",
+    "write_verified": true,
+    "records": 1,
+    "files": 1,
+    "has_upload_url": false,
+    "has_ticket_id": false,
+    "has_link": false,
+    "has_job": true
+  }
+}

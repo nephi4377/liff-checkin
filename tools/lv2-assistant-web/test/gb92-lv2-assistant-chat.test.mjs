@@ -181,6 +181,31 @@ test('聊天畫面：未派出的工作顯示待送出並可重試或取消', ()
   assert.doesNotMatch(container.innerHTML, /處理中/);
 });
 
+test('聊天泡泡文字獨立換行，整句可讀', () => {
+  const container = { innerHTML: '' };
+  renderChatThreads(container, [{
+    job_id: 'gb92-wrap-1',
+    status: 'failed',
+    instruction_text: '幫我整理今天的會議重點',
+    error_message: '處理失敗，請再送一次或換個說法。',
+    input_file_ids: [],
+    project_id: 'unspecified',
+    case_unspecified: true,
+  }]);
+  assert.match(container.innerHTML, /class="lv2-bubble-text">處理失敗，請再送一次或換個說法。<\/div>/);
+  assert.doesNotMatch(container.innerHTML, /lv2-chat-bubble[^"]*whitespace-pre-wrap/);
+  renderChatThreads(container, [{
+    job_id: 'gb92-wrap-2',
+    status: 'done',
+    instruction_text: '幫我整理今天的會議重點',
+    worker_summary_text: '已完成模擬處理。',
+    input_file_ids: [],
+    project_id: 'unspecified',
+    case_unspecified: true,
+  }]);
+  assert.match(container.innerHTML, /class="lv2-bubble-text">已完成模擬處理。<\/div>/);
+});
+
 test('正式頁與 harness：輪詢等當次刷新結束再排下一次', () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const formal = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
@@ -201,6 +226,8 @@ test('正式頁與 harness：結果不明時不重產送出識別', () => {
     assert.doesNotMatch(html, /ui-submit-\$\{Date\.now\(\)\}/);
     assert.match(html, /submitChat\(/);
     assert.match(html, /剛才送出的結果還不確定/);
+    assert.match(html, /includePendingDropboxLink/);
+    assert.match(html, /pendingPayloadAttachItems/);
   }
   assert.doesNotMatch(controllerSrc, /ui-retry-\$\{jobId\}-\$\{Date\.now\(\)\}/);
   assert.match(controllerSrc, /reconcilePendingSubmit/);
@@ -300,6 +327,328 @@ test('頁面控制器：回應遺失後重試只建立一筆，完成後重送�
   assert.equal(pendingRetry.ok, true);
   assert.equal(pendingRetry.job.job_id, retry.job.job_id);
   assert.equal(pendingRetry.job.status, 'done');
+  assert.equal(flow.getDispatchCount(), 1);
+});
+
+test('附檔：送出前會帶上尚未加入的連結', async () => {
+  const { includePendingDropboxLink } = await import('../lv2-assistant-composer.mjs');
+  const added = includePendingDropboxLink([], 'https://www.dropbox.com/scl/fi/abc/a.pdf');
+  assert.equal(added.ok, true);
+  assert.equal(added.items[0].url, 'https://www.dropbox.com/scl/fi/abc/a.pdf');
+  const full = includePendingDropboxLink(
+    [1, 2, 3, 4, 5].map((n) => ({ kind: 'link', url: `https://example.com/${n}` })),
+    'https://www.dropbox.com/scl/fi/abc/a.pdf',
+  );
+  assert.equal(full.ok, false);
+  assert.match(full.message, /還沒加入/);
+});
+
+test('頁面控制器：本機檔結果不明後重整，缺檔不另開一筆', async () => {
+  const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_FILE', ['9997'], CASES.slice(0, 1));
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  const store = createMemorySubmitStore();
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim', submitStore: store });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_FILE',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  c.applyAuthorizedCases([{ project_id: '9997', project_name: '測試用 請勿傳客' }]);
+  const payload = {
+    instruction_text: '請摘要這份文件',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    files: [{ filename: 'note.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'dGVzdA==' }],
+  };
+  const lost = await c.submitChat(payload);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.ambiguous, true);
+  const pending = c.pendingSubmitSession();
+  assert.equal(pending?.payload?.files?.[0]?.filename, 'note.txt');
+
+  const missing = await c.submitChat({
+    instruction_text: payload.instruction_text,
+    shortcut_id: payload.shortcut_id,
+    task_type: payload.task_type,
+  });
+  if (missing.ok) {
+    assert.equal(missing.replay, true);
+  } else {
+    assert.equal(missing.code, 'FILES_NEED_RESELECT');
+    const retry = await c.submitChat(payload);
+    assert.equal(retry.ok, true);
+  }
+  const listed = await c.refreshJobViews();
+  assert.equal(listed.jobs.length, 1, '缺檔重送不應另開一筆');
+  assert.equal(flow.getDispatchCount(), 1);
+});
+
+test('送出識別：三種附件狀態都比內容摘要，不看筆數', async () => {
+  const { pendingSubmitFileRestoreState } = await import('../lv2-assistant-submit-session.mjs');
+  const pending = {
+    payload: {
+      files: [
+        { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+        { filename: 'b.txt', size_bytes: 4, content_base64: 'YmJiYg==' },
+      ],
+    },
+  };
+  assert.equal(pendingSubmitFileRestoreState(pending, {}), 'unreselected');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [
+      { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, content_base64: 'YmJiYg==' },
+    ],
+  }), 'restored');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [{ filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' }],
+  }), 'changed');
+  assert.equal(pendingSubmitFileRestoreState(pending, {
+    files: [
+      { filename: 'a.txt', size_bytes: 4, content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, content_base64: 'Y2NjYw==' },
+    ],
+  }), 'changed');
+});
+
+test('送出識別：同名同大小但內容不同不算同一筆', async () => {
+  const { fingerprintSubmitIntent, pendingSubmitFilesMatch } = await import(
+    '../lv2-assistant-submit-session.mjs'
+  );
+  const a = {
+    instruction_text: '請摘要這份文件',
+    files: [{ filename: 'note.txt', size_bytes: 4, content_base64: 'YWFhYQ==' }],
+  };
+  const b = {
+    instruction_text: '請摘要這份文件',
+    files: [{ filename: 'note.txt', size_bytes: 4, content_base64: 'YmJiYg==' }],
+  };
+  assert.notEqual(fingerprintSubmitIntent(a), fingerprintSubmitIntent(b));
+  assert.equal(pendingSubmitFilesMatch({ payload: a }, b), false);
+  assert.equal(pendingSubmitFilesMatch({ payload: a }, a), true);
+});
+
+test('頁面控制器：已完成工作重選同名同大小不同內容不回放舊結果', async () => {
+  const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_HASH', ['9997'], CASES.slice(0, 1));
+  let dropOnce = true;
+  const origSubmit = flow.submitChat.bind(flow);
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  let failListAfterDrop = false;
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const store = createMemorySubmitStore();
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim', submitStore: store });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_HASH',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  const firstPayload = {
+    instruction_text: '請摘要這份文件',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    files: [{ filename: 'note.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YWFhYQ==' }],
+  };
+  const lost = await c.submitChat(firstPayload);
+  assert.equal(lost.ok, false);
+  assert.ok(c.pendingSubmitSession()?.key);
+  const listedAfterLost = await c.refreshJobViews();
+  assert.equal(listedAfterLost.jobs.length, 1);
+  const live = flow.getJob('U_HASH', listedAfterLost.jobs[0].job_id).job;
+  live.status = 'done';
+  live.worker_summary_text = '合成摘要完成';
+  const replaySame = await c.submitChat(firstPayload);
+  assert.equal(replaySame.ok, true);
+  assert.equal(replaySame.replay, true);
+  assert.equal(replaySame.job.job_id, listedAfterLost.jobs[0].job_id);
+
+  const store2 = createMemorySubmitStore();
+  const flow2 = createInMemoryLv2Flow();
+  flow2.seedCaseAuth('U_HASH2', ['9997'], CASES.slice(0, 1));
+  let dropOnce2 = true;
+  let failListAfterDrop2 = false;
+  const origSubmit2 = flow2.submitChat.bind(flow2);
+  const origList2 = flow2.listJobs.bind(flow2);
+  flow2.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop2) {
+      failListAfterDrop2 = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList2(viewerUserId, nowMs);
+  };
+  flow2.submitChat = async (input) => {
+    const submitted = await origSubmit2(input);
+    if (dropOnce2) {
+      dropOnce2 = false;
+      failListAfterDrop2 = true;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return submitted;
+  };
+  const c2 = new Lv2AssistantPageController({ flow: flow2, backendMode: 'sim', submitStore: store2 });
+  assert.equal(c2.bootstrapFromHubProfile({
+    user_id: 'U_HASH2',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  const lost2 = await c2.submitChat(firstPayload);
+  assert.equal(lost2.ok, false);
+  const listed2 = await c2.refreshJobViews();
+  const live2 = flow2.getJob('U_HASH2', listed2.jobs[0].job_id).job;
+  live2.status = 'done';
+  live2.worker_summary_text = '合成摘要完成';
+  const changed = await c2.submitChat({
+    ...firstPayload,
+    files: [{ filename: 'note.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YmJiYg==' }],
+  });
+  assert.equal(changed.ok, true);
+  assert.notEqual(changed.replay, true);
+  assert.notEqual(changed.job.job_id, listed2.jobs[0].job_id);
+  assert.equal((await c2.refreshJobViews()).jobs.length, 2);
+});
+
+test('頁面控制器：附件部分不同不可回放舊工作', async () => {
+  const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_PART', ['9997'], CASES.slice(0, 1));
+  let dropOnce = true;
+  let failListAfterDrop = false;
+  const origSubmit = flow.submitChat.bind(flow);
+  const origList = flow.listJobs.bind(flow);
+  flow.listJobs = (viewerUserId, nowMs) => {
+    if (failListAfterDrop) {
+      failListAfterDrop = false;
+      return { ok: false, code: 'NETWORK', message: '主控台暫時無法連線' };
+    }
+    return origList(viewerUserId, nowMs);
+  };
+  flow.submitChat = async (input) => {
+    const submitted = await origSubmit(input);
+    if (dropOnce) {
+      dropOnce = false;
+      failListAfterDrop = true;
+      return { ok: false, code: 'TIMEOUT', message: '等候太久，請再試一次' };
+    }
+    return submitted;
+  };
+  const store = createMemorySubmitStore();
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim', submitStore: store });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_PART',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  const firstPayload = {
+    instruction_text: '請摘要這兩份文件',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    files: [
+      { filename: 'a.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YWFhYQ==' },
+      { filename: 'b.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YmJiYg==' },
+    ],
+  };
+  const lost = await c.submitChat(firstPayload);
+  assert.equal(lost.ok, false);
+  const listed = await c.refreshJobViews();
+  assert.equal(listed.jobs.length, 1);
+  const live = flow.getJob('U_PART', listed.jobs[0].job_id).job;
+  live.status = 'done';
+  live.worker_summary_text = '合成摘要完成';
+  const partial = await c.submitChat({
+    ...firstPayload,
+    files: [{ filename: 'a.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'YWFhYQ==' }],
+  });
+  assert.equal(partial.ok, true);
+  assert.notEqual(partial.replay, true);
+  assert.notEqual(partial.job.job_id, listed.jobs[0].job_id);
+  assert.equal((await c.refreshJobViews()).jobs.length, 2);
+});
+
+test('頁面控制器：原送出未建成時缺檔要再選，重選後仍同一筆', async () => {
+  const { createMemorySubmitStore } = await import('../lv2-assistant-submit-session.mjs');
+  const flow = createInMemoryLv2Flow();
+  flow.seedCaseAuth('U_FILE2', ['9997'], CASES.slice(0, 1));
+  const origSubmit = flow.submitChat.bind(flow);
+  let blockCreate = true;
+  flow.submitChat = async (input) => {
+    if (blockCreate) {
+      blockCreate = false;
+      return { ok: false, code: 'TIMEOUT', message: '主控台 API 逾時' };
+    }
+    return origSubmit(input);
+  };
+  const store = createMemorySubmitStore();
+  const c = new Lv2AssistantPageController({ flow, backendMode: 'sim', submitStore: store });
+  assert.equal(c.bootstrapFromHubProfile({
+    user_id: 'U_FILE2',
+    permission: 2,
+    authorized_project_ids: ['9997'],
+  }).ok, true);
+  const payload = {
+    instruction_text: '請摘要這份文件',
+    shortcut_id: 'summarize',
+    task_type: 'doc_summarize',
+    files: [{ filename: 'note.txt', size_bytes: 4, mime: 'text/plain', content_base64: 'dGVzdA==' }],
+  };
+  const lost = await c.submitChat(payload);
+  assert.equal(lost.ok, false);
+  assert.equal((await c.refreshJobViews()).jobs.length, 0);
+  const missing = await c.submitChat({
+    instruction_text: payload.instruction_text,
+    shortcut_id: payload.shortcut_id,
+    task_type: payload.task_type,
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'FILES_NEED_RESELECT');
+  assert.equal((await c.refreshJobViews()).jobs.length, 0);
+  const retry = await c.submitChat(payload);
+  assert.equal(retry.ok, true);
+  assert.equal((await c.refreshJobViews()).jobs.length, 1);
   assert.equal(flow.getDispatchCount(), 1);
 });
 
