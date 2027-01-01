@@ -179,6 +179,7 @@ sequenceDiagram
 | 逐檔來源、內容指紋、是否已登錄 | `input_files`／`input_file_records` |
 | 前後端共用同一份真實回讀契約 | `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`（由後端實際 `job_get` 輸出產生） |
 | 簽發一次性上傳網址 | `lv2_assistant_upload_prepare` |
+| 重新整理後重試若檔已在暫存 | 後端準備上傳可直接找回；前端先核對原始指紋，相符就當已附上，不要求上傳網址 |
 | 先核對這一檔是否已在暫存 | `lv2_assistant_file_upload`，帶同一張 `ticket_id` 與 `content_hash`；可不帶檔案編號，後端改查暫存目標路徑 |
 | 直傳位元組 | 瀏覽器 POST 官方上傳網址 |
 | 畫面沒收到直傳結果 | 直傳逾時、斷線、失敗或目標已有檔。前端再走同一張上傳準備的核對，不重簽後盲目重傳 |
@@ -337,7 +338,7 @@ sequenceDiagram
 | action | 說明 |
 |--------|------|
 | `lv2_assistant_job_create` | token、`idempotency_key`、`task_type`、`instruction_text`。有附檔時同時帶整批附件清單：`url`／`urls`，以及每檔檔名、大小、類型、`content_hash`（可另帶 `content_sha256`）。不送檔案內容 |
-| `lv2_assistant_upload_prepare` | 回傳一次性上傳網址與 `ticket_id`；須帶 `job_id`、檔名、大小、`content_hash`（可另帶 `content_sha256`）；**無**公司金鑰、**無**後端串流 |
+| `lv2_assistant_upload_prepare` | 回傳一次性上傳網址與 `ticket_id`；須帶 `job_id`、檔名、大小、`content_hash`（可另帶 `content_sha256`）；**無**公司金鑰、**無**後端串流。若暫存已有同一檔且原始指紋相符，改回已找回、不給上傳網址。找回時仍須核對工作、檔案與原始清單指紋，不符就拒絕 |
 | `lv2_assistant_file_upload` | 本機檔直傳後用 `ticket_id` 請後端重核；帶 `content_hash`；不送檔案內容。直傳結果不明或重試時，用同一張準備再核對；可不帶檔案編號，後端查暫存目標路徑。目標檔指紋相符就登錄，不符就拒絕 |
 | `lv2_assistant_job_get` / 工作回讀 | 除了 `input_file_ids`，回傳完整已登錄附件清單 `input_files` 與 `input_file_records`。每筆至少含檔案編號、來源（本機直傳或公司連結）、內容指紋 `content_hash`、大小、狀態（是否已核實登錄）。前端重送時用這份清單逐檔比對，只補傳缺的，不整批重傳。前後端測試共用同一份真實回讀契約檔 `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`，內容由後端實際 `job_get` 輸出產生。公開 sandbox 可以繼續跑整合，但不能再當唯一契約。測試用這份檔核對逐檔來源、檔案編號、狀態 |
 | `lv2_assistant_job_attach_input` | 登錄 **file_id**（含 sharing metadata 查核結果） |
@@ -359,6 +360,7 @@ sequenceDiagram
 | 冪等 replay | 不重複派工 |
 | 處理逾時 | `timed_out`＋白話訊息 |
 | 直傳結果不明 | 先核對暫存是否已有同一檔。相符就當這檔已附上；不符就停。畫面只說人話，可再試 |
+| 重新整理後重試 | 再向後端要上傳準備。若後端已找回同一檔，即使沒有上傳網址，也先核對原始指紋；相符就繼續，不符就停 |
 
 ---
 
@@ -420,6 +422,7 @@ sequenceDiagram
 - 有本機檔時，建立工作與派出都要帶同一批附件清單。清單含公司連結，以及每檔檔名、大小、Dropbox 官方內容指紋。不把檔案內容交給後端。
 - 前端依 Dropbox 官方算法算出 `content_hash` 放進清單。後端用檔案資料核對這枚指紋，不再下載整檔。
 - 前後端測試共用 `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`。這份檔由後端實際讀回工作輸出產生，用來核對每一檔的來源、檔案編號與是否已登錄。公開 sandbox 可以繼續跑，但不能取代這份契約。
+- 前後端測試共用 `tools/lv2-assistant-web/fixtures/gb92-gas-upload-recover-contract.json`。這份檔由後端實際準備上傳找回輸出產生：成功找回時沒有上傳網址、沒有準備編號。前端先核對工作、檔案與原始清單指紋，相符才當已附上。
 - 一次性上傳網址只接受官方直傳主機與 `/apitul/` 路徑。禁止跟隨轉址。短效網址不寫入草稿、送出紀錄、瀏覽器儲存或日誌。
 - 直傳逾時、斷線、失敗，或目標位置已有檔時，前端用同一張上傳準備再請後端核對。可不帶檔案編號。目標檔指紋與這次準備相同就當已附上，不再重簽後盲目重傳。指紋不同就停，不登錄。
 - 輸入框桌機約 4 到 5 行，會跟著內容變高。重新整理會還原尚未送出的文字與連結。

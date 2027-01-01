@@ -269,7 +269,7 @@ export function loadLv2Sandbox(opts = {}) {
       return { success: true, job, replay: !!r.replay };
     },
 
-    handleLv2AssistantUploadPrepare_(payload = {}) {
+    async handleLv2AssistantUploadPrepare_(payload = {}) {
       const kind = String(payload.upload_kind || '').trim().toLowerCase() || 'direct_bytes';
       if (kind !== 'temporary_upload_link') {
         return { success: false, code: 'PHASE1_DIRECT_UPLOAD_DISABLED' };
@@ -285,18 +285,61 @@ export function loadLv2Sandbox(opts = {}) {
       if (!looksLikeSha256Hex(contentHash) && !looksLikeSha256Hex(contentSha)) {
         return { success: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
       }
+      const dest = `${job.job_folder_path || jobFolder(job.project_id, job.job_id)}/in/${payload.filename || 'file'}`;
+      const reusable = [...tickets.values()].find((ticket) => (
+        ticket.job_id === job.job_id
+        && !ticket.used
+        && ticket.dest === dest
+        && Number(ticket.size_bytes || 0) === sizeBytes
+      ));
+      if (reusable) {
+        const originalHash = String(reusable.original_content_hash || reusable.content_hash || '').trim().toLowerCase();
+        if (looksLikeSha256Hex(contentHash) && originalHash && contentHash !== originalHash) {
+          return { success: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，不能登錄' };
+        }
+        const meta = dropboxFiles[dest];
+        if (meta) {
+          const liveHash = String(meta.content_hash || '').trim().toLowerCase();
+          if (!looksLikeSha256Hex(originalHash) || !looksLikeSha256Hex(liveHash) || liveHash !== originalHash) {
+            return { success: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，不能登錄' };
+          }
+          if (Number(meta.size || 0) !== sizeBytes) {
+            return { success: false, code: 'SIZE_MISMATCH', message: '上傳大小與伺服器查核不一致' };
+          }
+          const uploaded = await flow.uploadCompanyFile({
+            token: staff(),
+            job_id: job.job_id,
+            filename: payload.filename,
+            mime: payload.mime,
+            size_bytes: sizeBytes,
+            file_id: meta.id,
+            content_sha256: contentSha || reusable.content_sha256,
+            content_hash: originalHash,
+          });
+          if (!uploaded.ok) return { success: false, code: uploaded.code, message: uploaded.message };
+          reusable.used = true;
+          reusable.file_id = meta.id;
+          syncJobFromFlow(job.job_id);
+          return {
+            success: true,
+            file_id: meta.id,
+            recovered: true,
+            job: context.lv2LoadJob_(ss, job.job_id),
+          };
+        }
+      }
       const used = (job.input_file_ids || []).length + [...tickets.values()].filter((t) => t.job_id === job.job_id && !t.used).length;
       if (used >= 5) {
         return { success: false, code: 'TOO_MANY_ATTACHMENTS', message: '一次最多附 5 個檔案或連結' };
       }
       const ticketId = `ticket-${tickets.size + 1}`;
-      const dest = `${job.job_folder_path || jobFolder(job.project_id, job.job_id)}/in/${payload.filename || 'file'}`;
       tickets.set(ticketId, {
         ticket_id: ticketId,
         job_id: job.job_id,
         dest,
         size_bytes: sizeBytes,
         content_hash: contentHash,
+        original_content_hash: contentHash,
         content_sha256: contentSha,
         used: false,
       });
@@ -339,8 +382,9 @@ export function loadLv2Sandbox(opts = {}) {
       if (!looksLikeSha256Hex(remoteHash)) {
         return { success: false, code: 'HASH_MISMATCH', message: '無法確認檔案內容' };
       }
+      const originalHash = String(ticket.original_content_hash || ticket.content_hash || '').trim().toLowerCase();
       const wantHash = String(payload.content_hash || '').trim().toLowerCase();
-      if (!looksLikeSha256Hex(wantHash) || wantHash !== remoteHash) {
+      if (!looksLikeSha256Hex(originalHash) || wantHash !== originalHash || wantHash !== remoteHash) {
         return { success: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，不能登錄' };
       }
       const uploaded = await flow.uploadCompanyFile({

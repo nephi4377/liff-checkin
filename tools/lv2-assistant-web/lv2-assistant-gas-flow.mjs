@@ -106,6 +106,74 @@ function fail(res) {
   };
 }
 
+const HASH_MISMATCH_REGISTER_MESSAGE = '檔案內容與送出前不一致，不能登錄';
+
+function prepareLooksRecoveredWithoutUrl(res = {}) {
+  if (res.recovered === true || res.already_present === true) return true;
+  const fileId = String(res.file_id || '').trim();
+  return !!fileId && !resolveIssuedUploadUrl(res);
+}
+
+function originalPrepareHash(input = {}, res = {}) {
+  return String(
+    input.content_hash
+    || res.original_content_hash
+    || res.ticket_content_hash
+    || '',
+  ).trim().toLowerCase();
+}
+
+async function resolveRecoveredJob(callAction, res, jobId) {
+  if (res?.job && String(res.job.job_id || '').trim()) return res.job;
+  const viewed = await callAction('lv2_assistant_job_get', { job_id: jobId });
+  if (viewed.success === false) return null;
+  return viewed.job || null;
+}
+
+async function verifyPrepareRecoveredSuccess(callAction, res, input = {}) {
+  const jobId = String(input.job_id || res?.job?.job_id || '').trim();
+  const originalHash = originalPrepareHash(input, res);
+  const originalSha = String(input.content_sha256 || '').trim().toLowerCase();
+  if (!jobId) {
+    return { ok: false, code: 'UPLOAD_PREPARE_FAILED', message: UPLOAD_PREPARE_FAILED_MESSAGE };
+  }
+  if (!looksLikeSha256Hex(originalHash)) {
+    return { ok: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
+  }
+  const ticketOriginal = String(res.original_content_hash || res.ticket_content_hash || '').trim().toLowerCase();
+  if (ticketOriginal && !hashesMatch(ticketOriginal, originalHash)) {
+    return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+  }
+  const job = await resolveRecoveredJob(callAction, res, jobId);
+  if (!job || String(job.job_id || '').trim() !== jobId) {
+    return { ok: false, code: 'UPLOAD_PREPARE_FAILED', message: UPLOAD_PREPARE_FAILED_MESSAGE };
+  }
+  const fileId = String(res.file_id || '').trim();
+  if (!fileId) {
+    return { ok: false, code: 'UPLOAD_PREPARE_FAILED', message: UPLOAD_PREPARE_FAILED_MESSAGE };
+  }
+  const matched = findRegisteredLocalFile(job, {
+    job_id: jobId,
+    filename: input.filename,
+    size_bytes: input.size_bytes,
+    content_sha256: originalSha,
+    content_hash: originalHash,
+    requester_user_id: job.requester_user_id,
+  });
+  if (!matched || String(matched.file_id || matched.id || '').trim() !== fileId) {
+    const rec = registeredInputFiles(job).find((row) => String(row.file_id || row.id || '').trim() === fileId);
+    const recHash = String(rec?.content_hash || rec?.dropbox_content_hash || '').trim().toLowerCase();
+    if (recHash && !hashesMatch(recHash, originalHash)) {
+      return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+    }
+    return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+  }
+  if (!hashesMatch(matched.content_hash || matched.dropbox_content_hash, originalHash)) {
+    return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+  }
+  return { ok: true, file_id: fileId, job };
+}
+
 /**
  * @param {{ callAction: (action: string, body: Record<string, unknown>) => Promise<Record<string, unknown>> }} deps
  */
@@ -405,6 +473,21 @@ export function createLv2GasFlow(deps) {
       if (res.success === false) return fail(res);
       const secretCheck = assertPrepareHasNoSecrets(res);
       if (!secretCheck.ok) return secretCheck;
+      if (prepareLooksRecoveredWithoutUrl(res)) {
+        const verified = await verifyPrepareRecoveredSuccess(callAction, res, input);
+        if (!verified.ok) return verified;
+        const safe = { ...res };
+        delete safe.link;
+        delete safe.temporary_upload_link;
+        delete safe.upload_url;
+        return {
+          ok: true,
+          ...safe,
+          recovered: true,
+          file_id: verified.file_id,
+          job: verified.job,
+        };
+      }
       const urlCheck = assertIssuedUploadUrl(resolveIssuedUploadUrl(res));
       if (!urlCheck.ok) return urlCheck;
       const ticketId = String(res.ticket_id || res.upload_id || '').trim();
@@ -445,6 +528,25 @@ export function createLv2GasFlow(deps) {
           ok: false,
           code: prepared.code || 'UPLOAD_PREPARE_FAILED',
           message: prepared.message || UPLOAD_PREPARE_FAILED_MESSAGE,
+        };
+      }
+      if (prepared.recovered === true) {
+        const matched = findRegisteredLocalFile(prepared.job || {}, {
+          job_id,
+          filename,
+          size_bytes: size,
+          content_sha256: digest,
+          content_hash: dropboxHash,
+          requester_user_id: prepared.job?.requester_user_id,
+        });
+        if (!matched || !hashesMatch(matched.content_hash || matched.dropbox_content_hash, dropboxHash)) {
+          return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+        }
+        return {
+          ok: true,
+          file_id: prepared.file_id || matched.file_id || matched.id,
+          job: prepared.job,
+          recovered: true,
         };
       }
       const confirmBody = {
@@ -571,9 +673,44 @@ async function confirmDirectUpload(callAction, body) {
   return { ok: true, file_id: res.file_id, job: res.job, recovered: !!res.recovered };
 }
 
+async function verifyConfirmedOriginalHash(callAction, confirmed, body, local) {
+  if (!confirmed?.ok) return confirmed;
+  const originalHash = String(local.content_hash || body.content_hash || '').trim().toLowerCase();
+  if (!looksLikeSha256Hex(originalHash)) {
+    return { ok: false, code: 'HASH_REQUIRED', message: '無法確認檔案內容，請重新選擇檔案' };
+  }
+  let job = confirmed.job;
+  if (!job || !String(job.job_id || '').trim()) {
+    const viewed = await callAction('lv2_assistant_job_get', { job_id: body.job_id });
+    if (viewed.success === false) {
+      return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+    }
+    job = viewed.job;
+  }
+  const matched = findRegisteredLocalFile(job, {
+    job_id: body.job_id,
+    filename: local.filename,
+    size_bytes: local.size_bytes,
+    content_sha256: local.content_sha256,
+    content_hash: originalHash,
+    requester_user_id: job?.requester_user_id,
+  });
+  const fileId = String(confirmed.file_id || matched?.file_id || matched?.id || '').trim();
+  if (!matched || (fileId && String(matched.file_id || matched.id || '').trim() !== fileId)) {
+    return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+  }
+  if (!hashesMatch(matched.content_hash || matched.dropbox_content_hash, originalHash)) {
+    return { ok: false, code: 'HASH_MISMATCH', message: HASH_MISMATCH_REGISTER_MESSAGE };
+  }
+  return { ...confirmed, file_id: fileId || confirmed.file_id, job };
+}
+
 async function recoverRegisteredUpload(callAction, body, local) {
   const confirmed = await confirmDirectUpload(callAction, body);
-  if (confirmed.ok) return confirmed;
+  if (confirmed.ok) {
+    if (confirmed.recovered) return verifyConfirmedOriginalHash(callAction, confirmed, body, local);
+    return confirmed;
+  }
   if (String(confirmed.code || '') !== 'TICKET_USED') return confirmed;
   const viewed = await callAction('lv2_assistant_job_get', { job_id: body.job_id });
   if (viewed.success === false) return confirmed;
@@ -586,10 +723,10 @@ async function recoverRegisteredUpload(callAction, body, local) {
     requester_user_id: viewed.job?.requester_user_id,
   });
   if (!matched) return confirmed;
-  return {
+  return verifyConfirmedOriginalHash(callAction, {
     ok: true,
     file_id: matched.file_id || matched.id,
     job: viewed.job,
     recovered: true,
-  };
+  }, body, local);
 }

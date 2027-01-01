@@ -620,7 +620,38 @@ test('直傳回應遺失時先核對暫存，相符就登錄且不再重傳', as
         if (!destReady) return { success: false, code: 'FILE_UNKNOWN', message: '無法確認檔案' };
         assert.equal(body.ticket_id, 'ticket-1');
         assert.equal(body.content_hash, payload.content_hash);
-        return { success: true, file_id: 'id:UP1', recovered: true, job: { job_id: 'gb92-direct-1' } };
+        return {
+          success: true,
+          file_id: 'id:UP1',
+          recovered: true,
+          job: {
+            job_id: 'gb92-direct-1',
+            requester_user_id: 'U1',
+            input_file_ids: ['id:UP1'],
+            input_files: [{
+              file_id: 'id:UP1',
+              job_id: 'gb92-direct-1',
+              source: 'company_staging',
+              filename: payload.filename,
+              size_bytes: payload.size_bytes,
+              content_hash: payload.content_hash,
+              content_sha256: payload.content_sha256,
+              write_verified: true,
+              status: 'registered',
+            }],
+            input_file_records: [{
+              file_id: 'id:UP1',
+              job_id: 'gb92-direct-1',
+              source: 'company_staging',
+              filename: payload.filename,
+              size_bytes: payload.size_bytes,
+              content_hash: payload.content_hash,
+              content_sha256: payload.content_sha256,
+              write_verified: true,
+              status: 'registered',
+            }],
+          },
+        };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -663,7 +694,38 @@ test('重試時若暫存已有同一檔且指紋相符，不再重傳', async ()
       if (action === 'lv2_assistant_file_upload') {
         assert.equal(body.file_id, undefined);
         assert.equal(body.content_hash, payload.content_hash);
-        return { success: true, file_id: 'id:UP1', recovered: true };
+        return {
+          success: true,
+          file_id: 'id:UP1',
+          recovered: true,
+          job: {
+            job_id: 'gb92-direct-1',
+            requester_user_id: 'U1',
+            input_file_ids: ['id:UP1'],
+            input_files: [{
+              file_id: 'id:UP1',
+              job_id: 'gb92-direct-1',
+              source: 'company_staging',
+              filename: payload.filename,
+              size_bytes: payload.size_bytes,
+              content_hash: payload.content_hash,
+              content_sha256: payload.content_sha256,
+              write_verified: true,
+              status: 'registered',
+            }],
+            input_file_records: [{
+              file_id: 'id:UP1',
+              job_id: 'gb92-direct-1',
+              source: 'company_staging',
+              filename: payload.filename,
+              size_bytes: payload.size_bytes,
+              content_hash: payload.content_hash,
+              content_sha256: payload.content_sha256,
+              write_verified: true,
+              status: 'registered',
+            }],
+          },
+        };
       }
       return { success: false, message: `unexpected ${action}` };
     },
@@ -737,6 +799,113 @@ test('直傳遇到目標已有檔時改走核對，不把衝突碼給員工看',
   assert.equal(conflicted.ok, false);
   assert.equal(conflicted.code, 'UPLOAD_CONFLICT');
   assert.equal(employeeFacingText(conflicted.message), '檔案沒有傳成功，請再試一次。');
+});
+
+function recoveredPrepareResponse(payload, fileId = 'id:UP1') {
+  const rec = {
+    file_id: fileId,
+    job_id: 'gb92-direct-1',
+    source: 'company_staging',
+    filename: payload.filename,
+    size_bytes: payload.size_bytes,
+    content_hash: payload.content_hash,
+    content_sha256: payload.content_sha256,
+    write_verified: true,
+    status: 'registered',
+  };
+  return {
+    success: true,
+    file_id: fileId,
+    recovered: true,
+    job: {
+      job_id: 'gb92-direct-1',
+      requester_user_id: 'U1',
+      input_file_ids: [fileId],
+      input_files: [rec],
+      input_file_records: [rec],
+    },
+  };
+}
+
+test('重新整理後重試若準備上傳已找回同一檔且沒有網址，核對指紋後當成功', async () => {
+  const actions = [];
+  let putCount = 0;
+  const file = blobFile('note.txt', 'hello-note');
+  const payload = await fileToUploadPayload(file);
+  const flow = createLv2GasFlow({
+    fetchImpl: async () => {
+      putCount += 1;
+      return { ok: true, text: async () => '{}' };
+    },
+    callAction: async (action, body) => {
+      actions.push({ action, body });
+      if (action === 'lv2_assistant_upload_prepare') {
+        assert.equal(body.content_hash, payload.content_hash);
+        return recoveredPrepareResponse(payload);
+      }
+      return { success: false, message: `unexpected ${action}` };
+    },
+  });
+  const prepared = await flow.uploadPrepare({
+    job_id: 'gb92-direct-1',
+    filename: payload.filename,
+    mime: payload.mime,
+    size_bytes: payload.size_bytes,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  assert.equal(prepared.ok, true);
+  assert.equal(prepared.recovered, true);
+  assert.equal(prepared.file_id, 'id:UP1');
+  assert.equal(prepared.upload_url, undefined);
+  const uploaded = await flow.uploadCompanyFile({
+    job_id: 'gb92-direct-1',
+    filename: payload.filename,
+    mime: payload.mime,
+    size_bytes: payload.size_bytes,
+    file,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  assert.equal(uploaded.ok, true);
+  assert.equal(uploaded.file_id, 'id:UP1');
+  assert.equal(putCount, 0);
+  assert.equal(actions.some((row) => row.action === 'lv2_assistant_file_upload'), false);
+});
+
+test('準備上傳找回檔但指紋與原始清單不符就拒絕', async () => {
+  let putCount = 0;
+  const file = blobFile('note.txt', 'hello-note');
+  const payload = await fileToUploadPayload(file);
+  const other = await fileToUploadPayload(blobFile('note.txt', 'tampered-note'));
+  const flow = createLv2GasFlow({
+    fetchImpl: async () => {
+      putCount += 1;
+      return { ok: true, text: async () => '{}' };
+    },
+    callAction: async (action) => {
+      if (action === 'lv2_assistant_upload_prepare') {
+        const bad = recoveredPrepareResponse(payload);
+        bad.job.input_files[0].content_hash = other.content_hash;
+        bad.job.input_file_records[0].content_hash = other.content_hash;
+        return bad;
+      }
+      return { success: false, message: `unexpected ${action}` };
+    },
+  });
+  const uploaded = await flow.uploadCompanyFile({
+    job_id: 'gb92-direct-1',
+    filename: payload.filename,
+    mime: payload.mime,
+    size_bytes: payload.size_bytes,
+    file,
+    content_sha256: payload.content_sha256,
+    content_hash: payload.content_hash,
+  });
+  assert.equal(uploaded.ok, false);
+  assert.equal(uploaded.code, 'HASH_MISMATCH');
+  assert.equal(putCount, 0);
+  assert.equal(employeeFacingText(uploaded.message), '檔案內容與送出前不一致，不能登錄');
 });
 
 test('超過 5 項與超過 150 MB 都用白話擋下', () => {
