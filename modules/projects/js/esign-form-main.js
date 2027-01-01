@@ -27,11 +27,6 @@ function show(id, on) {
   if (node) node.classList.toggle('hidden', !on);
 }
 
-function isLocalHost() {
-  const h = location.hostname;
-  return h === '127.0.0.1' || h === 'localhost';
-}
-
 function isPreview() {
   const v = qs('preview');
   return v === '1' || v === 'true';
@@ -385,7 +380,7 @@ function linkContext() {
 }
 
 async function boot() {
-  const preview = isPreview() && isLocalHost();
+  const preview = isPreview();
 
   if (preview) {
     const tid = qs('template') || 'startup-mandate';
@@ -400,7 +395,7 @@ async function boot() {
     if (el('formSub')) el('formSub').textContent = '預覽模式：可試填與試簽，不會送出到後端。';
     renderFormTemplate(tpl, {}, false);
     const pad = ensureSignPad();
-    setStatus('預覽模式（未開單）', 'ok');
+    setStatus('這是預覽，不會真的送出', 'ok');
     el('btnClearSign').onclick = () => pad && pad.clear();
     el('btnSubmit').onclick = () => {
       const answers = collectAnswers(el('formRoot'));
@@ -427,7 +422,7 @@ async function boot() {
 
   const ctx = linkContext();
   if (!ctx.record_id || !ctx.share_token) {
-    setStatus('連結不完整（需要 record_id 與 token），請向添心同事索取正確連結', 'err');
+    setStatus('這條連結不完整，請向添心同事索取正確連結', 'err');
     return;
   }
 

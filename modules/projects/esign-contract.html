@@ -13,7 +13,6 @@
       --ink: #1c2430;
       --muted: #5b6675;
       --line: #d7dde6;
-      --bg: #eef2f6;
       --card: #ffffff;
       --accent: #2f6f7e;
       --accent-dark: #245864;
@@ -26,22 +25,17 @@
       margin: 0; padding: 0; min-height: 100%;
       font-family: "Noto Sans TC", "PingFang TC", "Hiragino Sans GB", sans-serif;
       color: var(--ink);
-      background:
-        radial-gradient(ellipse 110% 70% at 100% -10%, rgba(47, 111, 126, 0.12), transparent 55%),
-        radial-gradient(ellipse 90% 50% at -15% 80%, rgba(143, 168, 183, 0.16), transparent 50%),
-        linear-gradient(165deg, #eef2f6 0%, #e7edf3 55%, #e2e9f0 100%);
+      background: linear-gradient(165deg, #eef2f6 0%, #e7edf3 55%, #e2e9f0 100%);
     }
     .wrap { max-width: 720px; margin: 0 auto; padding: 1rem 1rem 5rem; }
     .hero {
       padding: 1rem 1.1rem 1.05rem; border-radius: 0.85rem;
-      background: linear-gradient(145deg, rgba(255,255,255,0.98), rgba(246,249,251,0.94));
-      border: 1px solid rgba(255,255,255,0.9);
-      box-shadow: 0 10px 36px -18px rgba(28,36,48,0.28);
+      background: #fff; border: 1px solid var(--line);
       margin-bottom: 1rem;
     }
-    .hero h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.02em; }
-    .hero .sub { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.9rem; line-height: 1.45; }
-    #statusLine { margin-top: 0.65rem; font-size: 0.9rem; color: var(--muted); min-height: 1.25em; }
+    .hero h1 { margin: 0; font-size: 1.25rem; }
+    .hero .sub { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.95rem; line-height: 1.45; }
+    #statusLine { margin-top: 0.65rem; font-size: 0.95rem; color: var(--muted); min-height: 1.25em; }
     #statusLine[data-tone="busy"] { color: var(--accent-dark); }
     #statusLine[data-tone="err"] { color: var(--danger); }
     #statusLine[data-tone="warn"] { color: var(--warn); }
@@ -49,16 +43,14 @@
     .panel {
       background: var(--card); border: 1px solid var(--line); border-radius: 0.85rem;
       padding: 1rem 1.05rem; margin-bottom: 1rem;
-      box-shadow: 0 8px 28px -20px rgba(28,36,48,0.35);
     }
-    #reviewBox { white-space: pre-line; font-size: 0.92rem; line-height: 1.55; }
-    #hashMeta { margin-top: 0.5rem; font-size: 0.78rem; color: var(--muted); }
-    .article { margin: 1rem 0; padding-top: 0.5rem; border-top: 1px solid var(--line); }
-    .article h3 { margin: 0 0 0.4rem; font-size: 1rem; }
-    .article .body { font-size: 0.92rem; line-height: 1.55; }
-    .preamble { white-space: pre-wrap; font-family: inherit; font-size: 0.9rem; line-height: 1.5; }
-    .muted { color: var(--muted); font-size: 0.85rem; }
+    .progress { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.65rem; }
+    .progress strong { color: var(--ink); }
+    #pageTitle { margin: 0 0 0.55rem; font-size: 1.05rem; }
+    #pageBody { font-size: 0.95rem; line-height: 1.6; white-space: pre-wrap; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
     .actions { display: grid; gap: 0.75rem; }
+    .nav-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
     label.early, label.check {
       display: flex; gap: 0.55rem; align-items: flex-start;
       font-size: 0.95rem; line-height: 1.4;
@@ -72,7 +64,7 @@
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     button.secondary { background: #4a5a68; }
     button.ghost { background: transparent; color: var(--accent-dark); border: 1px solid var(--line); }
-    .note { font-size: 0.82rem; color: var(--muted); line-height: 1.45; }
+    .note { font-size: 0.85rem; color: var(--muted); line-height: 1.45; }
     .sign-wrap {
       border: 1px dashed var(--line); border-radius: 0.65rem; background: #fafbfc;
       touch-action: none; overflow: hidden;
@@ -93,69 +85,70 @@
   <div class="wrap">
     <header class="hero">
       <h1>線上合約</h1>
-      <p class="sub">審閱 → 雙方手寫簽名。不同意線上簽可改用紙本。</p>
+      <p class="sub">請一頁一頁看完，再簽名送出。不想線上簽，可以改用紙本。</p>
       <div id="statusLine">載入中…</div>
-      <div id="hashMeta"></div>
     </header>
 
     <section id="authGuidePanel" class="panel hidden" aria-live="polite" style="border-color:var(--danger);background:#fff8f7">
       <p id="authGuideText" style="margin:0;line-height:1.55;font-size:0.95rem"></p>
     </section>
 
+    <section id="pagePanel" class="panel hidden" aria-label="合約內容">
+      <p class="progress">第 <strong id="pageNum">1</strong> 頁，共 <strong id="pageTotal">1</strong> 頁</p>
+      <h2 id="pageTitle"></h2>
+      <div id="pageBody"></div>
+      <div class="nav-row" style="margin-top:1rem">
+        <button type="button" id="btnPrev" class="secondary">上一頁</button>
+        <button type="button" id="btnNext">下一頁</button>
+      </div>
+      <button type="button" id="btnBackToSign" class="secondary hidden" style="width:100%;margin-top:0.65rem">回到簽名</button>
+    </section>
+
     <section id="earlyReviewBanner" class="panel hidden" aria-live="polite" style="border-color:var(--warn);background:#fffaf3">
-      <p style="margin:0 0 0.65rem;font-weight:600;color:var(--warn)">審閱期尚未滿 7 日</p>
-      <p id="earlyReviewText" style="margin:0 0 0.75rem;line-height:1.55;font-size:0.92rem"></p>
-      <p class="note" style="margin:0">若要提前簽約，請在下方勾選「已充分審閱，自願提前簽約」並按確認。</p>
-    </section>
-
-    <section class="panel" aria-label="審閱狀態">
-      <div id="reviewBox">更新中</div>
-    </section>
-
-    <section class="panel" aria-label="本案摘要">
-      <div id="caseSummary" class="muted">案件欄位更新中…</div>
-      <div id="paySchedule" style="margin-top:0.75rem"></div>
-    </section>
-
-    <section class="panel" aria-label="契約全文">
-      <div id="contractBody"><p class="muted">契約內容更新中…</p></div>
-    </section>
-
-    <section id="reviewActions" class="panel actions" aria-label="審閱操作">
+      <p style="margin:0 0 0.65rem;font-weight:600;color:var(--warn)">還沒看滿 7 天</p>
+      <p id="earlyReviewText" style="margin:0 0 0.75rem;line-height:1.55;font-size:0.95rem"></p>
       <label class="early">
         <input id="earlyCheck" type="checkbox" />
-        <span>已充分審閱，自願提前簽約</span>
+        <span>我已經看完，同意現在簽約</span>
       </label>
-      <button type="button" id="btnEarly" class="secondary">確認自願提前</button>
-      <button type="button" id="btnReady">完成審閱、進入簽名</button>
-      <button type="button" id="btnPaper" class="ghost">改用紙本簽約</button>
-      <p class="note">系統不做主動推播；連結由同事用官 LINE 回覆傳送。</p>
     </section>
 
-    <section id="signPartyA" class="panel actions hidden" aria-label="甲方簽名">
-      <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">甲方（客戶）簽名</h2>
-      <p class="note">請用手寫簽名；可清除重簽。送出後綁定您的 LINE 身分。</p>
+    <section id="reviewActions" class="panel actions hidden" aria-label="看完後">
+      <button type="button" id="btnReady">看完了，去簽名</button>
+      <button type="button" id="btnReviewReady" class="secondary">再看一次合約</button>
+      <button type="button" id="btnPaper" class="ghost">改用紙本簽約</button>
+    </section>
+
+    <section id="signPartyA" class="panel actions hidden" aria-label="客人簽名">
+      <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">請在下面簽名</h2>
+      <p class="note">用手寫簽名。簽錯可以清除重簽。簽名前可以再看一次合約。</p>
       <div class="sign-wrap"><canvas id="canvasA" class="sign"></canvas></div>
       <div class="sign-tools">
         <button type="button" id="btnClearA" class="secondary">清除</button>
-        <button type="button" id="btnSignA">送出甲方簽名</button>
+        <button type="button" id="btnSignA">送出簽名</button>
       </div>
+      <button type="button" id="btnReviewSignA" class="secondary">再看一次合約</button>
     </section>
 
-    <section id="signPartyB" class="panel actions hidden" aria-label="乙方簽名">
-      <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">乙方（公司）簽名</h2>
-      <p class="note">內部員工簽名；送出後合約鎖定。</p>
+    <section id="paperWhileSign" class="panel actions hidden" aria-label="改用紙本">
+      <button type="button" id="btnPaperSign" class="ghost">改用紙本簽約</button>
+    </section>
+
+    <section id="signPartyB" class="panel actions hidden" aria-label="公司簽名">
+      <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">公司簽名</h2>
+      <p class="note">同事在這裡簽公司這邊。簽完後這份合約就不能再改。</p>
       <div class="sign-wrap"><canvas id="canvasB" class="sign"></canvas></div>
       <div class="sign-tools">
         <button type="button" id="btnClearB" class="secondary">清除</button>
-        <button type="button" id="btnSignB">送出乙方簽名</button>
+        <button type="button" id="btnSignB">送出公司簽名</button>
       </div>
     </section>
 
-    <section id="afterSign" class="panel actions hidden" aria-label="回看與列印">
+    <section id="afterSign" class="panel actions hidden" aria-label="完成後">
       <p id="doneMsg" class="note"></p>
-      <button type="button" id="btnPrint">列印／存成可印檔</button>
-      <button type="button" id="btnPaper2" class="ghost">改用紙本（若尚未雙方簽完）</button>
+      <button type="button" id="btnPrint">列印或存檔</button>
+      <button type="button" id="btnPaper2" class="ghost">改用紙本（雙方還沒簽完時）</button>
+      <button type="button" id="btnReviewPages" class="secondary">再看一次合約</button>
     </section>
   </div>
 

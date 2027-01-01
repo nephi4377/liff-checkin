@@ -10,6 +10,7 @@ on:
       - 'modules/projects/js/esign-form-*.js'
       - 'modules/projects/data/esign-forms/**'
       - 'modules/accounting/designer-customer-finance.html'
+      - 'modules/accounting/customer-finance-portal.html'
       - 'shared/js/accounting_api.js'
       - 'spa/Dashboard.js'
       - 'spa/app.js'

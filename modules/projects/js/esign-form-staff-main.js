@@ -28,7 +28,7 @@ async function boot() {
   try {
     session = await AccountingApi.initSession({
       minPermission: 2,
-      deniedMsg: '權限不足（線上簽署表格需權限 ≥ 2）',
+      deniedMsg: '您目前不能開線上表格。請用同事帳號從主控台進入。',
     });
   } catch (e) {
     setStatus((e && e.message) || '請用員工 LINE 登入');
@@ -90,13 +90,11 @@ async function boot() {
         .map((r) => {
           return (
             '<div class="row">' +
-            'record_id：' +
-            (r.record_id || '—') +
-            '｜案號：' +
-            (r.project_no || '—') +
+            '案號：' +
+            (r.project_no || '未填') +
             '｜' +
-            (r.status_label || r.status || '—') +
-            '｜甲方：' +
+            (r.status_label || (r.party_a_signed_at ? '已簽' : '還沒簽')) +
+            '｜客人：' +
             (r.party_a_name || '—') +
             '｜簽署：' +
             (r.party_a_signed_at || '—') +
@@ -131,7 +129,7 @@ async function boot() {
       const link = res.client_link || clientUrl(rid, tok);
       lastLink = { record_id: rid, share_token: tok, url: link };
       if (el('clientLink')) el('clientLink').textContent = link;
-      setStatus('已建立連結（record_id／share_token 已對齊後端）');
+      setStatus('已建立連結。請複製後傳給客人。');
       await refreshList();
     } catch (e) {
       setStatus((e && e.message) || '建立失敗');
