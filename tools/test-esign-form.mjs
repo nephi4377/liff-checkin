@@ -70,7 +70,7 @@ test('customer esign-form link needs no LINE / LIFF', () => {
   assert.doesNotMatch(html, /line-scdn\.net\/liff/);
   assert.doesNotMatch(main, /liff\.init/);
   assert.doesNotMatch(main, /liff\.login/);
-  assert.match(main, /EsignFormApi\.get/);
+  assert.match(main, /esignFormApi\(\)\)\.get\(ctx\)/);
   assert.match(main, /token.*share_token|share_token.*token/);
 });
 

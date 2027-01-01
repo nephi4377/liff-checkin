@@ -96,6 +96,7 @@ async function boot() {
             (r.project_no || '—') +
             '｜' +
             (r.status_label || r.status || '—') +
+            (r.integrity_recorded === false ? '（舊紀錄，未能驗證原始內容，需人工覆核）' : '') +
             '｜甲方：' +
             (r.party_a_name || '—') +
             '｜簽署：' +
