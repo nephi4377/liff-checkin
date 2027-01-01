@@ -103,9 +103,11 @@ export function metaSet(tabs, key, value) {
   sheet.appendRow([key, typeof value === 'string' ? value : JSON.stringify(value)]);
 }
 
-export function bindDropboxForJob(context, job, fileId, size = 100) {
+export function bindDropboxForJob(context, job, fileId, size = 100, filename = 'doc.pdf') {
   context._bindFileId = fileId;
   context._bindSize = size;
+  context._bindFilename = filename;
+  context._bindContentHash = 'a'.repeat(64);
   context._jobFolder = job.job_folder_path;
 }
 
@@ -390,6 +392,8 @@ export function loadLv2Sandbox(opts = {}) {
         metadata: meta,
         file_id: fid,
         size_bytes: payload.size_bytes ?? context._bindSize ?? 100,
+        filename: context._bindFilename || 'doc.pdf',
+        content_hash: context._bindContentHash || 'a'.repeat(64),
       });
       if (!attach.ok) return { success: false, code: attach.code, message: attach.message };
       syncJobFromFlow(payload.job_id);

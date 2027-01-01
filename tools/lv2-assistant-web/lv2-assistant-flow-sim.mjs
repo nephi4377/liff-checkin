@@ -345,7 +345,7 @@ export function createInMemoryLv2Flow(options = {}) {
         }
         return { ok: true, job, replay: false };
       }),
-    attachAuthorizedCompanyLink: async ({ token, job_id, url, metadata, file_id, size_bytes = 1 }) => {
+    attachAuthorizedCompanyLink: async ({ token, job_id, url, metadata, file_id, size_bytes = 1, filename, content_hash }) => {
       const policy = assertPhase1AttachmentPolicy({ upload_kind: 'authorized_link' });
       if (!policy.ok) return policy;
       const auth = verifyToken(token);
@@ -365,6 +365,7 @@ export function createInMemoryLv2Flow(options = {}) {
       const urlCheck = validateControlledDropboxReference({ file_id: fid, url });
       if (!urlCheck.ok) return urlCheck;
       const readers = [auth.user_id];
+      const storedName = String(filename || metadata?.filename || metadata?.name || 'doc.pdf').trim() || 'doc.pdf';
       files.set(fid, {
         file_id: fid,
         job_id,
@@ -372,7 +373,12 @@ export function createInMemoryLv2Flow(options = {}) {
         size_bytes: Number(size_bytes) || 1,
         job_folder_path: job.job_folder_path,
         file_parent_path: `${job.job_folder_path}/in`,
-        dropbox_path_display: `${job.job_folder_path}/in/${String(fid).replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`,
+        dropbox_path_display: `${job.job_folder_path}/in/${storedName}`,
+        filename: storedName,
+        content_hash: String(content_hash || metadata?.content_hash || '').trim().toLowerCase(),
+        content_sha256: '',
+        write_verified: true,
+        uploader_user_id: auth.user_id,
         allowed_readers: readers,
         source: 'authorized_link',
       });

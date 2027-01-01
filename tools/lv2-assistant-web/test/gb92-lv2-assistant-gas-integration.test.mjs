@@ -54,6 +54,44 @@ function readOutbox(context, ss, jobId) {
   return JSON.parse(String(raw));
 }
 
+const READBACK_CONTRACT_PATH = join(here, '../fixtures/gb92-gas-job-readback-contract.json');
+
+function loadReadbackContract() {
+  return JSON.parse(readFileSync(READBACK_CONTRACT_PATH, 'utf8'));
+}
+
+function liveReadbackContract(job) {
+  const files = Array.isArray(job?.input_files) ? job.input_files : [];
+  const records = Array.isArray(job?.input_file_records) ? job.input_file_records : [];
+  const rec = files[0] || {};
+  return {
+    source: rec.source,
+    status: rec.status,
+    write_verified: rec.write_verified,
+    file_id: rec.file_id,
+    filename: rec.filename,
+    size_bytes: rec.size_bytes,
+    content_hash: rec.content_hash,
+    content_sha256: rec.content_sha256,
+    uploader_user_id: rec.uploader_user_id,
+    records: records.length,
+    files: files.length,
+    has_url: Object.prototype.hasOwnProperty.call(rec, 'url'),
+  };
+}
+
+test('前後端共用真實 GAS 回讀契約 fixture', () => {
+  const fixture = loadReadbackContract();
+  assert.equal(fixture.generated_from, 'lv2_assistant_job_get');
+  assert.equal(fixture.contract.source, 'authorized_link');
+  assert.equal(fixture.contract.status, 'registered');
+  assert.equal(fixture.contract.write_verified, true);
+  assert.equal(fixture.contract.file_id, 'id:GB92F1');
+  assert.equal(fixture.contract.has_url, false);
+  assert.equal(fixture.contract.records, 1);
+  assert.equal(fixture.contract.files, 1);
+});
+
 test('正式入口 index 不啟用 gb92_sim／127.0.0.1 自動模擬', () => {
   const html = readFileSync(join(here, '../../../modules/lv2-assistant/index.html'), 'utf8');
   assert.doesNotMatch(html, /gb92_sim\s*===/);
@@ -413,6 +451,7 @@ function simulatePut(context, dest, bytes, fileId) {
 }
 
 gasIt('整合：工作回讀帶逐檔來源、內容指紋與登錄狀態', async () => {
+  const fixture = loadReadbackContract();
   const { context } = loadLv2Sandbox();
   const call = gasClient(context);
   const created = await call('lv2_assistant_job_create', {
@@ -420,33 +459,24 @@ gasIt('整合：工作回讀帶逐檔來源、內容指紋與登錄狀態', asyn
     instruction_text: '請摘要',
     task_type: 'doc_summarize',
     project_id: TEST_PROJECT,
-    files: [{
-      filename: 'note.txt',
-      size_bytes: 10,
-      mime: 'text/plain',
-      content_hash: 'a'.repeat(64),
-      content_sha256: 'b'.repeat(64),
-    }],
   });
   assert.equal(created.success, true);
-  bindDropboxForJob(context, created.job, 'id:GB92F1', 100);
-  const attach = await attachForJob(context, token, created.job, 'id:GB92F1', 100);
+  const attach = await attachForJob(context, token, created.job, fixture.contract.file_id, fixture.contract.size_bytes);
   assert.equal(attach.success, true);
   const view = await call('lv2_assistant_job_get', { job_id: created.job.job_id });
   assert.equal(view.success, true);
-  const records = view.job.input_file_records || view.job.input_files || [];
-  if (integrationUsesPublicFixture()) {
-    assert.ok(Array.isArray(view.job.input_files));
-    assert.ok(Array.isArray(view.job.input_file_records));
-    assert.equal(records.length, 1);
-    assert.equal(records[0].file_id, 'id:GB92F1');
-    assert.ok(records[0].source);
-    assert.equal(records[0].write_verified, true);
-    assert.equal(records[0].status, 'registered');
-  } else if (records.length) {
-    assert.ok(records[0].file_id);
-    assert.ok(records[0].source);
-  }
+  assert.ok(Array.isArray(view.job.input_files));
+  assert.ok(Array.isArray(view.job.input_file_records));
+  assert.deepEqual(liveReadbackContract(view.job), fixture.contract);
+  const fileRec = view.job.input_files[0];
+  const recordRec = view.job.input_file_records[0];
+  assert.equal(fileRec.source, fixture.contract.source);
+  assert.equal(fileRec.file_id, fixture.contract.file_id);
+  assert.equal(fileRec.status, fixture.contract.status);
+  assert.equal(recordRec.source, fixture.contract.source);
+  assert.equal(recordRec.file_id, fixture.contract.file_id);
+  assert.equal(recordRec.status, fixture.contract.status);
+  assert.equal(recordRec.write_verified, fixture.contract.write_verified);
 });
 
 gasIt('整合：確認直傳以 Dropbox content_hash 為準，缺雜湊或前端不符都拒絕', async () => {

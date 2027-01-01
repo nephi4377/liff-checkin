@@ -164,6 +164,7 @@ sequenceDiagram
 | 依官方算法算出每檔內容指紋 | 前端 `dropboxContentHash`（Dropbox `content_hash`） |
 | 讀回這則工作已登錄的每一檔 | `lv2_assistant_job_get` |
 | 逐檔來源、內容指紋、是否已登錄 | `input_files`／`input_file_records` |
+| 前後端共用同一份真實回讀契約 | `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`（由後端實際 `job_get` 輸出產生） |
 | 簽發一次性上傳網址 | `lv2_assistant_upload_prepare` |
 | 直傳位元組 | 瀏覽器 POST 官方上傳網址 |
 | 請後端核對這一檔 | `lv2_assistant_file_upload`，帶 `ticket_id`、`content_hash` |
@@ -322,7 +323,7 @@ sequenceDiagram
 | `lv2_assistant_job_create` | token、`idempotency_key`、`task_type`、`instruction_text`。有附檔時同時帶整批附件清單：`url`／`urls`，以及每檔檔名、大小、類型、`content_hash`（可另帶 `content_sha256`）。不送檔案內容 |
 | `lv2_assistant_upload_prepare` | 回傳一次性上傳網址與 `ticket_id`；須帶 `job_id`、檔名、大小、`content_hash`（可另帶 `content_sha256`）；**無**公司金鑰、**無**後端串流 |
 | `lv2_assistant_file_upload` | 本機檔直傳後用 `ticket_id` 請後端重核；帶 `content_hash`；不送檔案內容 |
-| `lv2_assistant_job_get` / 工作回讀 | 除了 `input_file_ids`，回傳完整已登錄附件清單 `input_files` 與 `input_file_records`。每筆至少含檔案編號、來源（本機直傳或公司連結）、內容指紋 `content_hash`、大小、狀態（是否已核實登錄）。前端重送時用這份清單逐檔比對，只補傳缺的，不整批重傳 |
+| `lv2_assistant_job_get` / 工作回讀 | 除了 `input_file_ids`，回傳完整已登錄附件清單 `input_files` 與 `input_file_records`。每筆至少含檔案編號、來源（本機直傳或公司連結）、內容指紋 `content_hash`、大小、狀態（是否已核實登錄）。前端重送時用這份清單逐檔比對，只補傳缺的，不整批重傳。前後端測試共用同一份真實回讀契約檔 `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`，內容由後端實際 `job_get` 輸出產生。公開 sandbox 可以繼續跑整合，但不能再當唯一契約。測試用這份檔核對逐檔來源、檔案編號、狀態 |
 | `lv2_assistant_job_attach_input` | 登錄 **file_id**（含 sharing metadata 查核結果） |
 | `lv2_assistant_job_request_dispatch` | 驗證閘門通過後代送 Bridge。有附檔時再帶與建立工作相同的整批附件清單；不可另外塞建立時沒有的檔案編號，否則後端會當成內容不同而停 |
 | `lv2_assistant_job_list` / `job_get` | 僅本人 |
@@ -383,6 +384,7 @@ sequenceDiagram
 | 2026-12-31 | 取消每檔 3 MB；本機檔改直傳，單檔上限 150 MB |
 | 2027-01-01 | 重送本機檔改逐檔比對已登錄紀錄，不可只看已附檔筆數。直傳網址鎖官方主機與路徑，禁止轉址，短效網址不留存不外送 |
 | 2027-01-01 | 建立工作與派出都帶整批附件清單。前端依 Dropbox 官方算法算出內容指紋放進清單。重送只補傳還沒登錄的檔。單檔仍 150 MB、最多 5 項 |
+| 2027-01-01 | 前後端共用同一份真實工作回讀契約檔，由後端實際讀回輸出產生。測試用它核對逐檔來源、檔案編號與狀態。公開 sandbox 可繼續跑，但不能再當唯一契約 |
 
 ---
 
@@ -399,6 +401,7 @@ sequenceDiagram
 - 重送時不可用「已附檔筆數」跳過本機檔。每一個本機檔都要對上：同一則工作、來源是本機直傳、內容指紋相同、而且後端已真正登錄。已貼上的公司連結不算本機檔。只成功一部分時，只跳過已對上的檔，其餘繼續傳。後端若還沒回傳逐檔清單，前端不得假裝已附上。後端同一檔重送不重複登錄，由後端另線處理；前端依上述清單對齊。
 - 有本機檔時，建立工作與派出都要帶同一批附件清單。清單含公司連結，以及每檔檔名、大小、Dropbox 官方內容指紋。不把檔案內容交給後端。
 - 前端依 Dropbox 官方算法算出 `content_hash` 放進清單。後端用檔案資料核對這枚指紋，不再下載整檔。
+- 前後端測試共用 `tools/lv2-assistant-web/fixtures/gb92-gas-job-readback-contract.json`。這份檔由後端實際讀回工作輸出產生，用來核對每一檔的來源、檔案編號與是否已登錄。公開 sandbox 可以繼續跑，但不能取代這份契約。
 - 一次性上傳網址只接受官方直傳主機與 `/apitul/` 路徑。禁止跟隨轉址。短效網址不寫入草稿、送出紀錄、瀏覽器儲存或日誌。
 - 輸入框桌機約 4 到 5 行，會跟著內容變高。重新整理會還原尚未送出的文字與連結。
 - 輸入框裡還沒按「加入」的公司連結，按送出或待送重試時會一併帶上；若已滿 5 個則擋下並說明。
