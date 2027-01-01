@@ -447,28 +447,149 @@ export function createLv2GasFlow(deps) {
           message: prepared.message || UPLOAD_PREPARE_FAILED_MESSAGE,
         };
       }
-      const uploaded = await uploadFileToIssuedLink({
-        uploadUrl: prepared.upload_url,
-        file: blob,
-        fetchImpl: deps.fetchImpl,
-      });
-      if (!uploaded.ok) return uploaded;
-      const remoteHash = String(uploaded.content_hash || '').trim().toLowerCase();
-      if (remoteHash && remoteHash !== dropboxHash) {
-        return { ok: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，請再選一次。' };
-      }
-      const res = await callAction('lv2_assistant_file_upload', {
+      const confirmBody = {
         job_id,
         filename,
         mime,
         size_bytes: size,
         ticket_id: prepared.ticket_id,
-        file_id: uploaded.file_id || undefined,
+        content_sha256: digest,
+        content_hash: dropboxHash,
+      };
+      const recoveredBeforePut = await recoverRegisteredUpload(callAction, confirmBody, {
+        filename,
+        size_bytes: size,
         content_sha256: digest,
         content_hash: dropboxHash,
       });
-      if (res.success === false) return fail(res);
-      return { ok: true, file_id: res.file_id, job: res.job };
+      if (recoveredBeforePut.ok) return recoveredBeforePut;
+      if (isHardConfirmFailure(recoveredBeforePut)) return recoveredBeforePut;
+      const preparedFileId = String(prepared.file_id || '').trim();
+      if (prepared.recovered === true || prepared.already_present === true) {
+        const recoveredPrepared = await recoverRegisteredUpload(callAction, {
+          ...confirmBody,
+          file_id: preparedFileId || undefined,
+        }, {
+          filename,
+          size_bytes: size,
+          content_sha256: digest,
+          content_hash: dropboxHash,
+        });
+        if (recoveredPrepared.ok) return recoveredPrepared;
+        if (isHardConfirmFailure(recoveredPrepared)) return recoveredPrepared;
+      }
+      const uploaded = await uploadFileToIssuedLink({
+        uploadUrl: prepared.upload_url,
+        file: blob,
+        fetchImpl: deps.fetchImpl,
+      });
+      if (!uploaded.ok) {
+        if (isLostOrConflictUpload(uploaded)) {
+          const recoveredAfterLost = await recoverRegisteredUpload(callAction, confirmBody, {
+            filename,
+            size_bytes: size,
+            content_sha256: digest,
+            content_hash: dropboxHash,
+          });
+          if (recoveredAfterLost.ok) return recoveredAfterLost;
+          if (isHardConfirmFailure(recoveredAfterLost)) return recoveredAfterLost;
+        }
+        return uploaded;
+      }
+      const remoteHash = String(uploaded.content_hash || '').trim().toLowerCase();
+      if (remoteHash && remoteHash !== dropboxHash) {
+        return { ok: false, code: 'HASH_MISMATCH', message: '檔案內容與送出前不一致，請再選一次。' };
+      }
+      const confirmed = await recoverRegisteredUpload(callAction, {
+        ...confirmBody,
+        file_id: uploaded.file_id || undefined,
+      }, {
+        filename,
+        size_bytes: size,
+        content_sha256: digest,
+        content_hash: dropboxHash,
+      });
+      if (confirmed.ok) return confirmed;
+      if (isLostOrConflictUpload(confirmed) || confirmed.code === 'FILE_UNKNOWN') {
+        const recoveredAfterConfirmLost = await recoverRegisteredUpload(callAction, confirmBody, {
+          filename,
+          size_bytes: size,
+          content_sha256: digest,
+          content_hash: dropboxHash,
+        });
+        if (recoveredAfterConfirmLost.ok) return recoveredAfterConfirmLost;
+        if (isHardConfirmFailure(recoveredAfterConfirmLost)) return recoveredAfterConfirmLost;
+      }
+      return confirmed;
     },
+  };
+}
+
+const LOST_OR_CONFLICT_UPLOAD_CODES = new Set([
+  'NETWORK',
+  'TIMEOUT',
+  'UPLOAD_FAILED',
+  'UPLOAD_CONFLICT',
+  'GAS_HTML_ERROR',
+  'GAS_JSON_ERROR',
+]);
+
+function isLostOrConflictUpload(result) {
+  return LOST_OR_CONFLICT_UPLOAD_CODES.has(String(result?.code || '').trim());
+}
+
+function isHardConfirmFailure(result) {
+  const code = String(result?.code || '').trim();
+  return [
+    'HASH_MISMATCH',
+    'HASH_REQUIRED',
+    'SIZE_MISMATCH',
+    'FILE_TOO_LARGE',
+    'STAGING_NOT_ISOLATED',
+    'STAGING_PATH_INVALID',
+    'PERMISSION_UNVERIFIED',
+    'CASE_AUTH_DENIED',
+    'SCOPE_DENIED',
+    'JOB_REVOKED',
+    'TICKET_INVALID',
+    'TICKET_EXPIRED',
+  ].includes(code);
+}
+
+async function confirmDirectUpload(callAction, body) {
+  const res = await callAction('lv2_assistant_file_upload', {
+    job_id: body.job_id,
+    filename: body.filename,
+    mime: body.mime,
+    size_bytes: body.size_bytes,
+    ticket_id: body.ticket_id,
+    file_id: body.file_id || undefined,
+    content_sha256: body.content_sha256,
+    content_hash: body.content_hash,
+  });
+  if (res.success === false) return fail(res);
+  return { ok: true, file_id: res.file_id, job: res.job, recovered: !!res.recovered };
+}
+
+async function recoverRegisteredUpload(callAction, body, local) {
+  const confirmed = await confirmDirectUpload(callAction, body);
+  if (confirmed.ok) return confirmed;
+  if (String(confirmed.code || '') !== 'TICKET_USED') return confirmed;
+  const viewed = await callAction('lv2_assistant_job_get', { job_id: body.job_id });
+  if (viewed.success === false) return confirmed;
+  const matched = findRegisteredLocalFile(viewed.job, {
+    job_id: body.job_id,
+    filename: local.filename,
+    size_bytes: local.size_bytes,
+    content_sha256: local.content_sha256,
+    content_hash: local.content_hash,
+    requester_user_id: viewed.job?.requester_user_id,
+  });
+  if (!matched) return confirmed;
+  return {
+    ok: true,
+    file_id: matched.file_id || matched.id,
+    job: viewed.job,
+    recovered: true,
   };
 }

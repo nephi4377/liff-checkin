@@ -147,6 +147,9 @@ export async function uploadFileToIssuedLink({
       }
     }
     const text = await res.text();
+    if (res.status === 409) {
+      return { ok: false, code: 'UPLOAD_CONFLICT', message: UPLOAD_FAILED_MESSAGE };
+    }
     if (!res.ok) {
       return { ok: false, code: 'UPLOAD_FAILED', message: UPLOAD_FAILED_MESSAGE };
     }
