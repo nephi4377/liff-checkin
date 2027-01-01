@@ -73,6 +73,10 @@ test('customer page has review, dual signature pads, print and paper option', ()
   assert.match(html, /btnSignB/);
   assert.match(html, /btnPrint/);
   assert.match(html, /btnPaper/);
+  assert.match(html, /btnPaperSign/);
+  assert.match(html, /btnReviewSignA/);
+  assert.match(html, /btnBackToSign/);
+  assert.match(html, /再看一次合約/);
   assert.match(html, /改用紙本/);
   assert.match(html, /printArea/);
   assert.match(html, /第 <strong id="pageNum">/);
@@ -123,6 +127,9 @@ test('main only treats 127.0.0.1/localhost + ?dev=1 as local; preview vs staff s
   assert.match(main, /humanizeContractMessage/);
   assert.match(main, /earlyReviewBanner/);
   assert.match(main, /reviewBlocked/);
+  assert.match(main, /reviewingPages/);
+  assert.match(main, /paperWhileSign/);
+  assert.match(main, /canvas\.width === nextW && canvas\.height === nextH/);
 });
 
 test('main surfaces open failures without silent swallow', () => {

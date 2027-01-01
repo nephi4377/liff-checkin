@@ -101,6 +101,7 @@
         <button type="button" id="btnPrev" class="secondary">上一頁</button>
         <button type="button" id="btnNext">下一頁</button>
       </div>
+      <button type="button" id="btnBackToSign" class="secondary hidden" style="width:100%;margin-top:0.65rem">回到簽名</button>
     </section>
 
     <section id="earlyReviewBanner" class="panel hidden" aria-live="polite" style="border-color:var(--warn);background:#fffaf3">
@@ -114,17 +115,23 @@
 
     <section id="reviewActions" class="panel actions hidden" aria-label="看完後">
       <button type="button" id="btnReady">看完了，去簽名</button>
+      <button type="button" id="btnReviewReady" class="secondary">再看一次合約</button>
       <button type="button" id="btnPaper" class="ghost">改用紙本簽約</button>
     </section>
 
     <section id="signPartyA" class="panel actions hidden" aria-label="客人簽名">
       <h2 style="margin:0 0 0.5rem;font-size:1.05rem;">請在下面簽名</h2>
-      <p class="note">用手寫簽名。簽錯可以清除重簽。</p>
+      <p class="note">用手寫簽名。簽錯可以清除重簽。簽名前可以再看一次合約。</p>
       <div class="sign-wrap"><canvas id="canvasA" class="sign"></canvas></div>
       <div class="sign-tools">
         <button type="button" id="btnClearA" class="secondary">清除</button>
         <button type="button" id="btnSignA">送出簽名</button>
       </div>
+      <button type="button" id="btnReviewSignA" class="secondary">再看一次合約</button>
+    </section>
+
+    <section id="paperWhileSign" class="panel actions hidden" aria-label="改用紙本">
+      <button type="button" id="btnPaperSign" class="ghost">改用紙本簽約</button>
     </section>
 
     <section id="signPartyB" class="panel actions hidden" aria-label="公司簽名">

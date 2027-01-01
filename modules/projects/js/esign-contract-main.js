@@ -104,15 +104,31 @@ function makePad(canvas) {
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
+    if (rect.width < 2) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(180 * dpr));
+    const nextW = Math.max(1, Math.floor(rect.width * dpr));
+    const nextH = Math.max(1, Math.floor(180 * dpr));
+    if (canvas.width === nextW && canvas.height === nextH) return;
+    const wasDirty = dirty;
+    let snap = null;
+    if (wasDirty && canvas.width > 1 && canvas.height > 1) {
+      snap = document.createElement('canvas');
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      snap.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    canvas.width = nextW;
+    canvas.height = nextH;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#1c2430';
     dirty = false;
+    if (snap) {
+      ctx.drawImage(snap, 0, 0, rect.width, 180);
+      dirty = true;
+    }
   }
 
   function pos(ev) {
@@ -398,20 +414,26 @@ function syncUi(record, auth, opts) {
     !previewOnly &&
     !!(record && record.can_sign_party_b) &&
     auth.mode === 'staff';
-  const showReview =
-    finishedPages &&
+  const unsignedCustomer =
+    auth.mode === 'customer' &&
     !reviewBlocked &&
     !previewOnly &&
     !locked &&
     !paper &&
     !(record && record.party_a_signed) &&
+    !(record && record.status === 'signed');
+  const showReview =
+    unsignedCustomer &&
+    finishedPages &&
     !(record && record.ready_at) &&
-    auth.mode === 'customer';
+    !opts.reviewingPages;
+  const canPaper = unsignedCustomer && (finishedPages || !!(record && record.ready_at) || canA);
   show('reviewActions', showReview);
   if (el('btnReady')) el('btnReady').disabled = !showReview;
   if (el('btnPaper')) el('btnPaper').disabled = !showReview;
-  show('signPartyA', canA);
+  show('signPartyA', canA && !opts.reviewingPages);
   show('signPartyB', canB);
+  show('paperWhileSign', canPaper && !showReview && !(record && record.party_a_signed));
   const showAfter =
     paper || (record && (record.party_a_signed || record.party_b_signed || record.status === 'signed'));
   show('afterSign', !!showAfter);
@@ -468,6 +490,7 @@ async function boot() {
   show('signPartyA', false);
   show('signPartyB', false);
   show('afterSign', false);
+  show('paperWhileSign', false);
   show('earlyReviewBanner', false);
 
   let auth;
@@ -523,20 +546,52 @@ async function boot() {
   const pages = buildPages(data.contract, data.record);
   let pageIndex = 0;
   let finishedPages = !!(data.record && (data.record.ready_at || data.record.party_a_signed || data.record.locked));
+  let reviewingPages = false;
   const padA = makePad(el('canvasA'));
   const padB = makePad(el('canvasB'));
 
   function paint() {
     const signingNow =
       auth.mode === 'customer' && data.record && data.record.can_sign_party_a && !data.record.party_a_signed;
-    const showPages = !signingNow && (!finishedPages || auth.mode !== 'customer');
+    const showPages =
+      reviewingPages || (!signingNow && (!finishedPages || auth.mode !== 'customer'));
     show('pagePanel', showPages);
     if (showPages) renderPage(pages, pageIndex);
-    if (!(finishedPages && auth.mode === 'customer')) show('earlyReviewBanner', false);
-    else renderEarlyReviewBanner(data.record);
-    syncUi(data.record, auth, { reviewBlocked, finishedPages });
+    const canReturnFromPages =
+      showPages &&
+      finishedPages &&
+      auth.mode === 'customer' &&
+      !(data.record && data.record.party_a_signed);
+    show('btnBackToSign', canReturnFromPages);
+    if (el('btnBackToSign')) {
+      el('btnBackToSign').textContent = signingNow ? '回到簽名' : '回到看完';
+    }
+    if (
+      finishedPages &&
+      auth.mode === 'customer' &&
+      !reviewingPages &&
+      !(data.record && (data.record.ready_at || data.record.party_a_signed))
+    ) {
+      renderEarlyReviewBanner(data.record);
+    } else {
+      show('earlyReviewBanner', false);
+    }
+    syncUi(data.record, auth, { reviewBlocked, finishedPages, reviewingPages });
     if (padA && el('signPartyA') && !el('signPartyA').classList.contains('hidden')) padA.resize();
     if (padB && el('signPartyB') && !el('signPartyB').classList.contains('hidden')) padB.resize();
+  }
+
+  function reopenPages() {
+    reviewingPages = true;
+    pageIndex = 0;
+    paint();
+    setStatus('可以再看一次合約。看完請回到原來的步驟。', '');
+  }
+
+  function closeReviewPages() {
+    reviewingPages = false;
+    paint();
+    setStatus(statusText(data.record, auth), data.record && data.record.locked ? 'ok' : '');
   }
 
   paint();
@@ -545,7 +600,6 @@ async function boot() {
   el('btnPrev').onclick = () => {
     if (pageIndex <= 0) return;
     pageIndex -= 1;
-    finishedPages = false;
     paint();
     setStatus(statusText(data.record, auth), '');
   };
@@ -556,16 +610,17 @@ async function boot() {
       return;
     }
     finishedPages = true;
+    reviewingPages = false;
     paint();
     if (auth.mode === 'staff_preview') setStatus('預覽結束。客人會在這裡簽名。', 'ok');
+    else if (auth.mode === 'staff') setStatus('請簽公司這邊', '');
+    else if (data.record && data.record.can_sign_party_a) setStatus('請簽名後送出', 'ok');
     else if (auth.mode === 'customer') setStatus('已看完，可以簽名。', 'ok');
   };
-  el('btnReviewPages').onclick = () => {
-    finishedPages = false;
-    pageIndex = 0;
-    paint();
-    setStatus(statusText(data.record, auth), '');
-  };
+  el('btnReviewPages').onclick = reopenPages;
+  if (el('btnReviewReady')) el('btnReviewReady').onclick = reopenPages;
+  if (el('btnReviewSignA')) el('btnReviewSignA').onclick = reopenPages;
+  if (el('btnBackToSign')) el('btnBackToSign').onclick = closeReviewPages;
 
   async function refreshHashBody(extra) {
     return Object.assign(
@@ -607,6 +662,7 @@ async function boot() {
       }
       data.record = res.record;
       finishedPages = true;
+      reviewingPages = false;
       paint();
       setStatus('請簽名後送出', 'ok');
     } catch (e) {
@@ -632,6 +688,7 @@ async function boot() {
   }
   el('btnPaper').onclick = doPaper;
   el('btnPaper2').onclick = doPaper;
+  if (el('btnPaperSign')) el('btnPaperSign').onclick = doPaper;
 
   el('btnClearA').onclick = () => padA && padA.clear();
   el('btnClearB').onclick = () => padB && padB.clear();
