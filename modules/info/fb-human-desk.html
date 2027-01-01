@@ -135,6 +135,25 @@
     .result.ok { color: var(--ok); font-weight: 600; }
     .result.err { color: var(--danger); font-weight: 600; }
     .result.warn { color: var(--warn); font-weight: 600; }
+    .manual { margin-top: 14px; }
+    .manual h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .manual h2 button { padding: 6px 12px; }
+    .manual-intro { margin: 0; padding: 12px 14px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .m-item { border-top: 1px solid var(--line); padding: 12px 14px; }
+    .m-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .m-head strong { font-size: 15px; }
+    .m-head p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+    .m-head button { flex: none; min-height: 40px; }
+    .m-box { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafb; }
+    .m-box h3 { margin: 0 0 8px; font-size: 14px; }
+    .m-box fieldset { border: 0; margin: 0 0 10px; padding: 0; }
+    .m-box .confirm-row { color: var(--ink); font-size: 14px; }
+    .m-box input[type=text] {
+      width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px;
+      padding: 8px 12px; font: inherit; font-size: 15px; margin-bottom: 10px;
+    }
+    .m-box ul { margin: 6px 0; padding-left: 20px; }
+    [hidden] { display: none !important; }
     .rules { margin-top: 14px; font-size: 12px; color: var(--muted); line-height: 1.5; }
   </style>
 </head>
@@ -155,6 +174,11 @@
         <div id="detail" class="detail empty">請先選左側對話。</div>
       </section>
     </div>
+    <section class="panel manual" aria-label="待處理附件">
+      <h2><span id="manualTitle">待處理附件</span><button type="button" class="ghost" id="manualReload">重新整理</button></h2>
+      <p class="manual-intro" id="manualStatus" role="status">載入中…</p>
+      <div id="manualList"></div>
+    </section>
     <p class="rules">授權：員工 LINE 登入且權限 ≥ 2。送出意圖綁定操作者／對話／內容；結果不明時請先查對話再決定是否重試。正式部署與 Meta 送審另待確認。</p>
   </div>
 
@@ -724,6 +748,228 @@
         });
       }
 
+      /* ---- 待處理附件：系統不敢自己決定的，由同事結案或指定資料夾 ---- */
+      var manual = { items: [], canAssign: false, openKey: '', busy: false };
+      var manualTitleEl = document.getElementById('manualTitle');
+      var manualStatusEl = document.getElementById('manualStatus');
+      var manualListEl = document.getElementById('manualList');
+
+      function manualKey(it) { return it.psid + '|' + it.mid + '|' + it.attachment_index; }
+
+      function manualGuest(it) { return it.customer_name || ('FB 客人 末四碼 ' + String(it.psid).slice(-4)); }
+
+      function manualWhy(it) {
+        var r = String(it.reason || '');
+        if (/other_psid|claimed_by_other/.test(r)) return '資料夾裡有別的客人的紀錄。';
+        if (/old_rows|not_owned|dest:|source:/.test(r)) return '系統無法確認這個資料夾是不是這位客人的。';
+        return it.maybe_uploaded ? '上傳中斷，不確定有沒有存進去。' : '系統無法自動處理。';
+      }
+
+      function mockManual(action, body) {
+        if (action === 'fb_manual_list') {
+          return { success: true, can_assign: true, count: manual.mockDone ? 1 : 2, manual_backlog: [
+            { psid: '900000000000000001', mid: 'm_a', attachment_index: 0, at: new Date(Date.now() - 3600000).toISOString(),
+              reason: 'dest:folder_only_has_old_rows', maybe_uploaded: false, customer_name: '測試小明', dropbox_path: '',
+              folder_path: '/添心設計/設計圖/!詢價階段/2026年/FB_測試小明' },
+            { psid: '900000000000000002', mid: 'm_b', attachment_index: 0, at: new Date(Date.now() - 7200000).toISOString(),
+              reason: 'upload_unclear', maybe_uploaded: true, customer_name: '',
+              folder_path: '/添心設計/設計圖/!詢價階段/2026年/FB_FB用戶_000002',
+              dropbox_path: '/添心設計/設計圖/!詢價階段/2026年/FB_FB用戶_000002/photo.png' }
+          ].slice(manual.mockDone ? 1 : 0) };
+        }
+        if (action === 'fb_manual_close') {
+          if (body.dry_run === false) manual.mockDone = true;
+          return { success: true, dry_run: body.dry_run !== false, dropbox_path: body.dropbox_path || '' };
+        }
+        return body.dry_run === false
+          ? { success: true, assigned: true, message: '已指定【模擬】' }
+          : { success: true, dry_run: true, folder_id: 'id:mock', files: 3, files_without_log: ['手動放的.jpg'] };
+      }
+
+      function manualPost(action, body) {
+        return state.mock ? Promise.resolve(mockManual(action, body || {})) : postAction(action, body);
+      }
+
+      function loadManual(doneText) {
+        manualStatusEl.textContent = (doneText ? doneText + ' ' : '') + '更新中…';
+        return manualPost('fb_manual_list').then(function (res) {
+          if (!res || !res.success) throw new Error((res && res.message) || '讀取失敗');
+          manual.items = res.manual_backlog || [];
+          manual.canAssign = !!res.can_assign;
+          manual.openKey = '';
+          manualTitleEl.textContent = '待處理附件（' + (res.count || 0) + '）';
+          manualStatusEl.textContent = (doneText ? doneText + ' ' : '') +
+            (manual.items.length
+              ? '這些附件系統不敢自己決定，還不算存好。'
+              : '目前沒有要處理的附件。') +
+            (res.truncated ? '只顯示最舊的 ' + manual.items.length + ' 件。' : '') +
+            (res.archive_unreadable ? '封存紀錄讀不到，清單可能不完整。' : '');
+          renderManual();
+        }).catch(function (e) {
+          manualStatusEl.textContent = (doneText ? doneText + ' ' : '') +
+            '待處理附件讀不到：' + (e.message || '連線失敗') + '。請按「重新整理」再試。';
+        });
+      }
+
+      function renderManual() {
+        manualListEl.innerHTML = manual.items.map(function (it) {
+          var key = manualKey(it);
+          var open = key === manual.openKey;
+          return '<div class="m-item" data-key="' + esc(key) + '">' +
+            '<div class="m-head"><div><strong>' + esc(manualGuest(it)) + '</strong>' +
+              '<p>' + esc(fmtWhen(it.at)) + ' · ' + esc(manualWhy(it)) + '</p>' +
+              '<p>' + (it.dropbox_path ? '可能存在：' + esc(it.dropbox_path) : '資料夾：' + esc(it.folder_path || '（沒有紀錄）')) + '</p></div>' +
+              '<button type="button" class="ghost" data-act="open" aria-expanded="' + open + '">' + (open ? '收起' : '處理') + '</button></div>' +
+            (open ? manualFormHtml(it) : '') + '</div>';
+        }).join('');
+      }
+
+      function manualFormHtml(it) {
+        var radio = function (value, text) {
+          return '<label class="confirm-row"><input type="radio" name="mResult" value="' + value + '" /><span>' + text + '</span></label>';
+        };
+        return '<form class="m-box" data-form="close"><h3>這個附件怎麼處理？</h3><fieldset>' +
+            radio('saved', '檔案已經在 Dropbox 了') +
+            radio('resave', '沒有存到，請系統重新存一次') +
+            radio('not_needed', '不需要存') + '</fieldset>' +
+            '<div data-part="path" hidden><label for="mPath">檔案在 Dropbox 的完整路徑</label>' +
+              '<input type="text" id="mPath" value="' + esc(it.dropbox_path) + '" /></div>' +
+            '<label for="mReason">原因（會留下紀錄）</label><input type="text" id="mReason" maxlength="120" placeholder="例：已對照粉專對話，檔案在夾裡" />' +
+            '<div class="actions"><button type="submit" class="primary">先檢查</button>' +
+              '<button type="button" class="primary" data-act="close-run" hidden>確定結案</button></div>' +
+            '<div class="result" role="status"></div></form>' +
+          (manual.canAssign && it.folder_path
+            ? '<form class="m-box" data-form="assign"><h3>或者：確認這個資料夾是他的</h3>' +
+              '<p class="when">指定後，這位客人之後的附件會自動存進「' + esc(it.folder_path.split('/').pop()) + '」。看不出來就不要指定。</p>' +
+              '<label for="mWhy">怎麼確認的（會留下紀錄）</label><input type="text" id="mWhy" maxlength="120" placeholder="例：夾裡的圖都在他的粉專對話裡" />' +
+              '<div data-part="folder"></div>' +
+              '<div class="actions"><button type="submit" class="ghost">先看資料夾</button>' +
+                '<button type="button" class="primary" data-act="assign-run" hidden>確定指定</button></div>' +
+              '<div class="result" role="status"></div></form>'
+            : '');
+      }
+
+      function manualRun(form, action, body, onOk) {
+        if (manual.busy) return;
+        manual.busy = true;
+        var resultEl = form.querySelector('.result');
+        var controls = manualListEl.querySelectorAll('input, button');
+        Array.prototype.forEach.call(controls, function (b) { b.disabled = true; });
+        resultEl.className = 'result';
+        resultEl.textContent = '處理中…';
+        manualPost(action, body).then(function (res) {
+          if (!res || !res.success) throw new Error((res && res.message) || '沒有完成，請再試一次');
+          onOk(res, resultEl);
+        }).catch(function (e) {
+          resultEl.className = 'result err';
+          resultEl.textContent = e.message || '連線失敗，請照原樣再按一次';
+        }).finally(function () {
+          manual.busy = false;
+          Array.prototype.forEach.call(controls, function (b) { b.disabled = false; });
+        });
+      }
+
+      function manualCloseBody(it, form, dryRun) {
+        var picked = form.querySelector('input[name=mResult]:checked');
+        var body = {
+          psid: it.psid, mid: it.mid, attachment_index: it.attachment_index,
+          result: picked ? picked.value : '', reason: form.querySelector('#mReason').value.trim(), dry_run: dryRun
+        };
+        if (body.result === 'saved') body.dropbox_path = form.querySelector('#mPath').value.trim();
+        return body;
+      }
+
+      function manualAssignBody(it, form, dryRun) {
+        return { psid: it.psid, folder_path: it.folder_path, reason: form.querySelector('#mWhy').value.trim(),
+          folder_id: form.dataset.folderId || '', dry_run: dryRun };
+      }
+
+      /** 改了內容就要重新檢查，不能拿舊的檢查結果按確定 */
+      function manualResetConfirm(form) {
+        form.querySelector('[data-act$=-run]').hidden = true;
+        form.querySelector('.result').textContent = '';
+        var folderPart = form.querySelector('[data-part=folder]');
+        if (folderPart) folderPart.innerHTML = '';
+      }
+
+      function manualItemOf(el) {
+        var key = el.closest('.m-item').getAttribute('data-key');
+        return manual.items.find(function (it) { return manualKey(it) === key; });
+      }
+
+      manualListEl.addEventListener('input', function (e) {
+        var form = e.target.closest('form');
+        if (e.target.id === 'mSeen') {
+          form.querySelector('.result').textContent = '';
+          return;
+        }
+        manualResetConfirm(form);
+        if (e.target.name === 'mResult') form.querySelector('[data-part=path]').hidden = e.target.value !== 'saved';
+      });
+
+      manualListEl.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var form = e.target;
+        var it = manualItemOf(form);
+        var isClose = form.dataset.form === 'close';
+        var body = isClose ? manualCloseBody(it, form, true) : manualAssignBody(it, form, true);
+        var missing = isClose && !body.result ? '請先選一種處理方式。' : (!body.reason ? '請先寫原因。' : '');
+        if (missing) {
+          form.querySelector('.result').className = 'result err';
+          form.querySelector('.result').textContent = missing;
+          return;
+        }
+        manualRun(form, isClose ? 'fb_manual_close' : 'fb_manual_assign_folder', body, function (res, resultEl) {
+          if (res.already_closed || res.already_assigned) {
+            loadManual(res.already_closed ? '這件已經有人處理好了。' : '這個資料夾已經指定過了，請把這件結案。');
+            return;
+          }
+          resultEl.className = 'result ok';
+          if (isClose) {
+            resultEl.textContent = body.result === 'saved' ? '檔案確認在：' + res.dropbox_path + '。可以結案。'
+              : (body.result === 'resave' ? '確認沒有存到，可以重新存。' : '結案後系統不會再存這個附件。');
+          } else {
+            form.dataset.folderId = res.folder_id;
+            form.querySelector('[data-part=folder]').innerHTML = '<div>資料夾裡有 ' + Number(res.files) + ' 個檔案。' +
+              (res.files_without_log.length
+                ? '下面這些系統沒有紀錄，請特別確認：<ul>' + res.files_without_log.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>'
+                : '') + '</div><label class="confirm-row"><input type="checkbox" id="mSeen" />' +
+              '<span>我打開資料夾看過了，裡面都是這位客人的</span></label>';
+            resultEl.textContent = '請到 Dropbox 打開資料夾，確認後勾選。';
+          }
+          form.querySelector('[data-act$=-run]').hidden = false;
+        });
+      });
+
+      manualListEl.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-act]');
+        if (!btn || manual.busy) return;
+        var it = manualItemOf(btn);
+        var act = btn.dataset.act;
+        if (act === 'open') {
+          manual.openKey = manual.openKey === manualKey(it) ? '' : manualKey(it);
+          renderManual();
+          return;
+        }
+        var form = btn.closest('form');
+        if (act === 'close-run') {
+          manualRun(form, 'fb_manual_close', manualCloseBody(it, form, false), function () {
+            loadManual('已結案：' + manualGuest(it) + '。');
+          });
+        } else {
+          if (!form.querySelector('#mSeen').checked) {
+            form.querySelector('.result').className = 'result err';
+            form.querySelector('.result').textContent = '請先打開資料夾確認，再勾選。';
+            return;
+          }
+          manualRun(form, 'fb_manual_assign_folder', manualAssignBody(it, form, false), function () {
+            loadManual('已指定資料夾。這件附件還沒存，請再按「處理」選「重新存一次」。');
+          });
+        }
+      });
+
+      document.getElementById('manualReload').addEventListener('click', function () { loadManual(''); });
+
       function whenConfigReady(fn) {
         if (window.FB_HUMAN_CONFIG) fn();
         else window.addEventListener('fb-human-config-ready', fn, { once: true });
@@ -736,10 +982,12 @@
             if (!state.mock && !state.token) {
               throw new Error('尚未取得員工登入憑證');
             }
+            loadManual('');
             return loadList();
           })
           .catch(function (e) {
             setStatus(e.message || '無法開啟真人客服頁', 'err');
+            if (!state.token) manualStatusEl.textContent = '登入後才看得到。';
           });
       });
     })();
