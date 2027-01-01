@@ -138,6 +138,19 @@ export function createInMemoryLv2Flow(options = {}) {
     const view = enrichJobWithRetentionView(job, now_ms ?? Date.now());
     const approved = resolveApprovedInputFileId(view);
     if (approved) view.approved_input_file_id = approved;
+    view.input_files = (Array.isArray(view.input_file_ids) ? view.input_file_ids : []).map((fid) => {
+      const rec = files.get(fid) || {};
+      return {
+        file_id: fid,
+        job_id: view.job_id,
+        source: rec.source || '',
+        filename: rec.filename || '',
+        size_bytes: Number(rec.size_bytes || 0) || 0,
+        content_sha256: rec.content_sha256 || '',
+        write_verified: rec.write_verified !== false,
+        uploader_user_id: rec.uploader_user_id || view.requester_user_id || '',
+      };
+    });
     const inFile = approved ? files.get(approved) : null;
     const inPath = inFile?.dropbox_path_display || inFile?.file_parent_path;
     if (inPath && String(inPath).includes('/Lv2公務暫存/')) {
@@ -632,6 +645,8 @@ export function createInMemoryLv2Flow(options = {}) {
       rec.filename = String(input.filename || input.name || '');
       rec.content_sha256 = contentSha;
       rec.size_bytes = Number(input.size_bytes || input.size || rec.size_bytes || 64) || 64;
+      rec.write_verified = true;
+      rec.uploader_user_id = liveBefore?.requester_user_id || '';
       files.set(fid, rec);
     }
     if (live) {

@@ -16,6 +16,51 @@ import {
 } from './lv2-assistant-direct-upload.mjs';
 import { isSettledSubmitJob } from './lv2-assistant-submit-session.mjs';
 
+function registeredInputFiles(job) {
+  const rows = [];
+  const push = (row) => {
+    if (row && typeof row === 'object') rows.push(row);
+  };
+  if (Array.isArray(job?.input_files)) job.input_files.forEach(push);
+  if (Array.isArray(job?.input_file_records)) job.input_file_records.forEach(push);
+  return rows;
+}
+
+function registeredFileIdSet(job) {
+  return new Set(
+    (Array.isArray(job?.input_file_ids) ? job.input_file_ids : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean),
+  );
+}
+
+export function findRegisteredLocalFile(job, local = {}, usedIds = new Set()) {
+  const jobId = String(job?.job_id || local.job_id || '').trim();
+  const digest = String(local.content_sha256 || '').trim().toLowerCase();
+  if (!jobId || !/^[0-9a-f]{64}$/.test(digest)) return null;
+  const registeredIds = registeredFileIdSet(job);
+  const size = Number(local.size_bytes || local.size || 0) || 0;
+  const filename = String(local.filename || local.name || '').trim();
+  const requester = String(job?.requester_user_id || local.requester_user_id || '').trim();
+  for (const rec of registeredInputFiles(job)) {
+    const fileId = String(rec.file_id || rec.id || '').trim();
+    if (!fileId || usedIds.has(fileId) || !registeredIds.has(fileId)) continue;
+    if (String(rec.job_id || jobId).trim() !== jobId) continue;
+    if (String(rec.source || '').trim() !== 'company_staging') continue;
+    if (rec.write_verified === false) continue;
+    const recSha = String(rec.content_sha256 || rec.sha256 || '').trim().toLowerCase();
+    if (recSha !== digest) continue;
+    const recSize = Number(rec.size_bytes || rec.size || 0) || 0;
+    if (size && recSize && recSize !== size) continue;
+    const recName = String(rec.filename || rec.name || '').trim();
+    if (filename && recName && recName !== filename) continue;
+    const uploader = String(rec.uploader_user_id || rec.requester_user_id || '').trim();
+    if (requester && uploader && uploader !== requester) continue;
+    return rec;
+  }
+  return null;
+}
+
 function fail(res) {
   return {
     ok: false,
@@ -140,10 +185,21 @@ export function createLv2GasFlow(deps) {
           job: liveJob,
         };
       }
-      let skipUploaded = Array.isArray(liveJob?.input_file_ids) ? liveJob.input_file_ids.length : 0;
+      let currentJob = liveJob || created.job;
+      const usedRegisteredIds = new Set();
       for (const file of files || []) {
-        if (skipUploaded > 0) {
-          skipUploaded -= 1;
+        const blob = localFileBlob(file);
+        const digest = String(file.content_sha256 || '').trim().toLowerCase()
+          || (blob ? await sha256FileHex(blob) : '');
+        const matched = findRegisteredLocalFile(currentJob, {
+          job_id: jobId,
+          filename: file.filename || file.name,
+          size_bytes: file.size_bytes || file.size,
+          content_sha256: digest,
+          requester_user_id: currentJob?.requester_user_id,
+        }, usedRegisteredIds);
+        if (matched) {
+          usedRegisteredIds.add(String(matched.file_id || matched.id || '').trim());
           continue;
         }
         const uploaded = await this.uploadCompanyFile({
@@ -151,10 +207,14 @@ export function createLv2GasFlow(deps) {
           filename: file.filename || file.name,
           mime: file.mime,
           size_bytes: file.size_bytes || file.size,
-          file: localFileBlob(file),
-          content_sha256: file.content_sha256,
+          file: blob,
+          content_sha256: digest,
         });
-        if (!uploaded.ok) return { ...uploaded, job: uploaded.job || liveJob || created.job, dispatched: false };
+        if (!uploaded.ok) return { ...uploaded, job: uploaded.job || currentJob || created.job, dispatched: false };
+        const refreshed = await callAction('lv2_assistant_job_get', { job_id: jobId });
+        currentJob = refreshed.success === false
+          ? (uploaded.job || currentJob)
+          : (refreshed.job || uploaded.job || currentJob);
       }
       const attachUrls = [];
       const addUrl = (value) => {
@@ -258,7 +318,10 @@ export function createLv2GasFlow(deps) {
       if (!ticketId) {
         return { ok: false, code: 'UPLOAD_PREPARE_FAILED', message: UPLOAD_PREPARE_FAILED_MESSAGE };
       }
-      return { ok: true, ...res, upload_url: urlCheck.url, ticket_id: ticketId };
+      const safe = { ...res };
+      delete safe.link;
+      delete safe.temporary_upload_link;
+      return { ok: true, ...safe, upload_url: urlCheck.url, ticket_id: ticketId };
     },
 
     async uploadCompanyFile({ job_id, filename, mime, size_bytes, file, content_sha256 }) {

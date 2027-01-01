@@ -575,6 +575,14 @@ export function scanBrowserStorageForForbiddenCredentials(bag) {
         key,
       };
     }
+    if (typeof val === 'string' && /https:\/\/content\.dropbox(?:api)?\.com\/apitul\//i.test(val)) {
+      return {
+        ok: false,
+        code: 'UPLOAD_URL_PERSISTED',
+        message: '一次性上傳網址不可留在瀏覽器',
+        key,
+      };
+    }
   }
   return { ok: true };
 }

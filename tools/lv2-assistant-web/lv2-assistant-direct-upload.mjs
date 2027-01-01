@@ -13,6 +13,8 @@ const DROPBOX_UPLOAD_HOSTS = new Set([
   'content.dropboxapi.com',
   'content.dropbox.com',
 ]);
+const DROPBOX_UPLOAD_PATH_PREFIX = '/apitul/';
+const ISSUED_UPLOAD_URL_RE = /https:\/\/content\.dropbox(?:api)?\.com\/apitul\/[^\s"'\\]*/gi;
 
 const SECRET_KEY_RE = /^(access_token|refresh_token|dropbox_access_token|dropbox_refresh_token|dropbox_app_secret|dropbox_app_key|company_dropbox_service_token|dropbox_team_token|oauth_token|authorization|app_secret|client_secret)$/i;
 
@@ -60,7 +62,14 @@ export function assertIssuedUploadUrl(rawUrl) {
   if (parsed.protocol !== 'https:') {
     return { ok: false, code: 'UPLOAD_URL_INVALID', message: UPLOAD_PREPARE_FAILED_MESSAGE };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, code: 'UPLOAD_URL_INVALID', message: UPLOAD_PREPARE_FAILED_MESSAGE };
+  }
   if (!DROPBOX_UPLOAD_HOSTS.has(parsed.hostname)) {
+    return { ok: false, code: 'UPLOAD_URL_INVALID', message: UPLOAD_PREPARE_FAILED_MESSAGE };
+  }
+  const path = String(parsed.pathname || '');
+  if (!path.startsWith(DROPBOX_UPLOAD_PATH_PREFIX) || path.includes('..')) {
     return { ok: false, code: 'UPLOAD_URL_INVALID', message: UPLOAD_PREPARE_FAILED_MESSAGE };
   }
   for (const key of parsed.searchParams.keys()) {
@@ -69,6 +78,20 @@ export function assertIssuedUploadUrl(rawUrl) {
     }
   }
   return { ok: true, url: parsed.toString() };
+}
+
+export function redactIssuedUploadUrl(text) {
+  return String(text || '').replace(ISSUED_UPLOAD_URL_RE, '[upload-link]');
+}
+
+export function storageContainsIssuedUploadUrl(bag) {
+  if (!bag || typeof bag !== 'object') return false;
+  for (const value of Object.values(bag)) {
+    if (typeof value === 'string' && /https:\/\/content\.dropbox(?:api)?\.com\/apitul\//i.test(value)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function assertPrepareHasNoSecrets(prepare = {}) {
@@ -119,8 +142,18 @@ export async function uploadFileToIssuedLink({
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file,
       credentials: 'omit',
+      redirect: 'error',
       signal: controller?.signal,
     });
+    if (res.redirected) {
+      return { ok: false, code: 'UPLOAD_REDIRECT_FORBIDDEN', message: UPLOAD_FAILED_MESSAGE };
+    }
+    if (res.url) {
+      const finalUrl = assertIssuedUploadUrl(res.url);
+      if (!finalUrl.ok) {
+        return { ok: false, code: 'UPLOAD_REDIRECT_FORBIDDEN', message: UPLOAD_FAILED_MESSAGE };
+      }
+    }
     const text = await res.text();
     if (!res.ok) {
       return { ok: false, code: 'UPLOAD_FAILED', message: UPLOAD_FAILED_MESSAGE };
@@ -140,8 +173,12 @@ export async function uploadFileToIssuedLink({
     };
   } catch (e) {
     const name = e && e.name;
+    const detail = redactIssuedUploadUrl(e && e.message);
     if (name === 'AbortError') {
       return { ok: false, code: 'TIMEOUT', message: '等候太久，請再試一次' };
+    }
+    if (/redirect/i.test(detail) || /redirect/i.test(String(name || ''))) {
+      return { ok: false, code: 'UPLOAD_REDIRECT_FORBIDDEN', message: UPLOAD_FAILED_MESSAGE };
     }
     return { ok: false, code: 'NETWORK', message: '連線失敗，請稍後再試' };
   } finally {
