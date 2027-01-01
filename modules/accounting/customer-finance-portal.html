@@ -325,6 +325,7 @@
       var bindSimpleRaw = params.get('bind_simple') || hashParams.get('bind_simple') || '';
       var assistBindRaw = params.get('assist_bind') || hashParams.get('assist_bind') || '';
       var bindLegacyRaw = params.get('bind_legacy') || hashParams.get('bind_legacy') || '';
+      var esignContractRaw = params.get('esign_contract') || hashParams.get('esign_contract') || '';
       var isStaffPreview = previewRaw === '1' || previewRaw === 'true' || previewRaw === 'yes';
       var wantBind = bindRaw === '1' || bindRaw === 'true' || bindRaw === 'yes';
       var wantBindSimple = bindSimpleRaw === '1' || bindSimpleRaw === 'true' || bindSimpleRaw === 'yes';
@@ -358,14 +359,28 @@
             var bl2 = innerParams.get('bind_legacy') || '';
             wantBindLegacy = bl2 === '1' || bl2 === 'true' || bl2 === 'yes';
           }
+          if (!esignContractRaw) esignContractRaw = innerParams.get('esign_contract') || '';
         } catch (e) {}
       }
+      if (liffState && String(liffState).indexOf('esign-contract') >= 0) {
+        esignContractRaw = '1';
+        try {
+          var pathState = decodeURIComponent(liffState);
+          var qIdx = pathState.indexOf('?');
+          if (qIdx >= 0) {
+            var pathParams = new URLSearchParams(pathState.slice(qIdx + 1));
+            projectNo = projectNo || pathParams.get('project_no') || '';
+          }
+        } catch (ePath) {}
+      }
       if (wantBindSimple || wantAssistBind || wantBindLegacy) wantBind = true;
+      var wantEsignContract = esignContractRaw === '1' || esignContractRaw === 'true' || esignContractRaw === 'yes';
       return {
         projectNo: projectNo, entity: entity, entityId: entityId,
         staffPreview: isStaffPreview, bind: wantBind,
         bindSimple: wantBindSimple, assistBind: wantAssistBind,
-        bindLegacy: wantBindLegacy
+        bindLegacy: wantBindLegacy,
+        esignContract: wantEsignContract
       };
     }
 
@@ -1504,6 +1519,40 @@
         }
       }
       try {
+        if (deepLink.esignContract) {
+          $('loading').textContent = '正在打開合約…';
+          if (!deepLink.projectNo) {
+            $('loading').textContent = '這條合約連結沒有案號，請跟添心同事要正確的連結。';
+            return;
+          }
+          if (typeof liff === 'undefined') {
+            $('loading').textContent = '請用 LINE 打開同事傳來的合約連結。';
+            return;
+          }
+          await liff.init({ liffId: CUSTOMER_FINANCE_LIFF_ID, withLoginOnExternalBrowser: true });
+          if (!liff.isLoggedIn()) {
+            liff.login({ redirectUri: window.location.href });
+            return;
+          }
+          var esignToken = liff.getIDToken && liff.getIDToken();
+          var esignProfile = {};
+          try { esignProfile = await liff.getProfile(); } catch (eProf) { esignProfile = {}; }
+          if (!esignToken) {
+            $('loading').textContent = 'LINE 登入還沒完成，請重新打開連結。';
+            return;
+          }
+          try {
+            sessionStorage.setItem('tanxin_esign_handoff_v1', JSON.stringify({
+              project_no: String(deepLink.projectNo),
+              uid: esignProfile.userId || '',
+              display_name: esignProfile.displayName || '',
+              liff_id_token: esignToken,
+              ts: Date.now()
+            }));
+          } catch (eHand0) {}
+          location.replace('/modules/projects/esign-contract.html?project_no=' + encodeURIComponent(deepLink.projectNo));
+          return;
+        }
         if (mock === 'bindfail') {
           session = { portal: { display_name: '本機測試', projects: [] } };
           $('loading').classList.add('hidden');
@@ -1532,6 +1581,19 @@
           $('bindStatus').textContent = '正在轉往 LINE 登入；若畫面沒有跳轉，請按「重新登入 LINE」。';
           $('btnLiffRelogin').classList.remove('hidden');
           $('btnLiffReloginChoice').classList.remove('hidden');
+          return;
+        }
+        if (deepLink.esignContract && deepLink.projectNo && session.idToken) {
+          try {
+            sessionStorage.setItem('tanxin_esign_handoff_v1', JSON.stringify({
+              project_no: String(deepLink.projectNo),
+              uid: (session.profile && session.profile.userId) || (session.auth && session.auth.user_id) || '',
+              display_name: (session.profile && session.profile.displayName) || (session.portal && session.portal.display_name) || '',
+              liff_id_token: session.idToken,
+              ts: Date.now()
+            }));
+          } catch (eHand) {}
+          location.replace('/modules/projects/esign-contract.html?project_no=' + encodeURIComponent(deepLink.projectNo));
           return;
         }
         if (session && session.staffPreview) staffPreview = true;

@@ -65,7 +65,7 @@ test('frontend template matches backend copy when present', function () {
 test('customer page has review, dual signature pads, print and paper option', () => {
   const html = readFileSync(htmlPath, 'utf8');
   assert.match(html, /earlyCheck/);
-  assert.match(html, /已充分審閱，自願提前簽約/);
+  assert.match(html, /我已經看完，同意現在簽約/);
   assert.match(html, /btnReady/);
   assert.match(html, /canvasA/);
   assert.match(html, /canvasB/);
@@ -75,9 +75,10 @@ test('customer page has review, dual signature pads, print and paper option', ()
   assert.match(html, /btnPaper/);
   assert.match(html, /改用紙本/);
   assert.match(html, /printArea/);
-  assert.match(html, /caseSummary/);
-  assert.match(html, /paySchedule/);
+  assert.match(html, /第 <strong id="pageNum">/);
+  assert.match(html, /btnNext/);
   assert.match(html, /esign-contract-main\.js/);
+  assert.doesNotMatch(html, /hashMeta|form_layout|prefill_locked/);
 });
 
 test('API module posts esign_contract_* actions including sign and print', () => {
@@ -112,7 +113,10 @@ test('main only treats 127.0.0.1/localhost + ?dev=1 as local; preview vs staff s
   assert.match(main, /paperOpt/);
   assert.match(main, /print/);
   assert.match(main, /window\.print/);
-  assert.match(main, /renderCaseSummary|payment_schedule/);
+  assert.match(main, /payment_schedule/);
+  assert.match(main, /btnNext/);
+  assert.match(main, /liff\.line\.me/);
+  assert.match(main, /tanxin_esign_handoff_v1/);
   assert.match(main, /staff_preview/);
   assert.match(main, /mode: 'staff_preview'|staff_preview: true/);
   assert.match(main, /mode: 'staff'/);
@@ -148,6 +152,12 @@ test('console has 線上合約 tab with payment editor and split preview / sign-
   assert.match(designer, /btnEsigncSignB/);
   assert.match(designer, /staff_preview=1/);
   assert.match(designer, /staff=1"/);
+  assert.match(designer, /liff\.line\.me\/2007974938-d2y1uA1G\?esign_contract=1/);
+  assert.doesNotMatch(designer, /ESIGN_CONTRACT_DRIVE_FOLDER_ID/);
+  const portal = readFileSync(join(root, 'modules/accounting/customer-finance-portal.html'), 'utf8');
+  assert.match(portal, /esign_contract/);
+  assert.match(portal, /tanxin_esign_handoff_v1/);
+  assert.match(portal, /esign-contract\.html\?project_no=/);
   assert.doesNotMatch(designer, /staff=1&staff_preview=1|staff_preview=1&staff=1/);
   assert.match(designer, /bootTab === 'esignc'|tab'\) === 'esignc'|tab\) === 'esignc'/);
   const api = readFileSync(accountingApiPath, 'utf8');
