@@ -19,6 +19,7 @@ module.exports = defineConfig({
             'LP_3D_pixel_rgb.test.js',
             'LP_budget_quote_parser_lib.test.js',
             'LP_migrate_quotation_item_ids.test.js',
+            'LP_layout_studio_export.test.js',
         ],
     },
 });

@@ -1,0 +1,74 @@
+{
+  "version": "2.0",
+  "workspaceSize": 2000,
+  "quoteExtras": [{ "id": "qe-fixture-1", "label": "E2E 探針加列" }],
+  "roomHeightCm": 295,
+  "wallFinish": "matte_white",
+  "counterFinish": "quartz_grey",
+  "lightingMood": "daylight",
+  "snapEnabled": true,
+  "background": {
+    "position": { "x": 0, "y": 0 },
+    "scale": 1,
+    "opacity": 48,
+    "src": ""
+  },
+  "placedCabinets": [
+    {
+      "id": "drag-probe-cab",
+      "x": 350,
+      "y": 520,
+      "rotation": 0,
+      "mirrored": false,
+      "currentW": 80,
+      "currentH": 50,
+      "data": {
+        "name": "拖曳探針櫃",
+        "group": "家具",
+        "width": 80,
+        "depth": 50,
+        "allowOverlap": false
+      }
+    },
+    {
+      "id": "collision-anchor-cab",
+      "x": 438,
+      "y": 520,
+      "rotation": 0,
+      "mirrored": false,
+      "currentW": 80,
+      "currentH": 50,
+      "data": {
+        "name": "碰撞錨點櫃",
+        "group": "家具",
+        "width": 80,
+        "depth": 50,
+        "allowOverlap": false
+      }
+    }
+  ],
+  "drawnAreas": [
+    {
+      "id": "split-outer-wall",
+      "type": "wall",
+      "thickness": 15,
+      "points": [
+        { "x": 240, "y": 360 },
+        { "x": 1360, "y": 360 },
+        { "x": 1360, "y": 960 },
+        { "x": 240, "y": 960 }
+      ]
+    },
+    {
+      "id": "split-pane-divider",
+      "type": "wall",
+      "thickness": 12,
+      "points": [
+        { "x": 800, "y": 380 },
+        { "x": 800, "y": 940 }
+      ]
+    }
+  ],
+  "placedAnnotations": [],
+  "layerVisibility": {}
+}
