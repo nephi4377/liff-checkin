@@ -20,10 +20,11 @@
 <body>
   <div class="wrap">
     <h1>我的訂單</h1>
-    <p class="sub">LINE 自查官網商店訂單。請記住訂單編號並通知我們完成付款，訂單才算成立。若旺季，訂單編號需重新下單。員工確認收款後才會顯示「已付款」（不會自動變）。</p>
+    <p class="sub">用 LINE 查看已記下你這支帳號的官網訂單。還沒成立、也還沒出貨的單可以自己取消。已成立的單請找店員，這裡不會退款。</p>
     <div id="list">載入中…</div>
     <p style="margin-top:16px;font-size:13px"><a href="customer-shop.html">去選購下單</a></p>
   </div>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script type="module">
     import { CONFIG } from '../../shared/js/config.js';
     window.CONFIG = CONFIG;
@@ -35,42 +36,68 @@
       if (window.CONFIG) fn();
       else window.addEventListener('shop-config-ready', fn, { once: true });
     }
-    whenShopReady(function () {
-    ShopApi.listMyOrders({}).then(function (res) {
-      var list = document.getElementById('list');
-      if (!res.success) { list.textContent = res.message || '讀取失敗'; return; }
-      var orders = (res.data && res.data.orders) || [];
-      if (!orders.length) { list.textContent = '目前沒有訂單'; return; }
-      list.innerHTML = '';
-      orders.forEach(function (o) {
-        var ex = ShopApi.expireInfo(o);
-        var el = document.createElement('div');
-        el.className = 'card';
-        el.innerHTML =
-          '<div class="ono">訂單編號 ' + o.order_number + '</div>' +
-          '<div class="st">' + o.status_label + ' · NT$ ' + Number(o.total).toLocaleString('zh-TW') + '</div>' +
-          '<div style="font-size:13px;margin-top:6px;color:#555">' + (o.items_summary || '') + '</div>' +
-          (ex.expires ? '<div class="expire">' + ex.message + '</div>' : '');
-        if (o.status === 'pending_payment') {
-          var a = document.createElement('a');
-          a.className = 'pay';
-          a.href = 'customer-pay.html?order=' + encodeURIComponent(o.order_number);
-          a.textContent = '去付款';
-          el.appendChild(a);
-          var b = document.createElement('button');
-          b.textContent = '取消訂單';
-          b.onclick = function () {
-            if (!confirm('取消訂單 ' + o.order_number + '？')) return;
-            ShopApi.cancelOrder({}, o.order_number, 'customer').then(function (r) {
-              alert(r.success ? '已取消' : (r.message || '失敗'));
-              location.reload();
-            });
-          };
-          el.appendChild(b);
+    function customerAuth() {
+      var liffId = (window.CONFIG && window.CONFIG.SHOP_CUSTOMER_LIFF_ID) || '';
+      if (!liffId) {
+        return Promise.resolve({ missingLiff: true });
+      }
+      if (!window.liff) {
+        return Promise.resolve({ missingLiff: true });
+      }
+      return liff.init({ liffId: liffId }).then(function () {
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return { loggingIn: true };
         }
-        list.appendChild(el);
+        return {
+          liff_id_token: liff.getIDToken() || '',
+          line_access_token: liff.getAccessToken() || ''
+        };
       });
-    });
+    }
+    whenShopReady(function () {
+      var list = document.getElementById('list');
+      customerAuth().then(function (auth) {
+        if (auth && auth.loggingIn) {
+          list.textContent = '正在登入 LINE…';
+          return;
+        }
+        if (!auth || auth.missingLiff || (!auth.liff_id_token && !auth.line_access_token)) {
+          list.textContent = '客人商店的 LINE 登入還沒設定，目前不能自己查單或取消。';
+          return;
+        }
+        return ShopApi.listMyOrders(auth).then(function (res) {
+          if (!res.success) { list.textContent = res.message || '讀取失敗'; return; }
+          var orders = (res.data && res.data.orders) || [];
+          if (!orders.length) { list.textContent = '目前沒有記在這支 LINE 的訂單'; return; }
+          list.innerHTML = '';
+          orders.forEach(function (o) {
+            var ex = ShopApi.expireInfo(o);
+            var el = document.createElement('div');
+            el.className = 'card';
+            el.innerHTML =
+              '<div class="ono">訂單編號 ' + o.order_number + '</div>' +
+              '<div class="st">' + (o.status_label || o.stage || '') + ' · NT$ ' + Number(o.total || 0).toLocaleString('zh-TW') + '</div>' +
+              '<div style="font-size:13px;margin-top:6px;color:#555">' + (o.items_summary || '') + '</div>' +
+              (ex.expires ? '<div class="expire">' + ex.message + '</div>' : '');
+            if (ShopApi.canCancel(o)) {
+              var b = document.createElement('button');
+              b.textContent = '取消訂單';
+              b.onclick = function () {
+                if (!confirm('取消訂單 ' + o.order_number + '？取消後不能再處理這筆。')) return;
+                ShopApi.cancelOrder(auth, o.order_number, 'customer').then(function (r) {
+                  alert(r.success ? '已取消' : (r.message || '失敗'));
+                  location.reload();
+                });
+              };
+              el.appendChild(b);
+            }
+            list.appendChild(el);
+          });
+        });
+      }).catch(function (err) {
+        list.textContent = (err && err.message) || '讀取失敗';
+      });
     });
   </script>
 </body>

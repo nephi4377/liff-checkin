@@ -424,10 +424,9 @@
           })
         });
       }
-      return postAction({
-        action: 'shop_orders_mine',
-        liff_id_token: (auth && auth.liff_id_token) || ''
-      });
+      return postAction(Object.assign({
+        action: 'shop_orders_mine'
+      }, staffIdentity_(auth)));
     },
 
     getOrder: function (auth, orderNumber) {
@@ -545,10 +544,12 @@
         })[0];
         if (!hit) return Promise.resolve({ success: false, message: '找不到訂單' });
         if (role === 'customer') {
-          if (hit.status === 'paid' || hit.established || hit.stage === 'established') {
+          if (!canCancel(hit)) {
             return Promise.resolve({
               success: false,
-              message: '已付款訂單請透過 LINE 告知客服處理取消／退款'
+              message: hit.established || hit.status === 'paid' || hit.stage === 'established'
+                ? '已成立的訂單不能自行取消'
+                : '這筆現在不能取消'
             });
           }
         } else if (!canCancel(hit)) {
